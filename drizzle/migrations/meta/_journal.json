@@ -162,6 +162,13 @@
       "when": 1795572733601,
       "tag": "0022_count_active_day_use_in_public_holds",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796136095254,
+      "tag": "0023_sweep_only_zero_balance",
+      "breakpoints": true
     }
   ]
 }

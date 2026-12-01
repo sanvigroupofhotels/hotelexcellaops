@@ -161,14 +161,14 @@ export async function checkInBookingItem(
 
 }
 
-export async function checkOutBookingItem(itemId: string, opts: { allowOverride?: boolean } = {}) {
+export async function checkOutBookingItem(itemId: string, opts: { allowOverride?: boolean; overrideReason?: string } = {}) {
   const item = await getItem(itemId);
   if (!item.assigned_room_id) throw new Error("No room assigned to check out.");
   // Shared checkout validation — same gate used by booking-level, item-level
   // and (future) bulk checkout. Balance-due blocks unless caller passes an
   // admin override. Overpayment always blocks (refund the excess first).
   const { assertCheckoutAllowed } = await import("@/lib/checkout-validation");
-  await assertCheckoutAllowed(item.booking_id, { allowOverride: opts.allowOverride });
+  await assertCheckoutAllowed(item.booking_id, opts);
   const previous = item.item_status ?? "Confirmed";
   const businessDate = await getBusinessDate();
   const occupancyDate = dayUseCheckoutDate(item.check_in, item.check_out, businessDate);

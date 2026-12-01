@@ -85,7 +85,7 @@ export async function transitionBookingStatus(
     return { booking_id, from_status: from, to_status: to };
   }
 
-  await setBookingStatus(booking_id, to, { allowOverride: input.allow_override });
+  await setBookingStatus(booking_id, to, { allowOverride: input.allow_override, overrideReason: input.reason ?? undefined });
 
   await logActivity({
     page: input.page ?? "Bookings",

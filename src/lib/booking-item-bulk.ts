@@ -64,10 +64,10 @@ export function bulkCheckIn(items: any[]): Promise<BulkResult> {
 /** Bulk Check-Out — shared checkout validation applies per room. */
 export function bulkCheckOut(
   items: any[],
-  opts: { allowOverride?: boolean } = {},
+  opts: { allowOverride?: boolean; overrideReason?: string } = {},
 ): Promise<BulkResult> {
   return runSequential(items, (it) =>
-    checkOutBookingItem(it.id, { allowOverride: opts.allowOverride }).then(() => undefined),
+    checkOutBookingItem(it.id, opts).then(() => undefined),
   );
 }
 

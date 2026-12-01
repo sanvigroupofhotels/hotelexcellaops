@@ -1418,11 +1418,13 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
       // derived — it closes only once every applicable room has departed.
       if (chipItemId) {
         const { checkOutBookingItem } = await import("@/lib/booking-item-operations-api");
-        await checkOutBookingItem(chipItemId, { allowOverride: canManage });
+        const { runCheckoutWithOverride } = await import("@/lib/checkout-validation");
+        await runCheckoutWithOverride(b.id, canManage, (o) => checkOutBookingItem(chipItemId, o));
         return;
       }
       const { setBookingStatus } = await import("@/lib/bookings-api");
-      await setBookingStatus(b.id, "Checked-Out" as any, { allowOverride: canManage });
+      const { runCheckoutWithOverride } = await import("@/lib/checkout-validation");
+      await runCheckoutWithOverride(b.id, canManage, (o) => setBookingStatus(b.id, "Checked-Out" as any, o));
     },
     onSuccess: async () => {
       toast.success("Checked-out");

@@ -406,7 +406,10 @@ function BookingDetail() {
   const itemCheckOut = useMutation({
     // Staff always uses the shared balance gate. Owner/Admin may use the same
     // audited override capability as the booking-level checkout action.
-    mutationFn: (itemId: string) => checkOutBookingItem(itemId, { allowOverride: canManage }),
+    mutationFn: async (itemId: string) => {
+      const { runCheckoutWithOverride } = await import("@/lib/checkout-validation");
+      await runCheckoutWithOverride(id, canManage, (o) => checkOutBookingItem(itemId, o));
+    },
     onSuccess: () => { invalidateAll(); qc.invalidateQueries({ queryKey: ["booking-item-activities", id] }); toast.success("Room item checked out"); },
     onError: (e: any) => toast.error(e?.message ?? "Could not check out room item"),
   });
