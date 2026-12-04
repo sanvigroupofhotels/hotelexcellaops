@@ -1,5 +1,9 @@
 # Roadmap
 
+## Current request — House View missing category data
+- [x] Scope House View and dashboard to buffered date windows, retain active stays and load complete paginated related rows before placement; preserve first-free matching-category placement.
+- [x] Temporary signed-in test user verified HEXB-9B12D0 under Mapple in virtual 106, week navigation and Today return, and mobile layout without runtime errors; 40 window/placement/day-use tests pass and preview build OK. Publication remains required; no booking records changed.
+
 ## Current request — staff day-use bookings
 - [x] Enable same-day rate resolution, inventory, duplicate checks and physical room availability; public forms keep one-night minimums and count active day-use holds.
 - [x] Enforce Front Office/Admin/Owner day-use writes and full-day overridable pricing; New Booking, Quick Booking and Copilot default an adjustable 6 PM departure.

@@ -5,7 +5,8 @@ import React, { useMemo, useState, memo, useCallback, useEffect, useRef } from "
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { listRooms, listMaintenance } from "@/lib/rooms-api";
-import { listBookings } from "@/lib/bookings-api";
+import { loadOperationalWindow, operationalWindow } from "@/lib/operational-window";
+import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { listBookingItems } from "@/lib/booking-items-api";
 import { supabase } from "@/integrations/supabase/client";
 import { updateBookingStay } from "@/lib/booking-stay";
@@ -275,41 +276,20 @@ function HouseView() {
       return next;
     });
   }, []);
-  const { data: bookings = [], isLoading: lb } = useQuery({ queryKey: ["bookings"], queryFn: listBookings });
+  const queryWindow = operationalWindow(dateKey(anchor), DAY_COUNT);
+  useRealtimeInvalidate(["bookings", "booking_items", "booking_room_assignments", "booking_charges", "booking_payments"], ["bookings"], "house-view-window");
+  const { data: cohort, isLoading: lb, error: windowError } = useQuery({
+    queryKey: ["bookings", "house-view", queryWindow.start, queryWindow.end],
+    queryFn: () => loadOperationalWindow(queryWindow.start, queryWindow.end),
+  });
+  const { bookings = [], allItems = [], allAssignments = [], allCharges = [] } = cohort ?? {};
   const { data: blocks = [] } = useQuery({
     queryKey: ["room_maintenance", "active"],
     queryFn: async () => (await listMaintenance()).filter((m: any) => m.active !== false),
   });
-  // All booking items (breakfast lookup + room_type/rooms per item for placeholder occupancy)
-  const { data: allItems = [] } = useQuery({
-    queryKey: ["booking-items-all"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("booking_items" as any)
-        .select("id,booking_id,position,assigned_room_id,breakfast_included,room_type,rooms,check_in,check_out,pet_size,late_check_out,late_check_out_slot,item_status,checked_out_at,primary_occupant_name");
-      if (error) throw error;
-      return (data ?? []) as any[];
-    },
-  });
-  // Multi-room assignments — drives per-room occupancy in House View.
-  const { data: allAssignments = [] } = useQuery({
-    queryKey: ["booking-room-assignments-all"],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("booking_room_assignments" as any).select("id,booking_id,room_id,item_id,created_at,start_date,end_date,ended_reason");
-      if (error) throw error;
-      return (data ?? []) as any[];
-    },
-  });
-  // Additional charges per booking (Food, Laundry, Late Check-out, etc.) so the
-  // chip's "due" indicator (💳) reflects post-stay charges, not just room rate.
-  const { data: allCharges = [] } = useQuery({
-    queryKey: ["booking-charges-all"],
-    queryFn: async () => {
-      const { data, error } = await supabase.from("booking_charges" as any).select("booking_id,amount");
-      if (error) throw error;
-      return (data ?? []) as any[];
-    },
-  });
+  useEffect(() => {
+    if (windowError) toast.error("Unable to load House View. Please retry; rooms may not be shown.");
+  }, [windowError]);
   const chargesByBooking = useMemo(() => {
     const m = new Map<string, number>();
     for (const c of allCharges as any[]) {

@@ -1,5 +1,7 @@
 # Architecture Rules
 
+- Operational boards use date-window cohort loading with paginated caller-scoped reads and complete related rows; cache under the bookings prefix so existing mutation invalidations refresh all room and balance information together.
+
 - Staff day-use stays keep equal persisted dates; shared rates, inventory, occupancy and expected-time planning handle one billable day, while database role/permission guards exclude public creation and actual checkout releases occupancy.
 
 - HEOS MCP is one-hotel-per-instance; all tools derive scope from the authenticated identity and never accept a hotel selector.

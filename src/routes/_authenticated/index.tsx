@@ -5,8 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { MetricCard, Money } from "@/components/money";
 import { Topbar } from "@/components/topbar";
-import { listBookings } from "@/lib/bookings-api";
-import { listAllChargeTotals } from "@/lib/booking-charges-api";
+import { loadOperationalWindow, operationalWindow } from "@/lib/operational-window";
 import { listComplaints } from "@/lib/complaints-api";
 import { getCurrentCashBalance, listCashTx } from "@/lib/cash-api";
 import { listRooms } from "@/lib/rooms-api";
@@ -70,33 +69,23 @@ function HomePage() {
   const [chargeTarget, setChargeTarget] = useState<InHouseRoomOption | null>(null);
   const [arrivalsOpen, setArrivalsOpen] = useState(false);
   const checkIn = useCheckInController();
-  const { data: bookings = [] } = useQuery({ queryKey: ["bookings"], queryFn: listBookings });
-  const { data: chargeTotals = {} } = useQuery({ queryKey: ["all-charge-totals"], queryFn: listAllChargeTotals });
+  const today = toLocalYMD();
+  const window = operationalWindow(today, 1);
+  const { data: cohort } = useQuery({
+    queryKey: ["bookings", "dashboard-window", window.start, window.end],
+    queryFn: () => loadOperationalWindow(window.start, window.end),
+  });
+  const { bookings = [], allItems = [], allAssignments = [], allCharges = [] } = cohort ?? {};
+  const chargeTotals = useMemo(() => {
+    const totals: Record<string, number> = {};
+    for (const c of allCharges) totals[c.booking_id] = (totals[c.booking_id] ?? 0) + Number(c.amount || 0);
+    return totals;
+  }, [allCharges]);
   const { data: complaints = [] } = useQuery({ queryKey: ["complaints"], queryFn: () => listComplaints() });
   const { data: tx = [] } = useQuery({ queryKey: ["cash-tx-home"], queryFn: () => listCashTx({}) });
   const { data: counterCash = 0 } = useQuery({ queryKey: ["cash-current-balance-home"], queryFn: getCurrentCashBalance });
   const { data: rooms = [] } = useQuery({ queryKey: ["rooms-home"], queryFn: () => listRooms() });
   const { values: chargeCategories } = useChargeCategories();
-  const { data: allItems = [] } = useQuery({
-    queryKey: ["booking-items-all-home"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("booking_items" as any)
-        .select("booking_id,position,room_type,rooms,check_in,check_out");
-      if (error) throw error;
-      return (data ?? []) as any[];
-    },
-  });
-  const { data: allAssignments = [] } = useQuery({
-    queryKey: ["booking-room-assignments-all-home"],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("booking_room_assignments" as any)
-        .select("booking_id,room_id,created_at");
-      if (error) throw error;
-      return (data ?? []) as any[];
-    },
-  });
   // Revenue / Today's Collection / Payment-mode breakdown source from booking_payments (Payment Reports),
   // NOT from cash_transactions. Cashbook is reserved for counter cash + cash report only.
   const { data: bookingPaymentsToday = [] } = useQuery({
@@ -110,7 +99,6 @@ function HomePage() {
     },
   });
 
-  const today = toLocalYMD();
   const todayKey = today;
   const itemsByBooking = useMemo(() => groupStayItems(allItems as any[]), [allItems]);
   const assignmentsByBooking = useMemo(() => groupStayAssignments(allAssignments as any[]), [allAssignments]);
