@@ -26,7 +26,7 @@ export const roomStatusTool = defineTool({
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: guarded(async ({ date, room_number }, ctx) => {
     const client = await requirePerm(ctx, PERM.rooms);
-    let rooms = await listRooms(false, client);
+    let rooms = await listRooms(false, undefined, client);
     if (room_number) rooms = rooms.filter((r: any) => String(r.room_number) === room_number);
     const end = new Date(date + "T00:00:00"); end.setDate(end.getDate() + 1);
     const busy = await listBusyRoomIds({ check_in: date, check_out: end.toISOString().slice(0, 10) }, client);

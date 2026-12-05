@@ -24,6 +24,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { groupStayAssignments, groupStayItems } from "@/lib/stay-segments";
 import { useInHouseItems } from "@/lib/in-house";
 import { countOccupiedRoomsOnDate } from "@/lib/room-counts";
+import { useProperty } from "@/context/property-context";
 
 import {
   BedDouble, Sunrise, LogIn, IndianRupee, MessageSquareWarning, Brush,
@@ -53,6 +54,7 @@ type InHouseRoomOption = {
 };
 
 function HomePage() {
+  const { activePropertyId, activeProperty } = useProperty();
   // Housekeeping users land on Today's Tasks — never the finance-heavy dashboard.
   const { isHousekeeping, isLoading: roleLoading } = useUserRole();
   if (!roleLoading && isHousekeeping) return <Navigate to="/housekeeping" />;
@@ -70,25 +72,26 @@ function HomePage() {
   const [chargeTarget, setChargeTarget] = useState<InHouseRoomOption | null>(null);
   const [arrivalsOpen, setArrivalsOpen] = useState(false);
   const checkIn = useCheckInController();
-  const { data: bookings = [] } = useQuery({ queryKey: ["bookings"], queryFn: listBookings });
+  const { data: bookings = [] } = useQuery({ queryKey: ["bookings", activePropertyId], queryFn: () => listBookings(activePropertyId) });
   const { data: chargeTotals = {} } = useQuery({ queryKey: ["all-charge-totals"], queryFn: listAllChargeTotals });
   const { data: complaints = [] } = useQuery({ queryKey: ["complaints"], queryFn: () => listComplaints() });
   const { data: tx = [] } = useQuery({ queryKey: ["cash-tx-home"], queryFn: () => listCashTx({}) });
   const { data: counterCash = 0 } = useQuery({ queryKey: ["cash-current-balance-home"], queryFn: getCurrentCashBalance });
-  const { data: rooms = [] } = useQuery({ queryKey: ["rooms-home"], queryFn: () => listRooms() });
+  const { data: rooms = [] } = useQuery({ queryKey: ["rooms-home", activePropertyId], queryFn: () => listRooms(false, activePropertyId) });
   const { values: chargeCategories } = useChargeCategories();
   const { data: allItems = [] } = useQuery({
-    queryKey: ["booking-items-all-home"],
+    queryKey: ["booking-items-all-home", activePropertyId],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("booking_items" as any)
-        .select("booking_id,position,room_type,rooms,check_in,check_out");
+        .select("booking_id,position,room_type,rooms,check_in,check_out")
+        .eq("property_id", activePropertyId);
       if (error) throw error;
       return (data ?? []) as any[];
     },
   });
   const { data: allAssignments = [] } = useQuery({
-    queryKey: ["booking-room-assignments-all-home"],
+    queryKey: ["booking-room-assignments-all-home", activePropertyId],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("booking_room_assignments" as any)
@@ -118,7 +121,7 @@ function HomePage() {
   // in-house consumer (Add Charge / Add Payment / Check-Out pickers here,
   // House View filters, and future modules). Do NOT reintroduce a bespoke
   // filter in this file.
-  const { data: inHouseItems = [] } = useInHouseItems();
+  const { data: inHouseItems = [] } = useInHouseItems(activePropertyId);
   const inHouseRooms = useMemo<InHouseRoomOption[]>(() => {
     return inHouseItems
       .map((h) => {

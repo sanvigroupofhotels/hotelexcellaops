@@ -44,6 +44,7 @@ import { countOccupiedRoomsOnDate } from "@/lib/room-counts";
 import { placeHouseViewChips } from "@/lib/house-view-placement";
 import { houseViewGroupLayout } from "@/lib/house-view-group-layout";
 import { BOOKING_CANCELLATION_DENIED } from "@/lib/booking-cancellation-access";
+import { useProperty } from "@/context/property-context";
 import { formatGuestParty } from "@/lib/pricing";
 
 
@@ -169,6 +170,7 @@ function blockClasses(b: { status: string; advance_paid?: number | null; pay_at_
 }
 
 function HouseView() {
+  const { activePropertyId, activeProperty } = useProperty();
   // Business date is the source of truth for "today" in operations.
   // Fall back to system date until the query resolves so the grid still renders.
   const { data: businessDate } = useQuery({
@@ -253,20 +255,20 @@ function HouseView() {
   }
 
 
-  const { data: rooms = [], isLoading: lr } = useQuery({ queryKey: ["rooms", "active"], queryFn: () => listRooms(true) });
-  // Group rooms by Hotel Excella room category while preserving the existing room order.
+  const { data: rooms = [], isLoading: lr } = useQuery({ queryKey: ["rooms", "active", activePropertyId], queryFn: () => listRooms(true, activePropertyId) });
+  // Property room categories are data, not a hard-coded floor plan. Hotel
+  // Excella retains its Oak/Mapple labels; Sunrise Inn gets its Deluxe tracks.
   const roomGroups = useMemo(() => {
-    const oak: any[] = [], mapple: any[] = [];
-    const mappleRoomNumbers = new Set(["106", "206", "306", "406"]);
-    (rooms as any[]).forEach((r) => {
-      const roomNumber = String(r.room_number ?? "").trim();
-      if (mappleRoomNumbers.has(roomNumber)) mapple.push(r);
-      else oak.push(r);
-    });
-    const groups: { key: string; label: string; rooms: any[] }[] = [];
-    if (oak.length) groups.push({ key: "oak", label: "Oak Rooms", rooms: oak });
-    if (mapple.length) groups.push({ key: "mapple", label: "Mapple Rooms", rooms: mapple });
-    return groups;
+    const groups = new Map<string, any[]>();
+    for (const room of rooms as any[]) {
+      const type = String(room.room_type || "Standard").trim() || "Standard";
+      groups.set(type, [...(groups.get(type) ?? []), room]);
+    }
+    return [...groups.entries()].map(([label, groupedRooms]) => ({
+      key: label.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "standard",
+      label: label.endsWith("Rooms") ? label : `${label} Rooms`,
+      rooms: groupedRooms,
+    }));
   }, [rooms]);
   const toggleGroup = useCallback((key: string) => {
     setCollapsedGroups((prev) => {
@@ -275,25 +277,26 @@ function HouseView() {
       return next;
     });
   }, []);
-  const { data: bookings = [], isLoading: lb } = useQuery({ queryKey: ["bookings"], queryFn: listBookings });
+  const { data: bookings = [], isLoading: lb } = useQuery({ queryKey: ["bookings", activePropertyId], queryFn: () => listBookings(activePropertyId) });
   const { data: blocks = [] } = useQuery({
     queryKey: ["room_maintenance", "active"],
     queryFn: async () => (await listMaintenance()).filter((m: any) => m.active !== false),
   });
   // All booking items (breakfast lookup + room_type/rooms per item for placeholder occupancy)
   const { data: allItems = [] } = useQuery({
-    queryKey: ["booking-items-all"],
+    queryKey: ["booking-items-all", activePropertyId],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("booking_items" as any)
-        .select("id,booking_id,position,assigned_room_id,breakfast_included,room_type,rooms,check_in,check_out,pet_size,late_check_out,late_check_out_slot,item_status,checked_out_at,primary_occupant_name");
+        .select("id,booking_id,position,assigned_room_id,breakfast_included,room_type,rooms,check_in,check_out,pet_size,late_check_out,late_check_out_slot,item_status,checked_out_at,primary_occupant_name")
+        .eq("property_id", activePropertyId);
       if (error) throw error;
       return (data ?? []) as any[];
     },
   });
   // Multi-room assignments — drives per-room occupancy in House View.
   const { data: allAssignments = [] } = useQuery({
-    queryKey: ["booking-room-assignments-all"],
+    queryKey: ["booking-room-assignments-all", activePropertyId],
     queryFn: async () => {
       const { data, error } = await supabase.from("booking_room_assignments" as any).select("id,booking_id,room_id,item_id,created_at,start_date,end_date,ended_reason");
       if (error) throw error;
@@ -799,7 +802,7 @@ function HouseView() {
     <>
       <LongPressDebugOverlay />
 
-      <Topbar title="House View" subtitle={`Business Date: ${todayLabel}${businessDate && businessDate !== dateKey(new Date()) ? ` · System: ${systemLabel}` : ""}`}
+      <Topbar title="House View" subtitle={`${activeProperty?.name ?? "Hotel"} · Business Date: ${todayLabel}${businessDate && businessDate !== dateKey(new Date()) ? ` · System: ${systemLabel}` : ""}`}
         search={false}
         action={
           <Button variant="outline" onClick={() => setAuditOpen(true)}

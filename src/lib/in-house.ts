@@ -36,13 +36,15 @@ export type InHouseItem = {
 
 const IN_HOUSE_BOOKING_STATUSES = new Set(["Checked-In"]);
 
-export async function listInHouseItems(client: Db = supabase): Promise<InHouseItem[]> {
+export async function listInHouseItems(propertyId?: string, client: Db = supabase): Promise<InHouseItem[]> {
   const today = toLocalYMD();
 
-  const { data: bookings, error: bErr } = await client
+  let bookingsQuery = client
     .from("bookings")
     .select("id, guest_name, phone, status, check_in, check_out, amount, advance_paid, customer_id")
     .in("status", ["Checked-In"] as const);
+  if (propertyId) bookingsQuery = bookingsQuery.eq("property_id", propertyId);
+  const { data: bookings, error: bErr } = await bookingsQuery;
   if (bErr) throw bErr;
   const bookingIds = (bookings ?? []).map((b: any) => b.id);
   if (bookingIds.length === 0) return [];
@@ -59,9 +61,11 @@ export async function listInHouseItems(client: Db = supabase): Promise<InHouseIt
     .in("booking_id", bookingIds);
   if (aErr) throw aErr;
 
-  const { data: rooms, error: rErr } = await client
+  let roomsQuery = client
     .from("rooms")
     .select("id, room_number, room_type");
+  if (propertyId) roomsQuery = roomsQuery.eq("property_id", propertyId);
+  const { data: rooms, error: rErr } = await roomsQuery;
   if (rErr) throw rErr;
   const roomById = new Map<string, any>();
   for (const r of (rooms ?? []) as any[]) roomById.set(r.id, r);
@@ -128,10 +132,10 @@ export async function listInHouseItems(client: Db = supabase): Promise<InHouseIt
   return result;
 }
 
-export function useInHouseItems() {
+export function useInHouseItems(propertyId?: string) {
   return useQuery({
-    queryKey: ["in-house-items"],
-    queryFn: () => listInHouseItems(),
+    queryKey: ["in-house-items", propertyId],
+    queryFn: () => listInHouseItems(propertyId),
     staleTime: 30 * 1000,
   });
 }

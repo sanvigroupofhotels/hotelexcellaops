@@ -148,6 +148,13 @@
       "when": 1795447323238,
       "tag": "0020_standalone_payment_links",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796483917402,
+      "tag": "0025_multi_property_foundation",
+      "breakpoints": true
     }
   ]
 }

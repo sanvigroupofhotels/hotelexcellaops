@@ -10,6 +10,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { usePushNotifications } from "@/hooks/use-push-notifications";
 import { useUserRole } from "@/hooks/use-role";
 import { canAccessFrontdeskData } from "@/lib/access-policy";
+import { PropertyProvider } from "@/context/property-context";
 
 export const Route = createFileRoute("/_authenticated")({
   component: AuthenticatedLayout,
@@ -39,13 +40,15 @@ function AuthenticatedLayout() {
   if (!user) return <Navigate to="/login" />;
 
   return (
-    <div className="min-h-screen bg-background grain">
-      <AppSidebar />
-      <main className="md:pl-64 min-h-screen">
-        <Outlet />
-      </main>
-      <CopilotDrawer />
-      <WhatsAppPitchDialog />
-    </div>
+    <PropertyProvider>
+      <div className="min-h-screen bg-background grain">
+        <AppSidebar />
+        <main className="md:pl-64 min-h-screen">
+          <Outlet />
+        </main>
+        <CopilotDrawer />
+        <WhatsAppPitchDialog />
+      </div>
+    </PropertyProvider>
   );
 }
