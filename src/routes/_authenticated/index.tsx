@@ -71,13 +71,11 @@ function HomePage() {
   const [chargeTarget, setChargeTarget] = useState<InHouseRoomOption | null>(null);
   const [arrivalsOpen, setArrivalsOpen] = useState(false);
   const checkIn = useCheckInController();
-  const { data: bookings = [] } = useQuery({ queryKey: ["bookings", activePropertyId], queryFn: () => listBookings(activePropertyId) });
-  const { data: chargeTotals = {} } = useQuery({ queryKey: ["all-charge-totals"], queryFn: listAllChargeTotals });
   const today = toLocalYMD();
   const window = operationalWindow(today, 1);
   const { data: cohort } = useQuery({
-    queryKey: ["bookings", "dashboard-window", window.start, window.end],
-    queryFn: () => loadOperationalWindow(window.start, window.end),
+    queryKey: ["bookings", "dashboard-window", window.start, window.end, activePropertyId],
+    queryFn: () => loadOperationalWindow(window.start, window.end, activePropertyId),
   });
   const { bookings = [], allItems = [], allAssignments = [], allCharges = [] } = cohort ?? {};
   const chargeTotals = useMemo(() => {
@@ -90,27 +88,6 @@ function HomePage() {
   const { data: counterCash = 0 } = useQuery({ queryKey: ["cash-current-balance-home"], queryFn: getCurrentCashBalance });
   const { data: rooms = [] } = useQuery({ queryKey: ["rooms-home", activePropertyId], queryFn: () => listRooms(false, activePropertyId) });
   const { values: chargeCategories } = useChargeCategories();
-  const { data: allItems = [] } = useQuery({
-    queryKey: ["booking-items-all-home", activePropertyId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("booking_items" as any)
-        .select("booking_id,position,room_type,rooms,check_in,check_out")
-        .eq("property_id", activePropertyId);
-      if (error) throw error;
-      return (data ?? []) as any[];
-    },
-  });
-  const { data: allAssignments = [] } = useQuery({
-    queryKey: ["booking-room-assignments-all-home", activePropertyId],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from("booking_room_assignments" as any)
-        .select("booking_id,room_id,created_at");
-      if (error) throw error;
-      return (data ?? []) as any[];
-    },
-  });
   // Revenue / Today's Collection / Payment-mode breakdown source from booking_payments (Payment Reports),
   // NOT from cash_transactions. Cashbook is reserved for counter cash + cash report only.
   const { data: bookingPaymentsToday = [] } = useQuery({

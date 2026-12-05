@@ -22,13 +22,21 @@ export function operationalWindow(anchor: string, days = 7) {
 }
 
 /** Caller-scoped, complete booking cohorts; never combine partial children with parents. */
-export async function loadOperationalWindow(start: string, end: string) {
+export async function loadOperationalWindow(start: string, end: string, propertyId?: string) {
   const overlap = `and(check_in.lte.${end},check_out.gte.${start})`;
   const [parents, items, assignments] = await Promise.all([
-    readWindowPages<any>((from, to) => supabase.from("bookings" as any).select("id")
-      .or(`${overlap},status.eq.Checked-In`).order("id").range(from, to)),
-    readWindowPages<any>((from, to) => supabase.from("booking_items" as any).select("booking_id,id")
-      .or(`${overlap},item_status.eq.Checked-In`).order("id").range(from, to)),
+    readWindowPages<any>((from, to) => {
+      let query = supabase.from("bookings" as any).select("id")
+        .or(`${overlap},status.eq.Checked-In`).order("id").range(from, to);
+      if (propertyId) query = query.eq("property_id", propertyId);
+      return query;
+    }),
+    readWindowPages<any>((from, to) => {
+      let query = supabase.from("booking_items" as any).select("booking_id,id")
+        .or(`${overlap},item_status.eq.Checked-In`).order("id").range(from, to);
+      if (propertyId) query = query.eq("property_id", propertyId);
+      return query;
+    }),
     readWindowPages<any>((from, to) => supabase.from("booking_room_assignments" as any).select("booking_id,id")
       .lte("start_date", end).gte("end_date", start).order("id").range(from, to)),
   ]);
