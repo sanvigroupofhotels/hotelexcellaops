@@ -12,6 +12,7 @@ export { datesOverlap };
 export interface RoomRow {
   id: string;
   user_id: string;
+  property_id: string;
   room_number: string;
   floor: number;
   room_type: string;
@@ -31,9 +32,10 @@ export interface RoomMaintenanceRow {
   created_at: string;
 }
 
-export async function listRooms(activeOnly = false, client: Db = supabase) {
+export async function listRooms(activeOnly = false, propertyId?: string, client: Db = supabase) {
   let q = client.from("rooms" as any).select("*").order("floor").order("room_number");
   if (activeOnly) q = q.eq("active", true);
+  if (propertyId) q = q.eq("property_id", propertyId);
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []) as unknown as RoomRow[];

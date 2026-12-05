@@ -48,7 +48,7 @@ export const inHouseGuestsTool = defineTool({
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: guarded(async ({ limit }, ctx) => {
     const client = await requirePerm(ctx, PERM.bookings);
-    const rows = (await listInHouseItems(client)).slice(0, capLimit(limit)).map((x) => ({ booking_id: x.bookingId, item_id: x.itemId, booker_name: x.booking.guest_name, occupant_name: x.primaryOccupant, room_id: x.roomId, room_number: x.roomNumber, room_type: x.roomType, check_in: x.item.check_in, check_out: x.item.check_out }));
+    const rows = (await listInHouseItems(undefined, client)).slice(0, capLimit(limit)).map((x) => ({ booking_id: x.bookingId, item_id: x.itemId, booker_name: x.booking.guest_name, occupant_name: x.primaryOccupant, room_id: x.roomId, room_number: x.roomNumber, room_type: x.roomType, check_in: x.item.check_in, check_out: x.item.check_out }));
     return ok({ count: rows.length, rows });
   }),
 });

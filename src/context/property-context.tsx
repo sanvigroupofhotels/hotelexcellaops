@@ -1,0 +1,118 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/lib/auth";
+import { useUserRole } from "@/hooks/use-role";
+
+const STORAGE_KEY = "heos_active_property_id";
+const DEFAULT_PROPERTY_ID = "hotel-excella";
+
+export interface Property {
+  id: string;
+  name: string;
+  code: string;
+  booking_prefix: string;
+  invoice_prefix: string;
+  phone?: string | null;
+  address?: string | null;
+  active: boolean;
+}
+
+type PropertyContextValue = {
+  properties: Property[];
+  activePropertyId: string;
+  activeProperty: Property | null;
+  canSwitchProperty: boolean;
+  isLoading: boolean;
+  setActivePropertyId: (propertyId: string) => void;
+};
+
+const PropertyContext = createContext<PropertyContextValue | null>(null);
+
+function readStoredPropertyId(): string {
+  if (typeof window === "undefined") return DEFAULT_PROPERTY_ID;
+  try {
+    return window.localStorage.getItem(STORAGE_KEY) || DEFAULT_PROPERTY_ID;
+  } catch {
+    return DEFAULT_PROPERTY_ID;
+  }
+}
+
+async function listActiveProperties(): Promise<Property[]> {
+  const { data, error } = await supabase
+    .from("properties" as any)
+    .select("*")
+    .eq("active", true)
+    .order("name");
+  if (error) throw error;
+  return (data ?? []) as unknown as Property[];
+}
+
+async function loadAssignedPropertyId(userId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("profiles" as any)
+    .select("assigned_property_id")
+    .eq("id", userId)
+    .maybeSingle();
+  if (error) throw error;
+  return (data as { assigned_property_id?: string | null } | null)?.assigned_property_id ?? null;
+}
+
+export function PropertyProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const { isAdmin, isOwner, isLoading: roleLoading } = useUserRole();
+  const [activePropertyId, setActivePropertyIdState] = useState(readStoredPropertyId);
+  const propertiesQuery = useQuery({
+    queryKey: ["properties", "active"],
+    queryFn: listActiveProperties,
+    staleTime: 5 * 60_000,
+  });
+  const assignedPropertyQuery = useQuery({
+    queryKey: ["profile", user?.id, "assigned-property"],
+    queryFn: () => loadAssignedPropertyId(user!.id),
+    enabled: !!user,
+    staleTime: 5 * 60_000,
+  });
+  const properties = propertiesQuery.data ?? [];
+  const canSwitchProperty = isAdmin || isOwner;
+
+  useEffect(() => {
+    if (roleLoading || propertiesQuery.isLoading || assignedPropertyQuery.isLoading || properties.length === 0) return;
+    const validIds = new Set(properties.map((property) => property.id));
+    const preferredId = !canSwitchProperty && assignedPropertyQuery.data
+      ? assignedPropertyQuery.data
+      : activePropertyId;
+    const nextId = validIds.has(preferredId)
+      ? preferredId
+      : (validIds.has(DEFAULT_PROPERTY_ID) ? DEFAULT_PROPERTY_ID : properties[0].id);
+    if (nextId !== activePropertyId) setActivePropertyIdState(nextId);
+    try { window.localStorage.setItem(STORAGE_KEY, nextId); } catch { /* storage is optional */ }
+  }, [activePropertyId, assignedPropertyQuery.data, assignedPropertyQuery.isLoading, canSwitchProperty, properties, propertiesQuery.isLoading, roleLoading]);
+
+  const setActivePropertyId = useCallback((propertyId: string) => {
+    if (!canSwitchProperty || !properties.some((property) => property.id === propertyId)) return;
+    setActivePropertyIdState(propertyId);
+    try { window.localStorage.setItem(STORAGE_KEY, propertyId); } catch { /* storage is optional */ }
+    for (const queryKey of [["rooms"], ["bookings"], ["house-view"], ["dashboard"]]) {
+      void queryClient.invalidateQueries({ queryKey });
+    }
+  }, [canSwitchProperty, properties, queryClient]);
+
+  const value = useMemo<PropertyContextValue>(() => ({
+    properties,
+    activePropertyId,
+    activeProperty: properties.find((property) => property.id === activePropertyId) ?? null,
+    canSwitchProperty,
+    isLoading: roleLoading || propertiesQuery.isLoading || assignedPropertyQuery.isLoading,
+    setActivePropertyId,
+  }), [activePropertyId, assignedPropertyQuery.isLoading, canSwitchProperty, properties, propertiesQuery.isLoading, roleLoading, setActivePropertyId]);
+
+  return <PropertyContext.Provider value={value}>{children}</PropertyContext.Provider>;
+}
+
+export function useProperty(): PropertyContextValue {
+  const value = useContext(PropertyContext);
+  if (!value) throw new Error("useProperty must be used within PropertyProvider");
+  return value;
+}

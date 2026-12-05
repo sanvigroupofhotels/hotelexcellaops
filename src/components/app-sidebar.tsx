@@ -19,6 +19,7 @@ import { usePermissions } from "@/hooks/use-permissions";
 import { UserMenu } from "@/components/user-menu";
 import { NotificationBell as MobileNotificationBell } from "@/components/notification-bell";
 import { WhatsAppPitchButton } from "@/components/whatsapp-pitch";
+import { PropertySwitcher } from "@/components/property-switcher";
 
 type NavItem = { to: string; label: string; icon: any; adminOnly?: boolean; managerOnly?: boolean; permission?: string; anyOf?: string[] };
 
@@ -347,6 +348,9 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           <UserMenu />
         </div>
       </div>
+      <div className="px-4 pb-4">
+        <PropertySwitcher />
+      </div>
       <div className="luxe-divider mx-4 mb-4" />
       <NavItems onNavigate={onNavigate} />
       <div className="hidden md:flex items-center justify-between gap-2 px-3 py-3 border-t border-border/50">
@@ -361,8 +365,8 @@ export function AppSidebar() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <div className="md:hidden sticky top-0 z-40 flex items-center justify-between px-4 py-3 bg-background/80 backdrop-blur-lg border-b border-border print:hidden">
-        <Logo />
+      <div className="md:hidden sticky top-0 z-40 flex items-center justify-between gap-2 px-4 py-3 bg-background/80 backdrop-blur-lg border-b border-border print:hidden">
+        <div className="flex min-w-0 items-center gap-2"><Logo /><PropertySwitcher variant="compact" /></div>
         <div className="flex items-center gap-2">
           <WhatsAppPitchButton />
           <MobileNotificationBell variant="mobile" />

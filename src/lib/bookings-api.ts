@@ -9,6 +9,7 @@ export interface BookingRow {
   expected_departure_at?: string | null;
   id: string;
   user_id: string;
+  property_id: string;
   customer_id: string;
   source_quote_id: string | null;
   booking_reference: string;
@@ -100,9 +101,11 @@ export function validateBookingInput(b: BookingInput) {
   if ((b.advance_paid ?? 0) > b.amount) throw new Error("Advance paid cannot exceed total amount");
 }
 
-export async function listBookings() {
-  const { data, error } = await supabase
+export async function listBookings(propertyId?: string) {
+  let query = supabase
     .from("bookings" as any).select("*").order("created_at", { ascending: false });
+  if (propertyId) query = query.eq("property_id", propertyId);
+  const { data, error } = await query;
   if (error) throw error;
   return (data ?? []) as unknown as BookingRow[];
 }
