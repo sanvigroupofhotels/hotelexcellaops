@@ -169,6 +169,13 @@
       "when": 1796136095254,
       "tag": "0023_sweep_only_zero_balance",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796479519847,
+      "tag": "0024_sync_booking_item_status",
+      "breakpoints": true
     }
   ]
 }
