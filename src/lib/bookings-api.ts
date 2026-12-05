@@ -101,7 +101,8 @@ export function validateBookingInput(b: BookingInput) {
   if ((b.advance_paid ?? 0) > b.amount) throw new Error("Advance paid cannot exceed total amount");
 }
 
-export async function listBookings(propertyId?: string) {
+export async function listBookings(propertyIdOrContext?: string | unknown) {
+  const propertyId = typeof propertyIdOrContext === "string" ? propertyIdOrContext : undefined;
   let query = supabase
     .from("bookings" as any).select("*").order("created_at", { ascending: false });
   if (propertyId) query = query.eq("property_id", propertyId);
