@@ -37,8 +37,13 @@ export async function loadOperationalWindow(start: string, end: string, property
       if (propertyId) query = query.eq("property_id", propertyId);
       return query;
     }),
-    readWindowPages<any>((from, to) => supabase.from("booking_room_assignments" as any).select("booking_id,id")
-      .lte("start_date", end).gte("end_date", start).order("id").range(from, to)),
+    readWindowPages<any>((from, to) => {
+      let query = supabase.from("booking_room_assignments" as any)
+        .select(propertyId ? "booking_id,id,bookings!inner(property_id)" : "booking_id,id")
+        .lte("start_date", end).gte("end_date", start).order("id").range(from, to);
+      if (propertyId) query = query.eq("bookings.property_id", propertyId);
+      return query;
+    }),
   ]);
   const ids = [...new Set<string>([
     ...parents.map(r => String(r.id)), ...items.map(r => String(r.booking_id)),

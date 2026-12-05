@@ -40,7 +40,7 @@ function readStoredPropertyId(): string {
 
 async function listActiveProperties(): Promise<Property[]> {
   const { data, error } = await supabase
-    .from("properties" as any)
+    .from("properties")
     .select("*")
     .eq("active", true)
     .order("name");
@@ -50,7 +50,7 @@ async function listActiveProperties(): Promise<Property[]> {
 
 async function loadAssignedPropertyId(userId: string): Promise<string | null> {
   const { data, error } = await supabase
-    .from("profiles" as any)
+    .from("profiles")
     .select("assigned_property_id")
     .eq("id", userId)
     .maybeSingle();
@@ -62,15 +62,17 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const { isAdmin, isOwner, isLoading: roleLoading } = useUserRole();
-  const [activePropertyId, setActivePropertyIdState] = useState(readStoredPropertyId);
+  const [activePropertyId, setActivePropertyIdState] = useState(DEFAULT_PROPERTY_ID);
+  useEffect(() => { setActivePropertyIdState(readStoredPropertyId()); }, []);
   const propertiesQuery = useQuery({
-    queryKey: ["properties", "active"],
+    queryKey: ["properties", "active", user?.id],
     queryFn: listActiveProperties,
+    enabled: !!user,
     staleTime: 5 * 60_000,
   });
   const assignedPropertyQuery = useQuery({
     queryKey: ["profile", user?.id, "assigned-property"],
-    queryFn: () => loadAssignedPropertyId(user!.id),
+    queryFn: () => user ? loadAssignedPropertyId(user.id) : Promise.resolve(null),
     enabled: !!user,
     staleTime: 5 * 60_000,
   });
@@ -85,7 +87,7 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
       : activePropertyId;
     const nextId = validIds.has(preferredId)
       ? preferredId
-      : (validIds.has(DEFAULT_PROPERTY_ID) ? DEFAULT_PROPERTY_ID : properties[0].id);
+      : (validIds.has(DEFAULT_PROPERTY_ID) ? DEFAULT_PROPERTY_ID : properties[0]?.id ?? DEFAULT_PROPERTY_ID);
     if (nextId !== activePropertyId) setActivePropertyIdState(nextId);
     try { window.localStorage.setItem(STORAGE_KEY, nextId); } catch { /* storage is optional */ }
   }, [activePropertyId, assignedPropertyQuery.data, assignedPropertyQuery.isLoading, canSwitchProperty, properties, propertiesQuery.isLoading, roleLoading]);

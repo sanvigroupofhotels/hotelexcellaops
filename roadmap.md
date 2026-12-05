@@ -1,5 +1,11 @@
 # Roadmap
 
+## Current request — restore multi-property room boards
+- [x] Applied the prepared foundation SQL unchanged under a non-conflicting registered filename; verified 23 active Excella rooms, 15 Sunrise Inn rooms and default rates ₹2,250/₹2,500.
+- [x] Removed the duplicate mobile-header property selector; retained the sidebar selector.
+- [x] Temporary admin test user verified fully loaded Excella → Sunrise Inn → Excella House View, all 15 Sunrise rooms, dashboard room counts and mobile menu switching; five room-board tests pass and preview build OK. Shared cash/complaint dashboard tiles are not property-specific yet. Publication remains required.
+- Full property-specific booking writes, branding, finance and server-enforced staff isolation remain a separate rollout; do not treat this foundation as full multi-property readiness.
+
 ## Current request — House View missing category data
 - [x] Scope House View and dashboard to buffered date windows, retain active stays and load complete paginated related rows before placement; preserve first-free matching-category placement.
 - [x] Temporary signed-in test user verified HEXB-9B12D0 under Mapple in virtual 106, week navigation and Today return, and mobile layout without runtime errors; 40 window/placement/day-use tests pass and preview build OK. Publication remains required; no booking records changed.

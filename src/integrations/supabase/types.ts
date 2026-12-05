@@ -316,6 +316,7 @@ export type Database = {
           position: number
           primary_occupant_name: string | null
           primary_phone: string | null
+          property_id: string
           rate: number
           removed_at: string | null
           removed_reason: string | null
@@ -355,6 +356,7 @@ export type Database = {
           position?: number
           primary_occupant_name?: string | null
           primary_phone?: string | null
+          property_id?: string
           rate?: number
           removed_at?: string | null
           removed_reason?: string | null
@@ -393,6 +395,7 @@ export type Database = {
           position?: number
           primary_occupant_name?: string | null
           primary_phone?: string | null
+          property_id?: string
           rate?: number
           removed_at?: string | null
           removed_reason?: string | null
@@ -414,6 +417,13 @@ export type Database = {
             columns: ["booking_id"]
             isOneToOne: false
             referencedRelation: "bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "booking_items_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
             referencedColumns: ["id"]
           },
         ]
@@ -714,6 +724,7 @@ export type Database = {
           pay_at_hotel: boolean
           payment_status: string
           phone: string | null
+          property_id: string
           room_details: string | null
           room_id: string | null
           source_channel: string
@@ -774,6 +785,7 @@ export type Database = {
           pay_at_hotel?: boolean
           payment_status?: string
           phone?: string | null
+          property_id?: string
           room_details?: string | null
           room_id?: string | null
           source_channel?: string
@@ -833,6 +845,7 @@ export type Database = {
           pay_at_hotel?: boolean
           payment_status?: string
           phone?: string | null
+          property_id?: string
           room_details?: string | null
           room_id?: string | null
           source_channel?: string
@@ -867,6 +880,13 @@ export type Database = {
             columns: ["lead_id"]
             isOneToOne: false
             referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "bookings_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
             referencedColumns: ["id"]
           },
           {
@@ -3057,6 +3077,7 @@ export type Database = {
       }
       profiles: {
         Row: {
+          assigned_property_id: string | null
           created_at: string
           display_name: string | null
           email: string | null
@@ -3065,6 +3086,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          assigned_property_id?: string | null
           created_at?: string
           display_name?: string | null
           email?: string | null
@@ -3072,13 +3094,22 @@ export type Database = {
           username?: string | null
         }
         Update: {
+          assigned_property_id?: string | null
           created_at?: string
           display_name?: string | null
           email?: string | null
           id?: string
           username?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "profiles_assigned_property_id_fkey"
+            columns: ["assigned_property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       promo_codes: {
         Row: {
@@ -3138,6 +3169,46 @@ export type Database = {
           used_count?: number
           valid_from?: string | null
           valid_to?: string | null
+        }
+        Relationships: []
+      }
+      properties: {
+        Row: {
+          active: boolean
+          address: string | null
+          booking_prefix: string
+          code: string
+          created_at: string
+          id: string
+          invoice_prefix: string
+          name: string
+          phone: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          address?: string | null
+          booking_prefix?: string
+          code: string
+          created_at?: string
+          id: string
+          invoice_prefix?: string
+          name: string
+          phone?: string | null
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          address?: string | null
+          booking_prefix?: string
+          code?: string
+          created_at?: string
+          id?: string
+          invoice_prefix?: string
+          name?: string
+          phone?: string | null
+          updated_at?: string
         }
         Relationships: []
       }
@@ -3710,6 +3781,7 @@ export type Database = {
       room_rates: {
         Row: {
           default_rate: number
+          property_id: string
           room_type: string
           updated_at: string
           updated_by: string | null
@@ -3719,6 +3791,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           default_rate?: number
+          property_id?: string
           room_type: string
           updated_at?: string
           updated_by?: string | null
@@ -3727,13 +3800,22 @@ export type Database = {
         }
         Update: {
           default_rate?: number
+          property_id?: string
           room_type?: string
           updated_at?: string
           updated_by?: string | null
           weekday_rate?: number | null
           weekend_rate?: number | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "room_rates_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       rooms: {
         Row: {
@@ -3745,6 +3827,7 @@ export type Database = {
           housekeeping_status: Database["public"]["Enums"]["housekeeping_status"]
           id: string
           notes: string | null
+          property_id: string
           room_number: string
           room_type: string
           updated_at: string
@@ -3760,6 +3843,7 @@ export type Database = {
           housekeeping_status?: Database["public"]["Enums"]["housekeeping_status"]
           id?: string
           notes?: string | null
+          property_id?: string
           room_number: string
           room_type?: string
           updated_at?: string
@@ -3774,12 +3858,21 @@ export type Database = {
           housekeeping_status?: Database["public"]["Enums"]["housekeeping_status"]
           id?: string
           notes?: string | null
+          property_id?: string
           room_number?: string
           room_type?: string
           updated_at?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "rooms_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       salary_advances: {
         Row: {

@@ -366,7 +366,7 @@ export function AppSidebar() {
   return (
     <>
       <div className="md:hidden sticky top-0 z-40 flex items-center justify-between gap-2 px-4 py-3 bg-background/80 backdrop-blur-lg border-b border-border print:hidden">
-        <div className="flex min-w-0 items-center gap-2"><Logo /><PropertySwitcher variant="compact" /></div>
+        <div className="flex min-w-0 items-center gap-2"><Logo /></div>
         <div className="flex items-center gap-2">
           <WhatsAppPitchButton />
           <MobileNotificationBell variant="mobile" />

@@ -150,10 +150,6 @@
       "breakpoints": true
     },
     {
-      "idx": 25,
-      "version": "7",
-      "when": 1796483917402,
-      "tag": "0025_multi_property_foundation",
       "idx": 21,
       "version": "7",
       "when": 1795572306942,
@@ -179,6 +175,13 @@
       "version": "7",
       "when": 1796479519847,
       "tag": "0024_sync_booking_item_status",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1796494758267,
+      "tag": "0025_enable_multi_property_foundation",
       "breakpoints": true
     }
   ]
