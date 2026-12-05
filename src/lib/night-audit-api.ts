@@ -169,12 +169,12 @@ export async function performNightAudit(_opts: { mode?: "manual" | "auto"; actor
 export async function bulkSetStatus(
   ids: string[],
   status: "Checked-In" | "Checked-Out" | "Cancelled",
-  opts: { allowOverride?: boolean } = {},
+  opts: { allowOverride?: boolean; overrideReason?: string } = {},
 ): Promise<void> {
   const { setBookingStatus } = await import("@/lib/bookings-api");
   const { logBookingActivity } = await import("@/lib/booking-activities-api");
   for (const id of ids) {
-    await setBookingStatus(id, status as any, { allowOverride: opts.allowOverride });
+    await setBookingStatus(id, status as any, opts);
     await logBookingActivity({
       booking_id: id,
       action: status === "Checked-In" ? "check_in" : status === "Checked-Out" ? "check_out" : "cancelled",

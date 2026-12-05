@@ -118,7 +118,9 @@ function CriticalTasksPage() {
     setBusy(true);
     try {
       // Owner/Admin keep the audited override; staff stay behind the balance gate.
-      await setBookingStatus(coId, "Checked-Out" as any, { allowOverride: canManage });
+      const { runCheckoutWithOverride } = await import("@/lib/checkout-validation");
+      const target = coId;
+      await runCheckoutWithOverride(target, canManage, (o) => setBookingStatus(target, "Checked-Out" as any, o));
       await logBookingActivity({ booking_id: coId, action: "status_changed", summary: "Checked-Out from Critical Tasks" } as any);
       toast.success("Guest checked out");
       const doneId = coId;

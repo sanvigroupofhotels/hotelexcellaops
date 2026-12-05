@@ -5,6 +5,8 @@ import { assertBookingCancellationAllowed, isRestrictedBookingStatus } from "@/l
 
 
 export interface BookingRow {
+  expected_arrival_at?: string | null;
+  expected_departure_at?: string | null;
   id: string;
   user_id: string;
   property_id: string;
@@ -49,6 +51,8 @@ export interface BookingRow {
 }
 
 export interface BookingInput {
+  expected_arrival_at?: string | null;
+  expected_departure_at?: string | null;
   customer_id?: string | null;
   source_quote_id?: string | null;
   guest_name: string;
@@ -192,7 +196,7 @@ export async function updateBooking(id: string, patch: Partial<BookingInput>) {
 export async function setBookingStatus(
   id: string,
   status: BookingStatus,
-  opts: { allowOverride?: boolean } = {},
+  opts: { allowOverride?: boolean; overrideReason?: string } = {},
 ) {
   if (isRestrictedBookingStatus(status)) await assertBookingCancellationAllowed();
   if (status === "Checked-In" && !opts.allowOverride) {
@@ -202,9 +206,9 @@ export async function setBookingStatus(
       throw new Error("Guest documents are required before check-in.");
     }
   }
-  if (status === "Checked-Out" && !opts.allowOverride) {
+  if (status === "Checked-Out") {
     const { assertCheckoutAllowed } = await import("@/lib/checkout-validation");
-    await assertCheckoutAllowed(id);
+    await assertCheckoutAllowed(id, opts);
   }
   // Read prior status so we can fire housekeeping side-effects only on real
   // transitions into Checked-Out (idempotent no-ops must not re-fire the hook).
@@ -223,7 +227,7 @@ export async function setBookingStatus(
   // Aditya / HEXB-310C65 inconsistency). Shared engine: booking-item-lifecycle.
   try {
     const { fanOutBookingStatusToItems } = await import("@/lib/booking-item-lifecycle");
-    await fanOutBookingStatusToItems(id, status, { allowOverride: opts.allowOverride });
+    await fanOutBookingStatusToItems(id, status, opts);
   } catch {
     /* non-blocking — never fail the status change on item fan-out */
   }

@@ -863,6 +863,7 @@ function DeparturesStep({
       // gate; staff (or no reason given) stays subject to assertCheckoutAllowed.
       await setBookingStatus(id, "Checked-Out" as any, {
         allowOverride: isAdmin && !!reason?.trim(),
+        overrideReason: reason ?? undefined,
       });
       await logBookingActivity({
         booking_id: id, action: "check_out",

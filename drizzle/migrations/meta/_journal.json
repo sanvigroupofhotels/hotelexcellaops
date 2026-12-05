@@ -154,6 +154,31 @@
       "version": "7",
       "when": 1796483917402,
       "tag": "0025_multi_property_foundation",
+      "idx": 21,
+      "version": "7",
+      "when": 1795572306942,
+      "tag": "0021_staff_day_use_booking_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1795572733601,
+      "tag": "0022_count_active_day_use_in_public_holds",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796136095254,
+      "tag": "0023_sweep_only_zero_balance",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796479519847,
+      "tag": "0024_sync_booking_item_status",
       "breakpoints": true
     }
   ]

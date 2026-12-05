@@ -5,8 +5,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { MetricCard, Money } from "@/components/money";
 import { Topbar } from "@/components/topbar";
-import { listBookings } from "@/lib/bookings-api";
-import { listAllChargeTotals } from "@/lib/booking-charges-api";
+import { loadOperationalWindow, operationalWindow } from "@/lib/operational-window";
 import { listComplaints } from "@/lib/complaints-api";
 import { getCurrentCashBalance, listCashTx } from "@/lib/cash-api";
 import { listRooms } from "@/lib/rooms-api";
@@ -74,6 +73,18 @@ function HomePage() {
   const checkIn = useCheckInController();
   const { data: bookings = [] } = useQuery({ queryKey: ["bookings", activePropertyId], queryFn: () => listBookings(activePropertyId) });
   const { data: chargeTotals = {} } = useQuery({ queryKey: ["all-charge-totals"], queryFn: listAllChargeTotals });
+  const today = toLocalYMD();
+  const window = operationalWindow(today, 1);
+  const { data: cohort } = useQuery({
+    queryKey: ["bookings", "dashboard-window", window.start, window.end],
+    queryFn: () => loadOperationalWindow(window.start, window.end),
+  });
+  const { bookings = [], allItems = [], allAssignments = [], allCharges = [] } = cohort ?? {};
+  const chargeTotals = useMemo(() => {
+    const totals: Record<string, number> = {};
+    for (const c of allCharges) totals[c.booking_id] = (totals[c.booking_id] ?? 0) + Number(c.amount || 0);
+    return totals;
+  }, [allCharges]);
   const { data: complaints = [] } = useQuery({ queryKey: ["complaints"], queryFn: () => listComplaints() });
   const { data: tx = [] } = useQuery({ queryKey: ["cash-tx-home"], queryFn: () => listCashTx({}) });
   const { data: counterCash = 0 } = useQuery({ queryKey: ["cash-current-balance-home"], queryFn: getCurrentCashBalance });
@@ -113,7 +124,6 @@ function HomePage() {
     },
   });
 
-  const today = toLocalYMD();
   const todayKey = today;
   const itemsByBooking = useMemo(() => groupStayItems(allItems as any[]), [allItems]);
   const assignmentsByBooking = useMemo(() => groupStayAssignments(allAssignments as any[]), [allAssignments]);

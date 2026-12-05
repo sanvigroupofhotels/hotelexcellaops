@@ -102,11 +102,12 @@ export async function validateCheckout(bookingId: string, client: Db = supabase)
  */
 export async function assertCheckoutAllowed(
   bookingId: string,
-  opts: { allowOverride?: boolean } = {},
+  opts: { allowOverride?: boolean; overrideReason?: string } = {},
 ): Promise<CheckoutValidation> {
   const v = await validateCheckout(bookingId);
   if (v.ok) return v;
-  const filtered = opts.allowOverride
+  // An override is only honoured with a written reason — no silent bypass.
+  const filtered = opts.allowOverride && !!opts.overrideReason?.trim()
     ? v.blockers.filter((b) => b.code !== "balance_due")
     : v.blockers;
   if (filtered.length > 0) {
@@ -117,4 +118,35 @@ export async function assertCheckoutAllowed(
     throw err;
   }
   return v;
+}
+
+/**
+ * UI wrapper: runs a checkout; when blocked by balance due and the caller is
+ * Owner/Admin, asks for a mandatory reason, retries with the override and
+ * records an audited `check_out` activity. Staff simply see the block.
+ */
+export async function runCheckoutWithOverride(
+  bookingId: string,
+  canOverride: boolean,
+  run: (opts: { allowOverride?: boolean; overrideReason?: string }) => Promise<unknown>,
+): Promise<void> {
+  try {
+    await run({});
+    return;
+  } catch (e: any) {
+    const due = (e?.blockers as CheckoutBlocker[] | undefined)?.find((b) => b.code === "balance_due");
+    if (!due || !canOverride || typeof window === "undefined") throw e;
+    const reason = window.prompt(
+      `${due.message}\n\nOwner/Admin override: enter a mandatory reason (e.g. Corporate / Bill to Company) to check out anyway.`,
+    )?.trim();
+    if (!reason) throw new Error("Check-out cancelled — balance due remains.");
+    await run({ allowOverride: true, overrideReason: reason });
+    const { logBookingActivity } = await import("@/lib/booking-activities-api");
+    await logBookingActivity({
+      booking_id: bookingId,
+      action: "check_out",
+      notes: `Override with balance due ₹${due.amount?.toLocaleString("en-IN")}: ${reason}`,
+      metadata: { override: true, balance_due: due.amount, reason },
+    }).catch(() => undefined);
+  }
 }

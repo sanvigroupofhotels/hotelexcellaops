@@ -156,7 +156,7 @@ export async function syncBookingStatusFromItems(bookingId: string): Promise<str
 export async function fanOutBookingStatusToItems(
   bookingId: string,
   status: string,
-  opts: { allowOverride?: boolean } = {},
+  opts: { allowOverride?: boolean; overrideReason?: string } = {},
 ) {
   const target = itemStatusForBookingStatus(status);
   if (!target) return;
@@ -190,7 +190,7 @@ export async function fanOutBookingStatusToItems(
             continue;
           }
           if (target === "Checked-Out") {
-            await ops.checkOutBookingItem(it.id, { allowOverride: opts.allowOverride });
+            await ops.checkOutBookingItem(it.id, opts);
             continue;
           }
         } catch {

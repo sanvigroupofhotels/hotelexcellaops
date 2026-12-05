@@ -5,7 +5,8 @@ import React, { useMemo, useState, memo, useCallback, useEffect, useRef } from "
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { listRooms, listMaintenance } from "@/lib/rooms-api";
-import { listBookings } from "@/lib/bookings-api";
+import { loadOperationalWindow, operationalWindow } from "@/lib/operational-window";
+import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { listBookingItems } from "@/lib/booking-items-api";
 import { supabase } from "@/integrations/supabase/client";
 import { updateBookingStay } from "@/lib/booking-stay";
@@ -278,6 +279,13 @@ function HouseView() {
     });
   }, []);
   const { data: bookings = [], isLoading: lb } = useQuery({ queryKey: ["bookings", activePropertyId], queryFn: () => listBookings(activePropertyId) });
+  const queryWindow = operationalWindow(dateKey(anchor), DAY_COUNT);
+  useRealtimeInvalidate(["bookings", "booking_items", "booking_room_assignments", "booking_charges", "booking_payments"], ["bookings"], "house-view-window");
+  const { data: cohort, isLoading: lb, error: windowError } = useQuery({
+    queryKey: ["bookings", "house-view", queryWindow.start, queryWindow.end],
+    queryFn: () => loadOperationalWindow(queryWindow.start, queryWindow.end),
+  });
+  const { bookings = [], allItems = [], allAssignments = [], allCharges = [] } = cohort ?? {};
   const { data: blocks = [] } = useQuery({
     queryKey: ["room_maintenance", "active"],
     queryFn: async () => (await listMaintenance()).filter((m: any) => m.active !== false),
@@ -313,6 +321,9 @@ function HouseView() {
       return (data ?? []) as any[];
     },
   });
+  useEffect(() => {
+    if (windowError) toast.error("Unable to load House View. Please retry; rooms may not be shown.");
+  }, [windowError]);
   const chargesByBooking = useMemo(() => {
     const m = new Map<string, number>();
     for (const c of allCharges as any[]) {
@@ -1421,11 +1432,13 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
       // derived — it closes only once every applicable room has departed.
       if (chipItemId) {
         const { checkOutBookingItem } = await import("@/lib/booking-item-operations-api");
-        await checkOutBookingItem(chipItemId, { allowOverride: canManage });
+        const { runCheckoutWithOverride } = await import("@/lib/checkout-validation");
+        await runCheckoutWithOverride(b.id, canManage, (o) => checkOutBookingItem(chipItemId, o));
         return;
       }
       const { setBookingStatus } = await import("@/lib/bookings-api");
-      await setBookingStatus(b.id, "Checked-Out" as any, { allowOverride: canManage });
+      const { runCheckoutWithOverride } = await import("@/lib/checkout-validation");
+      await runCheckoutWithOverride(b.id, canManage, (o) => setBookingStatus(b.id, "Checked-Out" as any, o));
     },
     onSuccess: async () => {
       toast.success("Checked-out");

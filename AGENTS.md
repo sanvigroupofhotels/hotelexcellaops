@@ -1,5 +1,9 @@
 # Architecture Rules
 
+- Operational boards use date-window cohort loading with paginated caller-scoped reads and complete related rows; cache under the bookings prefix so existing mutation invalidations refresh all room and balance information together.
+
+- Staff day-use stays keep equal persisted dates; shared rates, inventory, occupancy and expected-time planning handle one billable day, while database role/permission guards exclude public creation and actual checkout releases occupancy.
+
 - HEOS MCP is one-hotel-per-instance; all tools derive scope from the authenticated identity and never accept a hotel selector.
 - MCP data access always forwards a verified HEOS bearer through caller-scoped RLS and `my_permissions()`; tool handlers never use service-role access.
 - Machine integrations use dedicated auditable HEOS identities, never human impersonation; their credential exchange is isolated from interactive OAuth.
@@ -28,3 +32,6 @@
 - Administrator page access derives only from protected roles; Owner inheritance must match shared UI/server checks, access previews and database permission functions/policies, while explicit permission denies remain effective.
 - Inbox offers, stages and staff notes use append-only caller-scoped lead activities; conversion opens the canonical booking form and payment sharing reuses the existing portal token and message so no parallel booking or payment engine is introduced.
 - Standalone payment links attach to bookings only through linkPaymentLinkToBooking, which claims an unlinked Paid link atomically before recording one receipt; prevents duplicate folio credits.
+- Balance-due checkout overrides require a written reason (assertCheckoutAllowed ignores allowOverride without overrideReason) and UI uses runCheckoutWithOverride for audit; the 5 PM sweep_stay_completed only closes zero-balance stays so unpaid guests are never silently checked out.
+
+- Booking/item status sync lives in DB triggers: parent terminal status cascades to open items; last item checkout promotes a Checked-In parent. Both guard with pg_trigger_depth() to avoid recursion; check-in derivation stays in app code to avoid the full-assignment gate.
