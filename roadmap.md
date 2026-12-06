@@ -1,5 +1,10 @@
 # Roadmap
 
+## Current request — apply 0027 and prepare Antigravity launch handoff
+- [x] Applied the prepared 0027 SQL as tool-registered migration 0028; verified legal identity fields, both cash property columns, receipt inheritance and service-only WhatsApp draft execution. Zero receipt/property mismatches; 11 focused regression tests pass.
+- [x] Delivered an independent Antigravity prompt covering editable property settings, operational/security scoping, utilities, guest identity, domain activation and launch verification.
+- [ ] Final Sunrise Inn launch requires the external implementation/review, approved business details, confirmed domain ownership/DNS and live payment/phone verification; this migration alone is not full launch certification.
+
 ## Current request — multi-property Stage 1
 - [x] Mobile property selector opens above the menu drawer.
 - [x] New Booking shows the active hotel's categories and tariffs; bookings save under that hotel with TSIB- references for Sunrise Inn; room lines inherit the hotel.
