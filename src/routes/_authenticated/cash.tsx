@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Topbar } from "@/components/topbar";
 import { useUserRole } from "@/hooks/use-role";
+import { useProperty } from "@/context/property-context";
 import {
   listCashTx, createCashTx, updateCashTx, softDeleteCashTx, reactivateCashTx, hardDeleteCashTx,
   getCashTxCreator, listCashTxActivities,
@@ -124,6 +125,7 @@ import { PhoneField } from "@/components/phone-field";
 
 function CashPage() {
   const { isAdmin, canManage } = useUserRole();
+  const { activePropertyId } = useProperty();
   const routeSearch = Route.useSearch();
   const [tab, setTab] = useState<"dashboard" | "audit">("dashboard");
   const [openForm, setOpenForm] = useState<null | { kind: "collection" | "expense"; tx?: CashTxRow }>(
@@ -133,10 +135,10 @@ function CashPage() {
   const [reportsOpen, setReportsOpen] = useState(false);
   const [search, setSearch] = useState("");
 
-  // Main dashboard is ALWAYS All-Time. Filters live in the Reports modal.
+  // Main dashboard is ALWAYS All-Time for the active hotel. Filters live in the Reports modal.
   const { data: tx = [] } = useQuery({
-    queryKey: ["cash-tx", "all-time"],
-    queryFn: () => listCashTx({}),
+    queryKey: ["cash-tx", "all-time", activePropertyId],
+    queryFn: () => listCashTx({ propertyId: activePropertyId }),
   });
 
   const totals = useMemo(() => {
@@ -692,13 +694,14 @@ function DetailRow({ label, value, full }: { label: string; value: React.ReactNo
 function TxFormModal({ kind, edit, onClose }: { kind: "collection"|"expense"; edit?: CashTxRow; onClose: ()=>void }) {
   const qc = useQueryClient();
   const { isAdmin, isOwner } = useUserRole();
+  const { activePropertyId } = useProperty();
   const canBypassAttachmentRule = isAdmin || isOwner;
   const { data: staff = [] } = useQuery({ queryKey: ["staff","active","cashbook"], queryFn: () => listStaff(true, { availability: "cashbook" }) });
   const { data: etypes = [] } = useQuery({ queryKey: ["etypes","active"], queryFn: () => listExpenseTypes(true) });
   const { values: incomeTypes } = useMasterData("income_category", [...COLLECTION_TYPES]);
   const { data: bookings = [] } = useQuery({
-    queryKey: ["bookings-cash-pick"],
-    queryFn: listBookings,
+    queryKey: ["bookings-cash-pick", activePropertyId],
+    queryFn: () => listBookings(activePropertyId),
     enabled: kind === "collection",
   });
 
@@ -739,6 +742,7 @@ function TxFormModal({ kind, edit, onClose }: { kind: "collection"|"expense"; ed
   const selectedBooking = bookings.find(b => b.id === bookingId);
 
   const payload = () => ({
+    property_id: edit?.property_id ?? activePropertyId,
     kind, type_name: typeName,
     description: isOther ? description : null,
     guest_name: guestName || null,
@@ -774,6 +778,7 @@ function TxFormModal({ kind, edit, onClose }: { kind: "collection"|"expense"; ed
         if (linked) {
           // Trigger stamps "Advance Payment"; restore the receptionist's chosen category and details.
           const { error: fixErr } = await supabase.from("cash_transactions").update({
+            property_id: selectedBooking?.property_id ?? activePropertyId,
             type_name: p.type_name,
             description: p.description ?? null,
             room_number: p.room_number ?? null,
@@ -1384,8 +1389,15 @@ function ReportsModal({ tx, onClose }: { tx: CashTxRow[]; onClose: () => void })
 // ============================== AUDIT CLOSE ==============================
 function AuditClosePanel() {
   const qc = useQueryClient();
-  const { data: active } = useQuery({ queryKey: ["cash-audit-active"], queryFn: getActiveAuditClose });
-  const { data: history = [] } = useQuery({ queryKey: ["cash-audit-history"], queryFn: listCashAuditCloses });
+  const { activePropertyId } = useProperty();
+  const { data: active } = useQuery({
+    queryKey: ["cash-audit-active", activePropertyId],
+    queryFn: () => getActiveAuditClose(activePropertyId),
+  });
+  const { data: history = [] } = useQuery({
+    queryKey: ["cash-audit-history", activePropertyId],
+    queryFn: () => listCashAuditCloses(activePropertyId),
+  });
   const { data: activities = [] } = useQuery({ queryKey: ["cash-audit-activities"], queryFn: listCashAuditActivities });
 
   const [closeDate, setCloseDate] = useState<string>(toLocalYMD());
@@ -1393,7 +1405,7 @@ function AuditClosePanel() {
   const [reopenReason, setReopenReason] = useState("");
 
   const closeMut = useMutation({
-    mutationFn: () => createCashAuditClose(closeDate),
+    mutationFn: () => createCashAuditClose(closeDate, activePropertyId),
     onSuccess: () => {
       toast.success("Audit closed");
       qc.invalidateQueries({ queryKey: ["cash-audit-active"] });

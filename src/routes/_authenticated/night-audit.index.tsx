@@ -16,6 +16,7 @@ import { getPendingForAudit } from "@/lib/night-audit-api";
 import { listBookings } from "@/lib/bookings-api";
 import { listAllChargeTotals } from "@/lib/booking-charges-api";
 import { performNightAuditNow } from "@/lib/perform-night-audit";
+import { useProperty } from "@/context/property-context";
 
 export const Route = createFileRoute("/_authenticated/night-audit/")({
   component: NightAuditDashboard,
@@ -41,13 +42,20 @@ const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 function NightAuditDashboard() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const { activePropertyId } = useProperty();
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState("");
   const [pendingDialog, setPendingDialog] = useState<{ ci: number; co: number } | null>(null);
   const [successDialog, setSuccessDialog] = useState<{ prev: string; next: string } | null>(null);
 
-  const pending = useQuery({ queryKey: ["night-audit-pending"], queryFn: () => getPendingForAudit() });
-  const bookings = useQuery({ queryKey: ["bookings"], queryFn: listBookings });
+  const pending = useQuery({
+    queryKey: ["night-audit-pending", activePropertyId],
+    queryFn: () => getPendingForAudit(undefined, undefined, activePropertyId),
+  });
+  const bookings = useQuery({
+    queryKey: ["bookings", activePropertyId],
+    queryFn: () => listBookings(activePropertyId),
+  });
   const charges = useQuery({ queryKey: ["all-charge-totals"], queryFn: listAllChargeTotals });
 
   const businessDate = pending.data?.businessDate;
@@ -67,7 +75,7 @@ function NightAuditDashboard() {
   const onPerform = async () => {
     setBusy(true);
     try {
-      const result = await performNightAuditNow({ notes });
+      const result = await performNightAuditNow({ notes, propertyId: activePropertyId });
       if (!result.ok) {
         setPendingDialog({ ci: result.pendingCheckIns ?? 0, co: result.pendingCheckOuts ?? 0 });
         return;

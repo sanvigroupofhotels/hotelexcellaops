@@ -138,12 +138,49 @@ export interface BuildInvoiceInput {
   charges?: BookingChargeRow[];
   branding?: Partial<{ [K in keyof BrandingSettings]: BrandingSettings[K] | null }> | null;
   billing?: InvoiceBilling | null;
+  /** Property invoice prefix (e.g. "INV-" or "INV-TSI-"). */
+  invoicePrefix?: string | null;
+  /** Property booking reference prefix (e.g. "HEXB-" or "TSIB-"). */
+  bookingPrefix?: string | null;
   checkInTime?: string;
   checkOutTime?: string;
   /** Optional map of booking_item id → room number label, for charge attribution. */
   roomLabels?: Record<string, string>;
   /** Override issue timestamp (tests). */
   now?: Date;
+}
+
+/**
+ * Format stable booking-reference-based invoice/proforma numbers per property.
+ * - Default (`INV-` or omitted): `INV-HEXB-ABC123` / `PI-HEXB-ABC123` (or `INV-TSIB-...`).
+ * - Property-specific prefix (e.g. `INV-TSI-`): strips duplicate booking prefix (`TSIB-`)
+ *   so Sunrise Inn invoices render cleanly as `INV-TSI-ABC123` / `PI-TSI-ABC123`.
+ */
+export function formatInvoiceNumber(
+  bookingReference: string,
+  isFinal: boolean,
+  invoicePrefix?: string | null,
+  bookingPrefix?: string | null,
+): string {
+  const ref = String(bookingReference || "").trim();
+  const invPrefix = (invoicePrefix ?? "").trim();
+  if (!invPrefix || invPrefix === "INV-") {
+    return isFinal ? `INV-${ref}` : `PI-${ref}`;
+  }
+  const bkPrefix = (bookingPrefix ?? "").trim();
+  let suffix = ref;
+  if (bkPrefix && ref.startsWith(bkPrefix)) {
+    suffix = ref.slice(bkPrefix.length);
+  } else if (invPrefix.startsWith("INV-TSI-") && ref.startsWith("TSIB-")) {
+    suffix = ref.slice("TSIB-".length);
+  }
+  if (isFinal) {
+    return `${invPrefix}${suffix}`;
+  }
+  const proformaPrefix = invPrefix.startsWith("INV-")
+    ? `PI-${invPrefix.slice("INV-".length)}`
+    : `PI-${invPrefix}`;
+  return `${proformaPrefix}${suffix}`;
 }
 
 export interface InvoiceTableLine {
@@ -328,7 +365,7 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
   return {
     kind: isFinal ? "TAX INVOICE" : "PROFORMA INVOICE",
     isFinal,
-    number: isFinal ? `INV-${booking.booking_reference}` : `PI-${booking.booking_reference}`,
+    number: formatInvoiceNumber(booking.booking_reference, isFinal, input.invoicePrefix, input.bookingPrefix),
     issuedAt: (input.now ?? new Date()).toISOString(),
     hotel: identity,
     guest: { name: booking.guest_name, phone: booking.phone ?? null, email: booking.email ?? null,
@@ -368,7 +405,7 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
     footer:
       branding?.invoice_footer ||
       (isFinal
-        ? "Thank you for staying with Hotel Excella. We hope to welcome you again."
+        ? `Thank you for staying with ${identity.name || "Hotel Excella"}. We hope to welcome you again.`
         : "This is a Proforma Invoice. A final GST invoice will be issued after checkout."),
     signature: {
       url: branding?.signature_url ?? null,

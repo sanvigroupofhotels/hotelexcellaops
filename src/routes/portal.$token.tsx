@@ -34,6 +34,11 @@ import { PortalPaymentOptions, type PortalPaymentChoice } from "@/components/por
 import { GuestDocumentsDialog } from "@/components/guest-documents-dialog";
 import { InvoiceDialog } from "@/components/invoice-dialog";
 import { formatGuestParty } from "@/lib/pricing";
+import {
+  DEFAULT_RECEPTION_PHONE,
+  formatPhoneForTel,
+  formatPhoneForWa,
+} from "@/lib/property-domain";
 
 export const Route = createFileRoute("/portal/$token")({
   component: GuestPortal,
@@ -117,8 +122,22 @@ function GuestPortal() {
     enabled: !!q.data,
   });
 
-  // ---- Profile completion (compute BEFORE any early return to keep hooks order stable) ----
+  // ---- Profile completion & dynamic branding (compute BEFORE any early return to keep hooks order stable) ----
   const b: any = q.data ?? {};
+  const propertyName: string = b.property?.name?.trim() || "Hotel Excella";
+  const propertyAddress: string = b.property?.address?.trim() || "";
+  const receptionPhoneDisplay: string = b.property?.phone?.trim() || DEFAULT_RECEPTION_PHONE;
+  const receptionPhoneTel = formatPhoneForTel(receptionPhoneDisplay);
+  const receptionPhoneWa = formatPhoneForWa(receptionPhoneDisplay);
+
+  useEffect(() => {
+    if (typeof document === "undefined" || !q.data) return;
+    document.title = `${propertyName} — Guest Portal`;
+    const desc = `${propertyName} guest booking, payments, documents and tax invoices.`;
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc) metaDesc.setAttribute("content", desc);
+  }, [propertyName, q.data]);
+
   const docs = (docsQ.data ?? []) as any[];
   const hasVerifiedDoc = docs.some((d) => !!d.verified_at);
   const hasAnyDoc = docs.some((d) => !!d.front_path);
@@ -174,7 +193,7 @@ function GuestPortal() {
         order_id: order.orderId,
         amount: order.amount,
         currency: order.currency,
-        name: "Hotel Excella",
+        name: order.propertyName || propertyName,
         description: `Booking ${order.bookingReference}`,
         prefill: { name: order.guestName, contact: order.phone || "" },
         theme: { color: "#D4AF37" },
@@ -237,8 +256,35 @@ function GuestPortal() {
   return (
     <div className="min-h-screen bg-background py-8 px-4 animate-in fade-in slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
       <div className="max-w-xl mx-auto space-y-4">
+        <header className="flex items-center justify-between gap-3 px-1">
+          <div className="min-w-0">
+            <div className="font-display text-lg text-gold truncate">Welcome to {propertyName}</div>
+            {propertyAddress && (
+              <div className="text-[11px] text-muted-foreground truncate">{propertyAddress}</div>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <a
+              href={`tel:${receptionPhoneTel}`}
+              aria-label={`Call ${propertyName} reception`}
+              className="inline-flex items-center gap-1 rounded-md border border-gold/40 bg-gold-soft/30 px-2.5 py-1.5 text-xs font-medium hover:bg-gold-soft/50"
+            >
+              <Phone className="h-3.5 w-3.5 text-gold" /> Call
+            </a>
+            <a
+              href={`https://wa.me/${receptionPhoneWa}?text=${encodeURIComponent(`Hi ${propertyName}, I have a query regarding booking ${b.reference}`)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={`WhatsApp ${propertyName} reception`}
+              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 px-2.5 py-1.5 text-xs font-medium hover:bg-emerald-500/20"
+            >
+              <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+            </a>
+          </div>
+        </header>
+
         <div className="luxe-card rounded-xl p-5">
-          <div className="text-xs uppercase tracking-wider text-gold mb-1">Booking · {b.reference}</div>
+          <div className="text-xs uppercase tracking-wider text-gold mb-1">{propertyName} · Booking · {b.reference}</div>
           <h1 className="font-display text-2xl mb-3">Welcome, {b.guestName}</h1>
           <div className="grid grid-cols-2 gap-3 text-sm">
             <StayField label="Check-In" date={b.checkIn} time={b.checkInTime} />
@@ -319,8 +365,8 @@ function GuestPortal() {
         )}
 
         {/* Post-payment sequence — UAT-041 */}
-        {/* 1. Order Food */}
-        {!isCancelled && (
+        {/* 1. Order Food (Hotel Excella room dining) */}
+        {!isCancelled && (!b.propertyId || b.propertyId === "hotel-excella") && (
           <OrderFoodCard
             bookingReference={b.reference}
             guestName={b.guestName}
@@ -349,6 +395,8 @@ function GuestPortal() {
             bookingReference={b.reference}
             checkIn={b.checkIn}
             advancePaid={b.advancePaid}
+            propertyName={propertyName}
+            propertyPhone={receptionPhoneDisplay}
             onCancelled={() => q.refetch()}
           />
         )}
@@ -939,11 +987,8 @@ function ReviewsCard({ token }: { token: string }) {
   );
 }
 
-const RECEPTION_PHONE = "+919985908131";
-const RECEPTION_PHONE_DISPLAY = "+91 9985908131";
-
-function CancelBookingCard({ token, bookingReference, checkIn, advancePaid, onCancelled }: {
-  token: string; bookingReference?: string; checkIn: string; advancePaid: number; onCancelled: () => void;
+function CancelBookingCard({ token, bookingReference, checkIn, advancePaid, propertyName, propertyPhone, onCancelled }: {
+  token: string; bookingReference?: string; checkIn: string; advancePaid: number; propertyName: string; propertyPhone: string; onCancelled: () => void;
 }) {
   const cancel = useServerFn(cancelPortalBooking);
   const [confirming, setConfirming] = useState(false);
@@ -968,15 +1013,19 @@ function CancelBookingCard({ token, bookingReference, checkIn, advancePaid, onCa
 
   if (!eligible) {
     const refTxt = bookingReference ? ` ${bookingReference}` : "";
-    const waMsg = `Hi Hotel Excella, I would like to cancel my booking${refTxt}`;
-    const waHref = `https://wa.me/919985908131?text=${encodeURIComponent(waMsg)}`;
+    const hotelLabel = propertyName || "Hotel Excella";
+    const phoneDisplay = propertyPhone || DEFAULT_RECEPTION_PHONE;
+    const phoneTel = formatPhoneForTel(phoneDisplay);
+    const phoneWa = formatPhoneForWa(phoneDisplay);
+    const waMsg = `Hi ${hotelLabel}, I would like to cancel my booking${refTxt}`;
+    const waHref = `https://wa.me/${phoneWa}?text=${encodeURIComponent(waMsg)}`;
     return (
       <div className="luxe-card rounded-xl p-5 space-y-3">
         <h3 className="font-display text-base flex items-center gap-2"><XCircle className="h-4 w-4 text-gold" /> Cancel Booking</h3>
         <p className="text-xs text-muted-foreground">Please contact reception to cancel your booking.</p>
         <div className="flex items-center gap-2 text-sm">
           <Phone className="h-3.5 w-3.5 text-gold" />
-          <span className="tabular-nums">{RECEPTION_PHONE_DISPLAY}</span>
+          <span className="tabular-nums">{phoneDisplay}</span>
         </div>
         <div className="grid grid-cols-2 gap-2">
           <a
@@ -988,7 +1037,7 @@ function CancelBookingCard({ token, bookingReference, checkIn, advancePaid, onCa
             <MessageCircle className="h-4 w-4" /> WhatsApp Us
           </a>
           <a
-            href={`tel:${RECEPTION_PHONE}`}
+            href={`tel:${phoneTel}`}
             className="inline-flex items-center justify-center gap-1.5 rounded-md border border-gold/40 bg-gold-soft/40 px-3 py-2 text-sm font-medium hover:bg-gold-soft/60"
           >
             <Phone className="h-4 w-4" /> Call Reception
@@ -1247,6 +1296,8 @@ function PortalInvoiceCard({ token }: { token: string }) {
           presentation={{
             branding: data.branding,
             billing: data.billing,
+            invoicePrefix: data.invoicePrefix,
+            bookingPrefix: data.bookingPrefix,
             roomLabels: data.roomLabels,
             checkInTime: data.checkInTime,
             checkOutTime: data.checkOutTime,

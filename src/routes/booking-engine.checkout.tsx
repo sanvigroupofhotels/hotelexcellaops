@@ -128,6 +128,7 @@ function CheckoutPage() {
         phone: phone.trim(),
         email: email.trim(),
         special_requests: requests.trim(),
+        property_id: cfg?.property_id,
       } });
       return { booking_id: r.booking_id };
     },

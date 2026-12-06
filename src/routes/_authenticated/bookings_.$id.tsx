@@ -499,8 +499,8 @@ function BookingDetail() {
       // legacy /portal/<token> links keep working; the server-side resolver
       // accepts either form.
       await issueToken({ data: { booking_id: b.id } });
-      const { publicOrigin } = await import("@/lib/public-url");
-      const url = `${publicOrigin()}/portal/${b.booking_reference}`;
+      const { getGuestPortalUrl } = await import("@/lib/property-domain");
+      const url = getGuestPortalUrl(b.property_id, b.booking_reference);
       const { paymentLinkMessage } = await import("@/lib/booking-messages");
       const text = paymentLinkMessage(b, url);
       try { await navigator.clipboard.writeText(url); toast.success("Payment link copied to clipboard"); } catch { /* noop */ }

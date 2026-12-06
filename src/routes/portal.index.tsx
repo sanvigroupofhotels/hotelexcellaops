@@ -8,6 +8,13 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { getEngineConfig } from "@/lib/booking-engine.functions";
 import { lookupPortalToken } from "@/lib/portal.functions";
+import {
+  DEFAULT_RECEPTION_PHONE,
+  formatPhoneForTel,
+  formatPhoneForWa,
+  getPublicBookingUrl,
+  resolvePropertyFromHost,
+} from "@/lib/property-domain";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
@@ -39,7 +46,15 @@ function PortalLanding() {
   const navigate = useNavigate();
   const fn = useServerFn(getEngineConfig);
   const lookup = useServerFn(lookupPortalToken);
-  const { data: cfg } = useQuery({ queryKey: ["be", "config"], queryFn: () => fn({}), staleTime: 5 * 60_000 });
+  const propertyId = resolvePropertyFromHost(
+    typeof window !== "undefined" ? window.location.hostname : "",
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("property") : null,
+  );
+  const { data: cfg } = useQuery({
+    queryKey: ["be", "config", propertyId],
+    queryFn: () => fn({ data: { property_id: propertyId } }),
+    staleTime: 5 * 60_000,
+  });
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<PortalLookupMatch[]>([]);
   const [searching, setSearching] = useState(false);
@@ -78,6 +93,10 @@ function PortalLanding() {
   }
 
   const name = cfg?.hotel.name ?? "Hotel Excella";
+  const receptionPhone = cfg?.hotel.phone || DEFAULT_RECEPTION_PHONE;
+  const receptionTel = formatPhoneForTel(receptionPhone);
+  const receptionWa = formatPhoneForWa(receptionPhone);
+  const bookingUrl = getPublicBookingUrl(propertyId);
 
   return (
     <div className="min-h-screen bg-background text-foreground animate-in fade-in slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
@@ -151,13 +170,13 @@ function PortalLanding() {
           <div>
             <p className="font-display text-lg">Need help?</p>
             <p className="text-xs text-muted-foreground mt-1">Call Reception</p>
-            <p className="text-base font-medium tabular-nums">+91 9985908131</p>
+            <p className="text-base font-medium tabular-nums">{receptionPhone}</p>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <a href="tel:+919985908131" className="inline-flex items-center justify-center gap-2 rounded-md border border-gold/40 bg-gold-soft/20 px-3 py-2 text-xs hover:bg-gold-soft/30">
+            <a href={`tel:${receptionTel}`} className="inline-flex items-center justify-center gap-2 rounded-md border border-gold/40 bg-gold-soft/20 px-3 py-2 text-xs hover:bg-gold-soft/30">
               <Phone className="h-3.5 w-3.5 text-gold" /> Call
             </a>
-            <a href="https://wa.me/919985908131" target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-md border border-success/40 bg-success/10 px-3 py-2 text-xs text-success hover:bg-success/15">
+            <a href={`https://wa.me/${receptionWa}`} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-md border border-success/40 bg-success/10 px-3 py-2 text-xs text-success hover:bg-success/15">
               <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Us
             </a>
           </div>
@@ -165,7 +184,7 @@ function PortalLanding() {
 
         <p className="mt-8 text-center text-xs text-muted-foreground">
           Want to make a new booking?{" "}
-          <a href="https://book.hotelexcella.in" className="text-gold underline">Book a stay</a>
+          <a href={bookingUrl} className="text-gold underline">Book a stay</a>
         </p>
       </main>
     </div>

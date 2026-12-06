@@ -19,6 +19,7 @@ import { listRooms } from "@/lib/rooms-api";
 import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
 import { performNightAuditNow } from "@/lib/perform-night-audit";
 import { useUserRole } from "@/hooks/use-role";
+import { useProperty } from "@/context/property-context";
 import { BOOKING_CANCELLATION_DENIED } from "@/lib/booking-cancellation-access";
 
 type Tab = "checkins" | "checkouts";
@@ -49,12 +50,22 @@ function CriticalTasksPage() {
   const navigate = useNavigate();
   const { tab } = Route.useSearch();
   const { canManage } = useUserRole();
+  const { activePropertyId } = useProperty();
   const activeTab = (tab as Tab) ?? "checkins";
 
-  const pending = useQuery({ queryKey: ["night-audit-pending"], queryFn: () => getPendingForAudit() });
-  const bookings = useQuery({ queryKey: ["bookings"], queryFn: listBookings });
+  const pending = useQuery({
+    queryKey: ["night-audit-pending", activePropertyId],
+    queryFn: () => getPendingForAudit(undefined, undefined, activePropertyId),
+  });
+  const bookings = useQuery({
+    queryKey: ["bookings", activePropertyId],
+    queryFn: () => listBookings(activePropertyId),
+  });
   const charges = useQuery({ queryKey: ["all-charge-totals"], queryFn: listAllChargeTotals });
-  const rooms = useQuery({ queryKey: ["rooms-ct"], queryFn: () => listRooms() });
+  const rooms = useQuery({
+    queryKey: ["rooms-ct", activePropertyId],
+    queryFn: () => listRooms(false, activePropertyId),
+  });
 
   const checkIn = useCheckInController({
     onCheckedIn: () => {
@@ -140,7 +151,7 @@ function CriticalTasksPage() {
   const onPerform = async () => {
     setBusy(true);
     try {
-      const result = await performNightAuditNow();
+      const result = await performNightAuditNow({ propertyId: activePropertyId });
       if (!result.ok) {
         setPendingDialog({ ci: result.pendingCheckIns ?? 0, co: result.pendingCheckOuts ?? 0 });
         return;

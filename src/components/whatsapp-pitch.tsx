@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
+import { useProperty } from "@/context/property-context";
 import { buildPitch, waLink } from "@/lib/whatsapp-pitch";
 
 const EVT = "heos:open-pitch";
@@ -16,6 +17,7 @@ export function openWhatsAppPitch() {
 /** Mounted once (in the signed-in layout). Opens from anywhere via openWhatsAppPitch(). */
 export function WhatsAppPitchDialog() {
   const staff = useCurrentStaff();
+  const { activePropertyId, activeProperty } = useProperty();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [phone, setPhone] = useState("");
@@ -26,8 +28,10 @@ export function WhatsAppPitchDialog() {
     return () => window.removeEventListener(EVT, h);
   }, []);
   useEffect(() => {
-    if (open) setText(buildPitch(staff.email));
-  }, [open, staff.email]);
+    if (open) {
+      setText(buildPitch(staff.email, { propertyId: activePropertyId, propertyName: activeProperty?.name }));
+    }
+  }, [open, staff.email, activePropertyId, activeProperty?.name]);
 
   const digits = phone.replace(/\D/g, "");
   const validPhone = digits.length >= 10;

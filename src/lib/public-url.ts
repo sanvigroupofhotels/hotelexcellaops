@@ -8,16 +8,28 @@
  * so guest-portal share links must always be built
  * against that origin.
  */
+import { getGuestPortalUrl, getPropertyDomainConfig } from "@/lib/property-domain";
+
 const PUBLISHED_ORIGIN = "https://guest.hotelexcella.in";
 
-export function publicOrigin(): string {
-  if (typeof window === "undefined") return PUBLISHED_ORIGIN;
-  const host = window.location.hostname;
-  if (host === "guest.hotelexcella.in") return window.location.origin;
+export function publicOrigin(propertyId?: string | null): string {
+  const cfg = getPropertyDomainConfig(propertyId);
+  if (typeof window === "undefined") return cfg.guestPortalOrigin;
+  const host = window.location.hostname.toLowerCase();
+  if (host === cfg.guestDomain || host === "guest.hotelexcella.in") return window.location.origin;
   // Operations and Booking Engine custom domains should still share guest links on guest.
-  if (host === "ops.hotelexcella.in" || host === "book.hotelexcella.in") return PUBLISHED_ORIGIN;
+  if (
+    host === "ops.hotelexcella.in" ||
+    host === "book.hotelexcella.in" ||
+    host === "ops.thesunriseinn.in" ||
+    host === "book.thesunriseinn.in"
+  ) {
+    return cfg.guestPortalOrigin;
+  }
   // Auth-gated Lovable hosts → always swap to the published origin
-  if (host.startsWith("id-preview") || host.startsWith("project--")) return PUBLISHED_ORIGIN;
+  if (host.startsWith("id-preview") || host.startsWith("project--")) return cfg.guestPortalOrigin || PUBLISHED_ORIGIN;
   return window.location.origin;
 }
+
+export { getGuestPortalUrl };
 

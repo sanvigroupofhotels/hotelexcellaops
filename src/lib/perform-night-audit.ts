@@ -25,8 +25,8 @@ export interface PerformResult {
   reason?: "pending";
 }
 
-export async function performNightAuditNow(opts: { notes?: string } = {}): Promise<PerformResult> {
-  const pending = await getPendingForAudit();
+export async function performNightAuditNow(opts: { notes?: string; propertyId?: string } = {}): Promise<PerformResult> {
+  const pending = await getPendingForAudit(undefined, undefined, opts.propertyId);
   if (pending.pendingCheckIns.length > 0 || pending.pendingCheckOuts.length > 0) {
     return {
       ok: false,
@@ -36,40 +36,66 @@ export async function performNightAuditNow(opts: { notes?: string } = {}): Promi
     };
   }
   const bd = pending.businessDate;
-  const totals = await snapshotEodTotals(bd);
+  const totals = await snapshotEodTotals(bd, opts.propertyId);
   // Optional operational notes (generator down, room under maintenance, etc.)
   // Persisted into session.totals so they surface in Audit History + EOD Report.
   const notes = (opts.notes ?? "").trim();
   if (notes) (totals as any).notes = notes;
+  if (opts.propertyId) (totals as any).property_id = opts.propertyId;
   const session = await openOrResumeSession();
   const { newBusinessDate } = await closeSession({
     sessionId: session.id,
     totals,
+    propertyId: opts.propertyId,
   });
   return { ok: true, previousBusinessDate: bd, newBusinessDate };
 }
 
 /** Lightweight snapshot persisted into night_audit_sessions.totals for the EOD report. */
-async function snapshotEodTotals(businessDate: string): Promise<Record<string, any>> {
+async function snapshotEodTotals(businessDate: string, propertyId?: string): Promise<Record<string, any>> {
   // Stays active on the business date: check_in <= bd < check_out, status not cancelled/no-show
   const dayStart = `${businessDate}T00:00:00`;
   const dayEnd = `${businessDate}T23:59:59`;
 
+  let staysQ = supabase
+    .from("bookings" as any)
+    .select("id,amount,advance_paid,status,room_id,check_in,check_out")
+    .lte("check_in", businessDate)
+    .gt("check_out", businessDate)
+    .not("status", "in", "(Cancelled,No-Show,Draft)");
+  let roomsQ = supabase.from("rooms" as any).select("id,room_type,active");
+  let itemsQ = supabase.from("booking_items" as any).select("booking_id,position,room_type,rooms,check_in,check_out");
+  let assignmentsQ = propertyId
+    ? supabase
+        .from("booking_room_assignments" as any)
+        .select("booking_id,room_id,created_at,bookings!inner(property_id)")
+        .eq("bookings.property_id", propertyId)
+    : supabase.from("booking_room_assignments" as any).select("booking_id,room_id,created_at");
+  let paymentsQ = propertyId
+    ? supabase
+        .from("booking_payments" as any)
+        .select("amount,payment_mode,is_refund,occurred_at,bookings!inner(property_id)")
+        .eq("bookings.property_id", propertyId)
+        .gte("occurred_at", dayStart)
+        .lte("occurred_at", dayEnd)
+    : supabase
+        .from("booking_payments" as any)
+        .select("amount,payment_mode,is_refund,occurred_at")
+        .gte("occurred_at", dayStart)
+        .lte("occurred_at", dayEnd);
+
+  if (propertyId) {
+    staysQ = staysQ.eq("property_id", propertyId);
+    roomsQ = roomsQ.eq("property_id", propertyId);
+    itemsQ = itemsQ.eq("property_id", propertyId);
+  }
+
   const [{ data: stays }, { data: rooms }, { data: items }, { data: assignments }, { data: payments }] = await Promise.all([
-    supabase
-      .from("bookings" as any)
-      .select("id,amount,advance_paid,status,room_id,check_in,check_out")
-      .lte("check_in", businessDate)
-      .gt("check_out", businessDate)
-      .not("status", "in", "(Cancelled,No-Show,Draft)"),
-    supabase.from("rooms" as any).select("id,room_type,active"),
-    supabase.from("booking_items" as any).select("booking_id,position,room_type,rooms,check_in,check_out"),
-    supabase.from("booking_room_assignments" as any).select("booking_id,room_id,created_at"),
-    supabase
-      .from("booking_payments" as any)
-      .select("amount,payment_mode,is_refund,occurred_at")
-      .gte("occurred_at", dayStart)
-      .lte("occurred_at", dayEnd),
+    staysQ,
+    roomsQ,
+    itemsQ,
+    assignmentsQ,
+    paymentsQ,
   ]);
 
   const activeRooms = (rooms ?? []).filter((r: any) => r.active !== false).length;

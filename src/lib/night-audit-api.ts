@@ -67,28 +67,40 @@ export async function setBusinessDate(date: string): Promise<void> {
 const PRE_ARRIVAL_ITEM = new Set(["Confirmed", "Pending", "Draft", ""]);
 const TERMINAL_ITEM = new Set(["Cancelled", "No-Show", "Removed", "Checked-Out"]);
 
-export async function getPendingForAudit(businessDate?: string, client: Db = db()): Promise<{
+export async function getPendingForAudit(
+  businessDate?: string,
+  client: Db = db(),
+  propertyId?: string,
+): Promise<{
   businessDate: string;
   pendingCheckIns: PendingBooking[];
   pendingCheckOuts: PendingBooking[];
 }> {
   const bd = businessDate ?? (await getBusinessDate(client));
-  const SELECT = "id,booking_reference,guest_name,phone,check_in,check_out,status,room_id,customer_id";
+  const SELECT = "id,booking_reference,guest_name,phone,check_in,check_out,status,room_id,customer_id,property_id";
+
+  let ciQuery = client.from("bookings" as any).select(SELECT)
+    .lte("check_in", bd)
+    .not("status", "in", "(Checked-Out,Cancelled,Stay Completed,No-Show)");
+  let coQuery = client.from("bookings" as any).select(SELECT)
+    .lt("check_out", bd)
+    .not("status", "in", "(Checked-Out,Cancelled,Stay Completed,No-Show,Draft)");
+  let roomsQuery = client.from("rooms" as any).select("id,room_number");
+
+  if (propertyId) {
+    ciQuery = ciQuery.eq("property_id", propertyId);
+    coQuery = coQuery.eq("property_id", propertyId);
+    roomsQuery = roomsQuery.eq("property_id", propertyId);
+  }
 
   const [{ data: ci }, { data: co }, { data: rooms }] = await Promise.all([
     // Candidate arrivals — parent arrival on/before the business date and not
     // in a terminal state. Item-level filtering happens below.
-    db().from("bookings" as any).select(SELECT)
-      .lte("check_in", bd)
-      .not("status", "in", "(Checked-Out,Cancelled,Stay Completed,No-Show)")
-      .order("check_in", { ascending: true }),
+    ciQuery.order("check_in", { ascending: true }),
     // UAT-037: only OVERDUE departures block (check_out < bd). Same-day
     // departures are processed during the audit itself.
-    db().from("bookings" as any).select(SELECT)
-      .lt("check_out", bd)
-      .not("status", "in", "(Checked-Out,Cancelled,Stay Completed,No-Show,Draft)")
-      .order("check_out", { ascending: true }),
-    db().from("rooms" as any).select("id,room_number"),
+    coQuery.order("check_out", { ascending: true }),
+    roomsQuery,
   ]);
 
   const candidateIds = Array.from(new Set([
@@ -98,7 +110,7 @@ export async function getPendingForAudit(businessDate?: string, client: Db = db(
 
   const itemsByBooking = new Map<string, any[]>();
   if (candidateIds.length > 0) {
-    const { data: items } = await db()
+    const { data: items } = await client
       .from("booking_items" as any)
       .select("booking_id,check_in,check_out,item_status")
       .in("booking_id", candidateIds);

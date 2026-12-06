@@ -15,8 +15,18 @@ import { bookingTimingLabels } from "@/lib/whatsapp-booking-timing";
 import { upsertLeadFromBookingEngine } from "@/lib/leads.functions";
 import { canCaptureWhatsAppLead, canShowWhatsAppPrice } from "@/lib/whatsapp-lead-capture";
 import { normalizeOrThrow } from "@/lib/phone";
+import {
+  DEFAULT_PROPERTY_ID,
+  formatPhoneForWa,
+  getPropertyDisplayName,
+  getPropertyDomainConfig,
+  resolvePropertyFromHost,
+} from "@/lib/property-domain";
 
 export const Route = createFileRoute("/whatsapp-booking")({
+  validateSearch: (search: Record<string, unknown>) => ({
+    property: typeof search.property === "string" ? search.property : undefined,
+  }),
   head: () => ({
     links: [
       { rel: "canonical", href: "https://book.hotelexcella.in/whatsapp-booking" },
@@ -132,6 +142,30 @@ function Counter({ label, value, min = 0, max, onChange }: { label: string; valu
 }
 
 function WhatsAppBooking() {
+  const routeSearch = Route.useSearch();
+  const propertyId = resolvePropertyFromHost(
+    typeof window !== "undefined" ? window.location.hostname : "",
+    routeSearch.property,
+  );
+  const isDefaultProperty = propertyId === DEFAULT_PROPERTY_ID;
+  const fallbackDomainCfg = getPropertyDomainConfig(propertyId);
+  const [propertyInfo, setPropertyInfo] = useState<{
+    id: string;
+    name: string;
+    address: string;
+    phone: string;
+  }>({
+    id: propertyId,
+    name: getPropertyDisplayName(propertyId),
+    address: "",
+    phone: fallbackDomainCfg.defaultPhone,
+  });
+  const hotelName = propertyInfo.name || getPropertyDisplayName(propertyId);
+  const hotelInitial = isDefaultProperty
+    ? "E"
+    : hotelName.replace(/^hotel\s+(the\s+)?/i, "").trim().charAt(0).toUpperCase() || "S";
+  const receptionWa = formatPhoneForWa(propertyInfo.phone) || RECEPTION_WA;
+
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [checkIn, setCheckIn] = useState(iso(0));
@@ -162,9 +196,29 @@ function WhatsAppBooking() {
   const leadPayload = estimate && canCaptureWhatsAppLead(name, phone, roomsReq, checkIn, checkOut) ? JSON.stringify({
     guest_name: name.trim().length >= 2 ? name.trim() : "WhatsApp enquiry", phone, check_in: checkIn, check_out: checkOut, adults, children, rooms: roomsReq,
     room_type_name: estimate.summary, estimated_total: estimate.pricing.total, source_channel: "WhatsApp",
-    notes: `Unsubmitted WhatsApp quote request. ${bookingTimingLabels(earlySlot, lateSlot).checkIn}; ${bookingTimingLabels(earlySlot, lateSlot).checkOut}`,
+    notes: `[${hotelName}] Unsubmitted WhatsApp quote request. ${bookingTimingLabels(earlySlot, lateSlot).checkIn}; ${bookingTimingLabels(earlySlot, lateSlot).checkOut}`,
   }) : null;
   const showPrice = canShowWhatsAppPrice(phone, roomsReq) && !!leadPayload && capturedPayload === leadPayload;
+
+  useEffect(() => {
+    setCounts({});
+    setPendingDraft(null);
+    setDone(null);
+    setPropertyInfo({
+      id: propertyId,
+      name: getPropertyDisplayName(propertyId),
+      address: "",
+      phone: getPropertyDomainConfig(propertyId).defaultPhone,
+    });
+  }, [propertyId]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (!isDefaultProperty) {
+      document.title = `${hotelName}, Vizag | Direct WhatsApp Booking`;
+    }
+  }, [hotelName, isDefaultProperty]);
+
   useEffect(() => {
     if (!leadPayload || done || busy || pendingDraft) return;
     let active = true;
@@ -185,12 +239,23 @@ function WhatsAppBooking() {
     setLoading(true);
     setAvailabilityError("");
     if (checkOut <= checkIn) { setLoading(false); return; }
-    getAvailability({ data: { check_in: checkIn, check_out: checkOut, guests: 2 } })
-      .then((r) => { if (active) setTypes(r.results); })
+    getAvailability({ data: { check_in: checkIn, check_out: checkOut, guests: 2, property_id: propertyId } })
+      .then((r) => {
+        if (!active) return;
+        setTypes(r.results);
+        if (r.property) {
+          setPropertyInfo({
+            id: r.property.id,
+            name: r.property.name || getPropertyDisplayName(propertyId),
+            address: r.property.address || "",
+            phone: r.property.phone || getPropertyDomainConfig(propertyId).defaultPhone,
+          });
+        }
+      })
       .catch(() => { if (active) { setTypes([]); setAvailabilityError("Availability could not be loaded. Please try again."); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [checkIn, checkOut]);
+  }, [checkIn, checkOut, propertyId]);
 
   async function submit() {
     setError("");
@@ -207,12 +272,12 @@ function WhatsAppBooking() {
       await captureQueue.current.catch(() => undefined);
       const timing = bookingTimingLabels(earlySlot, lateSlot);
       const draft = pendingDraft ?? await createWhatsAppDraft({
-        data: { selections, check_in: checkIn, check_out: checkOut, adults, children, early: earlySlot, late: lateSlot, guest_name: name.trim(), phone: intl },
+        data: { selections, check_in: checkIn, check_out: checkOut, adults, children, early: earlySlot, late: lateSlot, guest_name: name.trim(), phone: intl, property_id: propertyId },
       });
       setPendingDraft(draft);
       const conf = await confirmPayAtHotel({ data: { booking_id: draft.booking_id } });
-      const msg = `Hi Hotel Excella, please send me your best direct quote.\nRef: ${conf.reference}\nName: ${name.trim()}\nMobile: ${digits}\nStay: ${checkIn} to ${checkOut}\nRoom: ${label}\nGuests: ${adults} adults, ${children} children\nPublished rate: ${fmtINR(draft.total)} (incl. GST)\nCheck-in: ${timing.checkIn}\nCheck-out: ${timing.checkOut}\nPlease share your best discounted price.`;
-      const link = waLink(RECEPTION_WA, msg);
+      const msg = `Hi ${hotelName}, please send me your best direct quote.\nRef: ${conf.reference}\nName: ${name.trim()}\nMobile: ${digits}\nStay: ${checkIn} to ${checkOut}\nRoom: ${label}\nGuests: ${adults} adults, ${children} children\nPublished rate: ${fmtINR(draft.total)} (incl. GST)\nCheck-in: ${timing.checkIn}\nCheck-out: ${timing.checkOut}\nPlease share your best discounted price.`;
+      const link = waLink(receptionWa, msg);
       setDone({ ref: conf.reference, link });
       window.location.href = link;
     } catch (e: any) {
@@ -226,10 +291,10 @@ function WhatsAppBooking() {
     <div className="min-h-dvh bg-background text-foreground px-4 py-8 animate-in fade-in slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
       <div className="mx-auto max-w-md space-y-5">
         <header className="flex items-center justify-between gap-3 border-b border-primary/25 pb-4">
-          <a href="https://hotelexcella.in" className="group flex min-w-0 items-center gap-3" aria-label="Hotel Excella home">
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-primary/50 bg-primary/10 font-display text-xl text-primary" aria-hidden="true">E</span>
+          <a href={fallbackDomainCfg.websiteUrl} className="group flex min-w-0 items-center gap-3" aria-label={`${hotelName} home`}>
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-primary/50 bg-primary/10 font-display text-xl text-primary" aria-hidden="true">{hotelInitial}</span>
             <span className="min-w-0">
-              <span className="block font-display text-lg leading-tight text-foreground">Hotel Excella</span>
+              <span className="block font-display text-lg leading-tight text-foreground">{hotelName}</span>
               <span className="block text-[10px] font-medium uppercase tracking-[0.2em] text-primary">Visakhapatnam</span>
             </span>
           </a>
@@ -238,13 +303,21 @@ function WhatsAppBooking() {
           </span>
         </header>
 
-        <h1 className="font-display text-base leading-tight text-primary">Hotel Excella {"\u00b7"} Rooms in Visakhapatnam Near Beach Road</h1>
+        <h1 className="font-display text-base leading-tight text-primary">
+          {isDefaultProperty
+            ? `${hotelName} \u00b7 Rooms in Visakhapatnam Near Beach Road`
+            : `${hotelName} \u00b7 Direct Booking in Visakhapatnam`}
+        </h1>
 
         <Card className="luxe-card p-4 flex items-start gap-3 border-primary/40">
           <BadgeCheck className="h-5 w-5 text-primary shrink-0 mt-0.5" />
           <div>
             <p className="font-display text-base">Best Direct Quote</p>
-            <p className="text-xs text-muted-foreground">Minutes from Vizag Beach Road. Share your stay dates below to receive an instant direct discount quote directly on WhatsApp.</p>
+            <p className="text-xs text-muted-foreground">
+              {isDefaultProperty
+                ? "Minutes from Vizag Beach Road. Share your stay dates below to receive an instant direct discount quote directly on WhatsApp."
+                : `Book directly with ${hotelName}. Share your stay dates below to receive an instant direct discount quote on WhatsApp.`}
+            </p>
           </div>
         </Card>
 
@@ -299,7 +372,9 @@ function WhatsAppBooking() {
                   <div className="min-w-0"><p className="font-medium">{t.type}</p><p className="text-xs text-muted-foreground">{t.available} available</p></div>
                   <Counter label={t.type} value={counts[t.room_type_key] ?? 0} max={Math.min(t.available, 20)} onChange={(value) => setCounts((old) => ({ ...old, [t.room_type_key]: value }))} />
                 </div>
-                <a href={TOUR} target="_blank" rel="noreferrer" className="text-xs text-primary inline-flex items-center gap-1"><PlayCircle className="h-3.5 w-3.5" />Room tour</a>
+                {isDefaultProperty && (
+                  <a href={TOUR} target="_blank" rel="noreferrer" className="text-xs text-primary inline-flex items-center gap-1"><PlayCircle className="h-3.5 w-3.5" />Room tour</a>
+                )}
               </div>)}
               {!roomsReq && <p className="text-xs text-muted-foreground">Select at least one room.</p>}
               {selectionError && <p className="text-sm text-destructive" role="alert">{selectionError}</p>}
@@ -326,26 +401,27 @@ function WhatsAppBooking() {
           </Card>
         )}
         <section aria-labelledby="booking-faq-title" className="space-y-3">
-          <h2 id="booking-faq-title" className="font-display text-lg">Hotel Excella booking FAQs</h2>
+          <h2 id="booking-faq-title" className="font-display text-lg">{hotelName} booking FAQs</h2>
+          {isDefaultProperty && (
+            <details className="group rounded-lg border border-primary/20 p-3 transition-colors open:bg-primary/5">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium [&::-webkit-details-marker]:hidden"><span>Is Hotel Excella located close to the beach in Visakhapatnam?</span><ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-primary transition-transform duration-200 group-open:rotate-180" /></summary>
+              <p className="mt-2 text-sm text-muted-foreground">Yes, Hotel Excella offers quick, convenient access to Vizag Beach Road, Tenneti Park, and Kailasagiri, making it ideal for leisure, beach walks, and family trips.</p>
+            </details>
+          )}
           <details className="group rounded-lg border border-primary/20 p-3 transition-colors open:bg-primary/5">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium [&::-webkit-details-marker]:hidden"><span>Is Hotel Excella located close to the beach in Visakhapatnam?</span><ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-primary transition-transform duration-200 group-open:rotate-180" /></summary>
-            <p className="mt-2 text-sm text-muted-foreground">Yes, Hotel Excella offers quick, convenient access to Vizag Beach Road, Tenneti Park, and Kailasagiri, making it ideal for leisure, beach walks, and family trips.</p>
-          </details>
-          <details className="group rounded-lg border border-primary/20 p-3 transition-colors open:bg-primary/5">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium [&::-webkit-details-marker]:hidden"><span>How do I get the lowest room tariff for Hotel Excella Vizag?</span><ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-primary transition-transform duration-200 group-open:rotate-180" /></summary>
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium [&::-webkit-details-marker]:hidden"><span>How do I get the lowest room tariff for {hotelName} Vizag?</span><ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-primary transition-transform duration-200 group-open:rotate-180" /></summary>
             <p className="mt-2 text-sm text-muted-foreground">Booking directly through our official WhatsApp form guarantees our best direct price with zero OTA commissions and exclusive complimentary stay perks.</p>
           </details>
           <details className="group rounded-lg border border-primary/20 p-3 transition-colors open:bg-primary/5">
-            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium [&::-webkit-details-marker]:hidden"><span>What are the check-in and check-out timings at Hotel Excella?</span><ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-primary transition-transform duration-200 group-open:rotate-180" /></summary>
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium [&::-webkit-details-marker]:hidden"><span>What are the check-in and check-out timings at {hotelName}?</span><ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-primary transition-transform duration-200 group-open:rotate-180" /></summary>
             <p className="mt-2 text-sm text-muted-foreground">Standard check-in is at 1:00 PM and check-out is at 11:00 AM. Early check-in or late check-out can be requested when submitting your WhatsApp booking details.</p>
           </details>
           <details className="group rounded-lg border border-primary/20 p-3 transition-colors open:bg-primary/5">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium [&::-webkit-details-marker]:hidden"><span>Are couple-friendly and family bookings accepted?</span><ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-primary transition-transform duration-200 group-open:rotate-180" /></summary>
-            <p className="mt-2 text-sm text-muted-foreground">Yes, Hotel Excella welcomes families, couples, and corporate travelers with seamless check-in and 24/7 front desk support.</p>
+            <p className="mt-2 text-sm text-muted-foreground">Yes, {hotelName} welcomes families, couples, and corporate travelers with seamless check-in and 24/7 front desk support.</p>
           </details>
         </section>
       </div>
     </div>
   );
 }
-

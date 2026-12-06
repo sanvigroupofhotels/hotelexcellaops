@@ -24,6 +24,7 @@ export interface StaffRow { id: string; user_id: string; name: string; mobile: s
 export interface ExpenseTypeRow { id: string; user_id: string; name: string; active: boolean; created_at: string; updated_at: string; }
 export interface CashTxRow {
   id: string; user_id: string;
+  property_id?: string;
   kind: "collection" | "expense";
   type_name: string; description: string | null;
   guest_name: string | null; guest_mobile: string | null; room_number: string | null;
@@ -87,6 +88,7 @@ export async function updateExpenseType(id: string, patch: Partial<Pick<ExpenseT
 
 // ---------- Cash Transactions ----------
 export interface CashTxInput {
+  property_id?: string;
   kind: "collection" | "expense";
   type_name: string;
   description?: string | null;
@@ -102,9 +104,13 @@ export interface CashTxInput {
   occurred_at?: string;
 }
 
-export async function listCashTx(opts?: { from?: string; to?: string; includeInactive?: boolean }, client: Db = supabase) {
+export async function listCashTx(
+  opts?: { from?: string; to?: string; includeInactive?: boolean; propertyId?: string },
+  client: Db = supabase,
+) {
   let q = client.from("cash_transactions" as any).select("*");
   if (!opts?.includeInactive) q = q.eq("active", true);
+  if (opts?.propertyId) q = q.eq("property_id", opts.propertyId);
   if (opts?.from) q = q.gte("occurred_at", opts.from);
   if (opts?.to) q = q.lte("occurred_at", opts.to);
   const { data, error } = await q.order("occurred_at", { ascending: false }).limit(500);
@@ -112,15 +118,17 @@ export async function listCashTx(opts?: { from?: string; to?: string; includeIna
   return (data ?? []) as unknown as CashTxRow[];
 }
 
-export async function getCurrentCashBalance() {
+export async function getCurrentCashBalance(propertyIdOrContext?: string | unknown) {
+  const propertyId = typeof propertyIdOrContext === "string" ? propertyIdOrContext : undefined;
   let from = 0;
   let balance = 0;
   while (true) {
-    const { data, error } = await supabase
+    let q = supabase
       .from("cash_transactions" as any)
       .select("kind, amount")
-      .eq("active", true)
-      .range(from, from + 999);
+      .eq("active", true);
+    if (propertyId) q = q.eq("property_id", propertyId);
+    const { data, error } = await q.range(from, from + 999);
     if (error) throw error;
     const rows = (data ?? []) as unknown as Array<{ kind: "collection" | "expense"; amount: number }>;
     balance += rows.reduce((sum, t) => sum + (t.kind === "collection" ? Number(t.amount) : -Number(t.amount)), 0);
@@ -153,10 +161,16 @@ export async function createCashTx(input: CashTxInput) {
   if (!user) throw new Error("Not signed in");
   const normalized = canonicalizeCashPhone(input);
   validate(normalized);
+  let propertyId = normalized.property_id;
+  if (!propertyId && typeof window !== "undefined") {
+    const { getActivePropertyIdSnapshot } = await import("@/context/property-context");
+    propertyId = getActivePropertyIdSnapshot();
+  }
   const row: any = {
     user_id: user.id, modified_by: user.id,
     occurred_at: normalized.occurred_at ?? new Date().toISOString(),
     ...normalized,
+    ...(propertyId ? { property_id: propertyId } : {}),
   };
   const { data, error } = await supabase.from("cash_transactions" as any).insert(row).select().single();
   if (error) throw error;

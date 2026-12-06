@@ -125,7 +125,8 @@ function LeadWorkspace({ lead, onLost }: { lead: Lead; onLost: () => void }) {
       const b = await getBooking(lead.booking_id);
       if (!b) throw new Error("Booking unavailable");
       await issueBookingToken({ data: { booking_id: b.id } });
-      return paymentLinkMessage(b, `https://guest.hotelexcella.in/portal/${b.booking_reference}`);
+      const { getGuestPortalUrl } = await import("@/lib/property-domain");
+      return paymentLinkMessage(b, getGuestPortalUrl(b.property_id, b.booking_reference));
     }, onSuccess: (message) => { setText(message); toast.success("Payment message ready"); },
     onError: (e) => toast.error(e.message),
   });

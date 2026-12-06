@@ -14,6 +14,13 @@ import { applyTaxes } from "@/lib/pricing";
 import { buildRoomTypeAvailability, normalizeRoomTypeKey } from "@/lib/room-type-availability-core";
 import { buildEngineRoomLines } from "@/lib/whatsapp-booking-timing";
 import { planWhatsAppRooms, roomSelectionsSchema } from "@/lib/whatsapp-booking-selection";
+import { resolveBranding } from "@/lib/branding";
+import { mergePropertyBranding, type PropertyBrandingRecord } from "@/lib/invoice-data";
+import {
+  DEFAULT_PROPERTY_ID,
+  DEFAULT_RECEPTION_PHONE,
+  getPropertyDisplayName,
+} from "@/lib/property-domain";
 
 
 const DRAFT_TTL_MIN = 15;
@@ -30,14 +37,27 @@ function isWeekendISO(iso: string): boolean {
   return d === 5 || d === 6;
 }
 
-function genReference(): string {
-  // BE-YYMMDD-XXXX
+function genReference(bookingPrefix?: string | null, propertyId?: string | null): string {
+  // BE-YYMMDD-XXXX for default Excella; <booking_prefix>YYMMDD-XXXX (e.g. TSIB-YYMMDD-XXXX) for secondary properties
   const d = new Date();
   const yy = String(d.getFullYear()).slice(2);
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
   const rnd = Math.random().toString(36).slice(2, 6).toUpperCase();
+  const cleanPrefix = (bookingPrefix ?? "").trim();
+  if (propertyId && propertyId !== DEFAULT_PROPERTY_ID && cleanPrefix) {
+    return `${cleanPrefix}${yy}${mm}${dd}-${rnd}`;
+  }
   return `BE-${yy}${mm}${dd}-${rnd}`;
+}
+
+async function loadPropertyRow(supabaseAdmin: any, propertyId: string): Promise<PropertyBrandingRecord | null> {
+  const { data } = await supabaseAdmin
+    .from("properties" as any)
+    .select("*")
+    .eq("id", propertyId)
+    .maybeSingle();
+  return (data ?? null) as PropertyBrandingRecord | null;
 }
 
 function randomToken(): string {
@@ -50,12 +70,21 @@ function randomToken(): string {
 // getEngineConfig — branding + payment toggles + tax + room types catalog
 // ----------------------------------------------------------------------------
 export const getEngineConfig = createServerFn({ method: "GET" })
-  .handler(async () => {
+  .inputValidator((input: { property_id?: string } | undefined) =>
+    z.object({
+      property_id: z.string().optional().default(DEFAULT_PROPERTY_ID),
+    }).parse(input ?? {}),
+  )
+  .handler(async ({ data }) => {
+    const propertyId = data.property_id || DEFAULT_PROPERTY_ID;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    const { data: settingRows } = await supabaseAdmin
-      .from("app_settings")
-      .select("key,value");
+    const [{ data: settingRows }, propertyRow, { data: rooms }, { data: rates }] = await Promise.all([
+      supabaseAdmin.from("app_settings").select("key,value"),
+      loadPropertyRow(supabaseAdmin, propertyId),
+      supabaseAdmin.from("rooms").select("id,room_type,active").eq("active", true).eq("property_id", propertyId),
+      supabaseAdmin.from("room_rates").select("room_type,default_rate,weekday_rate,weekend_rate").eq("property_id", propertyId),
+    ]);
 
     const settings: Record<string, any> = {};
     for (const r of (settingRows ?? []) as any[]) settings[r.key] = r.value ?? {};
@@ -66,11 +95,7 @@ export const getEngineConfig = createServerFn({ method: "GET" })
     const payment = settings.payment_settings ?? {};
     const tax = settings.tax ?? {};
 
-    // Room catalogue: group active rooms by type, get default rate from room_rates
-    const [{ data: rooms }, { data: rates }] = await Promise.all([
-      supabaseAdmin.from("rooms").select("id,room_type,active").eq("active", true),
-      supabaseAdmin.from("room_rates").select("room_type,default_rate,weekday_rate,weekend_rate"),
-    ]);
+    const mergedBranding = mergePropertyBranding(resolveBranding(branding, hotel), propertyRow, propertyId);
 
     const byType: Record<string, { type: string; count: number }> = {};
     for (const r of (rooms ?? []) as any[]) {
@@ -88,18 +113,25 @@ export const getEngineConfig = createServerFn({ method: "GET" })
       weekend_rate: Number(ratesByType[t.type]?.weekend_rate ?? ratesByType[t.type]?.default_rate ?? 0),
     }));
 
+    const hotelName = (propertyRow?.name || mergedBranding.name || getPropertyDisplayName(propertyId)).trim();
+    const hotelPhone = (propertyRow?.phone || mergedBranding.phone || DEFAULT_RECEPTION_PHONE).trim();
+
     return {
+      property_id: propertyId,
       hotel: {
-        name: hotel.name ?? "Hotel Excella",
-        logo_url: hotel.logo_url ?? "",
-        address: hotel.address ?? "",
-        phone: hotel.phone ?? "",
-        email: hotel.email ?? "",
-        gstin: hotel.gstin ?? "",
+        name: hotelName,
+        logo_url: mergedBranding.logo_url || "",
+        address: (propertyRow?.address || mergedBranding.address || "").trim(),
+        phone: hotelPhone,
+        email: (propertyRow?.email || mergedBranding.email || "").trim(),
+        gstin: (propertyRow?.gstin || mergedBranding.gstin || "").trim(),
       },
       branding: {
-        welcome_message: branding.welcome_message ?? "",
-        hero_image_url: branding.hero_image_url ?? "",
+        welcome_message:
+          propertyId === DEFAULT_PROPERTY_ID
+            ? (branding.welcome_message ?? "")
+            : `Welcome to ${hotelName}`,
+        hero_image_url: propertyId === DEFAULT_PROPERTY_ID ? (branding.hero_image_url ?? "") : "",
       },
       ops: {
         check_in_time: ops.check_in_time ?? "13:00",
@@ -125,39 +157,54 @@ export const getAvailability = createServerFn({ method: "POST" })
       check_in: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       check_out: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       guests: z.number().int().min(1).max(10).default(2),
+      property_id: z.string().optional().default(DEFAULT_PROPERTY_ID),
     }).parse(input),
   )
   .handler(async ({ data }) => {
     if (data.check_out <= data.check_in) {
       throw new Error("Check-out must be after check-in.");
     }
+    const propertyId = data.property_id || DEFAULT_PROPERTY_ID;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
     const nights = nightsBetween(data.check_in, data.check_out);
 
-    const [{ data: rooms }, { data: rates }, { data: overrides }, { data: settingRows }, { data: bookingRows }, { data: itemRows }, { data: maintRows }] =
-      await Promise.all([
-        supabaseAdmin.from("rooms").select("id,room_type").eq("active", true),
-        supabaseAdmin.from("room_rates").select("room_type,default_rate,weekday_rate,weekend_rate"),
-        supabaseAdmin.from("rate_overrides").select("room_type,date,rate").gte("date", data.check_in).lt("date", data.check_out),
-        supabaseAdmin.from("app_settings").select("key,value").eq("key", "tax"),
-        supabaseAdmin
-          .from("bookings")
-          .select("id,room_id,room_details,check_in,check_out,status,draft_expires_at")
-          .lt("check_in", data.check_out)
-          .gte("check_out", data.check_in),
-        supabaseAdmin
-          .from("booking_items" as any)
-          .select("booking_id, room_type, rooms, check_in, check_out, item_status, bookings!inner(id, status, draft_expires_at)")
-          .lt("check_in", data.check_out)
-          .gte("check_out", data.check_in),
-        supabaseAdmin
-          .from("room_maintenance")
-          .select("room_id,start_date,end_date,active,rooms!inner(room_type)")
-          .eq("active", true)
-          .lt("start_date", data.check_out)
-          .gt("end_date", data.check_in),
-      ]);
+    const [
+      { data: rooms },
+      { data: rates },
+      { data: overrides },
+      { data: settingRows },
+      { data: bookingRows },
+      { data: itemRows },
+      { data: maintRows },
+      propertyRow,
+    ] = await Promise.all([
+      supabaseAdmin.from("rooms").select("id,room_type").eq("active", true).eq("property_id", propertyId),
+      supabaseAdmin.from("room_rates").select("room_type,default_rate,weekday_rate,weekend_rate").eq("property_id", propertyId),
+      supabaseAdmin.from("rate_overrides").select("room_type,date,rate").gte("date", data.check_in).lt("date", data.check_out),
+      supabaseAdmin.from("app_settings").select("key,value").eq("key", "tax"),
+      supabaseAdmin
+        .from("bookings")
+        .select("id,room_id,room_details,check_in,check_out,status,draft_expires_at")
+        .eq("property_id", propertyId)
+        .lt("check_in", data.check_out)
+        .gte("check_out", data.check_in),
+      supabaseAdmin
+        .from("booking_items" as any)
+        .select("booking_id, room_type, rooms, check_in, check_out, item_status, bookings!inner(id, status, draft_expires_at, property_id)")
+        .eq("property_id", propertyId)
+        .eq("bookings.property_id", propertyId)
+        .lt("check_in", data.check_out)
+        .gte("check_out", data.check_in),
+      supabaseAdmin
+        .from("room_maintenance")
+        .select("room_id,start_date,end_date,active,rooms!inner(room_type, property_id)")
+        .eq("active", true)
+        .eq("rooms.property_id", propertyId)
+        .lt("start_date", data.check_out)
+        .gt("end_date", data.check_in),
+      loadPropertyRow(supabaseAdmin, propertyId),
+    ]);
 
     const tax_rate = Number(((settingRows ?? [])[0]?.value as any)?.rate ?? 0.05);
 
@@ -227,7 +274,19 @@ export const getAvailability = createServerFn({ method: "POST" })
       };
     }).sort((a, b) => a.subtotal - b.subtotal);
 
-    return { nights, results };
+    return {
+      nights,
+      results,
+      property: {
+        id: propertyId,
+        name: (propertyRow?.name || getPropertyDisplayName(propertyId)).trim(),
+        address: (propertyRow?.address || "").trim(),
+        phone: (propertyRow?.phone || DEFAULT_RECEPTION_PHONE).trim(),
+        gstin: (propertyRow?.gstin || "").trim(),
+        booking_prefix: propertyRow?.booking_prefix ?? null,
+        invoice_prefix: propertyRow?.invoice_prefix ?? null,
+      },
+    };
   });
 
 // Mixed-category WhatsApp drafts use the same availability, allocation and pricing engines.
@@ -239,11 +298,13 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
     guest_name: z.string().trim().min(2).max(120), phone: z.string().trim().min(8).max(20),
     early: z.enum(["10-13", "8-10", "6-8", "before-6"]).nullable(),
     late: z.enum(["upto-2pm", "2-4pm", "after-4pm"]).nullable(),
+    property_id: z.string().optional().default(DEFAULT_PROPERTY_ID),
   }).parse(input))
   .handler(async ({ data }) => {
+    const propertyId = data.property_id || DEFAULT_PROPERTY_ID;
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
     if (data.check_in < today || data.check_out <= data.check_in || nightsBetween(data.check_in, data.check_out) > 365) throw new Error("Please choose valid stay dates.");
-    const availability = await getAvailability({ data: { check_in: data.check_in, check_out: data.check_out, guests: 2 } });
+    const availability = await getAvailability({ data: { check_in: data.check_in, check_out: data.check_out, guests: 2, property_id: propertyId } });
     const plan = planWhatsAppRooms({ ...data, categories: availability.results });
     const phone = normalizeOrThrow(data.phone);
     const userId = await getSystemUserId();
@@ -256,10 +317,10 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
       if (error) throw error;
       customerId = created.id;
     }
-    const reference = genReference();
+    const reference = genReference(availability.property?.booking_prefix, propertyId);
     const expires = new Date(Date.now() + DRAFT_TTL_MIN * 60000).toISOString();
     const booking = {
-      user_id: userId, customer_id: customerId, booking_reference: reference, guest_name: data.guest_name, phone,
+      user_id: userId, customer_id: customerId, property_id: propertyId, booking_reference: reference, guest_name: data.guest_name, phone,
       check_in: data.check_in, check_out: data.check_out, adults: data.adults, children: data.children, guests: data.adults + data.children,
       room_details: plan.summary, subtotal: plan.pricing.subtotal, taxes: plan.pricing.taxes, tax_rate: plan.pricing.taxRate, amount: plan.pricing.total,
       status: "Draft", source_channel: SOURCE, lead_source: "WhatsApp", draft_expires_at: expires,
@@ -268,9 +329,18 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
     // One transaction locks inventory, validates every night and writes all room rows.
     const { data: bookingId, error } = await supabaseAdmin.rpc("create_whatsapp_room_draft" as any, { p_booking: booking, p_items: plan.items } as any);
     if (error) throw new Error(error.message);
-    const { error: grossError } = await supabaseAdmin.from("bookings").update({ total_override: plan.pricing.total, taxes_included: true } as any).eq("id", String(bookingId));
+    const { error: grossError } = await supabaseAdmin
+      .from("bookings")
+      .update({ total_override: plan.pricing.total, taxes_included: true, property_id: propertyId } as any)
+      .eq("id", String(bookingId));
     if (grossError) throw new Error(grossError.message);
-    return { booking_id: String(bookingId), reference, total: plan.pricing.total };
+    if (propertyId !== DEFAULT_PROPERTY_ID) {
+      await supabaseAdmin
+        .from("booking_items" as any)
+        .update({ property_id: propertyId } as any)
+        .eq("booking_id", String(bookingId));
+    }
+    return { booking_id: String(bookingId), reference, total: plan.pricing.total, property_id: propertyId };
   });
 
 // ----------------------------------------------------------------------------
@@ -301,9 +371,11 @@ export const createDraftBooking = createServerFn({ method: "POST" })
       rooms: z.number().int().min(1).max(20).optional(),
       early_check_in_slot: z.enum(["10-13", "8-10", "6-8", "before-6"]).nullable().optional(),
       late_check_out_slot: z.enum(["upto-2pm", "2-4pm", "after-4pm"]).nullable().optional(),
+      property_id: z.string().optional().default(DEFAULT_PROPERTY_ID),
     }).parse(input),
   )
   .handler(async ({ data }) => {
+    const propertyId = data.property_id || DEFAULT_PROPERTY_ID;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     // WhatsApp requests persist per-room lines through the canonical allocation and pricing engines.
     const holdRooms = async (bookingId: string, subtotal: number, nights: number) => {
@@ -344,6 +416,7 @@ export const createDraftBooking = createServerFn({ method: "POST" })
       .select("id, booking_reference, draft_expires_at, status")
       .eq("status", "Draft")
       .eq("source_channel", SOURCE)
+      .eq("property_id", propertyId)
       .eq("phone", phone)
       .eq("check_in", data.check_in)
       .eq("check_out", data.check_out)
@@ -352,28 +425,33 @@ export const createDraftBooking = createServerFn({ method: "POST" })
       .limit(1)
       .maybeSingle();
 
-    const [{ data: rooms }, { data: ratesAll }, { data: overrides }, { data: bookingRows }, { data: itemRows }, { data: maintRows }, { data: settingRows }] =
+    const [{ data: rooms }, { data: ratesAll }, { data: overrides }, { data: bookingRows }, { data: itemRows }, { data: maintRows }, { data: settingRows }, propertyRow] =
       await Promise.all([
-        supabaseAdmin.from("rooms").select("id,room_type").eq("active", true).in("room_type", typeCandidates),
-        supabaseAdmin.from("room_rates").select("*").in("room_type", typeCandidates),
+        supabaseAdmin.from("rooms").select("id,room_type").eq("active", true).eq("property_id", propertyId).in("room_type", typeCandidates),
+        supabaseAdmin.from("room_rates").select("*").eq("property_id", propertyId).in("room_type", typeCandidates),
         supabaseAdmin.from("rate_overrides").select("room_type,date,rate").in("room_type", typeCandidates).gte("date", data.check_in).lt("date", data.check_out),
         supabaseAdmin
           .from("bookings")
           .select("id,room_id,room_details,check_in,check_out,status,draft_expires_at")
+          .eq("property_id", propertyId)
           .lt("check_in", data.check_out)
           .gte("check_out", data.check_in),
         supabaseAdmin
           .from("booking_items" as any)
-          .select("booking_id, room_type, rooms, check_in, check_out, item_status, bookings!inner(id, status, draft_expires_at)")
+          .select("booking_id, room_type, rooms, check_in, check_out, item_status, bookings!inner(id, status, draft_expires_at, property_id)")
+          .eq("property_id", propertyId)
+          .eq("bookings.property_id", propertyId)
           .lt("check_in", data.check_out)
           .gte("check_out", data.check_in),
         supabaseAdmin
           .from("room_maintenance")
-          .select("room_id,active,start_date,end_date,rooms!inner(room_type)")
+          .select("room_id,active,start_date,end_date,rooms!inner(room_type, property_id)")
           .eq("active", true)
+          .eq("rooms.property_id", propertyId)
           .lt("start_date", data.check_out)
           .gt("end_date", data.check_in),
         supabaseAdmin.from("app_settings").select("value").eq("key", "tax").maybeSingle(),
+        loadPropertyRow(supabaseAdmin, propertyId),
       ]);
 
     const rates = (ratesAll ?? [])[0] ?? null;
@@ -487,11 +565,12 @@ export const createDraftBooking = createServerFn({ method: "POST" })
       };
     }
 
-    const reference = genReference();
+    const reference = genReference(propertyRow?.booking_prefix, propertyId);
 
     const { data: ins, error: bErr } = await supabaseAdmin.from("bookings").insert({
       user_id: systemUserId,
       customer_id: customerId,
+      property_id: propertyId,
       booking_reference: reference,
       guest_name: data.guest_name,
       phone,
@@ -783,17 +862,23 @@ export const getConfirmation = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id, booking_reference, guest_name, phone, email, check_in, check_out, room_details, adults, children, guests, amount, advance_paid, status, pay_at_hotel, source_channel")
+      .select("id, property_id, booking_reference, guest_name, phone, email, check_in, check_out, room_details, adults, children, guests, amount, advance_paid, status, pay_at_hotel, source_channel")
       .eq("booking_reference", data.reference)
       .eq("source_channel", SOURCE)
       .maybeSingle();
     if (!b) throw new Error("Booking not found");
 
-    const { data: tok } = await supabaseAdmin
-      .from("booking_tokens").select("token").eq("booking_id", (b as any).id)
-      .is("revoked_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle();
+    const propertyId = ((b as any).property_id as string | null) || DEFAULT_PROPERTY_ID;
+    const [{ data: tok }, propertyRow] = await Promise.all([
+      supabaseAdmin
+        .from("booking_tokens").select("token").eq("booking_id", (b as any).id)
+        .is("revoked_at", null).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+      loadPropertyRow(supabaseAdmin, propertyId),
+    ]);
 
     return {
+      propertyId,
+      propertyName: (propertyRow?.name || getPropertyDisplayName(propertyId)).trim(),
       reference: (b as any).booking_reference,
       guestName: (b as any).guest_name,
       phone: (b as any).phone,

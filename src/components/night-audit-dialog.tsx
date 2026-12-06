@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { useCheckInController } from "@/lib/check-in-flow";
 import { useUserRole } from "@/hooks/use-role";
+import { useActivePropertyId } from "@/context/property-context";
 import { BOOKING_CANCELLATION_DENIED } from "@/lib/booking-cancellation-access";
 import { Button } from "@/components/ui/button";
 import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
@@ -30,6 +31,7 @@ export function NightAuditDialog({ open, onClose, inline = false }: { open: bool
   const qc = useQueryClient();
   const [busyId, setBusyId] = useState<string | null>(null);
   const { canManage } = useUserRole();
+  const activePropertyId = useActivePropertyId();
   const [cancelTarget, setCancelTarget] = useState<{ id: string; name: string } | null>(null);
   const [payFor, setPayFor] = useState<{ id: string; customerId: string | null; maxAmount: number } | null>(null);
   const refreshAll = () => {
@@ -39,8 +41,8 @@ export function NightAuditDialog({ open, onClose, inline = false }: { open: bool
   };
 
   const { data, isLoading, refetch } = useQuery({
-    queryKey: ["night-audit-pending"],
-    queryFn: () => getPendingForAudit(),
+    queryKey: ["night-audit-pending", activePropertyId],
+    queryFn: () => getPendingForAudit(undefined, undefined, activePropertyId),
     enabled: open,
     refetchOnWindowFocus: false,
   });
