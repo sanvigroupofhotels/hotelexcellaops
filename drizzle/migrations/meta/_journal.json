@@ -225,6 +225,13 @@
       "when": 1796546302269,
       "tag": "0031_fix_housekeeping_room_policy_recursion",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1796548924552,
+      "tag": "0032_restore_hexb_5f30af_and_room_details_sync_trigger",
+      "breakpoints": true
     }
   ]
 }
