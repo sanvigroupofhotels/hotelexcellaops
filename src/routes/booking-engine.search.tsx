@@ -8,6 +8,7 @@ import { z } from "zod";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { getAvailability } from "@/lib/booking-engine.functions";
+import { resolvePropertyFromHost } from "@/lib/property-domain";
 import { getRoomMeta } from "@/lib/booking-engine-rooms";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -33,10 +34,14 @@ function SearchPage() {
   const search = useSearch({ from: "/booking-engine/search" });
   const navigate = useNavigate();
   const fn = useServerFn(getAvailability);
+  const propertyId = resolvePropertyFromHost(
+    typeof window !== "undefined" ? window.location.hostname : "",
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("property") : null,
+  );
   const q = useQuery({
-    queryKey: ["be", "avail", search],
+    queryKey: ["be", "avail", search, propertyId],
     queryFn: () =>
-      fn({ data: { check_in: search.check_in, check_out: search.check_out, guests: search.guests } }),
+      fn({ data: { check_in: search.check_in, check_out: search.check_out, guests: search.guests, property_id: propertyId } }),
   });
 
   return (

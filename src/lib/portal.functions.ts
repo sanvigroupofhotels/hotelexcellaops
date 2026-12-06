@@ -13,7 +13,9 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { formatHotelTime } from "@/lib/time-format";
-import { loadInvoiceData } from "@/lib/invoice-data";
+import { loadInvoiceData, mergePropertyBranding, type PropertyBrandingRecord } from "@/lib/invoice-data";
+import { resolveBranding } from "@/lib/branding";
+import { DEFAULT_PROPERTY_ID, DEFAULT_RECEPTION_PHONE, getPropertyDisplayName } from "@/lib/property-domain";
 import { computePricing, discountPercentage, aggregateGuests } from "@/lib/pricing";
 import { rowToLineItem } from "@/lib/booking-items-api";
 
@@ -23,15 +25,17 @@ async function getPortalPresentationSettings(supabaseAdmin: any) {
   const { data } = await supabaseAdmin
     .from("app_settings")
     .select("key,value")
-    .in("key", ["ops", "branding"]);
+    .in("key", ["ops", "branding", "hotel"]);
   const settings = new Map((data ?? []).map((row: any) => [row.key, row.value ?? {}]));
   const ops = (settings.get("ops") ?? {}) as Record<string, unknown>;
   const branding = (settings.get("branding") ?? {}) as Record<string, unknown>;
+  const hotel = (settings.get("hotel") ?? {}) as Record<string, unknown>;
   const checkInTime = typeof ops.check_in_time === "string" ? ops.check_in_time : "13:00";
   const checkOutTime = typeof ops.check_out_time === "string" ? ops.check_out_time : "11:00";
   return {
     checkInTime: formatHotelTime(checkInTime),
     checkOutTime: formatHotelTime(checkOutTime),
+    resolvedBranding: resolveBranding(branding, hotel),
     branding: {
       invoice_footer: typeof branding.invoice_footer === "string" ? branding.invoice_footer : "Thank you for staying with us.",
       signature_url: typeof branding.signature_url === "string" ? branding.signature_url : "",
@@ -225,7 +229,7 @@ export const getPortalBooking = createServerFn({ method: "POST" })
     const { data: b, error: bErr } = await supabaseAdmin
       .from("bookings")
       .select(
-        "id, customer_id, booking_reference, guest_name, phone, email, check_in, check_out, room_details, guests, amount, advance_paid, subtotal, taxes, tax_rate, taxes_included, total_override, part_payment_type, part_payment_value, status, allow_full_payment, allow_part_payment, allow_pay_at_hotel, expected_arrival_at, expected_departure_at, emergency_contact_name, emergency_contact_phone, special_requests",
+        "id, property_id, customer_id, booking_reference, guest_name, phone, email, check_in, check_out, room_details, guests, amount, advance_paid, subtotal, taxes, tax_rate, taxes_included, total_override, part_payment_type, part_payment_value, status, allow_full_payment, allow_part_payment, allow_pay_at_hotel, expected_arrival_at, expected_departure_at, emergency_contact_name, emergency_contact_phone, special_requests",
       )
       .eq("id", (bookingLite as any).id)
       .maybeSingle();
@@ -323,10 +327,30 @@ export const getPortalBooking = createServerFn({ method: "POST" })
     if (ptype === "fixed") minPartPayment = pval;
     else if (ptype === "percent") minPartPayment = Math.round((payable * pval) / 100);
 
-    const presentation = await getPortalPresentationSettings(supabaseAdmin);
+    const propertyId = ((b as any).property_id as string | null) || DEFAULT_PROPERTY_ID;
+    const [presentation, propRes] = await Promise.all([
+      getPortalPresentationSettings(supabaseAdmin),
+      supabaseAdmin
+        .from("properties" as any)
+        .select("*")
+        .eq("id", propertyId)
+        .maybeSingle(),
+    ]);
+    const propRow = (propRes?.data ?? null) as PropertyBrandingRecord | null;
+    const mergedIdentity = mergePropertyBranding(presentation.resolvedBranding, propRow, propertyId);
+    const property = {
+      id: propertyId,
+      name: (propRow?.name || mergedIdentity.name || getPropertyDisplayName(propertyId)).trim(),
+      address: (propRow?.address || mergedIdentity.address || "").trim(),
+      phone: (propRow?.phone || mergedIdentity.phone || DEFAULT_RECEPTION_PHONE).trim(),
+      email: (propRow?.email || mergedIdentity.email || "").trim(),
+      gstin: (propRow?.gstin || mergedIdentity.gstin || "").trim(),
+    };
 
     return {
       bookingId: (b as any).id,
+      propertyId,
+      property,
       reference: (b as any).booking_reference,
       guestName: (b as any).guest_name,
       phone: (b as any).phone ?? "",
@@ -497,10 +521,17 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
       await resolvePortalRef(data.token);
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id, amount, advance_paid, booking_reference, guest_name, phone, status")
+      .select("id, property_id, amount, advance_paid, booking_reference, guest_name, phone, status")
       .eq("id", (bLite as any).id)
       .maybeSingle();
     if (!b) throw new Error("Booking not found");
+    const orderPropertyId = ((b as any).property_id as string | null) || DEFAULT_PROPERTY_ID;
+    const { data: orderProp } = await supabaseAdmin
+      .from("properties" as any)
+      .select("name")
+      .eq("id", orderPropertyId)
+      .maybeSingle();
+    const propertyName = ((orderProp as any)?.name as string | undefined)?.trim() || getPropertyDisplayName(orderPropertyId);
     if ((b as any).status === "Cancelled" || (b as any).status === "No-Show") {
       throw new Error("This booking is closed. Please contact reception.");
     }
@@ -597,6 +628,7 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
       bookingReference: (b as any).booking_reference,
       guestName: (b as any).guest_name,
       phone: (b as any).phone,
+      propertyName,
     };
   });
 

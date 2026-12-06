@@ -6,6 +6,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { getConfirmation } from "@/lib/booking-engine.functions";
+import { getGuestPortalUrl, getPropertyDisplayName } from "@/lib/property-domain";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CheckCircle2, Calendar, BedDouble, Users, Phone, ExternalLink, Loader2 } from "lucide-react";
@@ -56,11 +57,12 @@ function ConfirmationPage() {
   }
 
   const b = q.data;
+  const hotelName = (b as any).propertyName || getPropertyDisplayName((b as any).propertyId);
   // v1.1 UAT-030 — guest-facing URL uses booking reference (server-side
   // resolvePortalRef accepts either token OR reference).
-  const portalUrl = b.reference ? `https://guest.hotelexcella.in/portal/${b.reference}` : "";
+  const portalUrl = b.reference ? getGuestPortalUrl((b as any).propertyId, b.reference) : "";
   const waText = encodeURIComponent(
-    `Hello ${b.guestName},\n\nYour booking at Hotel Excella is confirmed.\n\nRef: ${b.reference}\nCheck-In: ${b.checkIn}\nCheck-Out: ${b.checkOut}\nRoom: ${b.roomType}\nGuests: ${formatGuestParty(b)}\nTotal: ${inr(b.amount)}${b.payAtHotel ? "\nPayment: Pay at Hotel" : `\nPaid: ${inr(b.advancePaid)}`}\n\nView booking: ${portalUrl}`,
+    `Hello ${b.guestName},\n\nYour booking at ${hotelName} is confirmed.\n\nRef: ${b.reference}\nCheck-In: ${b.checkIn}\nCheck-Out: ${b.checkOut}\nRoom: ${b.roomType}\nGuests: ${formatGuestParty(b)}\nTotal: ${inr(b.amount)}${b.payAtHotel ? "\nPayment: Pay at Hotel" : `\nPaid: ${inr(b.advancePaid)}`}\n\nView booking: ${portalUrl}`,
   );
 
   return (

@@ -2,6 +2,27 @@ import type { BookingRow } from "@/lib/bookings-api";
 import { computePricing, formatGuestParty } from "@/lib/pricing";
 import { getOpsTimeLabels } from "@/lib/check-times";
 import { dayUseTimeLabel, isDayUse } from "@/lib/day-use";
+import {
+  DEFAULT_PROPERTY_ID,
+  getGuestPortalUrl,
+  getPropertyDisplayName,
+} from "@/lib/property-domain";
+
+export interface MessagePropertyContext {
+  id?: string | null;
+  name?: string | null;
+}
+
+function resolveHotelName(b: BookingRow, property?: MessagePropertyContext | null): string {
+  const explicit = property?.name?.trim();
+  if (explicit) return explicit;
+  return getPropertyDisplayName(property?.id ?? b.property_id);
+}
+
+function isOriginalProperty(b: BookingRow, property?: MessagePropertyContext | null): boolean {
+  const id = (property?.id ?? b.property_id ?? DEFAULT_PROPERTY_ID).trim() || DEFAULT_PROPERTY_ID;
+  return id === DEFAULT_PROPERTY_ID;
+}
 
 const fmtDate = (s: string) =>
   new Date(s).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
@@ -11,7 +32,9 @@ function roomSummary(b: BookingRow) {
   return b.room_details && b.room_details.trim() ? b.room_details : formatGuestParty(b);
 }
 
-export function confirmationMessage(b: BookingRow, items?: any[]) {
+export function confirmationMessage(b: BookingRow, items?: any[], property?: MessagePropertyContext | null) {
+  const hotelName = resolveHotelName(b, property);
+  const original = isOriginalProperty(b, property);
   const t = getOpsTimeLabels();
   const stayLines: string[] = [];
   if (items && items.length > 0) {
@@ -78,8 +101,12 @@ export function confirmationMessage(b: BookingRow, items?: any[]) {
         `• Total Amount: ${inr(total)}`,
       ];
 
+  const infoUrl = original
+    ? `https://hotelexcella.in/guest`
+    : getGuestPortalUrl(property?.id ?? b.property_id, b.booking_reference);
+
   return [
-    `Greetings from Hotel Excella ✨`,
+    `Greetings from ${hotelName} ✨`,
     ``,
     `Dear ${b.guest_name},`,
     ``,
@@ -96,17 +123,18 @@ export function confirmationMessage(b: BookingRow, items?: any[]) {
     `• Balance Due: ${inr(balance)}`,
     ``,
     `Property Information:`,
-    `https://hotelexcella.in/guest`,
+    infoUrl,
     ``,
     `Regards,`,
-    `Hotel Excella`,
+    hotelName,
   ].join("\n");
 }
 
-export function paymentReminderMessage(b: BookingRow, pendingAmount?: number) {
+export function paymentReminderMessage(b: BookingRow, pendingAmount?: number, property?: MessagePropertyContext | null) {
+  const hotelName = resolveHotelName(b, property);
   const amt = pendingAmount ?? Number(b.amount);
   return [
-    `Greetings from Hotel Excella ✨`,
+    `Greetings from ${hotelName} ✨`,
     ``,
     `Dear ${b.guest_name},`,
     ``,
@@ -125,13 +153,28 @@ export function paymentReminderMessage(b: BookingRow, pendingAmount?: number) {
     `If payment has already been made, please ignore this message.`,
     ``,
     `Warm Regards,`,
-    `Hotel Excella Reservations Team`,
+    `${hotelName} Reservations Team`,
   ].join("\n");
 }
 
-export function checkInWelcomeMessage(b: BookingRow) {
+export function checkInWelcomeMessage(b: BookingRow, property?: MessagePropertyContext | null) {
+  const hotelName = resolveHotelName(b, property);
+  const original = isOriginalProperty(b, property);
+  if (!original) {
+    return [
+      `Welcome to ${hotelName}.`,
+      ``,
+      `For Information & Assistance:`,
+      getGuestPortalUrl(property?.id ?? b.property_id, b.booking_reference),
+      ``,
+      `Breakfast & Room Service:`,
+      `Please contact Reception`,
+      ``,
+      `We wish you a pleasant and comfortable stay.`,
+    ].join("\n");
+  }
   return [
-    `Welcome to Hotel Excella.`,
+    `Welcome to ${hotelName}.`,
     ``,
     `For Information & Assistance:`,
     `https://hotelexcella.in/guest`,
@@ -146,18 +189,23 @@ export function checkInWelcomeMessage(b: BookingRow) {
   ].join("\n");
 }
 
-export function checkOutThankYouMessage(b: BookingRow) {
+export function checkOutThankYouMessage(b: BookingRow, property?: MessagePropertyContext | null) {
+  const hotelName = resolveHotelName(b, property);
+  const original = isOriginalProperty(b, property);
+  const reviewLink = original
+    ? `https://hotelexcella.in/review`
+    : getGuestPortalUrl(property?.id ?? b.property_id, b.booking_reference);
   return [
     `Dear ${b.guest_name},`,
     ``,
     `If you enjoyed your stay, we would greatly appreciate your review:`,
     ``,
-    `https://hotelexcella.in/review`,
+    reviewLink,
     ``,
     `We look forward to hosting you again.`,
     ``,
     `Warm Regards,`,
-    `Hotel Excella`,
+    hotelName,
   ].join("\n");
 }
 
@@ -166,12 +214,13 @@ export function checkOutThankYouMessage(b: BookingRow) {
  * ("Share Payment Link") and House View ("Payment Link"). Any change to the
  * copy must happen here — do not duplicate this template at call sites.
  */
-export function paymentLinkMessage(b: BookingRow, portalUrl: string) {
+export function paymentLinkMessage(b: BookingRow, portalUrl: string, property?: MessagePropertyContext | null) {
+  const hotelName = resolveHotelName(b, property);
   const guestName = (b.guest_name || "").trim() || "Guest";
   return [
     `Dear ${guestName},`,
     ``,
-    `Thank you for choosing Hotel Excella.`,
+    `Thank you for choosing ${hotelName}.`,
     ``,
     `Below is your booking information:`,
     ``,
@@ -188,7 +237,7 @@ export function paymentLinkMessage(b: BookingRow, portalUrl: string) {
     `   – Submit a Review`,
     ``,
     `Warm Regards,`,
-    `Hotel Excella`,
+    hotelName,
   ].join("\n");
 }
 

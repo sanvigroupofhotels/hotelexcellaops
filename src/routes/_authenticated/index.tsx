@@ -84,18 +84,25 @@ function HomePage() {
     return totals;
   }, [allCharges]);
   const { data: complaints = [] } = useQuery({ queryKey: ["complaints"], queryFn: () => listComplaints() });
-  const { data: tx = [] } = useQuery({ queryKey: ["cash-tx-home"], queryFn: () => listCashTx({}) });
-  const { data: counterCash = 0 } = useQuery({ queryKey: ["cash-current-balance-home"], queryFn: getCurrentCashBalance });
+  const { data: tx = [] } = useQuery({
+    queryKey: ["cash-tx-home", activePropertyId],
+    queryFn: () => listCashTx({ propertyId: activePropertyId }),
+  });
+  const { data: counterCash = 0 } = useQuery({
+    queryKey: ["cash-current-balance-home", activePropertyId],
+    queryFn: () => getCurrentCashBalance(activePropertyId),
+  });
   const { data: rooms = [] } = useQuery({ queryKey: ["rooms-home", activePropertyId], queryFn: () => listRooms(false, activePropertyId) });
   const { values: chargeCategories } = useChargeCategories();
   // Revenue / Today's Collection / Payment-mode breakdown source from booking_payments (Payment Reports),
   // NOT from cash_transactions. Cashbook is reserved for counter cash + cash report only.
   const { data: bookingPaymentsToday = [] } = useQuery({
-    queryKey: ["booking-payments-today-home"],
+    queryKey: ["booking-payments-today-home", activePropertyId],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("booking_payments" as any)
-        .select("amount,occurred_at,payment_mode");
+        .select("amount,occurred_at,payment_mode,bookings!inner(property_id)")
+        .eq("bookings.property_id", activePropertyId);
       if (error) throw error;
       return (data ?? []) as any[];
     },

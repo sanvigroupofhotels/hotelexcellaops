@@ -143,6 +143,7 @@ export async function closeSession(opts: {
   eodHtml?: string | null;
   overrideReason?: string | null;
   actorName?: string | null;
+  propertyId?: string;
 }): Promise<{ newBusinessDate: string }> {
   const { data: userRes } = await db().auth.getUser();
   const uid = userRes?.user?.id ?? null;
@@ -182,7 +183,7 @@ export async function closeSession(opts: {
   // one-click, stepper Review, or public API), Business Date can only
   // advance after every pending check-in / check-out is resolved. This is
   // the authoritative enforcement — callers no longer need to pre-validate.
-  const pending = await getPendingForAudit(bd);
+  const pending = await getPendingForAudit(bd, undefined, opts.propertyId);
   if (pending.pendingCheckIns.length > 0 || pending.pendingCheckOuts.length > 0) {
     throw new NightAuditPendingError({
       businessDate: bd,

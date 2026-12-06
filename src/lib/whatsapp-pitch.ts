@@ -1,19 +1,49 @@
-/** Front-desk WhatsApp welcome pitch — greeting depends on the signed-in login. */
+import {
+  DEFAULT_PROPERTY_ID,
+  getPropertyDisplayName,
+  getPublicBookingUrl,
+} from "@/lib/property-domain";
+
+/** Front-desk WhatsApp welcome pitch — greeting depends on the signed-in login and active property. */
 export const WHATSAPP_BOOKING_URL = "https://book.hotelexcella.in/whatsapp-booking";
 export const RECEPTION_WA = "919985908131";
 
-export function pitchGreeting(emailOrUsername: string | null | undefined): string {
+export function pitchGreeting(
+  emailOrUsername: string | null | undefined,
+  propertyName = "Hotel Excella",
+): string {
   const u = (emailOrUsername ?? "").toLowerCase().trim();
-  if (u.includes("shobhan") || u.includes("shoban")) return "I am Shobhan, Owner Hotel Excella, Vizag";
-  if (u.includes("killamsetti.kumar")) return "I am Dileep, Owner Hotel Excella, Vizag";
-  return "I am Manager, Hotel Excella, Vizag";
+  if (u.includes("shobhan") || u.includes("shoban")) return `I am Shobhan, Owner ${propertyName}, Vizag`;
+  if (u.includes("killamsetti.kumar")) return `I am Dileep, Owner ${propertyName}, Vizag`;
+  return `I am Manager, ${propertyName}, Vizag`;
 }
 
-export function buildPitch(emailOrUsername: string | null | undefined): string {
-  return `${pitchGreeting(emailOrUsername)}
+export function buildPitch(
+  emailOrUsername: string | null | undefined,
+  opts?: { propertyId?: string | null; propertyName?: string | null },
+): string {
+  const propertyId = opts?.propertyId || DEFAULT_PROPERTY_ID;
+  const propertyName = opts?.propertyName?.trim() || getPropertyDisplayName(propertyId);
+  const bookingUrl = getPublicBookingUrl(propertyId);
+
+  if (propertyId !== DEFAULT_PROPERTY_ID) {
+    return `${pitchGreeting(emailOrUsername, propertyName)}
 
 *Book directly (best price):*
-${WHATSAPP_BOOKING_URL}
+${bookingUrl}
+
+*Benefits:*
+- Best Direct Rate Guaranteed (zero OTA commission)
+- Comfortable Deluxe Single & Deluxe Double AC Rooms
+- Free High Speed Wifi
+- 24*7 Front office Support
+- Daily Housekeeping`;
+  }
+
+  return `${pitchGreeting(emailOrUsername, propertyName)}
+
+*Book directly (best price):*
+${bookingUrl}
 
 *Hotel website:*
 HotelExcella.in

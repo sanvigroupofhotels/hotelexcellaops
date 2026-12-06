@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 
 export interface CashAuditClose {
   id: string;
+  property_id?: string;
   closed_through_date: string;
   closed_by: string | null;
   closed_by_name: string | null;
@@ -28,20 +29,25 @@ export interface CashAuditActivity {
   created_at: string;
 }
 
-export async function listCashAuditCloses(): Promise<CashAuditClose[]> {
-  const { data, error } = await supabase
+export async function listCashAuditCloses(propertyIdOrContext?: string | unknown): Promise<CashAuditClose[]> {
+  const propertyId = typeof propertyIdOrContext === "string" ? propertyIdOrContext : undefined;
+  let q = supabase
     .from("cash_audit_closes" as any)
-    .select("*")
-    .order("closed_at", { ascending: false });
+    .select("*");
+  if (propertyId) q = q.eq("property_id", propertyId);
+  const { data, error } = await q.order("closed_at", { ascending: false });
   if (error) throw error;
   return (data ?? []) as unknown as CashAuditClose[];
 }
 
-export async function getActiveAuditClose(): Promise<CashAuditClose | null> {
-  const { data, error } = await supabase
+export async function getActiveAuditClose(propertyIdOrContext?: string | unknown): Promise<CashAuditClose | null> {
+  const propertyId = typeof propertyIdOrContext === "string" ? propertyIdOrContext : undefined;
+  let q = supabase
     .from("cash_audit_closes" as any)
     .select("*")
-    .eq("active", true)
+    .eq("active", true);
+  if (propertyId) q = q.eq("property_id", propertyId);
+  const { data, error } = await q
     .order("closed_through_date", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -49,11 +55,18 @@ export async function getActiveAuditClose(): Promise<CashAuditClose | null> {
   return (data ?? null) as unknown as CashAuditClose | null;
 }
 
-export async function createCashAuditClose(closedThroughDate: string): Promise<CashAuditClose> {
+export async function createCashAuditClose(closedThroughDate: string, propertyId?: string): Promise<CashAuditClose> {
   const { data: { user } } = await supabase.auth.getUser();
   const display = (user?.user_metadata as any)?.display_name || user?.email || null;
-  // Deactivate any prior active close first
-  await supabase.from("cash_audit_closes" as any).update({ active: false } as any).eq("active", true);
+  let effectivePropertyId = propertyId;
+  if (!effectivePropertyId && typeof window !== "undefined") {
+    const { getActivePropertyIdSnapshot } = await import("@/context/property-context");
+    effectivePropertyId = getActivePropertyIdSnapshot();
+  }
+  // Deactivate any prior active close for this property first
+  let deactivate = supabase.from("cash_audit_closes" as any).update({ active: false } as any).eq("active", true);
+  if (effectivePropertyId) deactivate = deactivate.eq("property_id", effectivePropertyId);
+  await deactivate;
   const { data, error } = await supabase
     .from("cash_audit_closes" as any)
     .insert({
@@ -61,6 +74,7 @@ export async function createCashAuditClose(closedThroughDate: string): Promise<C
       closed_by: user?.id ?? null,
       closed_by_name: display,
       active: true,
+      ...(effectivePropertyId ? { property_id: effectivePropertyId } : {}),
     } as any)
     .select()
     .single();

@@ -24,6 +24,8 @@ const inr = (n: number) => `₹${invoiceMoney(n)}`;
 interface Presentation {
   branding?: BrandingSettings | null;
   billing?: InvoiceBilling | null;
+  invoicePrefix?: string | null;
+  bookingPrefix?: string | null;
   roomLabels?: Record<string, string>;
   checkInTime?: string;
   checkOutTime?: string;

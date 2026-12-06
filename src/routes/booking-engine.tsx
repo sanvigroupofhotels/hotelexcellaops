@@ -6,6 +6,7 @@ import { createFileRoute, Outlet, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { getEngineConfig } from "@/lib/booking-engine.functions";
+import { resolvePropertyFromHost } from "@/lib/property-domain";
 import { BookingEngineStepper } from "@/components/booking-engine-stepper";
 import { Phone, Mail, MapPin } from "lucide-react";
 
@@ -24,9 +25,13 @@ export const Route = createFileRoute("/booking-engine")({
 
 export function useEngineConfig() {
   const fn = useServerFn(getEngineConfig);
+  const propertyId = resolvePropertyFromHost(
+    typeof window !== "undefined" ? window.location.hostname : "",
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("property") : null,
+  );
   return useQuery({
-    queryKey: ["be", "config"],
-    queryFn: () => fn({}),
+    queryKey: ["be", "config", propertyId],
+    queryFn: () => fn({ data: { property_id: propertyId } }),
     staleTime: 5 * 60_000,
   });
 }

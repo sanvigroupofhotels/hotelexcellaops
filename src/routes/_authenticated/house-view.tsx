@@ -21,7 +21,6 @@ import { InvoiceDialog } from "@/components/invoice-dialog";
 import { listBookingPayments } from "@/lib/booking-payments-api";
 import { bookingWhatsAppLink, paymentReminderMessage } from "@/lib/booking-messages";
 import { issueBookingToken } from "@/lib/portal.functions";
-import { publicOrigin } from "@/lib/public-url";
 import { BlockRoomDialog } from "@/components/block-room-dialog";
 import { useCheckInController } from "@/lib/check-in-flow";
 import { useUserRole } from "@/hooks/use-role";
@@ -1463,7 +1462,8 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
     try {
       // v1.1 UAT-030 — guest-facing URL uses the booking reference.
       await issueToken({ data: { booking_id: b.id } });
-      const url = `${publicOrigin()}/portal/${b.booking_reference}`;
+      const { getGuestPortalUrl } = await import("@/lib/property-domain");
+      const url = getGuestPortalUrl(b.property_id, b.booking_reference);
       const { paymentLinkMessage } = await import("@/lib/booking-messages");
       const text = paymentLinkMessage(b, url);
       try { await navigator.clipboard.writeText(url); toast.success("Payment link copied"); } catch { /* noop */ }
@@ -1680,11 +1680,12 @@ function Field({ label, value, icon }: { label: string; value: string; icon?: an
 }
 
 function NightAuditPendingBanner({ onOpen, businessDate }: { onOpen: () => void; businessDate?: string }) {
+  const { activePropertyId } = useProperty();
   const { data } = useQuery({
-    queryKey: ["night-audit-pending"],
+    queryKey: ["night-audit-pending", activePropertyId],
     queryFn: async () => {
       const { getPendingForAudit } = await import("@/lib/night-audit-api");
-      return getPendingForAudit();
+      return getPendingForAudit(undefined, undefined, activePropertyId);
     },
     refetchOnWindowFocus: false,
     staleTime: 60_000,

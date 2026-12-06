@@ -96,7 +96,19 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
     if (!canSwitchProperty || !properties.some((property) => property.id === propertyId)) return;
     setActivePropertyIdState(propertyId);
     try { window.localStorage.setItem(STORAGE_KEY, propertyId); } catch { /* storage is optional */ }
-    for (const queryKey of [["rooms"], ["bookings"], ["house-view"], ["dashboard"]]) {
+    for (const queryKey of [
+      ["rooms"],
+      ["bookings"],
+      ["house-view"],
+      ["dashboard"],
+      ["cash-tx"],
+      ["cash-tx-home"],
+      ["cash-current-balance-home"],
+      ["cash-audit-active"],
+      ["cash-audit-history"],
+      ["booking-payments-today-home"],
+      ["night-audit-pending"],
+    ]) {
       void queryClient.invalidateQueries({ queryKey });
     }
   }, [canSwitchProperty, properties, queryClient]);
