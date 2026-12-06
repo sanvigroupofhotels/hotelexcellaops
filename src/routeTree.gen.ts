@@ -30,6 +30,7 @@ import { Route as AuthenticatedCustomersRouteImport } from './routes/_authentica
 import { Route as AuthenticatedDuesRouteImport } from './routes/_authenticated/dues'
 import { Route as AuthenticatedFollowUpsRouteImport } from './routes/_authenticated/follow-ups'
 import { Route as AuthenticatedGenerateRouteImport } from './routes/_authenticated/generate'
+import { Route as AuthenticatedGroupDashboardRouteImport } from './routes/_authenticated/group-dashboard'
 import { Route as AuthenticatedHistoryRouteImport } from './routes/_authenticated/history'
 import { Route as AuthenticatedHouseViewRouteImport } from './routes/_authenticated/house-view'
 import { Route as AuthenticatedHousekeepingRouteImport } from './routes/_authenticated/housekeeping'
@@ -230,6 +231,12 @@ const AuthenticatedGenerateRoute = AuthenticatedGenerateRouteImport.update({
   path: '/generate',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
+const AuthenticatedGroupDashboardRoute =
+  AuthenticatedGroupDashboardRouteImport.update({
+    id: '/group-dashboard',
+    path: '/group-dashboard',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
 const AuthenticatedHistoryRoute = AuthenticatedHistoryRouteImport.update({
   id: '/history',
   path: '/history',
@@ -774,6 +781,7 @@ export interface FileRoutesByFullPath {
   '/dues': typeof AuthenticatedDuesRoute
   '/follow-ups': typeof AuthenticatedFollowUpsRoute
   '/generate': typeof AuthenticatedGenerateRoute
+  '/group-dashboard': typeof AuthenticatedGroupDashboardRoute
   '/history': typeof AuthenticatedHistoryRoute
   '/house-view': typeof AuthenticatedHouseViewRoute
   '/housekeeping': typeof AuthenticatedHousekeepingRoute
@@ -885,6 +893,7 @@ export interface FileRoutesByTo {
   '/dues': typeof AuthenticatedDuesRoute
   '/follow-ups': typeof AuthenticatedFollowUpsRoute
   '/generate': typeof AuthenticatedGenerateRoute
+  '/group-dashboard': typeof AuthenticatedGroupDashboardRoute
   '/history': typeof AuthenticatedHistoryRoute
   '/house-view': typeof AuthenticatedHouseViewRoute
   '/housekeeping': typeof AuthenticatedHousekeepingRoute
@@ -998,6 +1007,7 @@ export interface FileRoutesById {
   '/_authenticated/dues': typeof AuthenticatedDuesRoute
   '/_authenticated/follow-ups': typeof AuthenticatedFollowUpsRoute
   '/_authenticated/generate': typeof AuthenticatedGenerateRoute
+  '/_authenticated/group-dashboard': typeof AuthenticatedGroupDashboardRoute
   '/_authenticated/history': typeof AuthenticatedHistoryRoute
   '/_authenticated/house-view': typeof AuthenticatedHouseViewRoute
   '/_authenticated/housekeeping': typeof AuthenticatedHousekeepingRoute
@@ -1115,6 +1125,7 @@ export interface FileRouteTypes {
     | '/dues'
     | '/follow-ups'
     | '/generate'
+    | '/group-dashboard'
     | '/history'
     | '/house-view'
     | '/housekeeping'
@@ -1226,6 +1237,7 @@ export interface FileRouteTypes {
     | '/dues'
     | '/follow-ups'
     | '/generate'
+    | '/group-dashboard'
     | '/history'
     | '/house-view'
     | '/housekeeping'
@@ -1338,6 +1350,7 @@ export interface FileRouteTypes {
     | '/_authenticated/dues'
     | '/_authenticated/follow-ups'
     | '/_authenticated/generate'
+    | '/_authenticated/group-dashboard'
     | '/_authenticated/history'
     | '/_authenticated/house-view'
     | '/_authenticated/housekeeping'
@@ -1606,6 +1619,13 @@ declare module '@tanstack/react-router' {
       path: '/generate'
       fullPath: '/generate'
       preLoaderRoute: typeof AuthenticatedGenerateRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/group-dashboard': {
+      id: '/_authenticated/group-dashboard'
+      path: '/group-dashboard'
+      fullPath: '/group-dashboard'
+      preLoaderRoute: typeof AuthenticatedGroupDashboardRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/history': {
@@ -2417,6 +2437,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedDuesRoute: typeof AuthenticatedDuesRoute
   AuthenticatedFollowUpsRoute: typeof AuthenticatedFollowUpsRoute
   AuthenticatedGenerateRoute: typeof AuthenticatedGenerateRoute
+  AuthenticatedGroupDashboardRoute: typeof AuthenticatedGroupDashboardRoute
   AuthenticatedHistoryRoute: typeof AuthenticatedHistoryRoute
   AuthenticatedHouseViewRoute: typeof AuthenticatedHouseViewRoute
   AuthenticatedHousekeepingRoute: typeof AuthenticatedHousekeepingRoute
@@ -2469,6 +2490,7 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedDuesRoute: AuthenticatedDuesRoute,
   AuthenticatedFollowUpsRoute: AuthenticatedFollowUpsRoute,
   AuthenticatedGenerateRoute: AuthenticatedGenerateRoute,
+  AuthenticatedGroupDashboardRoute: AuthenticatedGroupDashboardRoute,
   AuthenticatedHistoryRoute: AuthenticatedHistoryRoute,
   AuthenticatedHouseViewRoute: AuthenticatedHouseViewRoute,
   AuthenticatedHousekeepingRoute: AuthenticatedHousekeepingRoute,
@@ -2598,13 +2620,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}
