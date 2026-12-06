@@ -10,9 +10,17 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { hasAdministratorAccess } from "@/lib/access-policy";
 import { ADR, RevPAR, OccupancyPct, nightsBetween } from "@/lib/kpi-defs";
+import { readWindowPages } from "@/lib/operational-window";
 import { groupStayItems } from "@/lib/stay-segments";
 import { sumCommittedRoomNights } from "@/lib/room-counts";
+import {
+  GROUP_PROPERTY_IDS,
+  buildDateSeries,
+  computeGroupDashboardMetrics,
+  shiftYmd,
+} from "@/lib/group-dashboard";
 
 const CANCELLED = new Set(["Cancelled"]);
 const NO_SHOW = new Set(["No-Show"]);
@@ -235,3 +243,164 @@ function isoNext(ymd: string): string {
   d.setDate(d.getDate() + 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
+
+/**
+ * Caller-scoped (RLS-enforced) group-level KPI aggregator across Hotel Excella
+ * and Hotel The Sunrise Inn for Owner / Administrator roles. Zero N+1 queries.
+ */
+export const getGroupDashboardMetrics = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z.object({
+      business_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    }).optional().default({}).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { supabase } = context;
+    const { data: userRes, error: authErr } = await supabase.auth.getUser();
+    if (authErr || !userRes?.user) {
+      throw new Error("Unauthorized");
+    }
+
+    const [{ data: roleRows, error: roleErr }, { data: permRows, error: permErr }] = await Promise.all([
+      supabase.from("user_roles").select("role").eq("user_id", userRes.user.id),
+      supabase.rpc("my_permissions"),
+    ]);
+    if (roleErr) throw roleErr;
+    if (permErr) throw permErr;
+
+    const roles = ((roleRows ?? []) as any[]).map((r) => String(r.role ?? ""));
+    const perms = new Set(
+      ((permRows as any[]) ?? [])
+        .map((r) => (typeof r === "string" ? r : r?.my_permissions))
+        .filter(Boolean),
+    );
+    if (!hasAdministratorAccess(roles) || !perms.has("reporting.analytics.view")) {
+      throw new Error("Forbidden: Owner or Administrator permission required.");
+    }
+
+    const tzFmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    const calendarDate = tzFmt.format(new Date());
+
+    const { data: bdRow, error: bdErr } = await supabase
+      .from("app_settings" as any)
+      .select("value")
+      .eq("key", "business_date")
+      .maybeSingle();
+    if (bdErr) throw bdErr;
+
+    const businessDate = (bdRow as any)?.value?.date ?? calendarDate;
+    const activeDate = data?.business_date ?? calendarDate;
+    const trendDates = buildDateSeries(activeDate, 7);
+    const windowStart = shiftYmd(trendDates[0], -7);
+    const windowEnd = shiftYmd(activeDate, 7);
+    const payStartIso = `${shiftYmd(trendDates[0], -1)}T00:00:00Z`;
+    const payEndIso = `${shiftYmd(activeDate, 1)}T23:59:59Z`;
+
+    const overlap = `and(check_in.lte.${windowEnd},check_out.gte.${windowStart})`;
+
+    const [
+      { data: properties, error: propErr },
+      { data: rooms, error: roomErr },
+      bookings,
+      payments,
+      cashTransactions,
+    ] = await Promise.all([
+      supabase
+        .from("properties" as any)
+        .select("id,name,code,booking_prefix,invoice_prefix")
+        .in("id", [...GROUP_PROPERTY_IDS]),
+      supabase
+        .from("rooms")
+        .select("id,property_id,room_type,room_number,active")
+        .in("property_id", [...GROUP_PROPERTY_IDS]),
+      readWindowPages<any>((from, to) =>
+        supabase
+          .from("bookings" as any)
+          .select("id,property_id,booking_reference,guest_name,status,check_in,check_out,adults,children,guests,amount,advance_paid")
+          .in("property_id", [...GROUP_PROPERTY_IDS])
+          .or(`${overlap},status.in.(Checked-In,Pending,Confirmed,Advance Paid,Full Paid)`)
+          .order("id")
+          .range(from, to),
+      ),
+      readWindowPages<any>((from, to) =>
+        supabase
+          .from("booking_payments" as any)
+          .select("id,booking_id,amount,payment_mode,is_refund,occurred_at,bookings!inner(property_id)")
+          .in("bookings.property_id", [...GROUP_PROPERTY_IDS])
+          .gte("occurred_at", payStartIso)
+          .lte("occurred_at", payEndIso)
+          .order("id")
+          .range(from, to),
+      ),
+      readWindowPages<any>((from, to) =>
+        supabase
+          .from("cash_transactions" as any)
+          .select("id,property_id,kind,amount,active")
+          .in("property_id", [...GROUP_PROPERTY_IDS])
+          .eq("active", true)
+          .order("id")
+          .range(from, to),
+      ),
+    ]);
+    if (propErr) throw propErr;
+    if (roomErr) throw roomErr;
+
+    const bookingIds = Array.from(new Set(bookings.map((b: any) => String(b.id))));
+    const items: any[] = [];
+    const assignments: any[] = [];
+    const charges: any[] = [];
+
+    for (let i = 0; i < bookingIds.length; i += 100) {
+      const batch = bookingIds.slice(i, i + 100);
+      const [itRes, asRes, chRes] = await Promise.all([
+        readWindowPages<any>((from, to) =>
+          supabase
+            .from("booking_items" as any)
+            .select("id,booking_id,property_id,position,room_type,rooms,assigned_room_id,item_status,checked_out_at,check_in,check_out")
+            .in("booking_id", batch)
+            .order("id")
+            .range(from, to),
+        ),
+        readWindowPages<any>((from, to) =>
+          supabase
+            .from("booking_room_assignments" as any)
+            .select("id,booking_id,item_id,room_id,start_date,end_date,ended_reason")
+            .in("booking_id", batch)
+            .order("id")
+            .range(from, to),
+        ),
+        readWindowPages<any>((from, to) =>
+          supabase
+            .from("booking_charges" as any)
+            .select("id,booking_id,amount")
+            .in("booking_id", batch)
+            .order("id")
+            .range(from, to),
+        ),
+      ]);
+      items.push(...itRes);
+      assignments.push(...asRes);
+      charges.push(...chRes);
+    }
+
+    return computeGroupDashboardMetrics({
+      activeDate,
+      businessDate,
+      calendarDate,
+      properties: (properties ?? []) as any[],
+      rooms: (rooms ?? []) as any[],
+      bookings,
+      items,
+      assignments,
+      charges,
+      payments,
+      cashTransactions,
+      trendDates,
+    });
+  });

@@ -1,5 +1,10 @@
 # Roadmap
 
+## Current request — Owner Group Consolidated Dashboard ("All Properties")
+- [x] Added read-only, caller-scoped `getGroupDashboardMetrics` aggregator (`src/lib/group-dashboard.ts` & `src/lib/owner-dashboard.functions.ts`) spanning `hotel-excella` and `hotel-the-sunrise-inn` in batched window queries using `countOccupiedRoomsOnDate`.
+- [x] Added `/group-dashboard` (`src/routes/_authenticated/group-dashboard.tsx`) guarded to Owner/Administrator roles with `reporting.analytics.view`, showing combined group occupancy, Today / 7-Day Trend views, Cash/UPI/Gateway-Card collections with per-hotel splits, top pending folios (`HEXB-` vs `TSIB-`), movement totals, and 1-click drill-downs into House View / Dashboard.
+- [x] Added **All Properties** option to `PropertySwitcher` and **Group Dashboard** navigation entry in `AppSidebar` for Owner/Admin users.
+
 ## Current request — close Antigravity database rollout
 - [x] Applied missing housekeeping assignment prerequisite and proposed 0029 hotel isolation as registered migrations 0029/0030; confirmed 21 restrictive policies, active profile guard, 15 Sunrise rooms and identical copied signature.
 - [x] Verified mobile Owner switching and assignments screen as a temporary user; live Front Office reads all 15 Sunrise rooms, cannot read Excella rooms/bookings or reassign itself. Found and fixed circular housekeeping/room RLS in migration 0031; 24 focused application tests pass.
