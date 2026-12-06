@@ -1329,6 +1329,7 @@ export type Database = {
           id: string
           issue_type: string | null
           priority: Database["public"]["Enums"]["complaint_priority"]
+          property_id: string
           resolution_notes: string | null
           resolved_at: string | null
           resolved_by_name: string | null
@@ -1357,6 +1358,7 @@ export type Database = {
           id?: string
           issue_type?: string | null
           priority?: Database["public"]["Enums"]["complaint_priority"]
+          property_id?: string
           resolution_notes?: string | null
           resolved_at?: string | null
           resolved_by_name?: string | null
@@ -1384,6 +1386,7 @@ export type Database = {
           id?: string
           issue_type?: string | null
           priority?: Database["public"]["Enums"]["complaint_priority"]
+          property_id?: string
           resolution_notes?: string | null
           resolved_at?: string | null
           resolved_by_name?: string | null
@@ -1394,6 +1397,13 @@ export type Database = {
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "complaints_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "complaints_resolved_by_staff_id_fkey"
             columns: ["resolved_by_staff_id"]
@@ -1942,6 +1952,46 @@ export type Database = {
           },
         ]
       }
+      housekeeping_room_assignments: {
+        Row: {
+          assigned_at: string
+          assigned_by: string | null
+          id: string
+          room_id: string
+          user_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          assigned_at?: string
+          assigned_by?: string | null
+          id?: string
+          room_id: string
+          user_id: string
+        }
+        Update: {
+          assigned_at?: string
+          assigned_by?: string | null
+          id?: string
+          room_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "housekeeping_room_assignments_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "housekeeping_room_assignments_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       housekeeping_room_exceptions: {
         Row: {
           business_date: string
@@ -2418,6 +2468,7 @@ export type Database = {
           pickup_photo_paths: string[]
           pickup_remarks: string | null
           pickup_slip_photo_path: string | null
+          property_id: string
           return_photo_path: string | null
           return_photo_paths: string[]
           return_remarks: string | null
@@ -2447,6 +2498,7 @@ export type Database = {
           pickup_photo_paths?: string[]
           pickup_remarks?: string | null
           pickup_slip_photo_path?: string | null
+          property_id?: string
           return_photo_path?: string | null
           return_photo_paths?: string[]
           return_remarks?: string | null
@@ -2475,6 +2527,7 @@ export type Database = {
           pickup_photo_paths?: string[]
           pickup_remarks?: string | null
           pickup_slip_photo_path?: string | null
+          property_id?: string
           return_photo_path?: string | null
           return_photo_paths?: string[]
           return_remarks?: string | null
@@ -2491,6 +2544,13 @@ export type Database = {
           vendor_slip_number?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "laundry_batches_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "laundry_batches_vendor_id_fkey"
             columns: ["vendor_id"]
@@ -2662,6 +2722,7 @@ export type Database = {
           lost_reason: string | null
           notes: string | null
           phone: string
+          property_id: string
           room_type_id: string | null
           room_type_name: string | null
           rooms: number | null
@@ -2690,6 +2751,7 @@ export type Database = {
           lost_reason?: string | null
           notes?: string | null
           phone: string
+          property_id?: string
           room_type_id?: string | null
           room_type_name?: string | null
           rooms?: number | null
@@ -2717,6 +2779,7 @@ export type Database = {
           lost_reason?: string | null
           notes?: string | null
           phone?: string
+          property_id?: string
           room_type_id?: string | null
           room_type_name?: string | null
           rooms?: number | null
@@ -2738,6 +2801,13 @@ export type Database = {
             columns: ["customer_id"]
             isOneToOne: false
             referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "leads_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
             referencedColumns: ["id"]
           },
         ]
@@ -2970,6 +3040,7 @@ export type Database = {
           id: string
           metadata: NonNullable<Json>
           priority: string
+          property_id: string | null
           read_at: string | null
           status: string
           title: string
@@ -2988,6 +3059,7 @@ export type Database = {
           id?: string
           metadata?: NonNullable<Json>
           priority?: string
+          property_id?: string | null
           read_at?: string | null
           status?: string
           title: string
@@ -3005,6 +3077,7 @@ export type Database = {
           id?: string
           metadata?: NonNullable<Json>
           priority?: string
+          property_id?: string | null
           read_at?: string | null
           status?: string
           title?: string
@@ -3012,7 +3085,15 @@ export type Database = {
           updated_at?: string
           user_id?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "notifications_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       payment_links: {
         Row: {
@@ -3025,6 +3106,7 @@ export type Database = {
           id: string
           paid_at: string | null
           phone: string
+          property_id: string
           purpose: string
           razorpay_link_id: string
           razorpay_payment_id: string | null
@@ -3042,6 +3124,7 @@ export type Database = {
           id?: string
           paid_at?: string | null
           phone: string
+          property_id?: string
           purpose: string
           razorpay_link_id: string
           razorpay_payment_id?: string | null
@@ -3058,13 +3141,22 @@ export type Database = {
           id?: string
           paid_at?: string | null
           phone?: string
+          property_id?: string
           purpose?: string
           razorpay_link_id?: string
           razorpay_payment_id?: string | null
           short_url?: string
           status?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "payment_links_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       permissions: {
         Row: {
@@ -3209,6 +3301,10 @@ export type Database = {
           name: string
           phone: string | null
           updated_at: string
+          upi_payee_name: string | null
+          upi_vpa: string | null
+          website: string | null
+          whatsapp_phone: string | null
         }
         ComputedFields: never
         Insert: {
@@ -3225,6 +3321,10 @@ export type Database = {
           name: string
           phone?: string | null
           updated_at?: string
+          upi_payee_name?: string | null
+          upi_vpa?: string | null
+          website?: string | null
+          whatsapp_phone?: string | null
         }
         Update: {
           active?: boolean
@@ -3240,6 +3340,10 @@ export type Database = {
           name?: string
           phone?: string | null
           updated_at?: string
+          upi_payee_name?: string | null
+          upi_vpa?: string | null
+          website?: string | null
+          whatsapp_phone?: string | null
         }
         Relationships: []
       }
@@ -3438,6 +3542,7 @@ export type Database = {
           pet_charges: boolean
           pet_size: string
           phone: string
+          property_id: string
           reference_code: string
           room_rate: number
           room_type: string
@@ -3484,6 +3589,7 @@ export type Database = {
           pet_charges?: boolean
           pet_size?: string
           phone: string
+          property_id?: string
           reference_code: string
           room_rate?: number
           room_type: string
@@ -3529,6 +3635,7 @@ export type Database = {
           pet_charges?: boolean
           pet_size?: string
           phone?: string
+          property_id?: string
           reference_code?: string
           room_rate?: number
           room_type?: string
@@ -3551,6 +3658,13 @@ export type Database = {
             referencedRelation: "customers"
             referencedColumns: ["id"]
           },
+          {
+            foreignKeyName: "quotes_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
         ]
       }
       rate_overrides: {
@@ -3560,6 +3674,7 @@ export type Database = {
           date: string
           id: string
           note: string | null
+          property_id: string
           rate: number
           room_type: string
           updated_at: string
@@ -3571,6 +3686,7 @@ export type Database = {
           date: string
           id?: string
           note?: string | null
+          property_id?: string
           rate: number
           room_type: string
           updated_at?: string
@@ -3581,11 +3697,20 @@ export type Database = {
           date?: string
           id?: string
           note?: string | null
+          property_id?: string
           rate?: number
           room_type?: string
           updated_at?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "rate_overrides_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       razorpay_orders: {
         Row: {
@@ -4442,6 +4567,7 @@ export type Database = {
           pickup_photo_paths: string[]
           pickup_remarks: string | null
           pickup_slip_photo_path: string | null
+          property_id: string
           return_photo_path: string | null
           return_photo_paths: string[]
           return_remarks: string | null
@@ -4489,6 +4615,7 @@ export type Database = {
           pickup_photo_paths: string[]
           pickup_remarks: string | null
           pickup_slip_photo_path: string | null
+          property_id: string
           return_photo_path: string | null
           return_photo_paths: string[]
           return_remarks: string | null
@@ -4523,6 +4650,14 @@ export type Database = {
           uid: string
         }[]
       }
+      current_assigned_property_id: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
+      current_housekeeping_room_ids: {
+        Args: Record<PropertyKey, never>
+        Returns: string[]
+      }
       expire_guest_documents_for_booking: {
         Args: { p_booking_id: string }
         Returns: undefined
@@ -4543,6 +4678,7 @@ export type Database = {
         Args: { _permission_key: string; _user_id: string }
         Returns: boolean
       }
+      has_property_access: { Args: { p_property_id: string }; Returns: boolean }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]

@@ -204,6 +204,27 @@
       "when": 1796545000001,
       "tag": "0028_enable_multi_property_branding_cash_whatsapp",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1796546099506,
+      "tag": "0029_enable_housekeeping_room_assignments",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1796546161652,
+      "tag": "0030_enable_multi_property_security_and_signature",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796546302269,
+      "tag": "0031_fix_housekeeping_room_policy_recursion",
+      "breakpoints": true
     }
   ]
 }
