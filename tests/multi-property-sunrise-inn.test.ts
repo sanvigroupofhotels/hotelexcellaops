@@ -8,6 +8,7 @@ import {
   getGuestPortalUrl,
   getPublicBookingUrl,
   resolvePropertyFromHost,
+  resolvePropertyRequest,
 } from "@/lib/property-domain";
 import {
   checkInWelcomeMessage,
@@ -21,13 +22,14 @@ import { listCashTx } from "@/lib/cash-api";
 import { getPendingForAudit } from "@/lib/night-audit-api";
 
 describe("Task 5: property hostname resolution & domain link helpers", () => {
-  it("resolves property from searchParam before hostname, with Sunrise Inn host detection", () => {
+  it("resolves explicit allowlisted domains and host/query precedence without substring matching", () => {
     expect(resolvePropertyFromHost("book.hotelexcella.in", "hotel-the-sunrise-inn")).toBe("hotel-the-sunrise-inn");
-    expect(resolvePropertyFromHost("book.thesunriseinn.in", "hotel-excella")).toBe("hotel-excella");
+    expect(resolvePropertyFromHost("book.thesunriseinn.in", "hotel-excella")).toBe("hotel-the-sunrise-inn");
     expect(resolvePropertyFromHost("book.thesunriseinn.in", null)).toBe("hotel-the-sunrise-inn");
-    expect(resolvePropertyFromHost("ops.sunriseinn.in")).toBe("hotel-the-sunrise-inn");
+    expect(resolvePropertyFromHost("ops.sunriseinn.in")).toBe("hotel-excella");
     expect(resolvePropertyFromHost("book.hotelexcella.in")).toBe("hotel-excella");
     expect(resolvePropertyFromHost("localhost")).toBe("hotel-excella");
+    expect(resolvePropertyRequest("book.hotelexcella.in", "hotel-sunrise-inn").propertyId).toBeNull();
   });
 
   it("generates property-specific public booking and guest portal URLs", () => {
@@ -116,7 +118,7 @@ describe("Task 1: property-scoped invoicing & branding", () => {
     signatory_designation: "Authorised Signatory",
   });
 
-  it("merges Sunrise Inn property fields into branding and falls back for empty fields", () => {
+  it("merges Sunrise Inn property fields into branding without leaking Excella fields when empty", () => {
     const merged = mergePropertyBranding(
       excellaBranding,
       {
@@ -138,8 +140,9 @@ describe("Task 1: property-scoped invoicing & branding", () => {
     expect(merged.address).toBe("Beach Road, Visakhapatnam");
     expect(merged.phone).toBe("+91 9000011111");
     expect(merged.gstin).toBe("37SUNRI0000A1Z5");
-    expect(merged.email).toBe("stay@hotelexcella.in");
+    expect(merged.email).toBe("");
     expect(merged.logo_url).toBe("");
+    expect(merged.signature_url).toBe("");
     expect(merged.invoice_footer).toBe("Thank you for staying with Hotel The Sunrise Inn.");
   });
 

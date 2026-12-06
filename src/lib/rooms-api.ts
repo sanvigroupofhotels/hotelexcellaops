@@ -4,6 +4,7 @@ import {
   datesOverlap,
   listOccupancySegments,
 } from "@/lib/occupancy-source";
+import { getActivePropertyIdSnapshot } from "@/context/property-context";
 
 // Canonical overlap predicate lives in occupancy-source; re-exported for
 // existing consumers so there is exactly one implementation.
@@ -41,10 +42,11 @@ export async function listRooms(activeOnly = false, propertyId?: string, client:
   return (data ?? []) as unknown as RoomRow[];
 }
 
-export async function createRoom(input: { room_number: string; floor: number; room_type: string; active?: boolean }) {
+export async function createRoom(input: { room_number: string; floor: number; room_type: string; active?: boolean; property_id?: string }) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
-  const { data, error } = await supabase.from("rooms" as any).insert({ ...input, user_id: user.id } as any).select().single();
+  const property_id = input.property_id ?? getActivePropertyIdSnapshot();
+  const { data, error } = await supabase.from("rooms" as any).insert({ ...input, property_id, user_id: user.id } as any).select().single();
   if (error) throw error;
   return data as unknown as RoomRow;
 }
@@ -59,8 +61,11 @@ export async function deleteRoom(id: string) {
   if (error) throw error;
 }
 
-export async function listMaintenance(client: Db = supabase) {
-  const { data, error } = await client.from("room_maintenance" as any).select("*").order("start_date", { ascending: false });
+export async function listMaintenance(client: Db = supabase, propertyId?: string) {
+  let q = propertyId
+    ? client.from("room_maintenance" as any).select("*, rooms!inner(property_id)").eq("rooms.property_id", propertyId)
+    : client.from("room_maintenance" as any).select("*");
+  const { data, error } = await q.order("start_date", { ascending: false });
   if (error) throw error;
   return (data ?? []) as unknown as RoomMaintenanceRow[];
 }

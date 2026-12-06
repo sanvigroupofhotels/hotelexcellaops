@@ -18,6 +18,7 @@ export const createPaymentLink = createServerFn({ method: "POST" })
     phone: z.string().regex(/^\d{10}$/),
     purpose: z.string().trim().min(1).max(200),
     expiry: z.enum(["12h", "24h", "48h", "none"]),
+    property_id: z.string().trim().min(1).max(80).optional().default("hotel-excella"),
   }).parse(i))
   .handler(async ({ data, context }) => {
     const { data: ok } = await context.supabase.rpc("can_access_frontdesk_data" as any);
@@ -32,27 +33,47 @@ export const createPaymentLink = createServerFn({ method: "POST" })
         customer: { name: data.guest_name, contact: `+91${data.phone}` },
         notify: { sms: true, email: false }, reminder_enable: true,
         ...(expireBy ? { expire_by: expireBy } : {}),
-        notes: { source: "heos_standalone" },
+        notes: { source: "heos_standalone", property_id: data.property_id },
       }),
     });
     if (!res.ok) { console.error("Razorpay link error", await res.text()); throw new Error("Could not create payment link"); }
     const link = await res.json() as { id: string; short_url: string };
-    const { data: row, error } = await context.supabase.from("payment_links" as any).insert({
+    const baseRow = {
       razorpay_link_id: link.id, short_url: link.short_url, amount: data.amount, guest_name: data.guest_name,
       phone: data.phone, purpose: data.purpose, expires_at: expireBy ? new Date(expireBy * 1000).toISOString() : null,
+    };
+    let { data: row, error } = await context.supabase.from("payment_links" as any).insert({
+      ...baseRow,
+      property_id: data.property_id,
     }).select().single();
+    if (error && /property_id/i.test(error.message)) {
+      // Graceful fallback until proposed SQL 0029 adds payment_links.property_id
+      ({ data: row, error } = await context.supabase.from("payment_links" as any).insert(baseRow).select().single());
+    }
     if (error) throw new Error(error.message);
     return row as any;
   });
 
-export type PaymentLinkRow = { id: string; booking_id?: string | null; razorpay_payment_id?: string | null; razorpay_link_id: string; short_url: string; amount: number; guest_name: string; phone: string; purpose: string; status: string; expires_at: string | null; paid_at: string | null; created_at: string };
+export type PaymentLinkRow = { id: string; property_id?: string | null; booking_id?: string | null; razorpay_payment_id?: string | null; razorpay_link_id: string; short_url: string; amount: number; guest_name: string; phone: string; purpose: string; status: string; expires_at: string | null; paid_at: string | null; created_at: string };
 
 export const listPaymentLinks = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { data, error } = await context.supabase.from("payment_links" as any).select("*").order("created_at", { ascending: false }).limit(200);
+  .inputValidator((i?: unknown) => z.object({ property_id: z.string().optional() }).optional().parse(i))
+  .handler(async ({ data: input, context }) => {
+    const propertyId = input?.property_id;
+    const { data, error } = await context.supabase
+      .from("payment_links" as any)
+      .select("*, bookings:booking_id(property_id)")
+      .order("created_at", { ascending: false })
+      .limit(200);
     if (error) throw new Error(error.message);
-    const rows = (data ?? []) as unknown as PaymentLinkRow[];
+    let rows = (data ?? []) as unknown as (PaymentLinkRow & { bookings?: { property_id?: string } | null })[];
+    if (propertyId) {
+      rows = rows.filter((r) => {
+        const direct = r.property_id || r.bookings?.property_id;
+        return direct ? direct === propertyId : propertyId === "hotel-excella";
+      });
+    }
     // Refresh open links from Razorpay so Paid/Expired status stays current.
     await Promise.all(rows.filter((r) => r.status === "Issued").slice(0, 10).map(async (r) => {
       try {
@@ -134,11 +155,15 @@ export const linkPaymentLinkToBooking = createServerFn({ method: "POST" })
 
 export const searchLinkableBookings = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((i: unknown) => z.object({ q: z.string().trim().max(60) }).parse(i))
+  .inputValidator((i: unknown) => z.object({
+    q: z.string().trim().max(60),
+    property_id: z.string().trim().min(1).max(80).optional(),
+  }).parse(i))
   .handler(async ({ data, context }) => {
     await requireFrontdesk(context.supabase);
-    let q = context.supabase.from("bookings").select("id,booking_reference,guest_name,phone,check_in,check_out,status")
+    let q = context.supabase.from("bookings").select("id,property_id,booking_reference,guest_name,phone,check_in,check_out,status")
       .not("status", "in", "(Cancelled,No-Show,Draft)").order("check_in", { ascending: false }).limit(10);
+    if (data.property_id) q = q.eq("property_id", data.property_id);
     const term = data.q.replace(/[%,()]/g, "");
     if (term) q = q.or(`booking_reference.ilike.%${term}%,guest_name.ilike.%${term}%,phone.ilike.%${term}%`);
     const { data: rows, error } = await q;

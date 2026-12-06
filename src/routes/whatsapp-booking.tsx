@@ -17,10 +17,12 @@ import { canCaptureWhatsAppLead, canShowWhatsAppPrice } from "@/lib/whatsapp-lea
 import { normalizeOrThrow } from "@/lib/phone";
 import {
   DEFAULT_PROPERTY_ID,
+  DEFAULT_RECEPTION_PHONE,
   formatPhoneForWa,
   getPropertyDisplayName,
   getPropertyDomainConfig,
-  resolvePropertyFromHost,
+  getPublicBookingUrl,
+  resolvePropertyRequest,
 } from "@/lib/property-domain";
 
 export const Route = createFileRoute("/whatsapp-booking")({
@@ -143,10 +145,11 @@ function Counter({ label, value, min = 0, max, onChange }: { label: string; valu
 
 function WhatsAppBooking() {
   const routeSearch = Route.useSearch();
-  const propertyId = resolvePropertyFromHost(
+  const resolution = resolvePropertyRequest(
     typeof window !== "undefined" ? window.location.hostname : "",
     routeSearch.property,
   );
+  const propertyId = resolution.propertyId ?? DEFAULT_PROPERTY_ID;
   const isDefaultProperty = propertyId === DEFAULT_PROPERTY_ID;
   const fallbackDomainCfg = getPropertyDomainConfig(propertyId);
   const [propertyInfo, setPropertyInfo] = useState<{
@@ -164,7 +167,8 @@ function WhatsAppBooking() {
   const hotelInitial = isDefaultProperty
     ? "E"
     : hotelName.replace(/^hotel\s+(the\s+)?/i, "").trim().charAt(0).toUpperCase() || "S";
-  const receptionWa = formatPhoneForWa(propertyInfo.phone) || RECEPTION_WA;
+  const phoneFallback = isDefaultProperty ? DEFAULT_RECEPTION_PHONE : "";
+  const receptionWa = formatPhoneForWa(propertyInfo.phone, phoneFallback);
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -213,11 +217,13 @@ function WhatsAppBooking() {
   }, [propertyId]);
 
   useEffect(() => {
-    if (typeof document === "undefined") return;
+    if (typeof document === "undefined" || resolution.error) return;
     if (!isDefaultProperty) {
       document.title = `${hotelName}, Vizag | Direct WhatsApp Booking`;
+      const canonical = document.querySelector('link[rel="canonical"]');
+      if (canonical) canonical.setAttribute("href", getPublicBookingUrl(propertyId));
     }
-  }, [hotelName, isDefaultProperty]);
+  }, [hotelName, isDefaultProperty, propertyId, resolution.error]);
 
   useEffect(() => {
     if (!leadPayload || done || busy || pendingDraft) return;
@@ -236,6 +242,7 @@ function WhatsAppBooking() {
 
   useEffect(() => {
     let active = true;
+    if (resolution.error) { setLoading(false); return; }
     setLoading(true);
     setAvailabilityError("");
     if (checkOut <= checkIn) { setLoading(false); return; }
@@ -255,11 +262,12 @@ function WhatsAppBooking() {
       .catch(() => { if (active) { setTypes([]); setAvailabilityError("Availability could not be loaded. Please try again."); } })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [checkIn, checkOut, propertyId]);
+  }, [checkIn, checkOut, propertyId, resolution.error]);
 
   async function submit() {
     setError("");
     const digits = phone.replace(/\D/g, "");
+    if (!receptionWa) return setError(`WhatsApp booking contact is not configured yet for ${hotelName}.`);
     if (name.trim().length < 2) return setError("Please enter your name.");
     if (!canShowWhatsAppPrice(phone, roomsReq) && roomsReq > 0) return setError("Please enter a valid mobile number.");
     if (checkOut <= checkIn) return setError("Check-out must be after check-in.");
@@ -287,17 +295,38 @@ function WhatsAppBooking() {
     }
   }
 
+  if (resolution.error) {
+    return (
+      <div className="min-h-dvh bg-background text-foreground px-4 py-12 flex items-center justify-center">
+        <Card className="luxe-card p-6 max-w-md text-center space-y-2">
+          <h1 className="font-display text-xl">Booking page unavailable</h1>
+          <p className="text-sm text-muted-foreground">{resolution.error}</p>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-dvh bg-background text-foreground px-4 py-8 animate-in fade-in slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
       <div className="mx-auto max-w-md space-y-5">
         <header className="flex items-center justify-between gap-3 border-b border-primary/25 pb-4">
-          <a href={fallbackDomainCfg.websiteUrl} className="group flex min-w-0 items-center gap-3" aria-label={`${hotelName} home`}>
-            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-primary/50 bg-primary/10 font-display text-xl text-primary" aria-hidden="true">{hotelInitial}</span>
-            <span className="min-w-0">
-              <span className="block font-display text-lg leading-tight text-foreground">{hotelName}</span>
-              <span className="block text-[10px] font-medium uppercase tracking-[0.2em] text-primary">Visakhapatnam</span>
-            </span>
-          </a>
+          {fallbackDomainCfg.websiteUrl ? (
+            <a href={fallbackDomainCfg.websiteUrl} className="group flex min-w-0 items-center gap-3" aria-label={`${hotelName} home`}>
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-primary/50 bg-primary/10 font-display text-xl text-primary" aria-hidden="true">{hotelInitial}</span>
+              <span className="min-w-0">
+                <span className="block font-display text-lg leading-tight text-foreground">{hotelName}</span>
+                <span className="block text-[10px] font-medium uppercase tracking-[0.2em] text-primary">Visakhapatnam</span>
+              </span>
+            </a>
+          ) : (
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-primary/50 bg-primary/10 font-display text-xl text-primary" aria-hidden="true">{hotelInitial}</span>
+              <span className="min-w-0">
+                <span className="block font-display text-lg leading-tight text-foreground">{hotelName}</span>
+                <span className="block text-[10px] font-medium uppercase tracking-[0.2em] text-primary">Visakhapatnam</span>
+              </span>
+            </div>
+          )}
           <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-[11px] font-medium text-primary">
             Plan your stay
           </span>
@@ -394,7 +423,12 @@ function WhatsAppBooking() {
             {error && <p className="text-sm text-destructive">{error}</p>}
             <div className="sticky bottom-0 bg-card border-t border-border pt-3 pb-3 space-y-2" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))" }}>
             {estimate && showPrice && <div className="flex justify-between text-sm font-semibold"><span>Published rate (incl. GST)</span><span>{fmtINR(estimate.pricing.total)}</span></div>}
-            <Button className="w-full whitespace-normal h-auto min-h-10" onClick={submit} disabled={busy || loading || !estimate}>
+            {!receptionWa && !loading && (
+              <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-600 dark:text-amber-300">
+                WhatsApp reservation contact is not configured yet for {hotelName}.
+              </p>
+            )}
+            <Button className="w-full whitespace-normal h-auto min-h-10" onClick={submit} disabled={busy || loading || !estimate || !receptionWa}>
               <MessageCircle className="h-4 w-4 mr-1" /> {busy ? "Sending request\u2026" : "Get Best Quote on WhatsApp"}
             </Button>
             </div>

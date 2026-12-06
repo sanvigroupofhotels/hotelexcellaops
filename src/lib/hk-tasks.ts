@@ -70,10 +70,18 @@ export interface CompleteTaskPayload {
 /* Reads                                                        */
 /* ------------------------------------------------------------ */
 
-export async function listTasksForDate(businessDate: string, client: Db = db()): Promise<HkTaskRow[]> {
-  const { data, error } = await client
-    .from("housekeeping_tasks" as any)
-    .select("*")
+export async function listTasksForDate(
+  businessDate: string,
+  client: Db = db(),
+  propertyId?: string,
+): Promise<HkTaskRow[]> {
+  let q = propertyId
+    ? client
+        .from("housekeeping_tasks" as any)
+        .select("*, rooms!inner(property_id)")
+        .eq("rooms.property_id", propertyId)
+    : client.from("housekeeping_tasks" as any).select("*");
+  const { data, error } = await q
     .eq("business_date", businessDate)
     .order("created_at", { ascending: true });
   if (error) throw error;

@@ -13,6 +13,7 @@ import { submitNewBooking } from "@/lib/booking-create";
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
 import { applyClonedOccupants, buildBookingClonePrefill } from "@/lib/booking-clone";
 import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS, getOpsSettings } from "@/lib/app-settings-api";
+import { useActivePropertyId } from "@/context/property-context";
 import { listQuoteItems, rowToLineItem } from "@/lib/quote-items-api";
 import { CustomerAutocomplete, ExistingCustomerBanner } from "@/components/customer-lookup";
 import {
@@ -97,14 +98,20 @@ function NewBooking() {
   const [totalOverride, setTotalOverride] = useState<number | null>(null);
   const [taxesIncluded, setTaxesIncluded] = useState<boolean>(true);
   const { canManage } = useUserRole();
+  const propertyId = useActivePropertyId();
   const { data: paymentDefaults = DEFAULT_PAYMENT_SETTINGS } = useQuery({
-    queryKey: ["app-settings", "payment_settings"],
-    queryFn: getPaymentSettings,
+    queryKey: ["app-settings", "payment_settings", propertyId],
+    queryFn: () => getPaymentSettings(propertyId),
     staleTime: 5 * 60 * 1000,
   });
-  const { data: opsSettings } = useQuery({ queryKey: ["ops-settings"], queryFn: getOpsSettings, staleTime: 5 * 60 * 1000 });
+  const { data: opsSettings } = useQuery({
+    queryKey: ["ops-settings", propertyId],
+    queryFn: () => getOpsSettings(propertyId),
+    staleTime: 5 * 60 * 1000,
+  });
   const propertyTaxRate = (opsSettings?.tax_rate_percent ?? 5) / 100;
   const [paymentFlags, setPaymentFlags] = useState<BookingPaymentFlags | null>(null);
+  const [paymentFlagsPropertyId, setPaymentFlagsPropertyId] = useState<string>(propertyId);
   const { data: sourceLead } = useQuery({
     queryKey: ["booking-lead-prefill", fromLeadId], enabled: !!fromLeadId,
     queryFn: () => {
@@ -137,9 +144,10 @@ function NewBooking() {
       special_requests: sourceLead.notes ?? "" }));
     setExtras(lines.slice(1));
   }, [sourceLead, navigate]);
-  // Prefill per-booking flags from Global Payment Settings once loaded.
+  // Prefill per-booking flags from Property Payment Settings once loaded (and reset on property change).
   useEffect(() => {
-    if (paymentFlags) return;
+    if (paymentFlags && paymentFlagsPropertyId === propertyId) return;
+    setPaymentFlagsPropertyId(propertyId);
     setPaymentFlags({
       allow_full_payment: paymentDefaults.allow_full_payment,
       allow_part_payment: paymentDefaults.allow_part_payment,
@@ -147,7 +155,7 @@ function NewBooking() {
       part_payment_value: paymentDefaults.default_part_percent,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paymentDefaults]);
+  }, [paymentDefaults, propertyId]);
 
 
   // Prefill customer (?customerId)

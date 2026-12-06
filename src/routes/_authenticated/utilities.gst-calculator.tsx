@@ -8,6 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { getOpsSettings } from "@/lib/app-settings-api";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
+import { buildGstBreakdownText } from "@/lib/utilities-helpers";
 
 export const Route = createFileRoute("/_authenticated/utilities/gst-calculator")({ component: GstCalculatorPage });
 
@@ -17,7 +20,13 @@ const slabs = [0, 5, 12, 18] as const;
 const inr = (amount: number) => "₹" + amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function GstCalculatorPage() {
-  const { data: ops } = useQuery({ queryKey: ["ops-settings"], queryFn: getOpsSettings });
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
+  const { data: ops } = useQuery({
+    queryKey: ["ops-settings", propertyId],
+    queryFn: () => getOpsSettings(propertyId),
+  });
   const [mode, setMode] = useState<Mode>("forward");
   const [supply, setSupply] = useState<Supply>("intra");
   const [amount, setAmount] = useState("2500");
@@ -25,10 +34,13 @@ function GstCalculatorPage() {
   const [customRate, setCustomRate] = useState("5");
   const [manuallySelectedRate, setManuallySelectedRate] = useState(false);
   useEffect(() => {
+    setManuallySelectedRate(false);
+  }, [propertyId]);
+  useEffect(() => {
     if (ops?.tax_rate_percent == null || manuallySelectedRate) return;
     setRate(ops.tax_rate_percent);
     setCustomRate(String(ops.tax_rate_percent));
-  }, [ops?.tax_rate_percent, manuallySelectedRate]);
+  }, [ops?.tax_rate_percent, manuallySelectedRate, propertyId]);
   const isCustom = !slabs.includes(rate as (typeof slabs)[number]);
   const result = useMemo(() => {
     const entered = Math.max(0, Number(amount) || 0);
@@ -45,16 +57,18 @@ function GstCalculatorPage() {
     setCustomRate(String(value));
   };
   const copyBreakdown = async () => {
-    const lines = [
-      "Hotel Excella - Tariff Breakdown",
-      "Base Tariff: " + inr(result.base),
-      ...(supply === "intra"
-        ? ["CGST (" + (result.rate / 2) + "%): " + inr(result.half), "SGST (" + (result.rate / 2) + "%): " + inr(result.half)]
-        : ["IGST (" + result.rate + "%): " + inr(result.tax)]),
-      "Total Payable: " + inr(result.total) + " (" + (mode === "reverse" ? "GST inclusive" : "GST added") + ")",
-    ];
+    const text = buildGstBreakdownText({
+      propertyName,
+      base: result.base,
+      tax: result.tax,
+      half: result.half,
+      total: result.total,
+      rate: result.rate,
+      supply,
+      mode,
+    });
     try {
-      await navigator.clipboard.writeText(lines.join("\n"));
+      await navigator.clipboard.writeText(text);
       toast.success("Breakdown copied");
     } catch {
       toast.error("Could not copy the breakdown");
@@ -63,7 +77,7 @@ function GstCalculatorPage() {
 
   return (
     <div>
-      <Topbar title="GST Calculator" subtitle="Quick forward and reverse tariff calculations" />
+      <Topbar title="GST Calculator" subtitle={`Quick forward and reverse tariff calculations · ${propertyName}`} />
       <main className="mx-auto grid max-w-5xl gap-4 p-4 md:grid-cols-[1fr_1fr] md:p-6">
         <section className="luxe-card space-y-5 rounded-xl p-4 md:p-6">
           <div className="flex items-center gap-2 font-display text-lg"><Calculator className="h-5 w-5 text-gold" /> Calculation inputs</div>

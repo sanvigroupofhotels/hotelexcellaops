@@ -69,8 +69,11 @@ export function RoomAssignmentDialog({
     queryFn: () => listAssignments(bookingId),
     enabled: open,
   });
+  const bookingPropertyId = (booking?.property_id as string | undefined) || undefined;
   const { data: rooms = [] } = useQuery({
-    queryKey: ["rooms", "active"], queryFn: () => listRooms(true), enabled: open,
+    queryKey: ["rooms", "active", bookingPropertyId ?? "all"],
+    queryFn: () => listRooms(true, bookingPropertyId),
+    enabled: open && !!bookingPropertyId,
   });
   const { data: blocks = [] } = useQuery({
     queryKey: ["blocks", "active"], queryFn: listActiveBlocks, enabled: open,

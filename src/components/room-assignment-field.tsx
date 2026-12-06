@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { listRooms, findRoomConflicts, listOccupiedRoomIds, type RoomConflict } from "@/lib/rooms-api";
 import { listActiveBlocks, isRoomBlockedInRange } from "@/lib/blocks-api";
+import { useActivePropertyId } from "@/context/property-context";
+import { normalizeRoomType } from "@/lib/booking-room-assignments-api";
 import { AlertTriangle, BedDouble } from "lucide-react";
 
 const inputCls =
@@ -25,7 +27,11 @@ interface Props {
  * Conflict warnings still surface if a stale selection now overlaps.
  */
 export function RoomAssignmentField({ value, onChange, check_in, check_out, excludeBookingId, roomType }: Props) {
-  const { data: allRooms = [] } = useQuery({ queryKey: ["rooms", "active"], queryFn: () => listRooms(true) });
+  const propertyId = useActivePropertyId();
+  const { data: allRooms = [] } = useQuery({
+    queryKey: ["rooms", "active", propertyId],
+    queryFn: () => listRooms(true, propertyId),
+  });
   const { data: blocks = [] } = useQuery({ queryKey: ["blocks", "active"], queryFn: listActiveBlocks });
   const { data: occupied = new Set<string>() } = useQuery({
     queryKey: ["rooms-occupied", check_in, check_out, excludeBookingId ?? ""],
@@ -34,10 +40,14 @@ export function RoomAssignmentField({ value, onChange, check_in, check_out, excl
   });
   const [conflicts, setConflicts] = useState<RoomConflict[]>([]);
 
-  // Filter by type, then drop blocked, then drop occupied (but keep the currently-selected one
-  // so the displayed value is never lost without explicit user action).
+  // Filter by exact normalized type (so "Deluxe Single" never matches "Deluxe Double"),
+  // then drop blocked and occupied (keeping the currently-selected room).
+  const targetNorm = roomType ? normalizeRoomType(roomType) : "";
   const filteredByType = roomType
-    ? allRooms.filter((r) => r.room_type.toLowerCase().includes(roomType.split(" ")[0].toLowerCase()))
+    ? allRooms.filter((r) => {
+        const rn = normalizeRoomType(r.room_type);
+        return rn === targetNorm || r.room_type.trim().toLowerCase() === roomType.trim().toLowerCase();
+      })
     : allRooms;
   const rooms = check_in && check_out
     ? filteredByType.filter((r) =>

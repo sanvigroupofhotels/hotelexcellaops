@@ -1,8 +1,23 @@
 import { supabase } from "@/integrations/supabase/client";
-import { DEFAULT_HOTEL, DEFAULT_BRANDING, resolveBranding, type BrandingSettings, type HotelIdentity } from "@/lib/branding";
+import {
+  DEFAULT_HOTEL,
+  DEFAULT_BRANDING,
+  resolveBranding,
+  resolvePropertyBranding,
+  type BrandingSettings,
+  type HotelIdentity,
+} from "@/lib/branding";
 import { saveBranding } from "@/lib/branding.functions";
+import { mergePropertyBranding, type PropertyBrandingRecord } from "@/lib/invoice-data";
+import { DEFAULT_PROPERTY_ID, normalizePropertyId, scopedSettingKey } from "@/lib/property-domain";
 export { DEFAULT_HOTEL, DEFAULT_BRANDING };
 export type { BrandingSettings };
+
+function resolvePropertyArg(propertyIdOrCtx?: unknown): string {
+  return typeof propertyIdOrCtx === "string" && propertyIdOrCtx.trim()
+    ? normalizePropertyId(propertyIdOrCtx)
+    : DEFAULT_PROPERTY_ID;
+}
 
 export interface PaymentSettings {
   allow_full_payment: boolean;
@@ -18,21 +33,24 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   allow_pay_at_hotel: true,
 };
 
-export async function getPaymentSettings(): Promise<PaymentSettings> {
+export async function getPaymentSettings(propertyIdOrCtx?: unknown): Promise<PaymentSettings> {
+  const propertyId = resolvePropertyArg(propertyIdOrCtx);
+  const key = scopedSettingKey("payment_settings", propertyId);
   const { data, error } = await supabase
     .from("app_settings" as any)
     .select("value")
-    .eq("key", "payment_settings")
+    .eq("key", key)
     .maybeSingle();
   if (error) throw error;
   const v = (data as any)?.value ?? {};
   return { ...DEFAULT_PAYMENT_SETTINGS, ...v };
 }
 
-export async function setPaymentSettings(value: PaymentSettings): Promise<void> {
+export async function setPaymentSettings(value: PaymentSettings, propertyId?: string): Promise<void> {
+  const key = scopedSettingKey("payment_settings", resolvePropertyArg(propertyId));
   const { error } = await supabase
     .from("app_settings" as any)
-    .upsert({ key: "payment_settings", value, updated_at: new Date().toISOString() } as any);
+    .upsert({ key, value, updated_at: new Date().toISOString() } as any);
   if (error) throw error;
 }
 
@@ -90,29 +108,52 @@ async function writeSetting<T>(key: string, value: T): Promise<void> {
   if (error) throw error;
 }
 
-export const getHotelSettings = async (): Promise<HotelSettings> => {
-  const branding = await getBrandingSettings();
+export const getHotelSettings = async (propertyIdOrCtx?: unknown): Promise<HotelSettings> => {
+  const branding = await getBrandingSettings(propertyIdOrCtx);
   return Object.fromEntries(Object.keys(DEFAULT_HOTEL).map((key) => [key, branding[key as keyof HotelIdentity]])) as unknown as HotelSettings;
 };
-export const setHotelSettings = async (v: HotelSettings) => setBrandingSettings({ ...await getBrandingSettings(), ...v });
+export const setHotelSettings = async (v: HotelSettings, propertyId?: string) => {
+  const pid = resolvePropertyArg(propertyId);
+  return setBrandingSettings({ ...await getBrandingSettings(pid), ...v }, pid);
+};
 
-export const getOpsSettings = () => readSetting("ops", DEFAULT_OPS);
-export const setOpsSettings = (v: OpsSettings) => writeSetting("ops", v);
+export const getOpsSettings = (propertyIdOrCtx?: unknown) =>
+  readSetting(scopedSettingKey("ops", resolvePropertyArg(propertyIdOrCtx)), DEFAULT_OPS);
+export const setOpsSettings = (v: OpsSettings, propertyId?: string) =>
+  writeSetting(scopedSettingKey("ops", resolvePropertyArg(propertyId)), v);
 
-export async function getPropertyTaxRate(): Promise<{ percent: number; rate: number }> {
-  const ops = await getOpsSettings();
+export async function getPropertyTaxRate(propertyIdOrCtx?: unknown): Promise<{ percent: number; rate: number }> {
+  const ops = await getOpsSettings(propertyIdOrCtx);
   const value = Number(ops.tax_rate_percent);
   const percent = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 5;
   return { percent, rate: percent / 100 };
 }
 
-export async function getBrandingSettings(): Promise<BrandingSettings> {
-  const { data, error } = await supabase.from("app_settings" as any).select("key,value").in("key", ["hotel", "branding"]);
-  if (error) throw error;
-  const settings = new Map((data ?? []).map((row: any) => [row.key, row.value]));
-  return resolveBranding(settings.get("branding"), settings.get("hotel"));
+export async function getBrandingSettings(propertyIdOrCtx?: unknown): Promise<BrandingSettings> {
+  const propertyId = resolvePropertyArg(propertyIdOrCtx);
+  if (propertyId === DEFAULT_PROPERTY_ID) {
+    const { data, error } = await supabase.from("app_settings" as any).select("key,value").in("key", ["hotel", "branding"]);
+    if (error) throw error;
+    const settings = new Map((data ?? []).map((row: any) => [row.key, row.value]));
+    return resolveBranding(settings.get("branding"), settings.get("hotel"));
+  }
+
+  const scopedKey = scopedSettingKey("branding", propertyId);
+  const [settingsRes, propRes] = await Promise.all([
+    supabase.from("app_settings" as any).select("value").eq("key", scopedKey).maybeSingle(),
+    supabase.from("properties" as any).select("*").eq("id", propertyId).maybeSingle(),
+  ]);
+  if (settingsRes.error) throw settingsRes.error;
+  if (propRes.error) throw propRes.error;
+
+  const scopedRaw = (settingsRes.data as any)?.value ?? null;
+  const propRow = (propRes.data ?? null) as PropertyBrandingRecord | null;
+  return mergePropertyBranding(resolvePropertyBranding(propertyId), propRow, propertyId, scopedRaw);
 }
-export const setBrandingSettings = async (v: BrandingSettings): Promise<void> => { await saveBranding({ data: v }); };
+export const setBrandingSettings = async (v: BrandingSettings, propertyId?: string): Promise<void> => {
+  const pid = resolvePropertyArg(propertyId);
+  await saveBranding({ data: { ...v, property_id: pid } });
+};
 
 export const getDocumentsRetention = () =>
   readSetting("documents_retention", DEFAULT_DOCUMENTS_RETENTION);

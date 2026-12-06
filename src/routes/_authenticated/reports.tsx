@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Topbar } from "@/components/topbar";
 import { listQuotes } from "@/lib/quotes-api";
+import { useActivePropertyId } from "@/context/property-context";
+import { DEFAULT_PROPERTY_ID } from "@/lib/property-domain";
 import { QUOTE_STATUSES } from "@/lib/mock-data";
 import { Loader2 } from "lucide-react";
 
@@ -16,7 +18,9 @@ export const Route = createFileRoute("/_authenticated/reports")({
  * Reporting wrapper) keeps compiling; the data is dormant post-Shipment 3B.
  */
 export function Reports() {
-  const { data: quotes = [], isLoading } = useQuery({ queryKey: ["quotes"], queryFn: listQuotes });
+  const activePropertyId = useActivePropertyId();
+  const { data: allQuotes = [], isLoading } = useQuery({ queryKey: ["quotes"], queryFn: listQuotes });
+  const quotes = allQuotes.filter((q: any) => (q.property_id ?? DEFAULT_PROPERTY_ID) === activePropertyId);
 
   const total = quotes.length;
   const BOOKED = ["Confirmed", "Completed", "Converted"];

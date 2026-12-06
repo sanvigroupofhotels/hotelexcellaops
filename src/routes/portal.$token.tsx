@@ -35,19 +35,22 @@ import { GuestDocumentsDialog } from "@/components/guest-documents-dialog";
 import { InvoiceDialog } from "@/components/invoice-dialog";
 import { formatGuestParty } from "@/lib/pricing";
 import {
+  DEFAULT_PROPERTY_ID,
   DEFAULT_RECEPTION_PHONE,
   formatPhoneForTel,
   formatPhoneForWa,
+  getPropertyDisplayName,
 } from "@/lib/property-domain";
 
 export const Route = createFileRoute("/portal/$token")({
   component: GuestPortal,
   head: () => ({
     meta: [
-      { title: "Guest Portal — Hotel Excella" },
-      { name: "description", content: "Hotel Excella guest booking, payments, documents and tax invoices." },
-      { property: "og:title", content: "Guest Portal — Hotel Excella" },
-      { property: "og:description", content: "Hotel Excella guest booking, payments, documents and tax invoices." },
+      { title: "Guest Portal" },
+      { name: "robots", content: "noindex, nofollow" },
+      { name: "description", content: "Guest booking, payments, documents and tax invoices." },
+      { property: "og:title", content: "Guest Portal" },
+      { property: "og:description", content: "Guest booking, payments, documents and tax invoices." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -124,11 +127,14 @@ function GuestPortal() {
 
   // ---- Profile completion & dynamic branding (compute BEFORE any early return to keep hooks order stable) ----
   const b: any = q.data ?? {};
-  const propertyName: string = b.property?.name?.trim() || "Hotel Excella";
+  const bookingPropertyId: string = b.propertyId || b.property?.id || DEFAULT_PROPERTY_ID;
+  const propertyName: string = b.property?.name?.trim() || getPropertyDisplayName(bookingPropertyId);
   const propertyAddress: string = b.property?.address?.trim() || "";
-  const receptionPhoneDisplay: string = b.property?.phone?.trim() || DEFAULT_RECEPTION_PHONE;
-  const receptionPhoneTel = formatPhoneForTel(receptionPhoneDisplay);
-  const receptionPhoneWa = formatPhoneForWa(receptionPhoneDisplay);
+  const phoneFallback = bookingPropertyId === DEFAULT_PROPERTY_ID ? DEFAULT_RECEPTION_PHONE : "";
+  const receptionPhoneDisplay: string = b.property?.phone?.trim() || phoneFallback;
+  const receptionWaDisplay: string = b.property?.whatsappPhone?.trim() || receptionPhoneDisplay;
+  const receptionPhoneTel = formatPhoneForTel(receptionPhoneDisplay, phoneFallback);
+  const receptionPhoneWa = formatPhoneForWa(receptionWaDisplay, phoneFallback);
 
   useEffect(() => {
     if (typeof document === "undefined" || !q.data) return;
@@ -264,22 +270,26 @@ function GuestPortal() {
             )}
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            <a
-              href={`tel:${receptionPhoneTel}`}
-              aria-label={`Call ${propertyName} reception`}
-              className="inline-flex items-center gap-1 rounded-md border border-gold/40 bg-gold-soft/30 px-2.5 py-1.5 text-xs font-medium hover:bg-gold-soft/50"
-            >
-              <Phone className="h-3.5 w-3.5 text-gold" /> Call
-            </a>
-            <a
-              href={`https://wa.me/${receptionPhoneWa}?text=${encodeURIComponent(`Hi ${propertyName}, I have a query regarding booking ${b.reference}`)}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={`WhatsApp ${propertyName} reception`}
-              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 px-2.5 py-1.5 text-xs font-medium hover:bg-emerald-500/20"
-            >
-              <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
-            </a>
+            {receptionPhoneTel && (
+              <a
+                href={`tel:${receptionPhoneTel}`}
+                aria-label={`Call ${propertyName} reception`}
+                className="inline-flex items-center gap-1 rounded-md border border-gold/40 bg-gold-soft/30 px-2.5 py-1.5 text-xs font-medium hover:bg-gold-soft/50"
+              >
+                <Phone className="h-3.5 w-3.5 text-gold" /> Call
+              </a>
+            )}
+            {receptionPhoneWa && (
+              <a
+                href={`https://wa.me/${receptionPhoneWa}?text=${encodeURIComponent(`Hi ${propertyName}, I have a query regarding booking ${b.reference}`)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`WhatsApp ${propertyName} reception`}
+                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 px-2.5 py-1.5 text-xs font-medium hover:bg-emerald-500/20"
+              >
+                <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+              </a>
+            )}
           </div>
         </header>
 

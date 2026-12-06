@@ -285,8 +285,8 @@ function HouseView() {
   });
   const { bookings = [], allItems = [], allAssignments = [], allCharges = [] } = cohort ?? {};
   const { data: blocks = [] } = useQuery({
-    queryKey: ["room_maintenance", "active"],
-    queryFn: async () => (await listMaintenance()).filter((m: any) => m.active !== false),
+    queryKey: ["room_maintenance", "active", activePropertyId],
+    queryFn: async () => (await listMaintenance(undefined, activePropertyId)).filter((m: any) => m.active !== false),
   });
   useEffect(() => {
     if (windowError) toast.error("Unable to load House View. Please retry; rooms may not be shown.");

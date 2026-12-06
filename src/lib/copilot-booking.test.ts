@@ -8,7 +8,11 @@ vi.mock("@/lib/rates-api", () => ({
 }));
 vi.mock("@/lib/room-inventory", () => ({ getRoomTypeAvailability: async () => ({}), maxSelectableRooms: () => ({ available: 5 }) }));
 vi.mock("@/lib/booking-create", () => ({ submitNewBooking: vi.fn() }));
-vi.mock("@/lib/app-settings-api", () => ({ getPaymentSettings: vi.fn(), DEFAULT_PAYMENT_SETTINGS: {} }));
+vi.mock("@/lib/app-settings-api", () => ({
+  getPaymentSettings: vi.fn(),
+  DEFAULT_PAYMENT_SETTINGS: {},
+  getPropertyTaxRate: async () => ({ percent: 5, rate: 0.05 }),
+}));
 
 import { buildCopilotPreview } from "./copilot-booking";
 

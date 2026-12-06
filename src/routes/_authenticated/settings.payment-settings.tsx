@@ -4,38 +4,56 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { getPaymentSettings, setPaymentSettings, DEFAULT_PAYMENT_SETTINGS, type PaymentSettings } from "@/lib/app-settings-api";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 
 export const Route = createFileRoute("/_authenticated/settings/payment-settings")({
   component: PaymentSettingsPage,
 });
 
 /**
- * Global Payment Settings. New bookings inherit these defaults; per-booking
+ * Property-scoped Payment Settings. New bookings inherit these defaults; per-booking
  * values may override them in New Booking / Edit Booking. Moved out of
  * Master Data so payment configuration lives next to all other Settings.
  */
 function PaymentSettingsPage() {
   const qc = useQueryClient();
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
   const { data, isLoading } = useQuery({
-    queryKey: ["app-settings", "payment_settings"],
-    queryFn: getPaymentSettings,
+    queryKey: ["app-settings", "payment_settings", propertyId],
+    queryFn: () => getPaymentSettings(propertyId),
   });
-  const [draft, setDraft] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
-  const [dirty, setDirty] = useState(false);
-  useEffect(() => { if (data) { setDraft(data); setDirty(false); } }, [data]);
+  const [draftState, setDraftState] = useState<{ propertyId: string; values: PaymentSettings; dirty: boolean }>({
+    propertyId,
+    values: DEFAULT_PAYMENT_SETTINGS,
+    dirty: false,
+  });
+  useEffect(() => {
+    if (data) setDraftState({ propertyId, values: data, dirty: false });
+  }, [data, propertyId]);
+
+  const draft = draftState.propertyId === propertyId ? draftState.values : DEFAULT_PAYMENT_SETTINGS;
+  const dirty = draftState.propertyId === propertyId && draftState.dirty;
 
   const save = useMutation({
-    mutationFn: () => setPaymentSettings(draft),
+    mutationFn: () => {
+      if (draftState.propertyId !== propertyId) throw new Error("Settings not loaded for this property");
+      return setPaymentSettings(draft, propertyId);
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["app-settings", "payment_settings"] });
-      setDirty(false);
-      toast.success("Payment settings saved");
+      qc.invalidateQueries({ queryKey: ["be"] });
+      setDraftState((s) => ({ ...s, dirty: false }));
+      toast.success(`Payment settings saved for ${propertyName}`);
     },
     onError: (e: any) => toast.error(e.message ?? "Save failed"),
   });
-  const update = (patch: Partial<PaymentSettings>) => { setDraft((d) => ({ ...d, ...patch })); setDirty(true); };
+  const update = (patch: Partial<PaymentSettings>) =>
+    setDraftState((s) => ({ propertyId, values: { ...(s.propertyId === propertyId ? s.values : DEFAULT_PAYMENT_SETTINGS), ...patch }, dirty: true }));
 
-  if (isLoading) {
+  if (isLoading || draftState.propertyId !== propertyId) {
     return (
       <div className="luxe-card rounded-xl p-6 flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="h-4 w-4 animate-spin" /> Loading…
@@ -45,12 +63,15 @@ function PaymentSettingsPage() {
 
   return (
     <div className="luxe-card rounded-xl p-5 space-y-5">
-      <div>
-        <h3 className="font-display text-lg md:text-xl">Payment Settings</h3>
-        <p className="text-xs text-muted-foreground">
-          Default payment options applied to every new booking. Each booking can override these values
-          from <span className="text-foreground">New Booking</span> and <span className="text-foreground">Edit Booking</span>.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <h3 className="font-display text-lg md:text-xl">Payment Settings</h3>
+          <p className="text-xs text-muted-foreground">
+            Default payment options applied to every new booking at {propertyName}. Each booking can override these values
+            from <span className="text-foreground">New Booking</span> and <span className="text-foreground">Edit Booking</span>.
+          </p>
+        </div>
+        <span className="rounded-full border border-gold/40 bg-gold/10 px-2.5 py-0.5 text-xs font-medium text-gold">{propertyName}</span>
       </div>
 
       <div className="space-y-3">

@@ -9,6 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { supabase } from "@/integrations/supabase/client";
 import { listRooms } from "@/lib/rooms-api";
 import { useUserRole } from "@/hooks/use-role";
+import { useActivePropertyId } from "@/context/property-context";
 
 export const Route = createFileRoute("/_authenticated/housekeeping_/assignments")({ component: HousekeepingAssignmentsPage });
 
@@ -16,31 +17,49 @@ type Staff = { id: string; name: string };
 type Room = { id: string; room_number: string; floor: number; room_type: string };
 type Assignment = { id: string; user_id: string; room_id: string; staff_name?: string; room_number?: string };
 
-async function loadHousekeepingStaff(): Promise<Staff[]> {
+async function loadHousekeepingStaff(propertyId?: string): Promise<Staff[]> {
   const { data: roles, error } = await supabase.from("user_roles").select("user_id").eq("role", "housekeeping");
   if (error) throw error;
   const ids = Array.from(new Set((roles ?? []).map((row) => row.user_id)));
   if (!ids.length) return [];
-  const { data: profiles, error: profileError } = await supabase.from("profiles" as never).select("id,display_name,email").in("id", ids);
+  const { data: profiles, error: profileError } = await supabase
+    .from("profiles" as never)
+    .select("id,display_name,email,assigned_property_id")
+    .in("id", ids);
   if (profileError) throw profileError;
-  return (profiles ?? []).map((row) => {
-    const profile = row as unknown as { id: string; display_name: string | null; email: string | null };
-    return { id: profile.id, name: profile.display_name || profile.email || profile.id.slice(0, 8) };
-  });
+  return (profiles ?? [])
+    .filter((row: any) => !propertyId || !row.assigned_property_id || row.assigned_property_id === propertyId)
+    .map((row) => {
+      const profile = row as unknown as { id: string; display_name: string | null; email: string | null };
+      return { id: profile.id, name: profile.display_name || profile.email || profile.id.slice(0, 8) };
+    });
 }
 
 function HousekeepingAssignmentsPage() {
   const { isAdmin, isLoading: roleLoading } = useUserRole();
+  const activePropertyId = useActivePropertyId();
   const qc = useQueryClient();
   const [staffId, setStaffId] = useState("");
   const [roomId, setRoomId] = useState("");
-  const staffQ = useQuery({ queryKey: ["hk-assignment-staff"], queryFn: loadHousekeepingStaff, enabled: isAdmin });
-  const roomsQ = useQuery({ queryKey: ["hk-assignment-rooms"], queryFn: async () => await listRooms(true), enabled: isAdmin });
+  const staffQ = useQuery({
+    queryKey: ["hk-assignment-staff", activePropertyId],
+    queryFn: () => loadHousekeepingStaff(activePropertyId),
+    enabled: isAdmin,
+  });
+  const roomsQ = useQuery({
+    queryKey: ["hk-assignment-rooms", activePropertyId],
+    queryFn: async () => await listRooms(true, activePropertyId),
+    enabled: isAdmin,
+  });
   const assignmentQ = useQuery({
-    queryKey: ["hk-room-assignments"],
+    queryKey: ["hk-room-assignments", activePropertyId],
     enabled: isAdmin,
     queryFn: async () => {
-      const { data, error } = await supabase.from("housekeeping_room_assignments" as never).select("id,user_id,room_id,assigned_at").order("assigned_at", { ascending: false });
+      const { data, error } = await supabase
+        .from("housekeeping_room_assignments" as never)
+        .select("id,user_id,room_id,assigned_at,rooms!inner(property_id)")
+        .eq("rooms.property_id", activePropertyId)
+        .order("assigned_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as unknown as Assignment[];
     },

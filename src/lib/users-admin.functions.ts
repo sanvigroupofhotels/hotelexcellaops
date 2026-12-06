@@ -32,6 +32,7 @@ export const createUserFn = createServerFn({ method: "POST" })
         password: z.string().min(1).max(1024),
         display_name: z.string().min(1).max(120),
         role: ACTIVE_ROLES_Z,
+        assigned_property_id: z.string().trim().max(80).nullable().optional(),
       })
       .parse(d),
   )
@@ -60,9 +61,18 @@ export const createUserFn = createServerFn({ method: "POST" })
     if (error) throw new Error(error.message);
     const uid = created.user!.id;
 
+    const assignedPropertyId = data.role === "admin" || data.role === "owner"
+      ? (data.assigned_property_id || null)
+      : (data.assigned_property_id || "hotel-excella");
+
     await supabaseAdmin
       .from("profiles")
-      .update({ display_name: data.display_name, username: data.username, email: authEmail } as any)
+      .update({
+        display_name: data.display_name,
+        username: data.username,
+        email: authEmail,
+        assigned_property_id: assignedPropertyId,
+      } as any)
       .eq("id", uid);
 
     // Handle_new_user trigger typically inserts a default role — override.
@@ -80,6 +90,7 @@ export const updateUserFn = createServerFn({ method: "POST" })
         display_name: z.string().min(1).max(120).optional(),
         email: z.string().email().max(255).optional().or(z.literal("")),
         username: USERNAME_Z.optional().or(z.literal("")),
+        assigned_property_id: z.string().trim().max(80).nullable().optional(),
       })
       .parse(d),
   )
@@ -106,6 +117,7 @@ export const updateUserFn = createServerFn({ method: "POST" })
     if (data.display_name !== undefined) patch.display_name = data.display_name;
     if (data.email && data.email.length > 0) patch.email = data.email;
     if (data.username) patch.username = data.username;
+    if (data.assigned_property_id !== undefined) patch.assigned_property_id = data.assigned_property_id || null;
     if (Object.keys(patch).length > 0) {
       const { error } = await supabaseAdmin.from("profiles").update(patch).eq("id", data.id);
       if (error) throw new Error(error.message);
@@ -161,7 +173,7 @@ export const listUsersFn = createServerFn({ method: "GET" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const [{ data: profiles, error: pErr }, { data: roles, error: rErr }, adminUsers] =
       await Promise.all([
-        supabaseAdmin.from("profiles").select("id, email, display_name, username, created_at").order("created_at"),
+        supabaseAdmin.from("profiles").select("id, email, display_name, username, assigned_property_id, created_at").order("created_at"),
         supabaseAdmin.from("user_roles").select("user_id, role"),
         supabaseAdmin.auth.admin.listUsers({ perPage: 200 }),
       ]);
@@ -189,6 +201,7 @@ export const listUsersFn = createServerFn({ method: "GET" })
       email: p.email,
       username: p.username ?? null,
       display_name: p.display_name,
+      assigned_property_id: p.assigned_property_id ?? null,
       role: byRole.get(p.id) ?? ("housekeeping" as R),
       active: byActive.get(p.id) ?? true,
       created_at: p.created_at,

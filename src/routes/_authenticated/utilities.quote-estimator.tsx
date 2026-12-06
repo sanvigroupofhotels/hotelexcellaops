@@ -1,20 +1,18 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MessageCircle, Plus, Minus, CalendarDays } from "lucide-react";
 import { Topbar } from "@/components/topbar";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { getOpsSettings } from "@/lib/app-settings-api";
+import { getBrandingSettings, getOpsSettings } from "@/lib/app-settings-api";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
+import { getPropertyDisplayName } from "@/lib/property-domain";
+import { buildQuoteEstimateSummary, buildQuoteShareText } from "@/lib/utilities-helpers";
 
 export const Route = createFileRoute("/_authenticated/utilities/quote-estimator")({ component: QuoteEstimatorPage });
 
-const roomTypes = [
-  { key: "oak", label: "Oak Room", base: 2500 },
-  { key: "mapple", label: "Mapple Room", base: 3500 },
-  { key: "cedar", label: "Cedar Suite", base: 4500 },
-] as const;
-type RoomKey = (typeof roomTypes)[number]["key"];
 const todayInput = (date: Date) => {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
   return local.toISOString().slice(0, 10);
@@ -23,50 +21,82 @@ const tomorrow = () => { const date = new Date(); date.setDate(date.getDate() + 
 const inr = (value: number) => "₹" + value.toLocaleString("en-IN", { maximumFractionDigits: 0 });
 
 function QuoteEstimatorPage() {
-  const { data: ops } = useQuery({ queryKey: ["ops-settings"], queryFn: getOpsSettings });
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
+  const propertyRoomTypes = usePropertyRoomTypes();
+  const { data: ops } = useQuery({
+    queryKey: ["ops-settings", propertyId],
+    queryFn: () => getOpsSettings(propertyId),
+  });
+  const { data: branding } = useQuery({
+    queryKey: ["branding-settings", propertyId],
+    queryFn: () => getBrandingSettings(propertyId),
+  });
   const taxRatePercent = ops?.tax_rate_percent ?? 5;
-  const taxRate = taxRatePercent / 100;
   const [checkIn, setCheckIn] = useState(todayInput(new Date()));
   const [checkOut, setCheckOut] = useState(todayInput(tomorrow()));
-  const [counts, setCounts] = useState<Record<RoomKey, number>>({ oak: 0, mapple: 0, cedar: 0 });
-  const [rates, setRates] = useState<Record<RoomKey, number>>({ oak: 2500, mapple: 3500, cedar: 4500 });
+  const [counts, setCounts] = useState<Record<string, number>>({});
+  const [rates, setRates] = useState<Record<string, number>>({});
   const [extraAdults, setExtraAdults] = useState(0);
   const [children, setChildren] = useState(0);
   const [early, setEarly] = useState(false);
   const [late, setLate] = useState(false);
+
+  // Reset counts and sync editable rates cleanly whenever property or its room catalog changes
+  useEffect(() => {
+    setCounts({});
+    setRates(Object.fromEntries(propertyRoomTypes.map((r) => [r.name, r.rate])));
+  }, [propertyId, propertyRoomTypes]);
+
   const nights = useMemo(() => {
     const start = new Date(checkIn + "T00:00:00").getTime();
     const end = new Date(checkOut + "T00:00:00").getTime();
     return Number.isFinite(start) && Number.isFinite(end) ? Math.max(1, Math.ceil((end - start) / 86_400_000)) : 1;
   }, [checkIn, checkOut]);
-  const summary = useMemo(() => {
-    const roomRent = roomTypes.reduce((sum, room) => sum + counts[room.key] * rates[room.key] * nights, 0);
-    const extraCharge = extraAdults * 500 * nights;
-    const timingCharge = (Number(early) + Number(late)) * 500;
-    const subtotal = roomRent + extraCharge + timingCharge;
-    const gst = subtotal * taxRate;
-    return { roomRent, extraCharge, timingCharge, subtotal, gst, total: subtotal + gst };
-  }, [counts, rates, nights, extraAdults, early, late, taxRate]);
 
-  const adjustCount = (key: RoomKey, amount: number) => setCounts((current) => ({ ...current, [key]: Math.max(0, current[key] + amount) }));
-  const quoteText = [
-    "✨ HOTEL EXCELLA — STAY QUOTE ✨",
-    "Check-in: " + displayDate(checkIn) + " | Check-out: " + displayDate(checkOut) + " (" + nights + (nights === 1 ? " night)" : " nights)"),
-    ...roomTypes.filter((room) => counts[room.key] > 0).map((room) => counts[room.key] + " × " + room.label + " · " + inr(rates[room.key]) + "/night"),
-    "Room rent: " + inr(summary.roomRent),
-    ...(summary.extraCharge ? ["Extra adults: " + inr(summary.extraCharge)] : []),
-    ...(summary.timingCharge ? ["Timing charges: " + inr(summary.timingCharge)] : []),
-    "Estimated GST (" + taxRatePercent + "%): " + inr(summary.gst),
-    "Estimated total: " + inr(summary.total),
-    "Children: " + children + " (subject to hotel policy)",
-    "For availability and confirmation, contact reception: +91 9985908131",
-    "Rates are an estimate and subject to availability and applicable taxes.",
-  ].join("\n");
+  const roomSelections = useMemo(
+    () => propertyRoomTypes.map((r) => ({
+      name: r.name,
+      count: counts[r.name] ?? 0,
+      rate: rates[r.name] ?? r.rate,
+    })),
+    [counts, propertyRoomTypes, rates],
+  );
+
+  const summary = useMemo(
+    () => buildQuoteEstimateSummary({
+      rooms: roomSelections,
+      nights,
+      extraAdults,
+      early,
+      late,
+      taxRatePercent,
+      checkIn,
+      checkOut,
+    }),
+    [roomSelections, nights, extraAdults, early, late, taxRatePercent, checkIn, checkOut],
+  );
+
+  const adjustCount = (name: string, amount: number) =>
+    setCounts((current) => ({ ...current, [name]: Math.max(0, (current[name] ?? 0) + amount) }));
+
+  const quoteText = buildQuoteShareText({
+    propertyId,
+    propertyName,
+    phone: branding?.whatsapp_phone || branding?.phone || activeProperty?.phone,
+    checkInDisplay: displayDate(checkIn),
+    checkOutDisplay: displayDate(checkOut),
+    nights,
+    rooms: roomSelections,
+    summary,
+    childrenCount: children,
+  });
   const shareQuote = () => window.open("https://wa.me/?text=" + encodeURIComponent(quoteText), "_blank", "noopener,noreferrer");
 
   return (
     <div>
-      <Topbar title="Stay Quote Estimator" subtitle="Prepare a quick indicative quote for a guest" />
+      <Topbar title="Stay Quote Estimator" subtitle={`Prepare a quick indicative quote · ${propertyName}`} />
       <main className="mx-auto grid max-w-6xl gap-4 p-4 lg:grid-cols-[1.1fr_0.9fr] lg:p-6">
         <section className="luxe-card space-y-5 rounded-xl p-4 md:p-6">
           <div className="flex items-center gap-2 font-display text-lg"><CalendarDays className="h-5 w-5 text-gold" />Stay details</div>
@@ -77,9 +107,9 @@ function QuoteEstimatorPage() {
           <div className="rounded-lg border border-gold/30 bg-gold-soft/30 px-3 py-2 text-sm">{nights} {nights === 1 ? "night" : "nights"}</div>
           <div className="space-y-3">
             <div className="text-sm font-medium">Rooms and nightly rates</div>
-            {roomTypes.map((room) => <div key={room.key} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-border/60 p-3">
-              <div className="min-w-0"><div className="font-medium">{room.label}</div><label className="mt-1 flex max-w-44 items-center gap-1 text-xs text-muted-foreground">₹ <Input aria-label={room.label + " nightly tariff"} className="h-8" type="number" min="0" step="100" value={rates[room.key]} onChange={(event) => setRates((current) => ({ ...current, [room.key]: Math.max(0, Number(event.target.value) || 0) }))} /> / night</label></div>
-              <div className="flex items-center gap-2"><Button size="icon" variant="outline" aria-label={"Remove one " + room.label} onClick={() => adjustCount(room.key, -1)}><Minus className="h-4 w-4" /></Button><span className="w-5 text-center tabular-nums">{counts[room.key]}</span><Button size="icon" variant="outline" aria-label={"Add one " + room.label} onClick={() => adjustCount(room.key, 1)}><Plus className="h-4 w-4" /></Button></div>
+            {propertyRoomTypes.map((room) => <div key={room.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-border/60 p-3">
+              <div className="min-w-0"><div className="font-medium">{room.name}</div><label className="mt-1 flex max-w-44 items-center gap-1 text-xs text-muted-foreground">₹ <Input aria-label={room.name + " nightly tariff"} className="h-8" type="number" min="0" step="100" value={rates[room.name] ?? room.rate} onChange={(event) => setRates((current) => ({ ...current, [room.name]: Math.max(0, Number(event.target.value) || 0) }))} /> / night</label></div>
+              <div className="flex items-center gap-2"><Button size="icon" variant="outline" aria-label={"Remove one " + room.name} onClick={() => adjustCount(room.name, -1)}><Minus className="h-4 w-4" /></Button><span className="w-5 text-center tabular-nums">{counts[room.name] ?? 0}</span><Button size="icon" variant="outline" aria-label={"Add one " + room.name} onClick={() => adjustCount(room.name, 1)}><Plus className="h-4 w-4" /></Button></div>
             </div>)}
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -104,7 +134,7 @@ function QuoteEstimatorPage() {
             {children > 0 && <p className="text-xs text-muted-foreground">Children: {children} · included without an added charge in this estimate.</p>}
             <p className="text-[11px] leading-relaxed text-muted-foreground">Estimate uses the property tax rate configured in Operations settings. Confirm the hotel’s registered tax treatment and child policy before quoting.</p>
           </div>
-          <Button className="mt-5 w-full" onClick={shareQuote} disabled={!roomTypes.some((room) => counts[room.key] > 0)}><MessageCircle className="mr-2 h-4 w-4" />Share quote on WhatsApp</Button>
+          <Button className="mt-5 w-full" onClick={shareQuote} disabled={!roomSelections.some((room) => room.count > 0)}><MessageCircle className="mr-2 h-4 w-4" />Share quote on WhatsApp</Button>
         </section>
       </main>
     </div>

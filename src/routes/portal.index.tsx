@@ -3,17 +3,19 @@
  * Guests can open with a full link, token, booking reference, or mobile number.
  */
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { getEngineConfig } from "@/lib/booking-engine.functions";
 import { lookupPortalToken } from "@/lib/portal.functions";
 import {
+  DEFAULT_PROPERTY_ID,
   DEFAULT_RECEPTION_PHONE,
   formatPhoneForTel,
   formatPhoneForWa,
+  getPropertyDisplayName,
   getPublicBookingUrl,
-  resolvePropertyFromHost,
+  resolvePropertyRequest,
 } from "@/lib/property-domain";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,7 +38,7 @@ export const Route = createFileRoute("/portal/")({
   component: PortalLanding,
   head: () => ({
     meta: [
-      { title: "Guest Portal · Hotel Excella" },
+      { title: "Guest Portal" },
       { name: "description", content: "Manage your booking, upload ID, pay dues, and access in-stay services." },
     ],
   }),
@@ -46,15 +48,22 @@ function PortalLanding() {
   const navigate = useNavigate();
   const fn = useServerFn(getEngineConfig);
   const lookup = useServerFn(lookupPortalToken);
-  const propertyId = resolvePropertyFromHost(
+  const resolution = resolvePropertyRequest(
     typeof window !== "undefined" ? window.location.hostname : "",
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("property") : null,
   );
+  const propertyId = resolution.propertyId ?? DEFAULT_PROPERTY_ID;
   const { data: cfg } = useQuery({
     queryKey: ["be", "config", propertyId],
     queryFn: () => fn({ data: { property_id: propertyId } }),
+    enabled: !resolution.error,
     staleTime: 5 * 60_000,
   });
+  useEffect(() => {
+    if (typeof document === "undefined" || resolution.error) return;
+    const hotelTitle = cfg?.hotel.name || getPropertyDisplayName(propertyId);
+    document.title = `Guest Portal · ${hotelTitle}`;
+  }, [cfg?.hotel.name, propertyId, resolution.error]);
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<PortalLookupMatch[]>([]);
   const [searching, setSearching] = useState(false);
@@ -92,10 +101,22 @@ function PortalLanding() {
     }
   }
 
-  const name = cfg?.hotel.name ?? "Hotel Excella";
-  const receptionPhone = cfg?.hotel.phone || DEFAULT_RECEPTION_PHONE;
-  const receptionTel = formatPhoneForTel(receptionPhone);
-  const receptionWa = formatPhoneForWa(receptionPhone);
+  if (resolution.error) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-6">
+        <Card className="p-6 max-w-md text-center space-y-2">
+          <h1 className="font-display text-xl">Portal unavailable</h1>
+          <p className="text-sm text-muted-foreground">{resolution.error}</p>
+        </Card>
+      </div>
+    );
+  }
+
+  const name = cfg?.hotel.name ?? getPropertyDisplayName(propertyId);
+  const phoneFallback = propertyId === DEFAULT_PROPERTY_ID ? DEFAULT_RECEPTION_PHONE : "";
+  const receptionPhone = cfg?.hotel.phone || phoneFallback;
+  const receptionTel = formatPhoneForTel(receptionPhone, phoneFallback);
+  const receptionWa = formatPhoneForWa(cfg?.hotel.whatsapp_phone || receptionPhone, phoneFallback);
   const bookingUrl = getPublicBookingUrl(propertyId);
 
   return (
@@ -166,21 +187,27 @@ function PortalLanding() {
         </Card>
 
 
-        <Card className="mt-4 p-5 space-y-3 text-sm">
-          <div>
-            <p className="font-display text-lg">Need help?</p>
-            <p className="text-xs text-muted-foreground mt-1">Call Reception</p>
-            <p className="text-base font-medium tabular-nums">{receptionPhone}</p>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <a href={`tel:${receptionTel}`} className="inline-flex items-center justify-center gap-2 rounded-md border border-gold/40 bg-gold-soft/20 px-3 py-2 text-xs hover:bg-gold-soft/30">
-              <Phone className="h-3.5 w-3.5 text-gold" /> Call
-            </a>
-            <a href={`https://wa.me/${receptionWa}`} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-md border border-success/40 bg-success/10 px-3 py-2 text-xs text-success hover:bg-success/15">
-              <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Us
-            </a>
-          </div>
-        </Card>
+        {(receptionPhone || receptionTel || receptionWa) && (
+          <Card className="mt-4 p-5 space-y-3 text-sm">
+            <div>
+              <p className="font-display text-lg">Need help?</p>
+              <p className="text-xs text-muted-foreground mt-1">Call Reception</p>
+              {receptionPhone && <p className="text-base font-medium tabular-nums">{receptionPhone}</p>}
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              {receptionTel && (
+                <a href={`tel:${receptionTel}`} className="inline-flex items-center justify-center gap-2 rounded-md border border-gold/40 bg-gold-soft/20 px-3 py-2 text-xs hover:bg-gold-soft/30">
+                  <Phone className="h-3.5 w-3.5 text-gold" /> Call
+                </a>
+              )}
+              {receptionWa && (
+                <a href={`https://wa.me/${receptionWa}`} target="_blank" rel="noreferrer" className="inline-flex items-center justify-center gap-2 rounded-md border border-success/40 bg-success/10 px-3 py-2 text-xs text-success hover:bg-success/15">
+                  <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Us
+                </a>
+              )}
+            </div>
+          </Card>
+        )}
 
         <p className="mt-8 text-center text-xs text-muted-foreground">
           Want to make a new booking?{" "}

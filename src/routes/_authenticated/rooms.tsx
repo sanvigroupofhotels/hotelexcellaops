@@ -4,6 +4,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { AdminOnly } from "@/components/admin-only";
 import { listRooms, createRoom, updateRoom, deleteRoom, type RoomRow } from "@/lib/rooms-api";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { Loader2, Plus, Trash2, Pencil, Save, X } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -17,14 +20,22 @@ const inputCls =
 
 function RoomsPage() {
   const qc = useQueryClient();
-  const { data: rooms = [], isLoading } = useQuery({ queryKey: ["rooms"], queryFn: () => listRooms(false) });
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
+  const propertyRoomTypes = usePropertyRoomTypes();
+  const { data: rooms = [], isLoading } = useQuery({
+    queryKey: ["rooms", propertyId],
+    queryFn: () => listRooms(false, propertyId),
+  });
   const [editing, setEditing] = useState<RoomRow | null>(null);
   const [adding, setAdding] = useState(false);
 
   const refresh = () => { qc.invalidateQueries({ queryKey: ["rooms"] }); };
 
   const create = useMutation({
-    mutationFn: createRoom,
+    mutationFn: (v: { room_number: string; floor: number; room_type: string; active: boolean }) =>
+      createRoom({ ...v, property_id: propertyId }),
     onSuccess: () => { refresh(); setAdding(false); toast.success("Room added"); },
     onError: (e: any) => toast.error(e.message),
   });
@@ -41,20 +52,28 @@ function RoomsPage() {
 
   const byFloor: Record<number, RoomRow[]> = {};
   for (const r of rooms) (byFloor[r.floor] ||= []).push(r);
-  const floors = Object.keys(byFloor).map(Number).sort();
+  const floors = Object.keys(byFloor).map(Number).sort((a, b) => a - b);
 
-  const occ = rooms.length;
-  const oak = rooms.filter(r => r.room_type === "Oak").length;
-  const mapple = rooms.filter(r => r.room_type === "Mapple").length;
+  const categoryOptions = Array.from(
+    new Set([
+      ...rooms.map((r) => r.room_type),
+      ...propertyRoomTypes.map((rt) => rt.name),
+    ]),
+  ).filter(Boolean);
+  const countsByType = categoryOptions.map((cat) => ({
+    label: cat,
+    count: rooms.filter((r) => r.room_type === cat).length,
+  }));
 
   return (
     <>
-      <Topbar title="Room Master" subtitle="Manage room inventory" />
+      <Topbar title="Room Master" subtitle={`Manage room inventory · ${propertyName}`} />
       <div className="px-4 md:px-8 py-6 md:py-8 max-w-[1200px] space-y-6">
-        <div className="grid grid-cols-3 gap-3">
-          <Stat label="Total Rooms" value={occ} />
-          <Stat label="Oak" value={oak} />
-          <Stat label="Mapple" value={mapple} />
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+          <Stat label="Total Rooms" value={rooms.length} />
+          {countsByType.map((c) => (
+            <Stat key={c.label} label={c.label} value={c.count} />
+          ))}
         </div>
 
         <div className="flex justify-end">
@@ -65,6 +84,7 @@ function RoomsPage() {
 
         {adding && (
           <RoomForm
+            roomTypeOptions={categoryOptions}
             onCancel={() => setAdding(false)}
             onSave={(v) => create.mutate(v)}
             pending={create.isPending}
@@ -79,7 +99,7 @@ function RoomsPage() {
               <h3 className="font-display text-lg mb-3">Floor {f}</h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                 {byFloor[f].map((r) => editing?.id === r.id ? (
-                  <RoomForm key={r.id} initial={r}
+                  <RoomForm key={r.id} initial={r} roomTypeOptions={categoryOptions}
                     onCancel={() => setEditing(null)}
                     onSave={(v) => update.mutate({ id: r.id, patch: v })}
                     onDelete={() => { if (confirm(`Delete room ${r.room_number}?`)) del.mutate(r.id); }}
@@ -116,16 +136,18 @@ function Stat({ label, value }: { label: string; value: number }) {
   );
 }
 
-function RoomForm({ initial, onCancel, onSave, onDelete, pending }: {
+function RoomForm({ initial, roomTypeOptions, onCancel, onSave, onDelete, pending }: {
   initial?: RoomRow;
+  roomTypeOptions: string[];
   onCancel: () => void;
   onSave: (v: { room_number: string; floor: number; room_type: string; active: boolean }) => void;
   onDelete?: () => void;
   pending?: boolean;
 }) {
+  const options = Array.from(new Set([...(roomTypeOptions.length ? roomTypeOptions : ["Oak", "Mapple"]), ...(initial?.room_type ? [initial.room_type] : [])]));
   const [number, setNumber] = useState(initial?.room_number ?? "");
   const [floor, setFloor] = useState(initial?.floor ?? 1);
-  const [type, setType] = useState(initial?.room_type ?? "Oak");
+  const [type, setType] = useState(initial?.room_type ?? options[0] ?? "Oak");
   const [active, setActive] = useState(initial?.active ?? true);
   return (
     <div className="luxe-card rounded-xl p-4 space-y-3 col-span-full">
@@ -140,7 +162,7 @@ function RoomForm({ initial, onCancel, onSave, onDelete, pending }: {
         </label>
         <label className="block"><span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Type</span>
           <select className={inputCls} value={type} onChange={(e) => setType(e.target.value)}>
-            <option>Oak</option><option>Mapple</option>
+            {options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
           </select>
         </label>
         <label className="flex items-center gap-2 pt-5">

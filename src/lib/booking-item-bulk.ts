@@ -80,8 +80,14 @@ async function availableRoomsByType(
   check_in: string,
   check_out: string,
 ): Promise<Map<string, any[]>> {
+  const { data: bookingRow } = await supabase
+    .from("bookings")
+    .select("property_id")
+    .eq("id", bookingId)
+    .maybeSingle();
+  const propertyId = (bookingRow as { property_id?: string | null } | null)?.property_id || undefined;
   const [rooms, occupied, assignments] = await Promise.all([
-    listRooms(true),
+    listRooms(true, propertyId),
     listOccupiedRoomIds(check_in, check_out, bookingId),
     listAssignments(bookingId),
   ]);

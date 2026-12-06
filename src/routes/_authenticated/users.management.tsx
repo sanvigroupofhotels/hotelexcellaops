@@ -10,8 +10,10 @@ import {
   resetUserPasswordFn, deleteUserFn,
 } from "@/lib/users-admin.functions";
 import { useAuth } from "@/lib/auth";
+import { useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import {
-  Loader2, ShieldCheck, User as UserIcon, UserPlus, KeyRound, Pencil, Trash2, Power, AtSign,
+  Loader2, ShieldCheck, User as UserIcon, UserPlus, KeyRound, Pencil, Trash2, Power, AtSign, Building2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -25,6 +27,7 @@ interface Row {
   email: string | null;
   username: string | null;
   display_name: string | null;
+  assigned_property_id: string | null;
   role: AppRole;
   active: boolean;
   created_at: string;
@@ -42,6 +45,7 @@ function roleColor(r: AppRole) {
 function UsersPage() {
   const { isAdmin, isLoading: roleLoading } = useUserRole();
   const { user: me } = useAuth();
+  const { properties } = useProperty();
   const qc = useQueryClient();
   const list = useServerFn(listUsersFn);
   const create = useServerFn(createUserFn);
@@ -114,13 +118,19 @@ function UsersPage() {
                     )}
                   </div>
                 </div>
-                <div className="md:col-span-3 flex items-center">
+                <div className="md:col-span-3 flex flex-wrap items-center gap-1.5">
                   <span className={cn(
                     "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs border",
                     roleColor(u.role),
                   )}>
                     {u.role === "admin" ? <ShieldCheck className="h-3 w-3" /> : <UserIcon className="h-3 w-3" />}
                     {ROLE_LABEL[u.role]}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/40 px-2 py-0.5 text-[10px] text-muted-foreground">
+                    <Building2 className="h-2.5 w-2.5" />
+                    {u.role === "admin" || u.role === "owner"
+                      ? (u.assigned_property_id ? getPropertyDisplayName(u.assigned_property_id) : "All Properties")
+                      : getPropertyDisplayName(u.assigned_property_id ?? "hotel-excella")}
                   </span>
                 </div>
                 <div className="md:col-span-2 flex items-center">
@@ -148,6 +158,7 @@ function UsersPage() {
 
       {showCreate && (
         <CreateUserModal
+          properties={properties}
           onClose={() => setShowCreate(false)}
           onSubmit={async (vals) => {
             if (!/^[a-z0-9._-]{3,32}$/.test(vals.username)) {
@@ -162,6 +173,7 @@ function UsersPage() {
       {editing && (
         <EditUserModal
           user={editing}
+          properties={properties}
           isSelf={editing.id === me?.id}
           onClose={() => setEditing(null)}
           onSaveFields={async (vals) => {
@@ -223,14 +235,20 @@ function Field({ label, hint, ...props }: any) {
   );
 }
 
-function CreateUserModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (v: { username: string; email: string; password: string; display_name: string; role: AppRole }) => void }) {
+function CreateUserModal({ properties, onClose, onSubmit }: {
+  properties: { id: string; name: string }[];
+  onClose: () => void;
+  onSubmit: (v: { username: string; email: string; password: string; display_name: string; role: AppRole; assigned_property_id: string | null }) => void;
+}) {
   const [v, setV] = useState({
     username: "",
     email: "",
     password: "",
     display_name: "",
     role: "housekeeping" as AppRole,
+    assigned_property_id: (properties[0]?.id ?? "hotel-excella") as string | null,
   });
+  const isGlobalRole = v.role === "admin" || v.role === "owner";
   return (
     <Modal title="Create User" onClose={onClose}>
       <Field label="Display Name" value={v.display_name} onChange={(e: any) => setV({ ...v, display_name: e.target.value })} />
@@ -252,12 +270,33 @@ function CreateUserModal({ onClose, onSubmit }: { onClose: () => void; onSubmit:
       <Field label="Initial Password" type="password" autoComplete="new-password" value={v.password} onChange={(e: any) => setV({ ...v, password: e.target.value })} />
       <label className="block space-y-1">
         <span className="text-xs uppercase tracking-wider text-muted-foreground">Role</span>
-        <select value={v.role} onChange={(e) => setV({ ...v, role: e.target.value as AppRole })}
+        <select value={v.role} onChange={(e) => {
+          const nextRole = e.target.value as AppRole;
+          setV({
+            ...v,
+            role: nextRole,
+            assigned_property_id: (nextRole === "admin" || nextRole === "owner") ? null : (v.assigned_property_id || "hotel-excella"),
+          });
+        }}
           className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm">
           {ACTIVE_ROLES.map((r) => (
             <option key={r} value={r}>{ROLE_LABEL[r]}</option>
           ))}
         </select>
+      </label>
+      <label className="block space-y-1">
+        <span className="text-xs uppercase tracking-wider text-muted-foreground">Assigned Property</span>
+        <select
+          value={v.assigned_property_id ?? ""}
+          onChange={(e) => setV({ ...v, assigned_property_id: e.target.value || null })}
+          className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+        >
+          {isGlobalRole && <option value="">All Properties (Admin/Owner)</option>}
+          {properties.map((p) => (
+            <option key={p.id} value={p.id}>{p.name}</option>
+          ))}
+        </select>
+        {!isGlobalRole && <span className="block text-[10px] text-muted-foreground">Front Office & Housekeeping staff are restricted to their assigned property.</span>}
       </label>
       <div className="flex justify-end gap-2 pt-2">
         <button onClick={onClose} className="text-xs rounded-md border border-border bg-card px-3 py-1.5">Cancel</button>
@@ -273,12 +312,13 @@ function CreateUserModal({ onClose, onSubmit }: { onClose: () => void; onSubmit:
  * Password is intentionally kept as a separate action outside Edit.
  */
 function EditUserModal({
-  user, isSelf, onClose, onSaveFields, onChangeRole, onToggleActive, onDelete,
+  user, properties, isSelf, onClose, onSaveFields, onChangeRole, onToggleActive, onDelete,
 }: {
   user: Row;
+  properties: { id: string; name: string }[];
   isSelf: boolean;
   onClose: () => void;
-  onSaveFields: (v: { display_name: string; email: string; username: string }) => Promise<boolean>;
+  onSaveFields: (v: { display_name: string; email: string; username: string; assigned_property_id: string | null }) => Promise<boolean>;
   onChangeRole: (r: AppRole) => Promise<void>;
   onToggleActive: (active: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
@@ -287,11 +327,13 @@ function EditUserModal({
     display_name: user.display_name ?? "",
     email: user.email ?? "",
     username: user.username ?? "",
+    assigned_property_id: user.assigned_property_id ?? (user.role === "admin" || user.role === "owner" ? null : "hotel-excella"),
   });
   const [role, setRole] = useState<AppRole>(user.role);
   const [savingFields, setSavingFields] = useState(false);
   const [savingRole, setSavingRole] = useState(false);
   const [savingActive, setSavingActive] = useState(false);
+  const isGlobalRole = role === "admin" || role === "owner";
 
   async function saveFields() {
     setSavingFields(true);
@@ -310,7 +352,7 @@ function EditUserModal({
     <Modal title={`Edit — ${user.display_name || user.username || "user"}`} onClose={onClose}>
       {/* ── Profile ── */}
       <section className="space-y-3">
-        <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Profile</div>
+        <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Profile & Property</div>
         <Field label="Display Name" value={v.display_name} onChange={(e: any) => setV({ ...v, display_name: e.target.value })} />
         <Field
           label="Username"
@@ -327,6 +369,19 @@ function EditUserModal({
           hint="Optional — leave blank to keep auto-generated login email hidden"
           onChange={(e: any) => setV({ ...v, email: e.target.value })}
         />
+        <label className="block space-y-1">
+          <span className="text-xs uppercase tracking-wider text-muted-foreground">Assigned Property</span>
+          <select
+            value={v.assigned_property_id ?? ""}
+            onChange={(e) => setV({ ...v, assigned_property_id: e.target.value || null })}
+            className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+          >
+            {isGlobalRole && <option value="">All Properties (Admin/Owner)</option>}
+            {properties.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </label>
         <div className="flex justify-end">
           <button onClick={saveFields} disabled={savingFields}
             className="text-xs rounded-md gold-gradient px-3 py-1.5 font-medium text-charcoal disabled:opacity-50">

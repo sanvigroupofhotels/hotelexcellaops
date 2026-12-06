@@ -10,7 +10,8 @@ import { getRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventor
 import { allocateGuestsToLines } from "@/lib/guest-allocation";
 import { computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
 import { submitNewBooking } from "@/lib/booking-create";
-import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS } from "@/lib/app-settings-api";
+import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS, getPropertyTaxRate } from "@/lib/app-settings-api";
+import { getActivePropertyIdSnapshot } from "@/context/property-context";
 import type { LineItem } from "@/components/line-items-editor";
 import { checkBookingDuplicates, type DuplicateBookingMatch } from "@/lib/booking-duplicates-api";
 import { billableStayDays, DAY_USE_DEPARTURE_TIME, isDayUse, stayTimeISO } from "@/lib/day-use";
@@ -44,11 +45,13 @@ export async function buildCopilotPreview(d: CopilotDraft): Promise<CopilotPrevi
     expected_departure_time: d.expected_departure_time ?? (isDayUse(d.check_in, d.check_out) ? DAY_USE_DEPARTURE_TIME : ""),
   } as CopilotPreview["draft"];
   if (isDayUse(draft.check_in, draft.check_out) && draft.expected_arrival_time && draft.expected_departure_time <= draft.expected_arrival_time) throw new Error("Day-use departure must be after arrival.");
-  const [rates, overrides, avail, duplicates] = await Promise.all([
-    listRoomRates(),
-    listRateOverrides({ from: draft.check_in, to: draft.check_out }),
-    getRoomTypeAvailability({ check_in: draft.check_in, check_out: draft.check_out }),
+  const propertyId = getActivePropertyIdSnapshot();
+  const [rates, overrides, avail, duplicates, taxInfo] = await Promise.all([
+    listRoomRates(propertyId),
+    listRateOverrides({ from: draft.check_in, to: draft.check_out, propertyId }),
+    getRoomTypeAvailability({ check_in: draft.check_in, check_out: draft.check_out, property_id: propertyId }),
     checkBookingDuplicates({ phone: draft.phone, checkIn: draft.check_in, checkOut: draft.check_out }).catch(() => []),
+    getPropertyTaxRate(propertyId).catch(() => ({ percent: DEFAULT_TAX_RATE * 100, rate: DEFAULT_TAX_RATE })),
   ]);
   const rate = resolveAverageRate(draft.room_type, draft.check_in, draft.check_out, rates, overrides) ?? 0;
   if (!rate) throw new Error(`No inventory rate configured for ${draft.room_type}`);
@@ -66,13 +69,14 @@ export async function buildCopilotPreview(d: CopilotDraft): Promise<CopilotPrevi
   const totalOverride = draft.agreed_rate > 0 ? draft.agreed_rate * nights * draft.rooms : null;
   // Inventory rates and agreed prices are GST-inclusive; the difference shows as discount.
   const taxesIncluded = true;
-  const p = computePricing(items, 0, DEFAULT_TAX_RATE, { totalOverride, taxesIncluded });
+  const p = computePricing(items, 0, taxInfo.rate, { totalOverride, taxesIncluded });
   return { duplicates, totalOverride, taxesIncluded, draft, rate, nights, available: inv.available, total: p.total, subtotal: p.subtotal, taxes: p.taxes, taxRate: p.taxRate, discount: p.discount ?? 0, items };
 }
 
 export async function createCopilotBooking(pv: CopilotPreview) {
   if (pv.available < pv.draft.rooms) throw new Error(`Only ${pv.available} ${pv.draft.room_type} available`);
-  const s = await getPaymentSettings().catch(() => DEFAULT_PAYMENT_SETTINGS);
+  const propertyId = getActivePropertyIdSnapshot();
+  const s = await getPaymentSettings(propertyId).catch(() => DEFAULT_PAYMENT_SETTINGS);
   const d = pv.draft;
   const { booking } = await submitNewBooking({
     linkedCustomerId: null,

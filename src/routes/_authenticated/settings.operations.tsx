@@ -2,6 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getOpsSettings, setOpsSettings, type OpsSettings } from "@/lib/app-settings-api";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
 
@@ -12,18 +14,37 @@ const labelCls = "text-[11px] uppercase tracking-wider text-muted-foreground";
 
 function OpsPage() {
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: ["ops-settings"], queryFn: getOpsSettings });
-  const [draft, setDraft] = useState<OpsSettings | null>(null);
-  useEffect(() => { if (data) setDraft(data); }, [data]);
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
+  const { data, isLoading } = useQuery({
+    queryKey: ["ops-settings", propertyId],
+    queryFn: () => getOpsSettings(propertyId),
+  });
+  const [draftState, setDraftState] = useState<{ propertyId: string; values: OpsSettings } | null>(null);
+  useEffect(() => { if (data) setDraftState({ propertyId, values: data }); }, [data, propertyId]);
+  const draft = draftState?.propertyId === propertyId ? draftState.values : null;
+  const setDraft = (next: OpsSettings) => setDraftState({ propertyId, values: next });
   const save = useMutation({
-    mutationFn: () => setOpsSettings(draft!),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["ops-settings"] }); toast.success("Saved"); },
+    mutationFn: () => {
+      if (!draft || draftState?.propertyId !== propertyId) throw new Error("Settings not loaded for this property");
+      return setOpsSettings(draft, propertyId);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["ops-settings"] });
+      qc.invalidateQueries({ queryKey: ["ops-time-labels"] });
+      qc.invalidateQueries({ queryKey: ["be"] });
+      toast.success(`Saved operations settings for ${propertyName}`);
+    },
     onError: (e: any) => toast.error(e.message),
   });
   if (isLoading || !draft) return <div className="luxe-card rounded-xl p-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>;
   return (
     <div className="luxe-card rounded-xl p-5 space-y-4">
-      <h3 className="font-display text-lg md:text-xl">Operations</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-display text-lg md:text-xl">Operations</h3>
+        <span className="rounded-full border border-gold/40 bg-gold/10 px-2.5 py-0.5 text-xs font-medium text-gold">{propertyName}</span>
+      </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <Field label="Check-In Time"><input type="time" className={inputCls} value={draft.check_in_time} onChange={(e) => setDraft({ ...draft, check_in_time: e.target.value })} /></Field>
         <Field label="Check-Out Time"><input type="time" className={inputCls} value={draft.check_out_time} onChange={(e) => setDraft({ ...draft, check_out_time: e.target.value })} /></Field>

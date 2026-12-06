@@ -10,6 +10,8 @@ import { Topbar } from "@/components/topbar";
 import { AdminOnly } from "@/components/admin-only";
 import { PermissionGate } from "@/components/permission-gate";
 import { getOwnerDashboardKpis } from "@/lib/owner-dashboard.functions";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -43,17 +45,20 @@ const fmtDate = (ymd: string) =>
 function OwnerDashboard() {
   const [preset, setPreset] = useState<Preset>("7d");
   const range = useMemo(() => rangeFor(preset), [preset]);
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
 
   const fetchKpis = useServerFn(getOwnerDashboardKpis);
   const q = useQuery({
-    queryKey: ["owner-dashboard", range.start, range.end],
-    queryFn: () => fetchKpis({ data: { range_start: range.start, range_end: range.end } }),
+    queryKey: ["owner-dashboard", propertyId, range.start, range.end],
+    queryFn: () => fetchKpis({ data: { range_start: range.start, range_end: range.end, property_id: propertyId } }),
     staleTime: 30_000,
   });
 
   return (
     <>
-      <Topbar title="Owner Dashboard" subtitle="Operational KPIs, revenue and channel mix" />
+      <Topbar title="Owner Dashboard" subtitle={`Operational KPIs, revenue and channel mix · ${propertyName}`} />
       <div className="px-4 md:px-8 py-6 md:py-8 space-y-6 max-w-[1400px]">
         {/* Range presets */}
         <div className="flex flex-wrap items-center gap-2">

@@ -14,13 +14,25 @@ import { applyTaxes } from "@/lib/pricing";
 import { buildRoomTypeAvailability, normalizeRoomTypeKey } from "@/lib/room-type-availability-core";
 import { buildEngineRoomLines } from "@/lib/whatsapp-booking-timing";
 import { planWhatsAppRooms, roomSelectionsSchema } from "@/lib/whatsapp-booking-selection";
-import { resolveBranding } from "@/lib/branding";
+import { resolveBranding, resolvePropertyBranding } from "@/lib/branding";
 import { mergePropertyBranding, type PropertyBrandingRecord } from "@/lib/invoice-data";
 import {
   DEFAULT_PROPERTY_ID,
   DEFAULT_RECEPTION_PHONE,
   getPropertyDisplayName,
+  scopedSettingKey,
 } from "@/lib/property-domain";
+
+function resolveTaxDecimal(settings: Record<string, any>, propertyId: string): number {
+  const ops = settings[scopedSettingKey("ops", propertyId)];
+  const pct = Number(ops?.tax_rate_percent);
+  if (Number.isFinite(pct) && pct >= 0 && pct <= 100) return pct / 100;
+  if (propertyId === DEFAULT_PROPERTY_ID) {
+    const legacyRate = Number(settings.tax?.rate);
+    if (Number.isFinite(legacyRate) && legacyRate >= 0 && legacyRate <= 1) return legacyRate;
+  }
+  return 0.05;
+}
 
 
 const DRAFT_TTL_MIN = 15;
@@ -77,10 +89,18 @@ export const getEngineConfig = createServerFn({ method: "GET" })
   )
   .handler(async ({ data }) => {
     const propertyId = data.property_id || DEFAULT_PROPERTY_ID;
+    const isSecondary = propertyId !== DEFAULT_PROPERTY_ID;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const settingKeys = isSecondary
+      ? [
+          scopedSettingKey("branding", propertyId),
+          scopedSettingKey("ops", propertyId),
+          scopedSettingKey("payment_settings", propertyId),
+        ]
+      : ["hotel", "branding", "ops", "payment_settings", "tax"];
 
     const [{ data: settingRows }, propertyRow, { data: rooms }, { data: rates }] = await Promise.all([
-      supabaseAdmin.from("app_settings").select("key,value"),
+      supabaseAdmin.from("app_settings").select("key,value").in("key", settingKeys),
       loadPropertyRow(supabaseAdmin, propertyId),
       supabaseAdmin.from("rooms").select("id,room_type,active").eq("active", true).eq("property_id", propertyId),
       supabaseAdmin.from("room_rates").select("room_type,default_rate,weekday_rate,weekend_rate").eq("property_id", propertyId),
@@ -89,13 +109,15 @@ export const getEngineConfig = createServerFn({ method: "GET" })
     const settings: Record<string, any> = {};
     for (const r of (settingRows ?? []) as any[]) settings[r.key] = r.value ?? {};
 
-    const hotel = settings.hotel ?? {};
-    const branding = settings.branding ?? {};
-    const ops = settings.ops ?? {};
-    const payment = settings.payment_settings ?? {};
-    const tax = settings.tax ?? {};
+    const hotel = isSecondary ? {} : (settings.hotel ?? {});
+    const branding = settings[scopedSettingKey("branding", propertyId)] ?? {};
+    const ops = settings[scopedSettingKey("ops", propertyId)] ?? {};
+    const payment = settings[scopedSettingKey("payment_settings", propertyId)] ?? {};
 
-    const mergedBranding = mergePropertyBranding(resolveBranding(branding, hotel), propertyRow, propertyId);
+    const baseBranding = isSecondary
+      ? resolvePropertyBranding(propertyId, branding)
+      : resolveBranding(branding, hotel);
+    const mergedBranding = mergePropertyBranding(baseBranding, propertyRow, propertyId, isSecondary ? branding : undefined);
 
     const byType: Record<string, { type: string; count: number }> = {};
     for (const r of (rooms ?? []) as any[]) {
@@ -114,7 +136,9 @@ export const getEngineConfig = createServerFn({ method: "GET" })
     }));
 
     const hotelName = (propertyRow?.name || mergedBranding.name || getPropertyDisplayName(propertyId)).trim();
-    const hotelPhone = (propertyRow?.phone || mergedBranding.phone || DEFAULT_RECEPTION_PHONE).trim();
+    const fallbackPhone = isSecondary ? "" : DEFAULT_RECEPTION_PHONE;
+    const hotelPhone = (propertyRow?.phone || mergedBranding.phone || fallbackPhone).trim();
+    const hotelWhatsapp = (mergedBranding.whatsapp_phone || hotelPhone).trim();
 
     return {
       property_id: propertyId,
@@ -123,15 +147,13 @@ export const getEngineConfig = createServerFn({ method: "GET" })
         logo_url: mergedBranding.logo_url || "",
         address: (propertyRow?.address || mergedBranding.address || "").trim(),
         phone: hotelPhone,
+        whatsapp_phone: hotelWhatsapp,
         email: (propertyRow?.email || mergedBranding.email || "").trim(),
         gstin: (propertyRow?.gstin || mergedBranding.gstin || "").trim(),
       },
       branding: {
-        welcome_message:
-          propertyId === DEFAULT_PROPERTY_ID
-            ? (branding.welcome_message ?? "")
-            : `Welcome to ${hotelName}`,
-        hero_image_url: propertyId === DEFAULT_PROPERTY_ID ? (branding.hero_image_url ?? "") : "",
+        welcome_message: mergedBranding.welcome_message || `Welcome to ${hotelName}`,
+        hero_image_url: isSecondary ? "" : (branding.hero_image_url ?? ""),
       },
       ops: {
         check_in_time: ops.check_in_time ?? "13:00",
@@ -143,7 +165,7 @@ export const getEngineConfig = createServerFn({ method: "GET" })
         allow_pay_at_hotel: payment.allow_pay_at_hotel !== false,
         default_part_percent: Number(payment.default_part_percent ?? 25),
       },
-      tax_rate: Number(tax.rate ?? 0.05),
+      tax_rate: resolveTaxDecimal(settings, propertyId),
       room_types: roomTypes,
     };
   });
@@ -169,6 +191,9 @@ export const getAvailability = createServerFn({ method: "POST" })
 
     const nights = nightsBetween(data.check_in, data.check_out);
 
+    const taxKeys = propertyId === DEFAULT_PROPERTY_ID
+      ? [scopedSettingKey("ops", propertyId), "tax"]
+      : [scopedSettingKey("ops", propertyId)];
     const [
       { data: rooms },
       { data: rates },
@@ -182,7 +207,7 @@ export const getAvailability = createServerFn({ method: "POST" })
       supabaseAdmin.from("rooms").select("id,room_type").eq("active", true).eq("property_id", propertyId),
       supabaseAdmin.from("room_rates").select("room_type,default_rate,weekday_rate,weekend_rate").eq("property_id", propertyId),
       supabaseAdmin.from("rate_overrides").select("room_type,date,rate").gte("date", data.check_in).lt("date", data.check_out),
-      supabaseAdmin.from("app_settings").select("key,value").eq("key", "tax"),
+      supabaseAdmin.from("app_settings").select("key,value").in("key", taxKeys),
       supabaseAdmin
         .from("bookings")
         .select("id,room_id,room_details,check_in,check_out,status,draft_expires_at")
@@ -206,7 +231,9 @@ export const getAvailability = createServerFn({ method: "POST" })
       loadPropertyRow(supabaseAdmin, propertyId),
     ]);
 
-    const tax_rate = Number(((settingRows ?? [])[0]?.value as any)?.rate ?? 0.05);
+    const taxSettingsMap: Record<string, any> = {};
+    for (const r of (settingRows ?? []) as any[]) taxSettingsMap[r.key] = r.value ?? {};
+    const tax_rate = resolveTaxDecimal(taxSettingsMap, propertyId);
 
     const totalRoomsByType: Record<string, number> = {};
     for (const r of (rooms ?? []) as any[]) {
@@ -425,6 +452,9 @@ export const createDraftBooking = createServerFn({ method: "POST" })
       .limit(1)
       .maybeSingle();
 
+    const draftTaxKeys = propertyId === DEFAULT_PROPERTY_ID
+      ? [scopedSettingKey("ops", propertyId), "tax"]
+      : [scopedSettingKey("ops", propertyId)];
     const [{ data: rooms }, { data: ratesAll }, { data: overrides }, { data: bookingRows }, { data: itemRows }, { data: maintRows }, { data: settingRows }, propertyRow] =
       await Promise.all([
         supabaseAdmin.from("rooms").select("id,room_type").eq("active", true).eq("property_id", propertyId).in("room_type", typeCandidates),
@@ -450,14 +480,16 @@ export const createDraftBooking = createServerFn({ method: "POST" })
           .eq("rooms.property_id", propertyId)
           .lt("start_date", data.check_out)
           .gt("end_date", data.check_in),
-        supabaseAdmin.from("app_settings").select("value").eq("key", "tax").maybeSingle(),
+        supabaseAdmin.from("app_settings").select("key,value").in("key", draftTaxKeys),
         loadPropertyRow(supabaseAdmin, propertyId),
       ]);
 
     const rates = (ratesAll ?? [])[0] ?? null;
     const roomsRoomType = (rooms ?? [])[0]?.room_type ?? typeStripped;
 
-    const tax_rate = Number((settingRows as any)?.value?.rate ?? 0.05);
+    const draftTaxMap: Record<string, any> = {};
+    for (const row of (settingRows ?? []) as any[]) draftTaxMap[row.key] = row.value ?? {};
+    const tax_rate = resolveTaxDecimal(draftTaxMap, propertyId);
     const totalOfType = (rooms ?? []).length;
     if (totalOfType === 0) throw new Error("That room type is no longer available.");
 
@@ -1006,7 +1038,7 @@ export const updateDraftStay = createServerFn({ method: "POST" })
 
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id,status,source_channel,draft_expires_at")
+      .select("id,property_id,status,source_channel,draft_expires_at")
       .eq("id", data.booking_id).maybeSingle();
     if (!b) throw new Error("Booking not found");
     if ((b as any).source_channel !== SOURCE) throw new Error("Invalid booking source");
@@ -1017,6 +1049,10 @@ export const updateDraftStay = createServerFn({ method: "POST" })
       throw new Error("Your booking hold has expired. Please go back and refresh your details to continue with the same booking.");
     }
 
+    const propertyId = ((b as any).property_id as string | null) || DEFAULT_PROPERTY_ID;
+    const updTaxKeys = propertyId === DEFAULT_PROPERTY_ID
+      ? [scopedSettingKey("ops", propertyId), "tax"]
+      : [scopedSettingKey("ops", propertyId)];
     const nights = nightsBetween(data.check_in, data.check_out);
     const typeIn = data.room_type;
     const typeStripped = typeIn.replace(/\s+Room$/i, "");
@@ -1027,33 +1063,39 @@ export const updateDraftStay = createServerFn({ method: "POST" })
     // already holds is not counted twice.
     const [{ data: rooms }, { data: ratesAll }, { data: overrides }, { data: bookingRows }, { data: itemRows }, { data: maintRows }, { data: settingRows }] =
       await Promise.all([
-        supabaseAdmin.from("rooms").select("id,room_type").eq("active", true).in("room_type", typeCandidates),
-        supabaseAdmin.from("room_rates").select("*").in("room_type", typeCandidates),
+        supabaseAdmin.from("rooms").select("id,room_type").eq("active", true).eq("property_id", propertyId).in("room_type", typeCandidates),
+        supabaseAdmin.from("room_rates").select("*").eq("property_id", propertyId).in("room_type", typeCandidates),
         supabaseAdmin.from("rate_overrides").select("room_type,date,rate").in("room_type", typeCandidates).gte("date", data.check_in).lt("date", data.check_out),
         supabaseAdmin
           .from("bookings")
           .select("id,room_id,room_details,check_in,check_out,status,draft_expires_at")
+          .eq("property_id", propertyId)
           .lt("check_in", data.check_out)
           .gte("check_out", data.check_in)
           .neq("id", data.booking_id),
         supabaseAdmin
           .from("booking_items" as any)
-          .select("booking_id, room_type, rooms, check_in, check_out, item_status, bookings!inner(id, status, draft_expires_at)")
+          .select("booking_id, room_type, rooms, check_in, check_out, item_status, bookings!inner(id, status, draft_expires_at, property_id)")
+          .eq("property_id", propertyId)
+          .eq("bookings.property_id", propertyId)
           .lt("check_in", data.check_out)
           .gte("check_out", data.check_in)
           .not("booking_id", "eq", data.booking_id),
         supabaseAdmin
           .from("room_maintenance")
-          .select("room_id,active,start_date,end_date,rooms!inner(room_type)")
+          .select("room_id,active,start_date,end_date,rooms!inner(room_type, property_id)")
           .eq("active", true)
+          .eq("rooms.property_id", propertyId)
           .lt("start_date", data.check_out)
           .gt("end_date", data.check_in),
-        supabaseAdmin.from("app_settings").select("value").eq("key", "tax").maybeSingle(),
+        supabaseAdmin.from("app_settings").select("key,value").in("key", updTaxKeys),
       ]);
 
     const rates = (ratesAll ?? [])[0] ?? null;
     const roomsRoomType = (rooms ?? [])[0]?.room_type ?? typeStripped;
-    const tax_rate = Number((settingRows as any)?.value?.rate ?? 0.05);
+    const updTaxMap: Record<string, any> = {};
+    for (const row of (settingRows ?? []) as any[]) updTaxMap[row.key] = row.value ?? {};
+    const tax_rate = resolveTaxDecimal(updTaxMap, propertyId);
     const totalOfType = (rooms ?? []).length;
     if (totalOfType === 0) throw new Error("That room type is no longer available.");
 

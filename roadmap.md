@@ -1,15 +1,28 @@
 # Roadmap
 
+## Current request — Sunrise Inn multi-property launch hardening (PR / handoff)
+- [x] Authoritative per-property Branding, Operations, and Payment Settings (`app_settings` namespaced keys + `properties` sync) with zero Excella fallback leakage onto Sunrise Inn invoices, portal, booking engine, or review links; tax-invoice download/print/share gated when required Sunrise legal identity is incomplete.
+- [x] Scoped remaining operational UI/APIs (`bookings`, `bookings_.$id`, `dues`, `rooms`, `rates`, `housekeeping`, `housekeeping_.assignments`, `laundry`, `complaints`, `payments-reports`, `reporting.owner-dashboard`, `reporting.housekeeping`, `reporting.laundry`, `calendar`, `reports`, `analytics`, `whatsapp-inbox`, `copilot`, `room-inventory`, `room-assignment-*`) and added Owner/Admin `assigned_property_id` management in User Management.
+- [x] Updated all 4 Utilities (`Counter UPI`, `Quote Estimator`, `GST Calculator`, `Payment Links`) to read active property settings/rates/branding and block Sunrise Counter UPI QR until a Sunrise VPA is configured.
+- [x] Hardened domain allowlists and host-vs-query precedence (`src/lib/property-domain.ts`, `src/lib/public-url.ts`), keeping `book.thesunriseinn.in` / `guest.thesunriseinn.in` explicitly inactive (`customDomainActive: false`) while using Excella fallback links and adding `noindex, nofollow` + invalid `?property=` protection on public guest routes.
+- [x] Prepared additive restrictive RLS + tampering-guard SQL in `drizzle/proposed/0029_multi_property_security_and_scoping.sql` (without altering already-applied `0027` or `0028`).
+- [ ] **Externally blocked launch tasks** (see `SUNRISE_LAUNCH_CHECKLIST.md`): apply `drizzle/proposed/0029_multi_property_security_and_scoping.sql` in Lovable Cloud, configure Sunrise Inn legal identity / GSTIN / official address / reception & WhatsApp phone / Counter UPI VPA / signature / logo, assign Sunrise staff `assigned_property_id` values, verify domain ownership & DNS/HTTPS in Lovable (`book.thesunriseinn.in`, `guest.thesunriseinn.in`, `ops.thesunriseinn.in`) before toggling `customDomainActive: true`, and run live signed-in / Razorpay / phone verification after publish.
+
 ## Current request — apply 0027 and prepare Antigravity launch handoff
 - [x] Applied the prepared 0027 SQL as tool-registered migration 0028; verified legal identity fields, both cash property columns, receipt inheritance and service-only WhatsApp draft execution. Zero receipt/property mismatches; 11 focused regression tests pass.
 - [x] Delivered an independent Antigravity prompt covering editable property settings, operational/security scoping, utilities, guest identity, domain activation and launch verification.
-- [ ] Final Sunrise Inn launch requires the external implementation/review, approved business details, confirmed domain ownership/DNS and live payment/phone verification; this migration alone is not full launch certification.
+- [x] Multi-property launch hardening code, tests, proposed `0029` RLS migration, and `SUNRISE_LAUNCH_CHECKLIST.md` completed on branch `feat/sunrise-launch-hardening`.
 
 ## Current request — multi-property Stage 1
 - [x] Mobile property selector opens above the menu drawer.
 - [x] New Booking shows the active hotel's categories and tariffs; bookings save under that hotel with TSIB- references for Sunrise Inn; room lines inherit the hotel.
 - [x] Quick Booking directs Sunrise Inn staff to New Booking.
-- [ ] Sunrise-specific invoices/branding, guest portal/WhatsApp form per hotel, cash/reports scoping, and own domain — next stages.
+- [x] Sunrise-specific invoices/branding, guest portal/WhatsApp form per hotel, cash/reports/operations scoping, and domain routing fallback completed in code (`customDomainActive: false` until DNS/Lovable custom domains are connected).
+
+---
+
+### Parked / Historical Backlog & Earlier Milestones (preserved for reference)
+> Note: Many items checked or open below reflect earlier milestones prior to the multi-property rollout; core multi-property Stage 1–2 code and invoice/portal/utility fixes above supersede older open checkboxes for those areas. Unrelated items (e.g., MuleSoft follow-ups, photo compression audit on remaining entry points, Guest Service Desk) remain separate parked initiatives.
 
 ## Current request — restore multi-property room boards
 - [x] Applied the prepared foundation SQL unchanged under a non-conflicting registered filename; verified 23 active Excella rooms, 15 Sunrise Inn rooms and default rates ₹2,250/₹2,500.

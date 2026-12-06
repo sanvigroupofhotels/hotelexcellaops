@@ -14,34 +14,40 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { formatHotelTime } from "@/lib/time-format";
 import { loadInvoiceData, mergePropertyBranding, type PropertyBrandingRecord } from "@/lib/invoice-data";
-import { resolveBranding } from "@/lib/branding";
-import { DEFAULT_PROPERTY_ID, DEFAULT_RECEPTION_PHONE, getPropertyDisplayName } from "@/lib/property-domain";
+import { resolveBranding, resolvePropertyBranding } from "@/lib/branding";
+import { DEFAULT_PROPERTY_ID, DEFAULT_RECEPTION_PHONE, getPropertyDisplayName, scopedSettingKey } from "@/lib/property-domain";
 import { computePricing, discountPercentage, aggregateGuests } from "@/lib/pricing";
 import { rowToLineItem } from "@/lib/booking-items-api";
 
 const TOKEN_TTL_DAYS = 30;
 
-async function getPortalPresentationSettings(supabaseAdmin: any) {
+async function getPortalPresentationSettings(supabaseAdmin: any, propertyId: string = DEFAULT_PROPERTY_ID) {
+  const isSecondary = propertyId !== DEFAULT_PROPERTY_ID;
+  const keys = isSecondary
+    ? [scopedSettingKey("ops", propertyId), scopedSettingKey("branding", propertyId)]
+    : ["ops", "branding", "hotel"];
   const { data } = await supabaseAdmin
     .from("app_settings")
     .select("key,value")
-    .in("key", ["ops", "branding", "hotel"]);
+    .in("key", keys);
   const settings = new Map((data ?? []).map((row: any) => [row.key, row.value ?? {}]));
-  const ops = (settings.get("ops") ?? {}) as Record<string, unknown>;
-  const branding = (settings.get("branding") ?? {}) as Record<string, unknown>;
-  const hotel = (settings.get("hotel") ?? {}) as Record<string, unknown>;
+  const ops = (settings.get(scopedSettingKey("ops", propertyId)) ?? {}) as Record<string, unknown>;
+  const branding = (settings.get(scopedSettingKey("branding", propertyId)) ?? {}) as Record<string, unknown>;
+  const hotel = isSecondary ? {} : ((settings.get("hotel") ?? {}) as Record<string, unknown>);
   const checkInTime = typeof ops.check_in_time === "string" ? ops.check_in_time : "13:00";
   const checkOutTime = typeof ops.check_out_time === "string" ? ops.check_out_time : "11:00";
+  const resolved = isSecondary
+    ? resolvePropertyBranding(propertyId, branding)
+    : resolveBranding(branding, hotel);
   return {
     checkInTime: formatHotelTime(checkInTime),
     checkOutTime: formatHotelTime(checkOutTime),
-    resolvedBranding: resolveBranding(branding, hotel),
+    resolvedBranding: resolved,
+    scopedRawBranding: isSecondary ? branding : null,
     branding: {
-      invoice_footer: typeof branding.invoice_footer === "string" ? branding.invoice_footer : "Thank you for staying with us.",
-      signature_url: typeof branding.signature_url === "string" ? branding.signature_url : "",
-      signatory_designation: typeof branding.signatory_designation === "string"
-        ? branding.signatory_designation
-        : "Authorised Signatory",
+      invoice_footer: resolved.invoice_footer,
+      signature_url: resolved.signature_url,
+      signatory_designation: resolved.signatory_designation,
     },
   };
 }
@@ -329,7 +335,7 @@ export const getPortalBooking = createServerFn({ method: "POST" })
 
     const propertyId = ((b as any).property_id as string | null) || DEFAULT_PROPERTY_ID;
     const [presentation, propRes] = await Promise.all([
-      getPortalPresentationSettings(supabaseAdmin),
+      getPortalPresentationSettings(supabaseAdmin, propertyId),
       supabaseAdmin
         .from("properties" as any)
         .select("*")
@@ -337,14 +343,25 @@ export const getPortalBooking = createServerFn({ method: "POST" })
         .maybeSingle(),
     ]);
     const propRow = (propRes?.data ?? null) as PropertyBrandingRecord | null;
-    const mergedIdentity = mergePropertyBranding(presentation.resolvedBranding, propRow, propertyId);
+    const mergedIdentity = mergePropertyBranding(
+      presentation.resolvedBranding,
+      propRow,
+      propertyId,
+      presentation.scopedRawBranding,
+    );
+    const fallbackPhone = propertyId === DEFAULT_PROPERTY_ID ? DEFAULT_RECEPTION_PHONE : "";
     const property = {
       id: propertyId,
       name: (propRow?.name || mergedIdentity.name || getPropertyDisplayName(propertyId)).trim(),
       address: (propRow?.address || mergedIdentity.address || "").trim(),
-      phone: (propRow?.phone || mergedIdentity.phone || DEFAULT_RECEPTION_PHONE).trim(),
+      phone: (propRow?.phone || mergedIdentity.phone || fallbackPhone).trim(),
+      whatsappPhone: (mergedIdentity.whatsapp_phone || propRow?.phone || mergedIdentity.phone || fallbackPhone).trim(),
       email: (propRow?.email || mergedIdentity.email || "").trim(),
       gstin: (propRow?.gstin || mergedIdentity.gstin || "").trim(),
+      website: (mergedIdentity.website || "").trim(),
+      logoUrl: (mergedIdentity.logo_url || "").trim(),
+      portalTitle: (mergedIdentity.portal_title || "").trim(),
+      welcomeMessage: (mergedIdentity.welcome_message || "").trim(),
     };
 
     return {
@@ -1011,20 +1028,22 @@ export const submitPortalReview = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { supabaseAdmin, booking } = await tokenToBooking(data.token);
-    // Read external review URL setting (best-effort)
-    let externalUrl = DEFAULT_EXTERNAL_REVIEW_URL;
+    const propertyId = ((booking as any).property_id as string | null) || DEFAULT_PROPERTY_ID;
+    // Read property-scoped external review URL setting; never send secondary-property guests to Excella's Google link.
+    let externalUrl = propertyId === DEFAULT_PROPERTY_ID ? DEFAULT_EXTERNAL_REVIEW_URL : "";
     try {
+      const reviewKey = scopedSettingKey("external_review_url", propertyId);
       const { data: row } = await supabaseAdmin
         .from("app_settings")
         .select("value")
-        .eq("key", "external_review_url")
+        .eq("key", reviewKey)
         .maybeSingle();
       const v = (row as any)?.value;
       if (typeof v === "string" && v.startsWith("http")) externalUrl = v;
       else if (v && typeof v === "object" && typeof v.url === "string") externalUrl = v.url;
     } catch { /* ignore */ }
 
-    const route = data.rating >= 4 ? "external" : "feedback";
+    const route = data.rating >= 4 && externalUrl ? "external" : "feedback";
     const { error } = await supabaseAdmin.from("guest_reviews" as any).insert({
       booking_id: booking.id,
       customer_id: booking.customer_id ?? null,

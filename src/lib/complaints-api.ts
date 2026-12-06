@@ -1,6 +1,7 @@
 import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
 import { toLocalYMD } from "@/lib/utils";
+import { DEFAULT_PROPERTY_ID } from "@/lib/property-domain";
 
 export const COMPLAINT_TYPES = ["Room", "General"] as const;
 export const COMPLAINT_PRIORITIES = ["Low", "Medium", "High", "Critical"] as const;
@@ -106,6 +107,8 @@ export interface ComplaintFilters {
   room?: string;
   from?: string; to?: string;
   search?: string;
+  propertyId?: string;
+  propertyBookingIds?: Set<string>;
 }
 export async function listComplaints(f?: ComplaintFilters, client: Db = supabase) {
   let q = client.from("complaints" as any).select("*");
@@ -120,6 +123,14 @@ export async function listComplaints(f?: ComplaintFilters, client: Db = supabase
   const { data, error } = await q.order("created_at", { ascending: false }).limit(500);
   if (error) throw error;
   let rows = (data ?? []) as unknown as ComplaintRow[];
+  if (f?.propertyId) {
+    rows = rows.filter((r) => {
+      const rowProp = (r as any).property_id as string | undefined;
+      if (rowProp) return rowProp === f.propertyId;
+      if (r.booking_id && f.propertyBookingIds) return f.propertyBookingIds.has(r.booking_id);
+      return f.propertyId === DEFAULT_PROPERTY_ID;
+    });
+  }
   if (f?.search) {
     const s = f.search.toLowerCase();
     rows = rows.filter(r =>
@@ -224,14 +235,15 @@ export async function listComplaintActivities(complaintId: string) {
  *  We don't store a room field on bookings, so we check booking.room_details
  *  for a token match against the room number and choose one whose stay covers today.
  */
-export async function findActiveBookingForRoom(roomNumber: string) {
+export async function findActiveBookingForRoom(roomNumber: string, propertyId?: string) {
   if (!roomNumber?.trim()) return null;
   const today = toLocalYMD();
-  const { data, error } = await supabase.from("bookings" as any)
+  let q = supabase.from("bookings" as any)
     .select("id,booking_reference,guest_name,phone,customer_id,room_details,check_in,check_out,status")
     .lte("check_in", today).gte("check_out", today)
-    .not("status", "in", "(Cancelled,Stay Completed)")
-    .order("check_in", { ascending: false }).limit(20);
+    .not("status", "in", "(Cancelled,Stay Completed)");
+  if (propertyId) q = q.eq("property_id", propertyId);
+  const { data, error } = await q.order("check_in", { ascending: false }).limit(20);
   if (error) return null;
   const rx = new RegExp(`(^|[^0-9])${roomNumber.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^0-9]|$)`, "i");
   const match = (data ?? []).find((b: any) => b.room_details && rx.test(b.room_details));

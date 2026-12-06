@@ -8,6 +8,7 @@ import { listAllChargeTotals } from "@/lib/booking-charges-api";
 import { listCustomers } from "@/lib/customers-api";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { useUserRole } from "@/hooks/use-role";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { BOOKING_STATUSES, bookingStatusStyles } from "@/lib/mock-data";
 import { downloadCSV } from "@/lib/csv";
 import {
@@ -55,7 +56,11 @@ type StatusFilter = (typeof STATUS_FILTERS)[number];
 function BookingsPage() {
   useRealtimeInvalidate(["bookings", "customers", "booking_charges"], ["bookings", "customers", "all-charge-totals"], "bookings-list");
   const { canManage } = useUserRole();
-  const { data: bookings = [], isLoading } = useQuery({ queryKey: ["bookings"], queryFn: listBookings });
+  const activePropertyId = useActivePropertyId();
+  const { data: bookings = [], isLoading } = useQuery({
+    queryKey: ["bookings", activePropertyId],
+    queryFn: () => listBookings(activePropertyId),
+  });
   const { data: customers = [] } = useQuery({ queryKey: ["customers"], queryFn: listCustomers });
   const { data: chargeTotals = {} } = useQuery({ queryKey: ["all-charge-totals"], queryFn: listAllChargeTotals });
   const customerById = useMemo(() => Object.fromEntries(customers.map((c) => [c.id, c])), [customers]);

@@ -11,7 +11,9 @@ import {
   type ComplaintPriority, type ComplaintStatus, type ComplaintType,
 } from "@/lib/complaints-api";
 import { listStaff } from "@/lib/cash-api";
+import { listBookings } from "@/lib/bookings-api";
 import { useUserRole } from "@/hooks/use-role";
+import { useActivePropertyId } from "@/context/property-context";
 import {
   Plus, Search, Settings2, Loader2, BarChart3, Download,
 } from "lucide-react";
@@ -36,6 +38,7 @@ export const Route = createFileRoute("/_authenticated/complaints")({
 function ComplaintsPage() {
   const qc = useQueryClient();
   const { isAdmin, canManage } = useUserRole();
+  const activePropertyId = useActivePropertyId();
   const routeSearch = Route.useSearch();
 
 
@@ -50,9 +53,15 @@ function ComplaintsPage() {
     search: string;
   }>({ status: "active", priority: "all", category: "all", assignedTo: "all", room: "", customer: "", search: "" });
 
+  const { data: propertyBookings = [] } = useQuery({
+    queryKey: ["bookings", activePropertyId],
+    queryFn: () => listBookings(activePropertyId),
+  });
+  const propertyBookingIds = useMemo(() => new Set(propertyBookings.map((b) => b.id)), [propertyBookings]);
+
   const { data: listRaw = [], isLoading } = useQuery({
-    queryKey: ["complaints", "all"],
-    queryFn: () => listComplaints(),
+    queryKey: ["complaints", "all", activePropertyId, propertyBookings.length],
+    queryFn: () => listComplaints({ propertyId: activePropertyId, propertyBookingIds }),
   });
   // Main screen: active only + search box
   const activeList = useMemo(() => {
@@ -291,11 +300,12 @@ function NewComplaintDialog({
   const [suggestion, setSuggestion] = useState<any | null>(null);
   const [checkingRoom, setCheckingRoom] = useState(false);
 
+  const activePropertyId = useActivePropertyId();
   const onRoomBlur = async () => {
     setSuggestion(null);
     if (form.complaint_type !== "Room" || !form.room_number.trim()) return;
     setCheckingRoom(true);
-    try { setSuggestion(await findActiveBookingForRoom(form.room_number.trim())); }
+    try { setSuggestion(await findActiveBookingForRoom(form.room_number.trim(), activePropertyId)); }
     finally { setCheckingRoom(false); }
   };
 
