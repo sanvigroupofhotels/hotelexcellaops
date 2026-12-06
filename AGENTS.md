@@ -37,3 +37,4 @@
 - Balance-due checkout overrides require a written reason (assertCheckoutAllowed ignores allowOverride without overrideReason) and UI uses runCheckoutWithOverride for audit; the 5 PM sweep_stay_completed only closes zero-balance stays so unpaid guests are never silently checked out.
 
 - Booking/item status sync lives in DB triggers: parent terminal status cascades to open items; last item checkout promotes a Checked-In parent. Both guard with pg_trigger_depth() to avoid recursion; check-in derivation stays in app code to avoid the full-assignment gate.
+- New staff bookings stamp the active property; DB triggers swap the default reference prefix to the property's booking_prefix and copy property_id onto booking items, so every write path stays scoped without per-caller changes. Quick Booking stays original-hotel only (fixed Oak/Mapple steppers); other properties use New Booking with categories from their room_rates.

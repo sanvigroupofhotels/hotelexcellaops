@@ -29,7 +29,7 @@ export function PropertySwitcher({ variant = "default" }: { variant?: "default" 
           {content}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align={variant === "compact" ? "center" : "start"} className="min-w-56 border-gold/30">
+      <DropdownMenuContent align={variant === "compact" ? "center" : "start"} className="z-[70] min-w-56 border-gold/30">
         {properties.map((property) => (
           <DropdownMenuItem key={property.id} onSelect={() => setActivePropertyId(property.id)} className="gap-2 py-2">
             <Building2 className="h-4 w-4 text-gold" />

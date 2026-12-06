@@ -183,6 +183,13 @@
       "when": 1796494758267,
       "tag": "0025_enable_multi_property_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1796516998439,
+      "tag": "0026_property_booking_prefix_and_item_inherit",
+      "breakpoints": true
     }
   ]
 }

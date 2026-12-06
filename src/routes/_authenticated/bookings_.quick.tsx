@@ -23,6 +23,7 @@
  *      opens the existing dialog against the new booking id.
  */
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useActivePropertyId } from "@/context/property-context";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
@@ -66,7 +67,7 @@ export const Route = createFileRoute("/_authenticated/bookings_/quick")({
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
   ] }),
-  component: QuickBookingPage,
+  component: QuickBookingGate,
 });
 
 // PAYMENT_MODES legacy fallback kept only for zero-import initial paint;
@@ -81,6 +82,23 @@ function makeRoomLine(room_type: string, rooms: number, adults: number, children
     late_check_out: false, late_check_out_slot: null,
     pet_size: "none", extra_adults: 0, drivers: 0,
   };
+}
+
+function QuickBookingGate() {
+  const propertyId = useActivePropertyId();
+  // Quick Booking's steppers are the original hotel's categories; other hotels use the full form.
+  if (propertyId !== "hotel-excella") {
+    return (
+      <div className="mx-auto max-w-lg p-6">
+        <div className="luxe-card rounded-xl border border-gold/30 p-6 text-center space-y-3">
+          <h1 className="font-display text-xl">Quick Booking is for Hotel Excella</h1>
+          <p className="text-sm text-muted-foreground">Use New Booking to book rooms at this hotel with its own room categories and tariffs.</p>
+          <Link to="/bookings/new" className="inline-flex rounded-md bg-gold px-4 py-2 text-sm font-medium text-black">Open New Booking</Link>
+        </div>
+      </div>
+    );
+  }
+  return <QuickBookingPage />;
 }
 
 function QuickBookingPage() {

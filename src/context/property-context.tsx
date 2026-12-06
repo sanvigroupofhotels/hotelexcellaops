@@ -113,6 +113,16 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
   return <PropertyContext.Provider value={value}>{children}</PropertyContext.Provider>;
 }
 
+/** Active property for code outside React (booking writes). Falls back to the default hotel. */
+export function getActivePropertyIdSnapshot(): string {
+  return readStoredPropertyId();
+}
+
+/** Provider-safe active property id; defaults to the original hotel outside the staff shell. */
+export function useActivePropertyId(): string {
+  return useContext(PropertyContext)?.activePropertyId ?? DEFAULT_PROPERTY_ID;
+}
+
 export function useProperty(): PropertyContextValue {
   const value = useContext(PropertyContext);
   if (!value) throw new Error("useProperty must be used within PropertyProvider");

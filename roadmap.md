@@ -1,5 +1,11 @@
 # Roadmap
 
+## Current request — multi-property Stage 1
+- [x] Mobile property selector opens above the menu drawer.
+- [x] New Booking shows the active hotel's categories and tariffs; bookings save under that hotel with TSIB- references for Sunrise Inn; room lines inherit the hotel.
+- [x] Quick Booking directs Sunrise Inn staff to New Booking.
+- [ ] Sunrise-specific invoices/branding, guest portal/WhatsApp form per hotel, cash/reports scoping, and own domain — next stages.
+
 ## Current request — restore multi-property room boards
 - [x] Applied the prepared foundation SQL unchanged under a non-conflicting registered filename; verified 23 active Excella rooms, 15 Sunrise Inn rooms and default rates ₹2,250/₹2,500.
 - [x] Removed the duplicate mobile-header property selector; retained the sidebar selector.

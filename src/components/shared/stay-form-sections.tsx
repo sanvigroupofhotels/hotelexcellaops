@@ -17,7 +17,7 @@
  * at the bottom of this file.
  */
 import { motion } from "framer-motion";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { User, Phone, Mail, Users, CalendarDays, Bed, ChevronDown, ChevronRight } from "lucide-react";
 import {
   roomTypes,
@@ -42,6 +42,7 @@ import { normalizeLineGuests } from "@/lib/guest-allocation";
 import { PhoneField } from "@/components/phone-field";
 import { resolveEarlyCheckInWindow, resolveLateCheckOutWindow } from "@/lib/expected-times";
 import { departureAfterDateChange, isDayUse } from "@/lib/day-use";
+import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 
 
 const inputCls =
@@ -219,6 +220,15 @@ export function StayFormSections({
   // bookings/assignments/maintenance keys (Create/Edit/Cancel/Delete/Extend).
   const { data: availability } = useRoomTypeAvailability(value.check_in, value.check_out, excludeBookingId ?? null);
   const cap = maxSelectableRooms(availability, value.room_type, 0);
+  const propertyRoomTypes = usePropertyRoomTypes();
+  const roomTypeKey = propertyRoomTypes.map((r) => r.name).join("|");
+  useEffect(() => {
+    // Switching hotels must never keep the other hotel's category selected.
+    if (propertyRoomTypes.length && !propertyRoomTypes.some((r) => r.name === value.room_type)) {
+      onChange({ ...value, room_type: propertyRoomTypes[0].name });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomTypeKey, value.room_type]);
 
 
   // Live preview of the derived Early/Late window (pricing itself is applied
@@ -319,7 +329,7 @@ export function StayFormSections({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <Field label="Room Type" icon={Bed}>
             <select className={inputCls} value={value.room_type} onChange={(e) => update("room_type", e.target.value)}>
-              {roomTypes.map((r) => <option key={r.name}>{r.name}</option>)}
+              {propertyRoomTypes.map((r) => <option key={r.name}>{r.name}</option>)}
             </select>
           </Field>
           <Field label="Rooms">

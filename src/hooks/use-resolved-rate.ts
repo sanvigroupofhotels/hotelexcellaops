@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { listRoomRates, listRateOverrides } from "@/lib/rates-api";
 import { resolveAverageRate } from "@/lib/rates";
+import { useActivePropertyId } from "@/context/property-context";
 
 /**
  * Single source of truth for primary room rate, blending:
@@ -19,7 +20,8 @@ export function useResolvedRate(
   check_out: string,
   breakfast_included: boolean,
 ): number {
-  const { data: rates = [] } = useQuery({ queryKey: ["room-rates"], queryFn: listRoomRates, staleTime: 60_000 });
+  const propertyId = useActivePropertyId();
+  const { data: rates = [] } = useQuery({ queryKey: ["room-rates", propertyId], queryFn: () => listRoomRates(propertyId), staleTime: 60_000 });
   const { data: overrides = [] } = useQuery({
     queryKey: ["rate-overrides", check_in, check_out],
     queryFn: () => listRateOverrides({ from: check_in, to: check_out }),

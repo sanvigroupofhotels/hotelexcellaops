@@ -144,6 +144,10 @@ export async function createBooking(input: BookingInput, opts: { skipCreatedActi
     advance_paid: input.advance_paid ?? 0,
     user_id: user.id,
   };
+  if (!row.property_id && typeof window !== "undefined") {
+    const { getActivePropertyIdSnapshot } = await import("@/context/property-context");
+    row.property_id = getActivePropertyIdSnapshot();
+  }
   const { data, error } = await supabase
     .from("bookings" as any).insert(row).select().single();
   if (error) throw error;

@@ -16,6 +16,7 @@ import {
   type PetSize,
 } from "@/lib/mock-data";
 import { NumField } from "@/components/num-field";
+import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { useRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
 import { cn, toLocalYMD, localYMDOffset } from "@/lib/utils";
 import { deriveLineExtraAdults } from "@/lib/guest-allocation";
@@ -231,6 +232,7 @@ function LineItemRow({
   // retain their existing count while foreign demand still lowers the cap.
   const { data: availability } = useRoomTypeAvailability(item.check_in, item.check_out, excludeBookingId ?? null);
   const cap = maxSelectableRooms(availability, item.room_type, item.rooms);
+  const propertyRoomTypes = usePropertyRoomTypes();
   return (
     <div className="rounded-lg border border-border bg-secondary/30 p-4 space-y-3">
       <div className="flex items-center justify-between">
@@ -253,7 +255,7 @@ function LineItemRow({
         <label className="block col-span-2">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Room Type</span>
           <select className={inputCls} value={item.room_type} onChange={(e) => onChange({ room_type: e.target.value })}>
-            {roomTypes.map((r) => <option key={r.name}>{r.name}</option>)}
+            {propertyRoomTypes.map((r) => <option key={r.name}>{r.name}</option>)}
           </select>
         </label>
         <div>
