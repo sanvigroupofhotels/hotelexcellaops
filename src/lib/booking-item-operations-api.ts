@@ -109,8 +109,14 @@ async function closeAssignmentSegment(assignment: any, reason: string) {
  */
 async function syncParent(bookingId: string) {
   try {
-    const { syncBookingStatusFromItems } = await import("@/lib/booking-item-lifecycle");
-    await syncBookingStatusFromItems(bookingId);
+    const [{ syncBookingStatusFromItems }, { syncBookingRoomDetails }] = await Promise.all([
+      import("@/lib/booking-item-lifecycle"),
+      import("@/lib/booking-pricing-sync"),
+    ]);
+    await Promise.all([
+      syncBookingStatusFromItems(bookingId),
+      syncBookingRoomDetails(bookingId),
+    ]);
   } catch {
     /* non-blocking */
   }

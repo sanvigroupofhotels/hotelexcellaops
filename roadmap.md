@@ -1,5 +1,9 @@
 # Roadmap
 
+## Current request — HEXB-5F30AF Restoration & Room Details Sync Safeguard
+- [x] Prepared idempotent SQL restoration & trigger safeguard in `drizzle/proposed/0032_restore_hexb_5f30af_and_room_details_sync_trigger.sql` (reverts 9 removed items on `0806a014-583d-4601-bf40-1203031a9f50`, logs `item_restored` audit entries in `booking_item_activities`, recomputes canonical booking amounts/taxes/`room_details`, and installs `trg_booking_items_sync_room_details` guarded by `pg_trigger_depth() > 1`).
+- [x] Added shared `summarizeActiveBookingRoomDetails()` and `syncBookingRoomDetails()` in `src/lib/booking-pricing-sync.ts`, wired into `recomputeBookingAmount()`, `syncParent()` (`src/lib/booking-item-operations-api.ts`), and `bookings_.$id_.edit.tsx` so `bookings.room_details` stays aligned with active non-removed items.
+
 ## Current request — Owner Group Consolidated Dashboard ("All Properties")
 - [x] Added read-only, caller-scoped `getGroupDashboardMetrics` aggregator (`src/lib/group-dashboard.ts` & `src/lib/owner-dashboard.functions.ts`) spanning `hotel-excella` and `hotel-the-sunrise-inn` in batched window queries using `countOccupiedRoomsOnDate`.
 - [x] Added `/group-dashboard` (`src/routes/_authenticated/group-dashboard.tsx`) guarded to Owner/Administrator roles with `reporting.analytics.view`, showing combined group occupancy, Today / 7-Day Trend views, Cash/UPI/Gateway-Card collections with per-hotel splits, top pending folios (`HEXB-` vs `TSIB-`), movement totals, and 1-click drill-downs into House View / Dashboard.
