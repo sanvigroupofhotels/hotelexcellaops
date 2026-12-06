@@ -962,7 +962,6 @@ export type Database = {
           closed_through_date: string
           created_at: string
           id: string
-          property_id: string
           reopen_reason: string | null
           reopened_at: string | null
           reopened_by: string | null
@@ -978,7 +977,6 @@ export type Database = {
           closed_through_date: string
           created_at?: string
           id?: string
-          property_id?: string
           reopen_reason?: string | null
           reopened_at?: string | null
           reopened_by?: string | null
@@ -993,7 +991,6 @@ export type Database = {
           closed_through_date?: string
           created_at?: string
           id?: string
-          property_id?: string
           reopen_reason?: string | null
           reopened_at?: string | null
           reopened_by?: string | null
@@ -1018,7 +1015,6 @@ export type Database = {
           modified_by: string | null
           notes: string | null
           occurred_at: string
-          property_id: string
           room_number: string | null
           staff_id: string | null
           staff_name: string | null
@@ -1042,7 +1038,6 @@ export type Database = {
           modified_by?: string | null
           notes?: string | null
           occurred_at?: string
-          property_id?: string
           room_number?: string | null
           staff_id?: string | null
           staff_name?: string | null
@@ -1065,7 +1060,6 @@ export type Database = {
           modified_by?: string | null
           notes?: string | null
           occurred_at?: string
-          property_id?: string
           room_number?: string | null
           staff_id?: string | null
           staff_name?: string | null
@@ -3185,11 +3179,8 @@ export type Database = {
           booking_prefix: string
           code: string
           created_at: string
-          email: string | null
-          gstin: string | null
           id: string
           invoice_prefix: string
-          legal_name: string | null
           name: string
           phone: string | null
           updated_at: string
@@ -3201,11 +3192,8 @@ export type Database = {
           booking_prefix?: string
           code: string
           created_at?: string
-          email?: string | null
-          gstin?: string | null
           id: string
           invoice_prefix?: string
-          legal_name?: string | null
           name: string
           phone?: string | null
           updated_at?: string
@@ -3216,11 +3204,8 @@ export type Database = {
           booking_prefix?: string
           code?: string
           created_at?: string
-          email?: string | null
-          gstin?: string | null
           id?: string
           invoice_prefix?: string
-          legal_name?: string | null
           name?: string
           phone?: string | null
           updated_at?: string
