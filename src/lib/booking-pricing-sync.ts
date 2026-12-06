@@ -21,6 +21,51 @@ import { supabase } from "@/integrations/supabase/client";
 import { listBookingItems, rowToLineItem } from "@/lib/booking-items-api";
 import { computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
 
+export function summarizeActiveBookingRoomDetails(
+  items: Array<{
+    room_type?: string | null;
+    rooms?: number | null;
+    item_status?: string | null;
+    position?: number | null;
+  }>,
+): string | null {
+  const active = (items ?? [])
+    .filter((r) => String(r.item_status ?? "") !== "Removed")
+    .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0));
+  if (active.length === 0) return null;
+  const counts = new Map<string, number>();
+  for (const row of active) {
+    const type = String(row.room_type ?? "").trim() || "Room";
+    const qty = Math.max(1, Number(row.rooms ?? 1) || 1);
+    counts.set(type, (counts.get(type) ?? 0) + qty);
+  }
+  return Array.from(counts.entries())
+    .map(([type, count]) => `${type} × ${count}`)
+    .join(", ");
+}
+
+/** Keep `bookings.room_details` synchronized with active non-removed items. Non-blocking. */
+export async function syncBookingRoomDetails(bookingId: string): Promise<string | null> {
+  try {
+    const [{ data: b }, rows] = await Promise.all([
+      supabase.from("bookings" as any).select("id, room_details").eq("id", bookingId).maybeSingle(),
+      listBookingItems(bookingId),
+    ]);
+    if (!b) return null;
+    const summary = summarizeActiveBookingRoomDetails(rows ?? []);
+    if (!summary || (b as any).room_details === summary) return summary;
+    const { error } = await supabase
+      .from("bookings" as any)
+      .update({ room_details: summary } as any)
+      .eq("id", bookingId);
+    if (error) throw error;
+    return summary;
+  } catch (e) {
+    console.warn("syncBookingRoomDetails failed", e);
+    return null;
+  }
+}
+
 export async function recomputeBookingAmount(bookingId: string): Promise<{
   amount: number;
   subtotal: number;
@@ -40,6 +85,7 @@ export async function recomputeBookingAmount(bookingId: string): Promise<{
     if (activeRows.length === 0) return null;
 
     const items = activeRows.map(rowToLineItem);
+    const roomDetails = summarizeActiveBookingRoomDetails(rows ?? []);
     const taxRate = Number((b as any).tax_rate ?? DEFAULT_TAX_RATE) || DEFAULT_TAX_RATE;
     const discount = Number((b as any).discount ?? 0) || 0;
     const totalOverride =
@@ -55,6 +101,7 @@ export async function recomputeBookingAmount(bookingId: string): Promise<{
         subtotal: p.subtotal,
         taxes: p.taxes,
         tax_rate: p.taxRate,
+        ...(roomDetails ? { room_details: roomDetails } : {}),
       } as any)
       .eq("id", bookingId);
     if (error) throw error;

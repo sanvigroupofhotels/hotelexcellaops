@@ -212,6 +212,8 @@ function EditBooking() {
       });
       const primary = primaryToLineItem(stay, effectivePrimaryRate);
       await replaceBookingItems(id, [primary, ...extras]);
+      const { syncBookingRoomDetails } = await import("@/lib/booking-pricing-sync");
+      await syncBookingRoomDetails(id);
       // Expected Arrival / Departure → Early Check-In / Late Check-Out
       // services, reconciled idempotently by the shared engine.
       await syncExpectedTimes(id, {
