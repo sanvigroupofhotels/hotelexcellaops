@@ -114,11 +114,12 @@ describe("Task 1: property-scoped invoicing & branding", () => {
     email: "stay@hotelexcella.in",
     gstin: "37AEQFS5192B1ZO",
     logo_url: "https://example.com/excella-logo.png",
+    signature_url: "data:image/png;base64,EXCELLASIG",
     invoice_footer: "Thank you for staying with Hotel Excella.",
     signatory_designation: "Authorised Signatory",
   });
 
-  it("merges Sunrise Inn property fields into branding without leaking Excella fields when empty", () => {
+  it("merges Sunrise Inn property fields into branding with group signature fallback while keeping Excella legal/contact fields isolated", () => {
     const merged = mergePropertyBranding(
       excellaBranding,
       {
@@ -142,7 +143,7 @@ describe("Task 1: property-scoped invoicing & branding", () => {
     expect(merged.gstin).toBe("37SUNRI0000A1Z5");
     expect(merged.email).toBe("");
     expect(merged.logo_url).toBe("");
-    expect(merged.signature_url).toBe("");
+    expect(merged.signature_url).toBe("data:image/png;base64,EXCELLASIG");
     expect(merged.invoice_footer).toBe("Thank you for staying with Hotel The Sunrise Inn.");
   });
 

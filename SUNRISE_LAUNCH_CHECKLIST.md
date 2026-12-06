@@ -15,7 +15,7 @@ Until these values are saved in **Settings → Branding & Invoice Identity** (wh
 - [ ] **Official Reception Phone** (`phone`) — required for Portal Call/WhatsApp buttons and Booking Engine header.
 - [ ] **Official WhatsApp Reservation Phone** (`whatsapp_phone`) — required before enabling **Get Best Quote on WhatsApp** on `/whatsapp-booking?property=hotel-the-sunrise-inn` (currently disabled if unset so inquiries never route to Excella's phone).
 - [ ] **Official Email** (`email`) & **Website** (`website`, optional).
-- [ ] **Logo (`logo_url`) & Authorised Signature (`signature_url`) + Signatory Designation** — upload original PNG/WebP keeping transparency.
+- [ ] **Logo (`logo_url`) & Authorised Signature (`signature_url`) + Signatory Designation** — upload Sunrise Inn's own logo (PNG/WebP). The SANVI GROUP OF HOTELS authorised signature is automatically copied from Hotel Excella by `0029` (with a 1-click **Copy Signature from Hotel Excella** helper in **Settings → Branding** and safe group signature fallback on invoices), or upload a unit-specific signature if different.
 - [ ] **Counter UPI VPA (`upi_vpa`) & Payee Name (`upi_payee_name`)** — Sunrise's own BharatPe / merchant UPI ID.
 - [ ] **External Google Review URL** (optional): set `app_settings` key `external_review_url:hotel-the-sunrise-inn` if 4–5★ Sunrise guest reviews should redirect to Sunrise's Google review link (otherwise kept as internal feedback; never redirects to Excella).
 

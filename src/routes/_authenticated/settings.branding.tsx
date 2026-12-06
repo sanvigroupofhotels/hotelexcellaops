@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getBrandingSettings, setBrandingSettings, type BrandingSettings } from "@/lib/app-settings-api";
 import { toast } from "sonner";
-import { Loader2, Upload, X, RefreshCw, Check, Scissors } from "lucide-react";
+import { Loader2, Upload, X, RefreshCw, Check, Scissors, Copy } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fileToDataURL, processSignature, type SignatureProcessResult } from "@/lib/signature-processor";
 import { Button } from "@/components/ui/button";
@@ -40,6 +40,7 @@ function BrandingPage() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewData, setReviewData] = useState<SignatureProcessResult | null>(null);
   const [processing, setProcessing] = useState(false);
+  const [copyingSig, setCopyingSig] = useState(false);
   useEffect(() => {
     if (data) setDraftState({ propertyId, values: data });
   }, [data, propertyId]);
@@ -92,6 +93,31 @@ function BrandingPage() {
       await runProcess(original);
     } catch (e: any) {
       toast.error(e?.message ?? "Failed to load image");
+    }
+  };
+
+  const onCopyExcellaSignature = async () => {
+    if (!draft || propertyId === DEFAULT_PROPERTY_ID) return;
+    setCopyingSig(true);
+    try {
+      const excella = await qc.fetchQuery({
+        queryKey: ["branding-settings", DEFAULT_PROPERTY_ID],
+        queryFn: () => getBrandingSettings(DEFAULT_PROPERTY_ID),
+      });
+      if (!excella.signature_url?.trim()) {
+        toast.error("Hotel Excella does not have a saved signature yet.");
+        return;
+      }
+      setDraft({
+        ...draft,
+        signature_url: excella.signature_url,
+        signatory_designation: draft.signatory_designation.trim() || `Authorised Signatory · ${propertyName}`,
+      });
+      toast.success("Copied signature from Hotel Excella. Click Save to apply.");
+    } catch (e: any) {
+      toast.error(e?.message ?? "Could not copy signature from Hotel Excella.");
+    } finally {
+      setCopyingSig(false);
     }
   };
 
@@ -149,6 +175,18 @@ function BrandingPage() {
               disabled={processing}
               onChange={(e) => { const f = e.target.files?.[0] ?? null; e.currentTarget.value = ""; void onPickSignature(f); }} />
           </label>
+          {propertyId !== DEFAULT_PROPERTY_ID && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={processing || copyingSig}
+              onClick={() => void onCopyExcellaSignature()}
+            >
+              {copyingSig ? <Loader2 className="h-3.5 w-3.5 animate-spin mr-1" /> : <Copy className="h-3.5 w-3.5 mr-1" />}
+              Copy Signature from Hotel Excella
+            </Button>
+          )}
         </div>
       </div>
 

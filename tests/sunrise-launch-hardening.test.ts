@@ -72,7 +72,7 @@ describe("Sunrise Inn launch hardening & multi-property isolation", () => {
       expect(scopedSettingKey("payment_settings", SUNRISE_INN_PROPERTY_ID)).toBe("payment_settings:hotel-the-sunrise-inn");
     });
 
-    it("never leaks Excella GSTIN, legal_name, address, phone, email, signature, website, or UPI into Sunrise branding", () => {
+    it("never leaks Excella GSTIN, legal_name, address, phone, email, website, logo, or UPI into Sunrise branding while inheriting group signature", () => {
       const merged = mergePropertyBranding(
         excellaBranding,
         { id: SUNRISE_INN_PROPERTY_ID, name: "Hotel The Sunrise Inn" },
@@ -86,9 +86,19 @@ describe("Sunrise Inn launch hardening & multi-property isolation", () => {
       expect(merged.email).toBe("");
       expect(merged.website).toBe("");
       expect(merged.logo_url).toBe("");
-      expect(merged.signature_url).toBe("");
+      expect(merged.signature_url).toBe("data:image/png;base64,EXCELLASIG");
       expect(merged.upi_vpa).toBe("");
       expect(merged.invoice_footer).toBe("Thank you for staying with Hotel The Sunrise Inn.");
+
+      // When Sunrise Inn configures its own signature (or copies/edits it), it overrides fallback.
+      const withSunriseSig = mergePropertyBranding(
+        excellaBranding,
+        { id: SUNRISE_INN_PROPERTY_ID, name: "Hotel The Sunrise Inn" },
+        SUNRISE_INN_PROPERTY_ID,
+        { signature_url: "data:image/png;base64,SUNRISESIG", signatory_designation: "Authorised Signatory · Hotel The Sunrise Inn" },
+      );
+      expect(withSunriseSig.signature_url).toBe("data:image/png;base64,SUNRISESIG");
+      expect(withSunriseSig.signatory_designation).toBe("Authorised Signatory · Hotel The Sunrise Inn");
 
       const secondaryResolved = resolvePropertyBranding(SUNRISE_INN_PROPERTY_ID, {});
       expect(secondaryResolved.gstin).toBe("");
@@ -299,7 +309,7 @@ describe("Sunrise Inn launch hardening & multi-property isolation", () => {
       expect(res.blockers[0]?.code).toBe("balance_due");
     });
 
-    it("documents restrictive RLS and profile tampering protection in proposed 0029 SQL without touching 0027/0028", () => {
+    it("documents restrictive RLS, profile tampering protection, and idempotent signature copy in proposed 0029 SQL without touching 0027/0028", () => {
       const sql29 = readFileSync(
         resolve(process.cwd(), "drizzle/proposed/0029_multi_property_security_and_scoping.sql"),
         "utf8",
@@ -307,6 +317,9 @@ describe("Sunrise Inn launch hardening & multi-property isolation", () => {
       expect(sql29).toContain("has_property_access");
       expect(sql29).toContain("trg_profiles_guard_assigned_property");
       expect(sql29).toContain("AS RESTRICTIVE");
+      expect(sql29).toContain("rate_overrides_property_room_type_date_key");
+      expect(sql29).toContain("branding:hotel-the-sunrise-inn");
+      expect(sql29).toContain("signature_url");
     });
   });
 });

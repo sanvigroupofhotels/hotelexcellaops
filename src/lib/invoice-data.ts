@@ -59,6 +59,10 @@ export function mergePropertyBranding(
   const email = cleanStr(property?.email) || cleanStr(scoped.email);
   const gstin = cleanStr(property?.gstin) || cleanStr(scoped.gstin);
   const logoUrl = cleanStr(property?.logo_url) || cleanStr(scoped.logo_url);
+  // Both properties operate under SANVI GROUP OF HOTELS with the same authorised
+  // signatory; safely fall back to the group signature if the secondary property has
+  // not uploaded or copied one yet, while keeping GSTIN, legal name, contact & UPI isolated.
+  const signatureUrl = cleanStr(scoped.signature_url) || cleanStr(baseBranding.signature_url);
 
   const rawFooter = cleanStr(scoped.invoice_footer);
   const invoiceFooter = /hotel\s+excella/i.test(rawFooter)
@@ -76,6 +80,7 @@ export function mergePropertyBranding(
     email,
     gstin,
     logo_url: logoUrl,
+    signature_url: signatureUrl,
     portal_title: portalTitle,
     invoice_footer: invoiceFooter,
   });

@@ -421,7 +421,10 @@ function WhatsAppBooking() {
             </div>}
             </fieldset>
             {error && <p className="text-sm text-destructive">{error}</p>}
-            <div className="sticky bottom-0 bg-card border-t border-border pt-3 pb-3 space-y-2" style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom, 0px))" }}>
+            <div
+              className="sticky bottom-0 z-10 -mx-5 -mb-5 rounded-b-xl border-t border-border bg-card/95 px-5 pt-3 backdrop-blur space-y-2"
+              style={{ paddingBottom: "max(1rem, env(safe-area-inset-bottom, 0px))" }}
+            >
             {estimate && showPrice && <div className="flex justify-between text-sm font-semibold"><span>Published rate (incl. GST)</span><span>{fmtINR(estimate.pricing.total)}</span></div>}
             {!receptionWa && !loading && (
               <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-600 dark:text-amber-300">
