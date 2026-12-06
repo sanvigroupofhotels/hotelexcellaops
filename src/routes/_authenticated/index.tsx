@@ -83,7 +83,11 @@ function HomePage() {
     for (const c of allCharges) totals[c.booking_id] = (totals[c.booking_id] ?? 0) + Number(c.amount || 0);
     return totals;
   }, [allCharges]);
-  const { data: complaints = [] } = useQuery({ queryKey: ["complaints"], queryFn: () => listComplaints() });
+  const propertyBookingIds = useMemo(() => new Set(bookings.map((b) => b.id)), [bookings]);
+  const { data: complaints = [] } = useQuery({
+    queryKey: ["complaints", activePropertyId, bookings.length],
+    queryFn: () => listComplaints({ propertyId: activePropertyId, propertyBookingIds }),
+  });
   const { data: tx = [] } = useQuery({
     queryKey: ["cash-tx-home", activePropertyId],
     queryFn: () => listCashTx({ propertyId: activePropertyId }),

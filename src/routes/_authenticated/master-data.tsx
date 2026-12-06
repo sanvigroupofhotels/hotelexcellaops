@@ -7,6 +7,7 @@ import { listMasterData, createMasterData, updateMasterData, deleteMasterData, t
 import { getPaymentSettings, setPaymentSettings, DEFAULT_PAYMENT_SETTINGS, type PaymentSettings } from "@/lib/app-settings-api";
 import { listExpenseTypes, createExpenseType, updateExpenseType } from "@/lib/cash-api";
 import { listComplaintCategories, createComplaintCategory, updateComplaintCategory } from "@/lib/complaints-api";
+import { useActivePropertyId } from "@/context/property-context";
 import { Plus, Trash2, Loader2, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -325,25 +326,35 @@ function NameMasterEditor({ masterKey, title, placeholder }: { masterKey: NameMa
 
 function PaymentSettingsEditor() {
   const qc = useQueryClient();
+  const propertyId = useActivePropertyId();
   const { data, isLoading } = useQuery({
-    queryKey: ["app-settings", "payment_settings"],
-    queryFn: getPaymentSettings,
+    queryKey: ["app-settings", "payment_settings", propertyId],
+    queryFn: () => getPaymentSettings(propertyId),
   });
-  const [draft, setDraft] = useState<PaymentSettings>(DEFAULT_PAYMENT_SETTINGS);
-  const [dirty, setDirty] = useState(false);
-  useEffect(() => { if (data) { setDraft(data); setDirty(false); } }, [data]);
+  const [draftState, setDraftState] = useState<{ propertyId: string; values: PaymentSettings; dirty: boolean }>({
+    propertyId,
+    values: DEFAULT_PAYMENT_SETTINGS,
+    dirty: false,
+  });
+  useEffect(() => { if (data) setDraftState({ propertyId, values: data, dirty: false }); }, [data, propertyId]);
+  const draft = draftState.propertyId === propertyId ? draftState.values : DEFAULT_PAYMENT_SETTINGS;
+  const dirty = draftState.propertyId === propertyId && draftState.dirty;
   const saveMut = useMutation({
-    mutationFn: () => setPaymentSettings(draft),
+    mutationFn: () => {
+      if (draftState.propertyId !== propertyId) throw new Error("Settings not loaded");
+      return setPaymentSettings(draft, propertyId);
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["app-settings", "payment_settings"] });
-      setDirty(false);
+      setDraftState((s) => ({ ...s, dirty: false }));
       toast.success("Payment settings saved");
     },
     onError: (e: any) => toast.error(e.message ?? "Save failed"),
   });
-  const update = (patch: Partial<PaymentSettings>) => { setDraft((d) => ({ ...d, ...patch })); setDirty(true); };
+  const update = (patch: Partial<PaymentSettings>) =>
+    setDraftState((s) => ({ propertyId, values: { ...(s.propertyId === propertyId ? s.values : DEFAULT_PAYMENT_SETTINGS), ...patch }, dirty: true }));
 
-  if (isLoading) return <div className="luxe-card rounded-xl p-6 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
+  if (isLoading || draftState.propertyId !== propertyId) return <div className="luxe-card rounded-xl p-6 flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading…</div>;
 
   return (
     <div className="luxe-card rounded-xl p-5 space-y-4">

@@ -15,13 +15,16 @@ import { issueBookingToken } from "@/lib/portal.functions";
 import { paymentLinkMessage } from "@/lib/booking-messages";
 import { checkBookingDuplicates } from "@/lib/booking-duplicates-api";
 import { waLink } from "@/lib/whatsapp-pitch";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { getBrandingSettings, type BrandingSettings } from "@/lib/app-settings-api";
+import { DEFAULT_PROPERTY_ID, DEFAULT_RECEPTION_PHONE, getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/whatsapp-inbox")({
   head: () => ({ meta: [
-    { title: "WhatsApp Inbox — Hotel Excella" },
+    { title: "WhatsApp Inbox — HEOS" },
     { name: "description", content: "Live guest booking enquiries with quick WhatsApp replies." },
-    { property: "og:title", content: "WhatsApp Inbox — Hotel Excella" },
+    { property: "og:title", content: "WhatsApp Inbox — HEOS" },
     { property: "og:description", content: "Live guest booking enquiries with quick WhatsApp replies." },
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
@@ -42,27 +45,53 @@ function ago(iso: string) {
   return `${Math.round(m / 1440)}d ago`;
 }
 
-function templates(l: Lead, offer: number | null = null) {
+function templates(
+  l: Lead,
+  offer: number | null = null,
+  ctx?: { propertyId: string; propertyName: string; branding?: BrandingSettings | null },
+) {
   const name = l.guest_name?.split(" ")[0] ?? "";
   const stay = l.check_in ? ` for ${l.check_in} to ${l.check_out}` : "";
+  const pid = ctx?.propertyId || DEFAULT_PROPERTY_ID;
+  const hotelName = ctx?.propertyName || getPropertyDisplayName(pid);
+  const phone = (ctx?.branding?.phone || (pid === DEFAULT_PROPERTY_ID ? DEFAULT_RECEPTION_PHONE : "")).trim();
+  const address = (ctx?.branding?.address || "").trim();
+  const locationParts = [
+    address ? `${hotelName}, ${address}.` : `${hotelName}, Visakhapatnam.`,
+    pid === DEFAULT_PROPERTY_ID ? "Directions: https://maps.google.com/?q=Hotel+Excella+Visakhapatnam ." : null,
+    phone ? `Call reception: ${phone}.` : null,
+  ].filter(Boolean).join(" ");
   return [
-    { key: "quote", label: "Rate Quote", text: `Hello ${name}, thank you for your enquiry at Hotel Excella${stay}. ${roomSummary(l)}${offer ? `: Special Direct Price ₹${offer.toLocaleString("en-IN")} incl. taxes` : l.estimated_total ? `: ₹${Number(l.estimated_total).toLocaleString("en-IN")} incl. taxes` : ""}. ${l.booking_id ? "Your reservation is recorded; please reply to confirm your arrival." : "Reply to confirm and we will hold your room."}` },
-    { key: "location", label: "Location", text: `Hello ${name}, Hotel Excella, Visakhapatnam. Directions: https://maps.google.com/?q=Hotel+Excella+Visakhapatnam . Call reception: +91 9985908131.` },
+    { key: "quote", label: "Rate Quote", text: `Hello ${name}, thank you for your enquiry at ${hotelName}${stay}. ${roomSummary(l)}${offer ? `: Special Direct Price ₹${offer.toLocaleString("en-IN")} incl. taxes` : l.estimated_total ? `: ₹${Number(l.estimated_total).toLocaleString("en-IN")} incl. taxes` : ""}. ${l.booking_id ? "Your reservation is recorded; please reply to confirm your arrival." : "Reply to confirm and we will hold your room."}` },
+    { key: "location", label: "Location", text: `Hello ${name}, ${locationParts}` },
     { key: "custom", label: "Custom", text: `Hello ${name}, ` },
   ];
 }
 
 function WhatsAppInbox() {
   const qc = useQueryClient();
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
   const [tab, setTab] = useState<"live" | "history">("live");
   const [selId, setSelId] = useState<string | null>(null);
-  const leads = useQuery({ queryKey: ["leads"], queryFn: () => listLeads(), refetchInterval: 15000 });
+  const leads = useQuery({
+    queryKey: ["leads", propertyId],
+    queryFn: () => listLeads({ data: { property_id: propertyId } }),
+    refetchInterval: 15000,
+  });
+  const { data: branding } = useQuery({
+    queryKey: ["branding-settings", propertyId],
+    queryFn: () => getBrandingSettings(propertyId),
+    staleTime: 60_000,
+  });
+  const tplCtx = useMemo(() => ({ propertyId, propertyName, branding }), [propertyId, propertyName, branding]);
   const rows = useMemo(() => (leads.data ?? []).filter((l) => (tab === "live") === LIVE.includes(l.status)), [leads.data, tab]);
   const sel = selId === "__none__" ? null : rows.find((l) => l.id === selId) ?? rows[0] ?? null;
 
   return (
     <div>
-      <Topbar title="WhatsApp Inbox" subtitle="Guest booking enquiries" />
+      <Topbar title="WhatsApp Inbox" subtitle={`Guest booking enquiries · ${propertyName}`} />
       <div className="px-4 md:px-8 py-6 max-w-[1400px] space-y-4">
         <div className="flex gap-2">
           {(["live", "history"] as const).map((t) => (
@@ -91,11 +120,11 @@ function WhatsAppInbox() {
                 </div>
                 {l.inbox_stage && <span className="inline-block mt-1 text-xs text-gold">{l.inbox_stage}</span>}
               </Button>
-              {open && <div className="md:hidden p-2 bg-muted/30"><LeadWorkspace lead={l} onLost={() => qc.invalidateQueries({ queryKey: ["leads"] })} /></div>}
+              {open && <div className="md:hidden p-2 bg-muted/30"><LeadWorkspace lead={l} tplCtx={tplCtx} onLost={() => qc.invalidateQueries({ queryKey: ["leads"] })} /></div>}
               </div>
             );})}
           </div>
-          <div className="hidden md:block">{sel ? <LeadWorkspace key={sel.id} lead={sel} onLost={() => qc.invalidateQueries({ queryKey: ["leads"] })} /> :
+          <div className="hidden md:block">{sel ? <LeadWorkspace key={sel.id} lead={sel} tplCtx={tplCtx} onLost={() => qc.invalidateQueries({ queryKey: ["leads"] })} /> :
             <div className="luxe-card rounded-xl p-6 text-sm text-muted-foreground">Select an enquiry.</div>}</div>
         </div>
       </div>
@@ -103,11 +132,15 @@ function WhatsAppInbox() {
   );
 }
 
-function LeadWorkspace({ lead, onLost }: { lead: Lead; onLost: () => void }) {
+function LeadWorkspace({ lead, tplCtx, onLost }: {
+  lead: Lead;
+  tplCtx: { propertyId: string; propertyName: string; branding?: BrandingSettings | null };
+  onLost: () => void;
+}) {
   const qc = useQueryClient();
   const [offerInput, setOfferInput] = useState("");
   const offer = directOfferAmount(offerInput);
-  const tpls = templates(lead, offer);
+  const tpls = templates(lead, offer, tplCtx);
   const [text, setText] = useState(tpls[0]?.text ?? "");
   const [note, setNote] = useState("");
   const history = useQuery({ queryKey: ["lead-activities", lead.id], queryFn: () => listLeadActivities({ data: { lead_id: lead.id } }) });
@@ -178,7 +211,7 @@ function LeadWorkspace({ lead, onLost }: { lead: Lead; onLost: () => void }) {
       <div>
         <label htmlFor={`offer-${lead.id}`} className="text-sm font-medium">Direct Offer Price · incl. taxes</label>
         <div className="flex gap-2 mt-1">
-          <Input id={`offer-${lead.id}`} type="number" min="0.01" step="0.01" value={offerInput} onChange={(e) => { setOfferInput(e.target.value); setText(templates(lead, directOfferAmount(e.target.value))[0]?.text ?? ""); }} />
+          <Input id={`offer-${lead.id}`} type="number" min="0.01" step="0.01" value={offerInput} onChange={(e) => { setOfferInput(e.target.value); setText(templates(lead, directOfferAmount(e.target.value), tplCtx)[0]?.text ?? ""); }} />
           <Button variant="outline" size="icon" title="Save direct offer" aria-label="Save direct offer" disabled={!offer || activity.isPending} onClick={() => { if (offer) activity.mutate({ kind: "offer", value: String(offer) }); }}><Save className="h-4 w-4" /></Button>
         </div>
       </div>

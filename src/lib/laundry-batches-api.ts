@@ -73,14 +73,21 @@ export interface PickupPreviewRow {
 }
 
 /** Aggregate the queue for the pickup screen. */
-export async function previewPickup(businessDate: string): Promise<{
+export async function previewPickup(businessDate: string, propertyId?: string): Promise<{
   rows: PickupPreviewRow[];
   oldestDays: number | null;   // days since oldest queued business_date
 }> {
-  const { data: queued, error: qErr } = await supabase
-    .from("laundry_queue" as any)
-    .select("linen_type_id, linen_name_at_time, qty, business_date, created_at")
-    .eq("state", "queued");
+  let qq = propertyId
+    ? supabase
+        .from("laundry_queue" as any)
+        .select("linen_type_id, linen_name_at_time, qty, business_date, created_at, rooms!inner(property_id)")
+        .eq("rooms.property_id", propertyId)
+        .eq("state", "queued")
+    : supabase
+        .from("laundry_queue" as any)
+        .select("linen_type_id, linen_name_at_time, qty, business_date, created_at")
+        .eq("state", "queued");
+  const { data: queued, error: qErr } = await qq;
   if (qErr) throw qErr;
 
   const { data: linenTypes, error: lErr } = await supabase

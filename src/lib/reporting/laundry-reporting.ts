@@ -65,10 +65,14 @@ export async function fetchLaundryBatchesInRange(from: string, to: string): Prom
   return rows.map((b) => ({ ...b, lines: byBatch.get(b.id) ?? [] }));
 }
 
-export async function fetchLaundryQueueBefore(from: string): Promise<LaundryQueueRow[]> {
-  const { data, error } = await supabase
-    .from("laundry_queue" as any)
-    .select("*")
+export async function fetchLaundryQueueBefore(from: string, propertyId?: string): Promise<LaundryQueueRow[]> {
+  let q = propertyId
+    ? supabase
+        .from("laundry_queue" as any)
+        .select("*, rooms!inner(property_id)")
+        .eq("rooms.property_id", propertyId)
+    : supabase.from("laundry_queue" as any).select("*");
+  const { data, error } = await q
     .eq("state", "queued")
     .lt("business_date", from);
   if (error) throw error;
@@ -76,10 +80,14 @@ export async function fetchLaundryQueueBefore(from: string): Promise<LaundryQueu
 }
 
 /** In-house washed = queue rows moved to `returned` with processing_method='in_house' whose business_date is in range. */
-export async function fetchInHouseReturnedInRange(from: string, to: string): Promise<number> {
-  const { data, error } = await supabase
-    .from("laundry_queue" as any)
-    .select("qty")
+export async function fetchInHouseReturnedInRange(from: string, to: string, propertyId?: string): Promise<number> {
+  let q = propertyId
+    ? supabase
+        .from("laundry_queue" as any)
+        .select("qty, rooms!inner(property_id)")
+        .eq("rooms.property_id", propertyId)
+    : supabase.from("laundry_queue" as any).select("qty");
+  const { data, error } = await q
     .eq("state", "returned")
     .eq("processing_method", "in_house")
     .gte("business_date", from)

@@ -3,6 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { listQuotes } from "@/lib/quotes-api";
 import { listCustomers } from "@/lib/customers-api";
+import { useActivePropertyId } from "@/context/property-context";
+import { DEFAULT_PROPERTY_ID } from "@/lib/property-domain";
 import { BOOKED_STATUSES } from "@/lib/mock-data";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { Loader2, TrendingUp, Users, IndianRupee, Repeat } from "lucide-react";
@@ -23,8 +25,10 @@ const isBooked = (s: string) => (BOOKED_STATUSES as string[]).includes(s);
  * only, which is the intended value of keeping quote tables read-only.
  */
 export function Analytics() {
+  const activePropertyId = useActivePropertyId();
   useRealtimeInvalidate(["quotes", "customers"], ["quotes", "customers"], "analytics");
-  const { data: quotes = [], isLoading } = useQuery({ queryKey: ["quotes"], queryFn: listQuotes });
+  const { data: allQuotes = [], isLoading } = useQuery({ queryKey: ["quotes"], queryFn: listQuotes });
+  const quotes = allQuotes.filter((q: any) => (q.property_id ?? DEFAULT_PROPERTY_ID) === activePropertyId);
   const { data: customers = [] } = useQuery({ queryKey: ["customers"], queryFn: listCustomers });
 
   if (isLoading) return <div className="p-20 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>;

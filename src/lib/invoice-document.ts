@@ -20,7 +20,7 @@ import { rowToLineItem } from "@/lib/booking-items-api";
 import type { BookingPaymentRow } from "@/lib/booking-payments-api";
 import type { BookingChargeRow } from "@/lib/booking-charges-api";
 import { computePricing, discountPercentage, aggregateGuests } from "@/lib/pricing";
-import { resolveBranding, type BrandingSettings, type HotelIdentity } from "@/lib/branding";
+import { resolvePropertyBranding, type BrandingSettings, type HotelIdentity } from "@/lib/branding";
 import type { InvoiceBilling } from "@/lib/invoice-billing";
 
 export const ACCOMMODATION_SAC = "996311";
@@ -273,7 +273,7 @@ export function buildChargeLines(
  */
 export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel {
   const { booking, items = [], payments = [], charges = [], branding, roomLabels, billing } = input;
-  const identity = resolveBranding(branding);
+  const identity = resolvePropertyBranding((booking as any).property_id, branding);
   const isFinal = ["Checked-Out", "Stay Completed"].includes(booking.status as string);
   const discount = num((booking as any).discount);
   const taxRate = num((booking as any).tax_rate);
@@ -405,7 +405,7 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
     footer:
       branding?.invoice_footer ||
       (isFinal
-        ? `Thank you for staying with ${identity.name || "Hotel Excella"}. We hope to welcome you again.`
+        ? `Thank you for staying with ${identity.name || "us"}. We hope to welcome you again.`
         : "This is a Proforma Invoice. A final GST invoice will be issued after checkout."),
     signature: {
       url: branding?.signature_url ?? null,

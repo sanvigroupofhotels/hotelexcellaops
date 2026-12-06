@@ -25,6 +25,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { normalizeOrThrow } from "@/lib/phone";
 import { DEFAULT_ABANDON_MINUTES } from "@/lib/access-policy";
 import { LEAD_STAGES } from "@/lib/whatsapp-inbox-tools";
+import { DEFAULT_PROPERTY_ID, SUNRISE_INN_PROPERTY_ID } from "@/lib/property-domain";
 
 // ---------------------------------------------------------------------------
 // Internal: email dispatcher (best-effort).
@@ -220,13 +221,27 @@ export const touchLead = createServerFn({ method: "POST" })
 // ---------------------------------------------------------------------------
 export const listLeads = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
-    const { data, error } = await context.supabase
+  .inputValidator((input?: { property_id?: string }) =>
+    z.object({ property_id: z.string().optional() }).optional().parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const propertyId = data?.property_id;
+    const { data: leadRows, error } = await context.supabase
       .from("leads")
-      .select("*")
+      .select("*, bookings:booking_id(property_id)")
       .order("last_activity_at", { ascending: false });
     if (error) throw new Error(error.message);
-    const rows = data ?? [];
+    let rows = (leadRows ?? []) as any[];
+    if (propertyId) {
+      rows = rows.filter((l) => {
+        const direct = l.property_id || l.bookings?.property_id;
+        if (direct) return direct === propertyId;
+        const rt = String(l.room_type_name ?? "").toLowerCase();
+        if (rt.includes("deluxe")) return propertyId === SUNRISE_INN_PROPERTY_ID;
+        if (rt.includes("oak") || rt.includes("mapple") || rt.includes("maple")) return propertyId === DEFAULT_PROPERTY_ID;
+        return propertyId === DEFAULT_PROPERTY_ID;
+      });
+    }
     if (!rows.length) return [];
     const { data: stages, error: stageError } = await context.supabase.from("lead_activities")
       .select("lead_id,new_value").eq("field", "Inbox Stage")

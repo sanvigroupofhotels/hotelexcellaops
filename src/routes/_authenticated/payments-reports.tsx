@@ -5,6 +5,7 @@ import { Topbar } from "@/components/topbar";
 import { supabase } from "@/integrations/supabase/client";
 import { listBookings } from "@/lib/bookings-api";
 import { usePermissions } from "@/hooks/use-permissions";
+import { useActivePropertyId } from "@/context/property-context";
 import { downloadCSV } from "@/lib/csv";
 import { PAYMENT_MODES, deleteBookingPayment, type BookingPaymentRow } from "@/lib/booking-payments-api";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
@@ -23,17 +24,21 @@ export const Route = createFileRoute("/_authenticated/payments-reports")({
   component: PaymentsReportsPage,
 });
 
-async function listAllBookingPayments() {
-  const { data, error } = await supabase
-    .from("booking_payments" as any)
-    .select("*")
-    .order("occurred_at", { ascending: false });
+async function listAllBookingPayments(propertyId?: string) {
+  let q = propertyId
+    ? supabase
+        .from("booking_payments" as any)
+        .select("*, bookings!inner(property_id)")
+        .eq("bookings.property_id", propertyId)
+    : supabase.from("booking_payments" as any).select("*");
+  const { data, error } = await q.order("occurred_at", { ascending: false });
   if (error) throw error;
   return (data ?? []) as any[];
 }
 
 export function PaymentsReportsPage() {
   const { has, isLoading: permissionsLoading } = usePermissions();
+  const activePropertyId = useActivePropertyId();
   const canView = has("reporting.payments.view");
   const canExport = has("reporting.payments.export");
   const qc = useQueryClient();
@@ -53,13 +58,13 @@ export function PaymentsReportsPage() {
   const [deleteId, setDeleteId] = useState<string | null>(null);
 
   const { data: payments = [], isLoading: lp } = useQuery({
-    queryKey: ["all-booking-payments"],
-    queryFn: listAllBookingPayments,
+    queryKey: ["all-booking-payments", activePropertyId],
+    queryFn: () => listAllBookingPayments(activePropertyId),
     enabled: canView,
   });
   const { data: bookings = [], isLoading: lb } = useQuery({
-    queryKey: ["bookings"],
-    queryFn: listBookings,
+    queryKey: ["bookings", activePropertyId],
+    queryFn: () => listBookings(activePropertyId),
     enabled: canView,
   });
   const bookingById = useMemo(() => Object.fromEntries(bookings.map((b: any) => [b.id, b])), [bookings]);

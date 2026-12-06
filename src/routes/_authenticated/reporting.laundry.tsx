@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { PermissionGate } from "@/components/permission-gate";
 import { usePermissions } from "@/hooks/use-permissions";
+import { useActivePropertyId } from "@/context/property-context";
 import { ReportDateRangePicker } from "@/components/report-date-range-picker";
 import {
   fetchLaundryBatchesInRange, fetchLaundryQueueBefore, fetchInHouseReturnedInRange,
@@ -28,19 +29,20 @@ function LaundryReportingPage() {
   const today = toLocalYMD();
   const [range, setRange] = useState<DateRange>({ from: today, to: today, label: "Today" });
   const { has } = usePermissions();
+  const activePropertyId = useActivePropertyId();
   const canExport = has("reporting.laundry.export");
 
   const { data: batches = [], isLoading: lb } = useQuery({
-    queryKey: ["reporting-laundry-batches", range.from, range.to],
+    queryKey: ["reporting-laundry-batches", range.from, range.to, activePropertyId],
     queryFn: () => fetchLaundryBatchesInRange(range.from, range.to),
   });
   const { data: prevMissingQueue = [] } = useQuery({
-    queryKey: ["reporting-laundry-prev-missing", range.from],
-    queryFn: () => fetchLaundryQueueBefore(range.from),
+    queryKey: ["reporting-laundry-prev-missing", range.from, activePropertyId],
+    queryFn: () => fetchLaundryQueueBefore(range.from, activePropertyId),
   });
   const { data: inHouseWashed = 0 } = useQuery({
-    queryKey: ["reporting-laundry-in-house", range.from, range.to],
-    queryFn: () => fetchInHouseReturnedInRange(range.from, range.to),
+    queryKey: ["reporting-laundry-in-house", range.from, range.to, activePropertyId],
+    queryFn: () => fetchInHouseReturnedInRange(range.from, range.to, activePropertyId),
   });
 
   const summary = useMemo(() => computeLaundryDailySummary({

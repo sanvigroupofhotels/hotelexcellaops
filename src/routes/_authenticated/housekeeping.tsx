@@ -20,6 +20,7 @@ import { listTasksForDate, startTask, completeTask, skipTask, createManualTask, 
 import { useHkWorkingAs } from "@/hooks/use-hk-working-as";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { useUserRole } from "@/hooks/use-role";
+import { useActivePropertyId } from "@/context/property-context";
 import { NumField } from "@/components/num-field";
 import { useHkTaskDraftAutoSave, loadHkDraft, clearHkDraft } from "@/hooks/use-hk-task-draft";
 import { cn } from "@/lib/utils";
@@ -30,6 +31,7 @@ export const Route = createFileRoute("/_authenticated/housekeeping")({
 
 function HousekeepingPage() {
   const qc = useQueryClient();
+  const activePropertyId = useActivePropertyId();
   const { data: businessDate } = useQuery({
     queryKey: ["business-date"],
     queryFn: () => getBusinessDate(),
@@ -37,13 +39,13 @@ function HousekeepingPage() {
   });
 
   const { data: tasks = [], isLoading: tLoading } = useQuery({
-    queryKey: ["hk-tasks", businessDate],
-    queryFn: () => listTasksForDate(businessDate as string),
+    queryKey: ["hk-tasks", businessDate, activePropertyId],
+    queryFn: () => listTasksForDate(businessDate as string, undefined, activePropertyId),
     enabled: !!businessDate,
   });
   const { data: rooms = [] } = useQuery({
-    queryKey: ["rooms", "active"],
-    queryFn: () => listRooms(true),
+    queryKey: ["rooms", "active", activePropertyId],
+    queryFn: () => listRooms(true, activePropertyId),
     staleTime: 60_000,
   });
 
@@ -93,7 +95,7 @@ function HousekeepingPage() {
       // Duplicate click / race — refetch and, if the task is now in_progress,
       // open it rather than showing a scary error.
       qc.invalidateQueries({ queryKey: ["hk-tasks"] });
-      const latest = (qc.getQueryData<HkTaskRow[]>(["hk-tasks", businessDate]) ?? []).find((t) => t.id === id);
+      const latest = (qc.getQueryData<HkTaskRow[]>(["hk-tasks", businessDate, activePropertyId]) ?? []).find((t) => t.id === id);
       if (latest?.state === "in_progress") setOpenTaskId(id);
       else toast.error(e.message);
     },

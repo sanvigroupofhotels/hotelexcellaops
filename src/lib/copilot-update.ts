@@ -15,6 +15,7 @@ import { updateBookingStay, humanizeStayError } from "@/lib/booking-stay";
 import { syncExpectedTimes } from "@/lib/expected-time-charges";
 import { refreshAfterBookingMutation } from "@/lib/booking-pricing-sync";
 import { to12h, STANDARD_CHECK_IN, STANDARD_CHECK_OUT } from "@/lib/expected-times";
+import { getActivePropertyIdSnapshot } from "@/context/property-context";
 
 export type CopilotMatch = Pick<BookingSearchResult, "id" | "booking_reference" | "guest_name" | "phone" | "check_in" | "check_out" | "status" | "roomNumbers">;
 
@@ -37,7 +38,8 @@ export function bookingLabel(b: { guest_name: string; booking_reference?: string
 }
 
 export async function findCopilotMatches(q: string): Promise<CopilotMatch[]> {
-  const r = await searchBookings(q, { limit: 8 });
+  const propertyId = getActivePropertyIdSnapshot();
+  const r = await searchBookings(q, { limit: 8, propertyId });
   return r.filter((b) => !CLOSED.includes(b.status));
 }
 

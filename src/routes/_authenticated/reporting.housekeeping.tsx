@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { PermissionGate } from "@/components/permission-gate";
 import { usePermissions } from "@/hooks/use-permissions";
+import { useActivePropertyId } from "@/context/property-context";
 import { ReportDateRangePicker } from "@/components/report-date-range-picker";
 import {
   fetchHkTasksInRange, computeHkDailySummary, computeHkStaffPerformance,
@@ -27,23 +28,24 @@ function HousekeepingReportingPage() {
   const today = toLocalYMD();
   const [range, setRange] = useState<DateRange>({ from: today, to: today, label: "Today" });
   const { has } = usePermissions();
+  const activePropertyId = useActivePropertyId();
   const canExport = has("reporting.housekeeping.export");
 
   const { data: tasks = [], isLoading } = useQuery({
-    queryKey: ["reporting-hk", range.from, range.to],
-    queryFn: () => fetchHkTasksInRange(range.from, range.to),
+    queryKey: ["reporting-hk", range.from, range.to, activePropertyId],
+    queryFn: () => fetchHkTasksInRange(range.from, range.to, activePropertyId),
   });
 
   const summary = useMemo(() => computeHkDailySummary(tasks), [tasks]);
   const staff = useMemo(() => computeHkStaffPerformance(tasks), [tasks]);
 
   const { data: history = [] } = useQuery({
-    queryKey: ["reporting-hk-history", range.from, range.to],
-    queryFn: () => fetchWorkHistoryInRange(range.from, range.to),
+    queryKey: ["reporting-hk-history", range.from, range.to, activePropertyId],
+    queryFn: () => fetchWorkHistoryInRange(range.from, range.to, activePropertyId),
   });
   const { data: exceptions = [] } = useQuery({
-    queryKey: ["reporting-hk-exceptions", range.from, range.to],
-    queryFn: () => fetchHkExceptionAudit(range.from, range.to),
+    queryKey: ["reporting-hk-exceptions", range.from, range.to, activePropertyId],
+    queryFn: () => fetchHkExceptionAudit(range.from, range.to, activePropertyId),
   });
 
   // Work History filter (state × type × origin) — narrows the audit lens

@@ -14,10 +14,11 @@ import { formatGuestParty } from "@/lib/pricing";
 
 export const Route = createFileRoute("/booking-engine/confirmation/$ref")({
   head: () => ({ meta: [
-    { title: "Booking Confirmation — Hotel Excella" },
-    { name: "description", content: "Your Hotel Excella booking confirmation and guest portal." },
-    { property: "og:title", content: "Booking Confirmation — Hotel Excella" },
-    { property: "og:description", content: "Your Hotel Excella booking confirmation and guest portal." },
+    { title: "Booking Confirmation" },
+    { name: "robots", content: "noindex, nofollow" },
+    { name: "description", content: "Your booking confirmation and guest portal." },
+    { property: "og:title", content: "Booking Confirmation" },
+    { property: "og:description", content: "Your booking confirmation and guest portal." },
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
   ] }),

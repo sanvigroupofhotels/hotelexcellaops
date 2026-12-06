@@ -2,11 +2,12 @@
  * Booking Engine layout — host-routed for book.hotelexcella.in.
  * Provides the branded header / footer for every /be/* page.
  */
+import { useEffect } from "react";
 import { createFileRoute, Outlet, Link } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { getEngineConfig } from "@/lib/booking-engine.functions";
-import { resolvePropertyFromHost } from "@/lib/property-domain";
+import { DEFAULT_PROPERTY_ID, getPropertyDisplayName, resolvePropertyFromHost } from "@/lib/property-domain";
 import { BookingEngineStepper } from "@/components/booking-engine-stepper";
 import { Phone, Mail, MapPin } from "lucide-react";
 
@@ -14,9 +15,9 @@ export const Route = createFileRoute("/booking-engine")({
   component: BookingEngineLayout,
   head: () => ({
     meta: [
-      { title: "Book Your Stay · Hotel Excella" },
-      { name: "description", content: "Reserve your room at Hotel Excella — secure online booking with instant confirmation." },
-      { property: "og:title", content: "Hotel Excella · Direct Bookings" },
+      { title: "Book Your Stay" },
+      { name: "description", content: "Reserve your room directly — secure online booking with instant confirmation." },
+      { property: "og:title", content: "Direct Bookings" },
       { property: "og:description", content: "Best rates guaranteed. Reserve direct and skip the middleman." },
       { property: "og:type", content: "website" },
     ],
@@ -38,7 +39,13 @@ export function useEngineConfig() {
 
 function BookingEngineLayout() {
   const { data: cfg } = useEngineConfig();
-  const hotelName = cfg?.hotel.name ?? "Hotel Excella";
+  const propertyId = cfg?.property_id ?? DEFAULT_PROPERTY_ID;
+  const hotelName = cfg?.hotel.name ?? getPropertyDisplayName(propertyId);
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      document.title = `Book Your Stay · ${hotelName}`;
+    }
+  }, [hotelName]);
   return (
     <div className="min-h-screen bg-background text-foreground flex flex-col">
       <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur">

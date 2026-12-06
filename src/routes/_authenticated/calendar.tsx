@@ -5,6 +5,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { listQuotes } from "@/lib/quotes-api";
 import { listBookings } from "@/lib/bookings-api";
+import { useActivePropertyId } from "@/context/property-context";
+import { DEFAULT_PROPERTY_ID } from "@/lib/property-domain";
 import { ChevronLeft, ChevronRight, Loader2, FileText, BedDouble } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -21,10 +23,18 @@ function localDateKey(d: Date) {
 }
 
 function CalendarView() {
+  const activePropertyId = useActivePropertyId();
   const [cursor, setCursor] = useState(new Date());
   const [selected, setSelected] = useState<string | null>(localDateKey(new Date()));
-  const { data: quotes = [], isLoading: lq } = useQuery({ queryKey: ["quotes"], queryFn: listQuotes });
-  const { data: bookings = [], isLoading: lb } = useQuery({ queryKey: ["bookings"], queryFn: listBookings });
+  const { data: allQuotes = [], isLoading: lq } = useQuery({ queryKey: ["quotes"], queryFn: listQuotes });
+  const quotes = useMemo(
+    () => allQuotes.filter((q: any) => (q.property_id ?? DEFAULT_PROPERTY_ID) === activePropertyId),
+    [allQuotes, activePropertyId],
+  );
+  const { data: bookings = [], isLoading: lb } = useQuery({
+    queryKey: ["bookings", activePropertyId],
+    queryFn: () => listBookings(activePropertyId),
+  });
   const isLoading = lq || lb;
 
   const year = cursor.getFullYear();

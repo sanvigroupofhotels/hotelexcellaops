@@ -44,6 +44,7 @@ import {
   pgStatusList,
 } from "@/lib/occupancy-source";
 import { addLocalDay, buildRoomTypeAvailability, normalizeRoomTypeKey } from "@/lib/room-type-availability-core";
+import { useActivePropertyId } from "@/context/property-context";
 
 
 export interface RoomTypeAvailabilityRow {
@@ -64,6 +65,8 @@ export interface RoomTypeAvailabilityInput {
   check_out: string;
   /** Exclude the booking being edited from the "booked" count. */
   exclude_booking_id?: string | null;
+  /** Optional property scope (defaults to active property in React hook). */
+  property_id?: string | null;
 }
 
 /**
@@ -88,25 +91,28 @@ export async function getRoomTypeAvailability(
   input: RoomTypeAvailabilityInput,
   client: Db = supabase,
 ): Promise<RoomTypeAvailability> {
-  const { check_in, check_out, exclude_booking_id } = input;
+  const { check_in, check_out, exclude_booking_id, property_id } = input;
   if (!check_in || !check_out || check_in > check_out) return { byType: {} };
   const demandEnd = check_in === check_out ? addLocalDay(check_in) : check_out;
 
   const closedIn = pgStatusList(NON_COMMITTED_DEMAND_STATUSES);
 
+  let roomsQ = client.from("rooms").select("id, room_type, active").eq("active", true);
+  let itemsQ = client
+    .from("booking_items" as any)
+    .select("booking_id, room_type, rooms, check_in, check_out, item_status, bookings!inner(id, status, draft_expires_at, property_id)")
+    .lt("check_in", demandEnd)
+    .gte("check_out", check_in)
+    .not("bookings.status", "in", closedIn);
+  if (property_id) {
+    roomsQ = roomsQ.eq("property_id", property_id);
+    itemsQ = itemsQ.eq("property_id", property_id).eq("bookings.property_id", property_id);
+  }
+
   const [{ data: rooms, error: rErr }, { data: items, error: iErr }, blocks] =
     await Promise.all([
-      client.from("rooms").select("id, room_type, active").eq("active", true),
-      // Pull every booking_item belonging to a committed booking whose own
-      // room-line dates overlap the requested window. Parent booking dates can
-      // be wider than an individual room's stay, so filtering/counting by the
-      // parent over-deducts inventory for staggered multi-room bookings.
-      client
-        .from("booking_items" as any)
-        .select("booking_id, room_type, rooms, check_in, check_out, item_status, bookings!inner(id, status, draft_expires_at)")
-        .lt("check_in", demandEnd)
-        .gte("check_out", check_in)
-        .not("bookings.status", "in", closedIn),
+      roomsQ,
+      itemsQ,
       // Maintenance blocks come from the shared occupancy source — one
       // implementation for every availability granularity.
       listMaintenanceBlocks({ check_in, check_out }, client),
@@ -136,14 +142,16 @@ export function useRoomTypeAvailability(
   check_out: string,
   exclude_booking_id?: string | null,
 ) {
+  const propertyId = useActivePropertyId();
   return useQuery({
     queryKey: [
       "room-type-availability",
+      propertyId,
       check_in,
       check_out,
       exclude_booking_id ?? null,
     ],
-    queryFn: () => getRoomTypeAvailability({ check_in, check_out, exclude_booking_id }),
+    queryFn: () => getRoomTypeAvailability({ check_in, check_out, exclude_booking_id, property_id: propertyId }),
     enabled: !!(check_in && check_out && check_in <= check_out),
     staleTime: 30_000,
   });

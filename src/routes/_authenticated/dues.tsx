@@ -11,6 +11,7 @@ import { getRoomOccupancySegments, segmentCoveringDate } from "@/lib/room-occupa
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { toLocalYMD } from "@/lib/utils";
 import { useOpsTimeLabels } from "@/lib/check-times";
+import { useActivePropertyId } from "@/context/property-context";
 import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
 import { MetricCard } from "@/components/money";
 import {
@@ -62,24 +63,36 @@ function DuesPage() {
     ["bookings", "all-charge-totals"],
     "dues-page",
   );
-  const checkTimes = useOpsTimeLabels();
+  const activePropertyId = useActivePropertyId();
+  const checkTimes = useOpsTimeLabels(true, activePropertyId);
   const searchParams = Route.useSearch();
   const initialFilter = FILTERS.some((f) => f.key === searchParams.filter) ? searchParams.filter as FilterKey : "today";
   const [filter, setFilter] = useState<FilterKey>(initialFilter);
   const [search, setSearch] = useState("");
   const [payFor, setPayFor] = useState<BookingRow | null>(null);
 
-  const { data: bookings = [], isLoading: lb } = useQuery({ queryKey: ["bookings"], queryFn: listBookings });
+  const { data: bookings = [], isLoading: lb } = useQuery({
+    queryKey: ["bookings", activePropertyId],
+    queryFn: () => listBookings(activePropertyId),
+  });
   const { data: chargeTotals = {} } = useQuery({ queryKey: ["all-charge-totals"], queryFn: listAllChargeTotals });
-  const { data: rooms = [] } = useQuery({ queryKey: ["rooms-dues"], queryFn: () => listRooms() });
+  const { data: rooms = [] } = useQuery({
+    queryKey: ["rooms-dues", activePropertyId],
+    queryFn: () => listRooms(false, activePropertyId),
+  });
   const { data: businessDate } = useQuery({ queryKey: ["business-date"], queryFn: () => getBusinessDate(), staleTime: 5 * 60_000 });
 
   // UAT-047: room display comes from occupancy SEGMENTS, never `bookings.room_id`.
-  const { data: segments = [] } = useQuery({
+  const { data: allSegments = [] } = useQuery({
     queryKey: ["room-occupancy-segments", "dues"],
     queryFn: () => getRoomOccupancySegments(null),
     staleTime: 60_000,
   });
+  const bookingIdSet = useMemo(() => new Set(bookings.map((b) => b.id)), [bookings]);
+  const segments = useMemo(
+    () => allSegments.filter((s) => bookingIdSet.has(s.booking_id)),
+    [allSegments, bookingIdSet],
+  );
 
   const roomById = useMemo(() => {
     const m = new Map<string, string>();

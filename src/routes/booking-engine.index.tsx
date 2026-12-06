@@ -5,6 +5,7 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useEngineConfig } from "./booking-engine";
+import { getPropertyDomainConfig } from "@/lib/property-domain";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -145,7 +146,7 @@ function LandingPage() {
       {/* Existing booking */}
       <section className="mx-auto max-w-5xl px-4 my-10 text-center text-sm text-muted-foreground">
         Have a booking?{" "}
-        <a href="https://guest.hotelexcella.in/portal" className="text-gold underline">
+        <a href={`${getPropertyDomainConfig(cfg?.property_id).guestPortalOrigin}/portal`} className="text-gold underline">
           Open the Guest Portal
         </a>
       </section>

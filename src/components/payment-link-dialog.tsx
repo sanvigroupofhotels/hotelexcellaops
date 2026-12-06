@@ -9,17 +9,32 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createPaymentLink, type PaymentLinkRow } from "@/lib/payment-links.functions";
 import { waLink } from "@/lib/whatsapp-pitch";
-
-const msg = (l: PaymentLinkRow) => `Hello ${l.guest_name.split(" ")[0]}, please pay ₹${Number(l.amount).toLocaleString("en-IN")} towards ${l.purpose} at Hotel Excella using this secure link: ${l.short_url}`;
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
+import { buildStandalonePaymentLinkShareText } from "@/lib/utilities-helpers";
 
 export function PaymentLinkDialog({ trigger }: { trigger?: React.ReactNode } = {}) {
   const qc = useQueryClient();
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
   const [open, setOpen] = useState(false);
   const [mobileViewport, setMobileViewport] = useState<{ top: number; height: number } | null>(null);
   const [f, setF] = useState({ amount: "", guest_name: "", phone: "", purpose: "Room Advance", expiry: "24h" as "12h" | "24h" | "48h" | "none" });
   const create = useMutation({
-    mutationFn: () => createPaymentLink({ data: { ...f, amount: Number(f.amount), phone: f.phone.replace(/\D/g, "").slice(-10) } }),
-    onSuccess: (l) => { toast.success("Payment link created and SMS sent"); setF({ ...f, amount: "", guest_name: "", phone: "" }); qc.invalidateQueries({ queryKey: ["payment-links-console"] }); window.open(waLink(l.phone, msg(l)), "_blank"); },
+    mutationFn: () => createPaymentLink({ data: { ...f, amount: Number(f.amount), phone: f.phone.replace(/\D/g, "").slice(-10), property_id: propertyId } }),
+    onSuccess: (l: PaymentLinkRow) => {
+      toast.success("Payment link created and SMS sent");
+      setF({ ...f, amount: "", guest_name: "", phone: "" });
+      qc.invalidateQueries({ queryKey: ["payment-links-console"] });
+      window.open(waLink(l.phone, buildStandalonePaymentLinkShareText({
+        guestName: l.guest_name,
+        amount: l.amount,
+        purpose: l.purpose,
+        shortUrl: l.short_url,
+        propertyName,
+      })), "_blank");
+    },
     onError: (e: Error) => toast.error(e.message),
   });
   useEffect(() => {

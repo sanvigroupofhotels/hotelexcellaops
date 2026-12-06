@@ -4,10 +4,15 @@ import type { BookingItemRow } from "@/lib/booking-items-api";
 import type { BookingPaymentRow } from "@/lib/booking-payments-api";
 import type { BookingChargeRow } from "@/lib/booking-charges-api";
 import type { InvoiceBilling } from "@/lib/invoice-billing";
-import { resolveBranding, type BrandingSettings } from "@/lib/branding";
+import {
+  emptySecondaryBranding,
+  resolveBranding,
+  resolvePropertyBranding,
+  type BrandingSettings,
+} from "@/lib/branding";
 import { formatHotelTime } from "@/lib/time-format";
 import { dayUseTimeLabel, isDayUse } from "@/lib/day-use";
-import { DEFAULT_PROPERTY_ID } from "@/lib/property-domain";
+import { DEFAULT_PROPERTY_ID, getPropertyDisplayName, scopedSettingKey } from "@/lib/property-domain";
 
 export interface PropertyBrandingRecord {
   id: string;
@@ -26,35 +31,44 @@ const cleanStr = (value?: string | null): string =>
   typeof value === "string" ? value.trim() : "";
 
 /**
- * Merge property identity into resolved global branding.
- * - For `hotel-excella` (default property), `app_settings` branding stays authoritative.
- * - For secondary properties (e.g. `hotel-the-sunrise-inn`), non-empty fields from `properties`
- *   override global branding while empty fields fall back to `app_settings`.
+ * Resolve authoritative branding for a property without cross-hotel leakage.
+ * - For `hotel-excella` (default property), global `app_settings` (`branding`/`hotel`) stays authoritative.
+ * - For secondary properties (e.g. `hotel-the-sunrise-inn`), only that property's `properties` row
+ *   and property-scoped `branding:<propertyId>` setting are used; unset fields stay blank rather than
+ *   inheriting Hotel Excella's legal name, GSTIN, address, phone, email, signature, footer, or UPI.
  */
 export function mergePropertyBranding(
   baseBranding: BrandingSettings,
   property?: PropertyBrandingRecord | null,
   propertyId?: string | null,
+  scopedBranding?: unknown,
 ): BrandingSettings {
   const effectiveId = cleanStr(propertyId ?? property?.id) || DEFAULT_PROPERTY_ID;
-  if (!property || effectiveId === DEFAULT_PROPERTY_ID) {
+  if (effectiveId === DEFAULT_PROPERTY_ID) {
     return baseBranding;
   }
 
-  const name = cleanStr(property.name) || baseBranding.name;
-  const legalName = cleanStr(property.legal_name) || cleanStr(property.name) || baseBranding.legal_name;
-  const address = cleanStr(property.address) || baseBranding.address;
-  const phone = cleanStr(property.phone) || baseBranding.phone;
-  const email = cleanStr(property.email) || baseBranding.email;
-  const gstin = cleanStr(property.gstin) || baseBranding.gstin;
-  const logoUrl = cleanStr(property.logo_url);
-  const rawFooter = baseBranding.invoice_footer || "";
+  const scoped = scopedBranding
+    ? resolvePropertyBranding(effectiveId, scopedBranding)
+    : emptySecondaryBranding("", effectiveId);
+
+  const name = cleanStr(property?.name) || cleanStr(scoped.name) || getPropertyDisplayName(effectiveId);
+  const legalName = cleanStr(property?.legal_name) || cleanStr(scoped.legal_name);
+  const address = cleanStr(property?.address) || cleanStr(scoped.address);
+  const phone = cleanStr(property?.phone) || cleanStr(scoped.phone);
+  const email = cleanStr(property?.email) || cleanStr(scoped.email);
+  const gstin = cleanStr(property?.gstin) || cleanStr(scoped.gstin);
+  const logoUrl = cleanStr(property?.logo_url) || cleanStr(scoped.logo_url);
+
+  const rawFooter = cleanStr(scoped.invoice_footer);
   const invoiceFooter = /hotel\s+excella/i.test(rawFooter)
     ? rawFooter.replace(/hotel\s+excella/gi, name)
     : rawFooter || `Thank you for staying with ${name}.`;
 
-  return resolveBranding({
-    ...baseBranding,
+  const portalTitle = cleanStr(scoped.portal_title) || `Welcome to ${name}`;
+
+  return resolvePropertyBranding(effectiveId, {
+    ...scoped,
     name,
     legal_name: legalName,
     address,
@@ -62,9 +76,30 @@ export function mergePropertyBranding(
     email,
     gstin,
     logo_url: logoUrl,
-    portal_title: `Welcome to ${name}`,
+    portal_title: portalTitle,
     invoice_footer: invoiceFooter,
   });
+}
+
+/**
+ * Returns missing required invoice/tax identity fields for secondary properties
+ * so staff/guest UI can gate legal Tax Invoice generation instead of leaking defaults.
+ */
+export function getInvoiceIdentityIssues(
+  branding: BrandingSettings,
+  opts: { propertyId?: string | null; isFinal?: boolean; hasTaxes?: boolean } = {},
+): string[] {
+  const effectiveId = cleanStr(opts.propertyId) || DEFAULT_PROPERTY_ID;
+  if (effectiveId === DEFAULT_PROPERTY_ID) return [];
+
+  const missing: string[] = [];
+  if (!cleanStr(branding.name)) missing.push("Hotel / Unit Name");
+  if (opts.isFinal) {
+    if (!cleanStr(branding.legal_name)) missing.push("Legal Entity Name");
+    if (!cleanStr(branding.address)) missing.push("Official Address");
+    if (opts.hasTaxes && !cleanStr(branding.gstin)) missing.push("GSTIN");
+  }
+  return missing;
 }
 
 /** One caller-scoped read for all invoice surfaces; callers authorize first. */
@@ -83,7 +118,12 @@ export async function loadInvoiceData(client: Db, bookingId: string) {
   const items = (results[1].data ?? []) as unknown as BookingItemRow[];
   const assignedIds = [...new Set(items.map((i) => i.assigned_room_id).filter((id): id is string => !!id))];
   const propertyId = booking.property_id || DEFAULT_PROPERTY_ID;
-  const [customer, rooms, propertyRes] = await Promise.all([
+  const isSecondary = propertyId !== DEFAULT_PROPERTY_ID;
+  const scopedKeys = isSecondary
+    ? [scopedSettingKey("branding", propertyId), scopedSettingKey("ops", propertyId)]
+    : [];
+
+  const [customer, rooms, propertyRes, scopedSettingsRes] = await Promise.all([
     booking.customer_id
       ? client.from("customers" as any).select("company_name,gst_number,company_address").eq("id", booking.customer_id).maybeSingle()
       : Promise.resolve({ data: null, error: null }),
@@ -91,10 +131,15 @@ export async function loadInvoiceData(client: Db, bookingId: string) {
       ? client.from("rooms").select("id,room_number").in("id", assignedIds)
       : Promise.resolve({ data: [], error: null }),
     client.from("properties" as any).select("*").eq("id", propertyId).maybeSingle(),
+    scopedKeys.length
+      ? client.from("app_settings" as any).select("key,value").in("key", scopedKeys)
+      : Promise.resolve({ data: [], error: null }),
   ]);
   if (customer.error) throw customer.error;
   if (rooms.error) throw rooms.error;
   if (propertyRes.error) throw propertyRes.error;
+  if (scopedSettingsRes.error) throw scopedSettingsRes.error;
+
   const property = (propertyRes.data ?? null) as unknown as PropertyBrandingRecord | null;
   const roomById = new Map((rooms.data ?? []).map((r) => [r.id, r.room_number]));
   const roomLabels: Record<string, string> = {};
@@ -107,9 +152,14 @@ export async function loadInvoiceData(client: Db, bookingId: string) {
     roomLabels[item.id] = [...new Set(labels)].join(", ");
   }
   const settings = new Map((results[4].data ?? []).map((r: any) => [r.key, r.value]));
-  const ops = (settings.get("ops") ?? {}) as Record<string, unknown>;
+  const scopedMap = new Map(((scopedSettingsRes.data ?? []) as any[]).map((r: any) => [r.key, r.value]));
+
+  const ops = (isSecondary
+    ? (scopedMap.get(scopedSettingKey("ops", propertyId)) ?? {})
+    : (settings.get("ops") ?? {})) as Record<string, unknown>;
   const baseBranding = resolveBranding(settings.get("branding"), settings.get("hotel"));
-  const branding = mergePropertyBranding(baseBranding, property, propertyId);
+  const scopedBranding = isSecondary ? scopedMap.get(scopedSettingKey("branding", propertyId)) : undefined;
+  const branding = mergePropertyBranding(baseBranding, property, propertyId, scopedBranding);
   return {
     booking, items,
     payments: (results[2].data ?? []) as unknown as BookingPaymentRow[],

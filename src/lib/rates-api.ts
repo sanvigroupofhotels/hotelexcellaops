@@ -38,11 +38,12 @@ export async function upsertRoomRate(input: {
   if (error) throw error;
 }
 
-export async function listRateOverrides(opts?: { from?: string; to?: string; room_type?: string }): Promise<RateOverrideRow[]> {
+export async function listRateOverrides(opts?: { from?: string; to?: string; room_type?: string; room_types?: string[]; propertyId?: string }): Promise<RateOverrideRow[]> {
   let q = supabase.from("rate_overrides" as any).select("*");
   if (opts?.from) q = q.gte("date", opts.from);
   if (opts?.to) q = q.lte("date", opts.to);
   if (opts?.room_type) q = q.eq("room_type", opts.room_type);
+  if (opts?.room_types?.length) q = q.in("room_type", opts.room_types);
   const { data, error } = await q.order("date");
   if (error) throw error;
   return (data ?? []) as unknown as RateOverrideRow[];

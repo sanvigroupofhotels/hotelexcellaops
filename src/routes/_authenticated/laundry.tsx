@@ -24,6 +24,7 @@ import {
 } from "@/lib/laundry-batches-api";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { useUserRole } from "@/hooks/use-role";
+import { useActivePropertyId } from "@/context/property-context";
 import { PhotoPicker } from "@/components/photo-picker";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { cn } from "@/lib/utils";
@@ -122,9 +123,10 @@ function LaundryPage() {
 /* ─────────────────────────────  Queue Tab  ───────────────────────────── */
 
 function QueueTab({ businessDate }: { businessDate: string }) {
+  const propertyId = useActivePropertyId();
   const { data, isLoading } = useQuery({
-    queryKey: ["laundry-preview", businessDate],
-    queryFn: () => previewPickup(businessDate),
+    queryKey: ["laundry-preview", businessDate, propertyId],
+    queryFn: () => previewPickup(businessDate, propertyId),
   });
 
   if (isLoading) {
@@ -271,9 +273,10 @@ function PickupScreen({ businessDate, onClose, me }: {
   me: { id: string; name: string };
 }) {
   const qc = useQueryClient();
+  const propertyId = useActivePropertyId();
   const { data: preview, isLoading } = useQuery({
-    queryKey: ["laundry-preview", businessDate],
-    queryFn: () => previewPickup(businessDate),
+    queryKey: ["laundry-preview", businessDate, propertyId],
+    queryFn: () => previewPickup(businessDate, propertyId),
   });
   const { data: vendors = [] } = useQuery({
     queryKey: ["vendors-laundry"],

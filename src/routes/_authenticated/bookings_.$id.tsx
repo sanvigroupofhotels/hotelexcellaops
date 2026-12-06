@@ -117,7 +117,11 @@ function BookingDetail() {
   const { data: c } = useQuery({
     queryKey: ["customer", b?.customer_id], queryFn: () => getCustomer(b!.customer_id), enabled: !!b?.customer_id,
   });
-  const { data: rooms = [] } = useQuery({ queryKey: ["rooms", "active"], queryFn: () => listRooms(true) });
+  const { data: rooms = [] } = useQuery({
+    queryKey: ["rooms", "active", b?.property_id ?? "all"],
+    queryFn: () => listRooms(true, b?.property_id),
+    enabled: !!b,
+  });
   const { data: businessDate } = useQuery({
     queryKey: ["business-date"],
     queryFn: async () => (await import("@/lib/night-audit-api")).getBusinessDate(),

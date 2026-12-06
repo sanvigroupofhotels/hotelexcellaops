@@ -106,7 +106,7 @@ export function matchesBookingSearch(
  */
 export async function searchBookings(
   query: string,
-  opts: { limit?: number; includeCancelled?: boolean } = {},
+  opts: { limit?: number; includeCancelled?: boolean; propertyId?: string } = {},
   client: Db = supabase,
 ): Promise<BookingSearchResult[]> {
   const q = query.trim();
@@ -176,10 +176,12 @@ export async function searchBookings(
   if (ids.size === 0) return [];
 
   // Hydrate the union, then enrich with occupants / rooms / company.
-  const { data: rows } = await client
+  let rowsQ = client
     .from("bookings" as any)
-    .select("id,booking_reference,guest_name,phone,email,check_in,check_out,status,customer_id")
-    .in("id", Array.from(ids))
+    .select("id,property_id,booking_reference,guest_name,phone,email,check_in,check_out,status,customer_id")
+    .in("id", Array.from(ids));
+  if (opts.propertyId) rowsQ = rowsQ.eq("property_id", opts.propertyId);
+  const { data: rows } = await rowsQ
     .order("check_in", { ascending: false })
     .limit(limit * 3);
 

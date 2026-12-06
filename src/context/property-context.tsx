@@ -78,19 +78,25 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
   });
   const properties = propertiesQuery.data ?? [];
   const canSwitchProperty = isAdmin || isOwner;
+  const lockedPropertyId = !canSwitchProperty
+    ? (assignedPropertyQuery.data || DEFAULT_PROPERTY_ID)
+    : null;
+  const visibleProperties = useMemo(() => {
+    if (!lockedPropertyId) return properties;
+    const matched = properties.filter((p) => p.id === lockedPropertyId);
+    return matched.length ? matched : properties.filter((p) => p.id === DEFAULT_PROPERTY_ID);
+  }, [lockedPropertyId, properties]);
 
   useEffect(() => {
     if (roleLoading || propertiesQuery.isLoading || assignedPropertyQuery.isLoading || properties.length === 0) return;
-    const validIds = new Set(properties.map((property) => property.id));
-    const preferredId = !canSwitchProperty && assignedPropertyQuery.data
-      ? assignedPropertyQuery.data
-      : activePropertyId;
+    const validIds = new Set(visibleProperties.map((property) => property.id));
+    const preferredId = lockedPropertyId ?? activePropertyId;
     const nextId = validIds.has(preferredId)
       ? preferredId
-      : (validIds.has(DEFAULT_PROPERTY_ID) ? DEFAULT_PROPERTY_ID : properties[0]?.id ?? DEFAULT_PROPERTY_ID);
+      : (validIds.has(DEFAULT_PROPERTY_ID) ? DEFAULT_PROPERTY_ID : visibleProperties[0]?.id ?? DEFAULT_PROPERTY_ID);
     if (nextId !== activePropertyId) setActivePropertyIdState(nextId);
     try { window.localStorage.setItem(STORAGE_KEY, nextId); } catch { /* storage is optional */ }
-  }, [activePropertyId, assignedPropertyQuery.data, assignedPropertyQuery.isLoading, canSwitchProperty, properties, propertiesQuery.isLoading, roleLoading]);
+  }, [activePropertyId, assignedPropertyQuery.isLoading, lockedPropertyId, properties.length, propertiesQuery.isLoading, roleLoading, visibleProperties]);
 
   const setActivePropertyId = useCallback((propertyId: string) => {
     if (!canSwitchProperty || !properties.some((property) => property.id === propertyId)) return;
@@ -98,6 +104,8 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
     try { window.localStorage.setItem(STORAGE_KEY, propertyId); } catch { /* storage is optional */ }
     for (const queryKey of [
       ["rooms"],
+      ["room-rates"],
+      ["rate-overrides"],
       ["bookings"],
       ["house-view"],
       ["dashboard"],
@@ -108,19 +116,38 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
       ["cash-audit-history"],
       ["booking-payments-today-home"],
       ["night-audit-pending"],
+      ["hk-tasks"],
+      ["hk-assignment-rooms"],
+      ["complaints"],
+      ["laundry-queue"],
+      ["laundry-batches"],
+      ["payment-links-console"],
+      ["leads"],
+      ["quotes"],
+      ["notifications"],
+      ["owner-dashboard"],
+      ["branding-settings"],
+      ["ops-settings"],
+      ["ops-time-labels"],
+      ["app-settings"],
+      ["payments-reports"],
+      ["reporting-hk"],
+      ["reporting-laundry"],
     ]) {
       void queryClient.invalidateQueries({ queryKey });
     }
   }, [canSwitchProperty, properties, queryClient]);
 
+  const effectiveActivePropertyId = lockedPropertyId ?? activePropertyId;
+
   const value = useMemo<PropertyContextValue>(() => ({
-    properties,
-    activePropertyId,
-    activeProperty: properties.find((property) => property.id === activePropertyId) ?? null,
+    properties: visibleProperties,
+    activePropertyId: effectiveActivePropertyId,
+    activeProperty: visibleProperties.find((property) => property.id === effectiveActivePropertyId) ?? null,
     canSwitchProperty,
     isLoading: roleLoading || propertiesQuery.isLoading || assignedPropertyQuery.isLoading,
     setActivePropertyId,
-  }), [activePropertyId, assignedPropertyQuery.isLoading, canSwitchProperty, properties, propertiesQuery.isLoading, roleLoading, setActivePropertyId]);
+  }), [assignedPropertyQuery.isLoading, canSwitchProperty, effectiveActivePropertyId, propertiesQuery.isLoading, roleLoading, setActivePropertyId, visibleProperties]);
 
   return <PropertyContext.Provider value={value}>{children}</PropertyContext.Provider>;
 }

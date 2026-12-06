@@ -12,6 +12,7 @@ import type { BrandingSettings } from "@/lib/branding";
 import { invoiceBillingSchema, type InvoiceBilling } from "@/lib/invoice-billing";
 import { nodeToBlob } from "@/lib/share-quote";
 import { buildInvoiceDocument, invoiceMoney } from "@/lib/invoice-document";
+import { getInvoiceIdentityIssues } from "@/lib/invoice-data";
 import { getStaffInvoice, updateInvoiceBilling } from "@/lib/invoice.functions";
 import { updatePortalInvoiceBilling } from "@/lib/portal.functions";
 import { downloadInvoicePdf, printInvoicePdf, prepareInvoicePdf } from "@/lib/invoice-pdf";
@@ -56,6 +57,14 @@ export function InvoiceDialog({ booking, items = [], payments = [], charges = []
   const canEditBilling = presentation ? !!presentation.portalToken : !!booking.customer_id;
   const ready = !!presentation || !!payload;
   const { kind, totals } = model;
+  const identityIssues = ready
+    ? getInvoiceIdentityIssues(model.hotel as BrandingSettings, {
+        propertyId: (booking as any).property_id,
+        isFinal: model.isFinal,
+        hasTaxes: totals.taxes > 0,
+      })
+    : [];
+  const invoiceBlocked = model.isFinal && identityIssues.length > 0;
   const mutation = useMutation({
     mutationFn: () => {
       const parsed = invoiceBillingSchema.parse({ company_name: company, gst_number: gst });
@@ -107,9 +116,9 @@ export function InvoiceDialog({ booking, items = [], payments = [], charges = []
         <div className="invoice-print-hide flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-3 sm:px-5">
           <div className="min-w-0 text-xs font-medium break-all">{model.number}</div>
           <div className="flex items-center gap-1">
-            <Button size="sm" disabled={!ready || busy || mutation.isPending} onClick={() => void runPdf(false)}>{busy ? <Loader2 className="animate-spin" /> : <Download />} Download PDF</Button>
+            <Button size="sm" disabled={!ready || busy || mutation.isPending || invoiceBlocked} onClick={() => void runPdf(false)}>{busy ? <Loader2 className="animate-spin" /> : <Download />} Download PDF</Button>
             <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="icon" aria-label="Invoice actions" disabled={!ready || busy}><MoreVertical /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end">{canEditBilling && <DropdownMenuItem onClick={() => { setCompany(model.guest.company ?? ""); setGst(model.guest.gstin ?? ""); setEditing(true); }}><Building2 /> Add / Edit Company Details (GST)</DropdownMenuItem>}<DropdownMenuItem onClick={() => void handleShare()}><Share2 /> Share</DropdownMenuItem><DropdownMenuItem onClick={() => void runPdf(true)}><Printer /> Print</DropdownMenuItem></DropdownMenuContent>
+              <DropdownMenuContent align="end">{canEditBilling && <DropdownMenuItem onClick={() => { setCompany(model.guest.company ?? ""); setGst(model.guest.gstin ?? ""); setEditing(true); }}><Building2 /> Add / Edit Company Details (GST)</DropdownMenuItem>}<DropdownMenuItem disabled={invoiceBlocked} onClick={() => void handleShare()}><Share2 /> Share</DropdownMenuItem><DropdownMenuItem disabled={invoiceBlocked} onClick={() => void runPdf(true)}><Printer /> Print</DropdownMenuItem></DropdownMenuContent>
             </DropdownMenu>
             <Button size="icon" variant="ghost" aria-label="Close invoice" onClick={onClose}><X /></Button>
           </div>
@@ -119,6 +128,11 @@ export function InvoiceDialog({ booking, items = [], payments = [], charges = []
           <label className="space-y-1 text-xs">Guest GSTIN<input aria-label="Guest GSTIN" maxLength={15} className="block w-full rounded-md border border-input bg-background p-2 text-sm uppercase" value={gst} onChange={(e) => setGst(e.target.value.toUpperCase())} /></label>
           <div className="flex justify-end gap-2 sm:col-span-2"><Button variant="ghost" size="sm" type="button" onClick={() => setEditing(false)}>Cancel</Button><Button size="sm" disabled={mutation.isPending}>{mutation.isPending ? <Loader2 className="animate-spin" /> : <Save />} Save Details</Button></div>
         </form>}
+        {invoiceBlocked && (
+          <div className="invoice-print-hide border-b border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-700 dark:text-amber-300">
+            Tax invoice download/print is blocked until Branding & Invoice Identity is configured for {model.hotel.name || "this property"}: missing {identityIssues.join(", ")}.
+          </div>
+        )}
         {!ready ? <div className="flex min-h-48 items-center justify-center gap-2 p-5 text-sm">{invoice.isError ? <><span>Could not load invoice.</span><Button size="sm" variant="outline" onClick={() => void invoice.refetch()}>Retry</Button></> : <><Loader2 className="h-5 w-5 animate-spin" /> Loading invoice…</>}</div> :
         <div ref={docRef} className="invoice-document bg-invoice-paper p-4 text-invoice-ink sm:p-8" data-invoice-print>
           <div className="flex flex-col gap-4 border-b border-invoice-rule pb-5 sm:flex-row sm:items-start">

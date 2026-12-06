@@ -16,15 +16,18 @@ export function publicOrigin(propertyId?: string | null): string {
   const cfg = getPropertyDomainConfig(propertyId);
   if (typeof window === "undefined") return cfg.guestPortalOrigin;
   const host = window.location.hostname.toLowerCase();
-  if (host === cfg.guestDomain || host === "guest.hotelexcella.in") return window.location.origin;
+  if (host === "guest.hotelexcella.in" || (cfg.customDomainActive && host === cfg.guestDomain)) {
+    return window.location.origin;
+  }
   // Operations and Booking Engine custom domains should still share guest links on guest.
   if (
     host === "ops.hotelexcella.in" ||
     host === "book.hotelexcella.in" ||
     host === "ops.thesunriseinn.in" ||
-    host === "book.thesunriseinn.in"
+    host === "book.thesunriseinn.in" ||
+    host === "guest.thesunriseinn.in"
   ) {
-    return cfg.guestPortalOrigin;
+    return cfg.customDomainActive ? `https://${cfg.guestDomain}` : cfg.guestPortalOrigin;
   }
   // Auth-gated Lovable hosts → always swap to the published origin
   if (host.startsWith("id-preview") || host.startsWith("project--")) return cfg.guestPortalOrigin || PUBLISHED_ORIGIN;

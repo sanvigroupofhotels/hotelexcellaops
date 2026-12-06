@@ -4,7 +4,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { AdminOnly } from "@/components/admin-only";
 import { listRoomRates, upsertRoomRate, listRateOverrides, upsertRateOverride, deleteRateOverride, bulkApplyOverrides } from "@/lib/rates-api";
-import { roomTypes } from "@/lib/mock-data";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { resolveRate, isWeekend } from "@/lib/rates";
 import { ChevronLeft, ChevronRight, Loader2, Settings2, Calendar as CalendarIcon, X, Trash2 } from "lucide-react";
 import { cn, toLocalYMD } from "@/lib/utils";
@@ -23,9 +25,12 @@ function dateKey(d: Date) {
 }
 
 function RatesPage() {
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
   return (
     <AdminOnly>
-      <Topbar title="Rates & Inventory" subtitle="Manage room rates and date-specific overrides" />
+      <Topbar title="Rates & Inventory" subtitle={`Manage room rates and date-specific overrides · ${propertyName}`} />
       <RatesContent />
     </AdminOnly>
   );
@@ -33,6 +38,8 @@ function RatesPage() {
 
 function RatesContent() {
   const qc = useQueryClient();
+  const propertyId = useActivePropertyId();
+  const activeRoomTypes = usePropertyRoomTypes();
   const [cursor, setCursor] = useState(() => { const d = new Date(); d.setDate(1); return d; });
   const [defaultsFor, setDefaultsFor] = useState<string | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -44,10 +51,14 @@ function RatesContent() {
   const monthStart = dateKey(new Date(year, month, 1));
   const monthEnd = dateKey(new Date(year, month, daysInMonth));
 
-  const { data: rates = [], isLoading: lr } = useQuery({ queryKey: ["room-rates"], queryFn: listRoomRates });
+  const { data: rates = [], isLoading: lr } = useQuery({
+    queryKey: ["room-rates", propertyId],
+    queryFn: () => listRoomRates(propertyId),
+  });
+  const typeNames = useMemo(() => activeRoomTypes.map((r) => r.name), [activeRoomTypes]);
   const { data: overrides = [], isLoading: lo } = useQuery({
-    queryKey: ["rate-overrides", monthStart, monthEnd],
-    queryFn: () => listRateOverrides({ from: monthStart, to: monthEnd }),
+    queryKey: ["rate-overrides", propertyId, monthStart, monthEnd],
+    queryFn: () => listRateOverrides({ from: monthStart, to: monthEnd, room_types: typeNames }),
   });
   const loading = lr || lo;
 
@@ -102,7 +113,7 @@ function RatesContent() {
               </tr>
             </thead>
             <tbody>
-              {roomTypes.map((rt) => {
+              {activeRoomTypes.map((rt) => {
                 const cfg = rateByRoom[rt.name];
                 return (
                   <tr key={rt.name}>
@@ -150,14 +161,14 @@ function RatesContent() {
         <div className="flex items-center gap-1.5"><span className="inline-block w-4 h-4 rounded bg-muted/50 border border-border" /> Weekend (Fri / Sat)</div>
       </div>
 
-      {defaultsFor && <DefaultsDialog room_type={defaultsFor} existing={rateByRoom[defaultsFor]} onClose={() => { setDefaultsFor(null); qc.invalidateQueries({ queryKey: ["room-rates"] }); }} />}
-      {bulkOpen && <BulkDialog onClose={() => { setBulkOpen(false); qc.invalidateQueries({ queryKey: ["rate-overrides"] }); }} />}
+      {defaultsFor && <DefaultsDialog propertyId={propertyId} roomTypes={activeRoomTypes} room_type={defaultsFor} existing={rateByRoom[defaultsFor]} onClose={() => { setDefaultsFor(null); qc.invalidateQueries({ queryKey: ["room-rates"] }); }} />}
+      {bulkOpen && <BulkDialog roomTypes={activeRoomTypes} onClose={() => { setBulkOpen(false); qc.invalidateQueries({ queryKey: ["rate-overrides"] }); }} />}
       {editCell && <CellDialog cell={editCell} existing={overrides.find((o) => o.room_type === editCell.room_type && o.date === editCell.date)} onClose={() => { setEditCell(null); qc.invalidateQueries({ queryKey: ["rate-overrides"] }); }} />}
     </div>
   );
 }
 
-function DefaultsDialog({ room_type, existing, onClose }: { room_type: string; existing: any; onClose: () => void }) {
+function DefaultsDialog({ propertyId, roomTypes, room_type, existing, onClose }: { propertyId: string; roomTypes: { name: string; rate: number }[]; room_type: string; existing: any; onClose: () => void }) {
   const fallback = roomTypes.find((r) => r.name === room_type)?.rate ?? 0;
   // String state — lets users fully clear / backspace / type freely without fighting onChange parsing.
   const [def, setDef] = useState<string>(String(existing?.default_rate ?? fallback));
@@ -169,7 +180,7 @@ function DefaultsDialog({ room_type, existing, onClose }: { room_type: string; e
       default_rate: Number(def) || 0,
       weekday_rate: wk.trim() === "" ? null : Number(wk),
       weekend_rate: we.trim() === "" ? null : Number(we),
-    }),
+    }, propertyId),
     onSuccess: () => { toast.success("Defaults saved"); onClose(); },
     onError: (e: any) => toast.error(e.message),
   });
@@ -191,13 +202,12 @@ function DefaultsDialog({ room_type, existing, onClose }: { room_type: string; e
   );
 }
 
-function BulkDialog({ onClose }: { onClose: () => void }) {
+function BulkDialog({ roomTypes, onClose }: { roomTypes: { name: string; rate: number }[]; onClose: () => void }) {
   const today = toLocalYMD();
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
   const [rate, setRate] = useState<string>("");
-  // UAT: single room type only — picking Oak OR Maple, not both.
-  const [roomType, setRoomType] = useState<string>(roomTypes[0].name);
+  const [roomType, setRoomType] = useState<string>(roomTypes[0]?.name ?? "");
   const [note, setNote] = useState("");
   const save = useMutation({
     mutationFn: () => bulkApplyOverrides({ room_type: roomType, from, to, rate: Number(rate) || 0, note }),

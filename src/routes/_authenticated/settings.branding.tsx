@@ -8,14 +8,16 @@ import { cn } from "@/lib/utils";
 import { fileToDataURL, processSignature, type SignatureProcessResult } from "@/lib/signature-processor";
 import { Button } from "@/components/ui/button";
 import { brandingSchema } from "@/lib/branding.functions";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { DEFAULT_PROPERTY_ID, getPropertyDisplayName } from "@/lib/property-domain";
 import crest from "@/assets/excella-crown-white-complete.webp.asset.json";
 
 export const Route = createFileRoute("/_authenticated/settings/branding")({ component: BrandingPage,
   head: () => ({ meta: [
-    { title: "Branding & Invoice Identity — Hotel Excella Operations" },
-    { name: "description", content: "Hotel Excella legal identity, logo, signature and invoice settings." },
-    { property: "og:title", content: "Branding & Invoice Identity — Hotel Excella Operations" },
-    { property: "og:description", content: "Hotel Excella legal identity, logo, signature and invoice settings." },
+    { title: "Branding & Invoice Identity — HEOS" },
+    { name: "description", content: "Property legal identity, logo, signature, UPI and invoice settings." },
+    { property: "og:title", content: "Branding & Invoice Identity — HEOS" },
+    { property: "og:description", content: "Property legal identity, logo, signature, UPI and invoice settings." },
     { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
   ] }),
 });
@@ -27,16 +29,38 @@ const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB raw upload accepted; processin
 
 function BrandingPage() {
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: ["branding-settings"], queryFn: getBrandingSettings });
-  const [draft, setDraft] = useState<BrandingSettings | null>(null);
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
+  const { data, isLoading } = useQuery({
+    queryKey: ["branding-settings", propertyId],
+    queryFn: () => getBrandingSettings(propertyId),
+  });
+  const [draftState, setDraftState] = useState<{ propertyId: string; values: BrandingSettings } | null>(null);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewData, setReviewData] = useState<SignatureProcessResult | null>(null);
   const [processing, setProcessing] = useState(false);
-  useEffect(() => { if (data) setDraft(data); }, [data]);
+  useEffect(() => {
+    if (data) setDraftState({ propertyId, values: data });
+  }, [data, propertyId]);
+
+  const draft = draftState?.propertyId === propertyId ? draftState.values : null;
+  const setDraft = (next: BrandingSettings) => setDraftState({ propertyId, values: next });
 
   const save = useMutation({
-    mutationFn: () => { if (!draft) throw new Error("Settings not loaded"); return setBrandingSettings(brandingSchema.parse(draft)); },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["branding-settings"] }); qc.invalidateQueries({ queryKey: ["hotel-settings"] }); qc.invalidateQueries({ queryKey: ["staff-invoice"] }); toast.success("Saved"); },
+    mutationFn: () => {
+      if (!draft || draftState?.propertyId !== propertyId) throw new Error("Settings not loaded for this property");
+      return setBrandingSettings(brandingSchema.parse({ ...draft, property_id: propertyId }), propertyId);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["branding-settings"] });
+      qc.invalidateQueries({ queryKey: ["hotel-settings"] });
+      qc.invalidateQueries({ queryKey: ["staff-invoice"] });
+      qc.invalidateQueries({ queryKey: ["properties"] });
+      qc.invalidateQueries({ queryKey: ["be"] });
+      qc.invalidateQueries({ queryKey: ["portal-booking"] });
+      toast.success(`Saved branding for ${propertyName}`);
+    },
     onError: (e: any) => toast.error(e.message),
   });
 
@@ -74,20 +98,26 @@ function BrandingPage() {
   if (isLoading || !draft) return <div className="luxe-card rounded-xl p-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>;
   return (
     <div className="space-y-4 py-1">
-      <h3 className="font-display text-lg md:text-xl">Branding & Invoice Identity</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-display text-lg md:text-xl">Branding & Invoice Identity</h3>
+        <span className="rounded-full border border-gold/40 bg-gold/10 px-2.5 py-0.5 text-xs font-medium text-gold">{propertyName}</span>
+      </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Legal Entity Name"><input aria-label="Legal Entity Name" className={inputCls} maxLength={200} value={draft.legal_name} onChange={(e) => setDraft({ ...draft, legal_name: e.target.value })} /></Field>
         <Field label="Unit / Hotel Name"><input aria-label="Unit / Hotel Name" className={inputCls} maxLength={150} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>
         <Field label="GSTIN"><input aria-label="Hotel GSTIN" className={inputCls} maxLength={15} value={draft.gstin} onChange={(e) => setDraft({ ...draft, gstin: e.target.value.toUpperCase() })} /></Field>
         <Field label="Contact Number"><input aria-label="Contact Number" className={inputCls} maxLength={32} value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} /></Field>
+        <Field label="WhatsApp Number"><input aria-label="WhatsApp Number" className={inputCls} maxLength={32} value={draft.whatsapp_phone} onChange={(e) => setDraft({ ...draft, whatsapp_phone: e.target.value })} placeholder="Defaults to Contact Number if same" /></Field>
         <Field label="Email"><input aria-label="Hotel Email" type="email" className={inputCls} maxLength={255} value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></Field>
         <Field label="Website"><input aria-label="Hotel Website" className={inputCls} maxLength={255} value={draft.website} onChange={(e) => setDraft({ ...draft, website: e.target.value })} /></Field>
+        <Field label="Counter UPI VPA"><input aria-label="Counter UPI VPA" className={inputCls} maxLength={120} value={draft.upi_vpa} onChange={(e) => setDraft({ ...draft, upi_vpa: e.target.value.trim() })} placeholder="merchant@bank" /></Field>
+        <Field label="Counter UPI Payee Name"><input aria-label="Counter UPI Payee Name" className={inputCls} maxLength={150} value={draft.upi_payee_name} onChange={(e) => setDraft({ ...draft, upi_payee_name: e.target.value })} placeholder={propertyName} /></Field>
       </div>
       <Field label="Official Address"><textarea aria-label="Official Address" className={cn(inputCls, "min-h-[80px]")} maxLength={1000} value={draft.address} onChange={(e) => setDraft({ ...draft, address: e.target.value })} /></Field>
       <div className="space-y-2 border-t border-border pt-4"><div className={labelCls}>Hotel Logo</div><div className="flex flex-wrap items-center gap-3">
         {draft.logo_url && <img src={draft.logo_url} alt="Hotel logo" className="h-20 w-32 rounded-md bg-invoice-paper object-contain" />}
         <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-border px-3 py-2 text-xs"><Upload className="h-4 w-4" /> Upload Logo<input type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={async (e) => { const file = e.target.files?.[0]; e.currentTarget.value = ""; if (!file) return; if (!/^image\/(png|jpeg|webp)$/.test(file.type) || file.size > MAX_UPLOAD_BYTES) { toast.error("Use a PNG, JPG or WebP under 4 MB."); return; } try { setDraft({ ...draft, logo_url: await fileToDataURL(file) }); } catch { toast.error("Could not load logo"); } }} /></label>
-        <Button variant="outline" size="sm" onClick={() => setDraft({ ...draft, logo_url: crest.url })}>Use Hotel Crown</Button>
+        {propertyId === DEFAULT_PROPERTY_ID && <Button variant="outline" size="sm" onClick={() => setDraft({ ...draft, logo_url: crest.url })}>Use Hotel Crown</Button>}
         {draft.logo_url && <Button variant="ghost" size="icon" aria-label="Remove logo" onClick={() => setDraft({ ...draft, logo_url: "" })}><X /></Button>}
       </div></div>
       <Field label="Guest Portal Title"><input className={inputCls} value={draft.portal_title} onChange={(e) => setDraft({ ...draft, portal_title: e.target.value })} /></Field>
@@ -125,7 +155,7 @@ function BrandingPage() {
       <Field label="Signatory Designation">
         <input className={inputCls} value={draft.signatory_designation}
           onChange={(e) => setDraft({ ...draft, signatory_designation: e.target.value })}
-          placeholder="Authorised Signatory · Hotel Excella" />
+          placeholder={`Authorised Signatory · ${propertyName}`} />
       </Field>
 
       <div className="flex justify-end pt-2">

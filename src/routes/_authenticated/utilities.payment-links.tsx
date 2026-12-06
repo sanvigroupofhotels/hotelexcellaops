@@ -10,13 +10,16 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cancelPaymentLink, linkPaymentLinkToBooking, listPaymentLinks, searchLinkableBookings, type PaymentLinkRow } from "@/lib/payment-links.functions";
 import { waLink } from "@/lib/whatsapp-pitch";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
+import { buildStandalonePaymentLinkShareText } from "@/lib/utilities-helpers";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/utilities/payment-links")({
   head: () => ({ meta: [
-    { title: "Payment Links — Hotel Excella" },
+    { title: "Payment Links — HEOS" },
     { name: "description", content: "Create, track and attach Razorpay payment links to bookings." },
-    { property: "og:title", content: "Payment Links — Hotel Excella" },
+    { property: "og:title", content: "Payment Links — HEOS" },
     { property: "og:description", content: "Create, track and attach Razorpay payment links to bookings." },
     { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
   ] }),
@@ -24,7 +27,6 @@ export const Route = createFileRoute("/_authenticated/utilities/payment-links")(
 });
 
 const inr = (n: number) => `₹${Number(n).toLocaleString("en-IN")}`;
-const msg = (l: PaymentLinkRow) => `Hello ${l.guest_name.split(" ")[0]}, please pay ${inr(l.amount)} towards ${l.purpose} at Hotel Excella using this secure link: ${l.short_url}`;
 const badge: Record<string, string> = {
   Paid: "border-success/40 bg-success/10 text-success",
   Issued: "border-gold/40 bg-gold-soft text-gold",
@@ -36,9 +38,12 @@ const FILTERS = ["All", "Issued", "Paid", "Expired", "Cancelled"] as const;
 function PaymentLinksPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
   const { data = [], isLoading } = useQuery({
-    queryKey: ["payment-links-console"],
-    queryFn: () => listPaymentLinks(),
+    queryKey: ["payment-links-console", propertyId],
+    queryFn: () => listPaymentLinks({ data: { property_id: propertyId } }),
     // Webhooks update HEOS promptly; reconciliation catches delayed or missed deliveries.
     refetchInterval: 60_000,
   });
@@ -91,7 +96,7 @@ function PaymentLinksPage() {
               <div className="flex items-center gap-1">
                 <Button size="icon" variant="ghost" aria-label="Copy link" onClick={() => copy(l)}><Copy className="h-4 w-4" /></Button>
                 {l.status === "Issued" && <>
-                  <Button size="icon" variant="ghost" aria-label="Share on WhatsApp" onClick={() => window.open(waLink(l.phone, msg(l)), "_blank")}><MessageCircle className="h-4 w-4" /></Button>
+                  <Button size="icon" variant="ghost" aria-label="Share on WhatsApp" onClick={() => window.open(waLink(l.phone, buildStandalonePaymentLinkShareText({ guestName: l.guest_name, amount: l.amount, purpose: l.purpose, shortUrl: l.short_url, propertyName })), "_blank")}><MessageCircle className="h-4 w-4" /></Button>
                   <Button size="icon" variant="ghost" aria-label="Cancel link" disabled={cancel.isPending} onClick={() => { if (confirm("Cancel this payment link?")) cancel.mutate(l.id); }}><Ban className="h-4 w-4" /></Button>
                 </>}
                 {l.status === "Paid" && (l.booking_id
@@ -118,15 +123,18 @@ function PaymentLinksPage() {
           </Button>
         }
       />
-      {linking && <LinkDialog link={linking} onClose={() => setLinking(null)} />}
+      {linking && <LinkDialog link={linking} propertyId={propertyId} onClose={() => setLinking(null)} />}
     </div>
   );
 }
 
-function LinkDialog({ link, onClose }: { link: PaymentLinkRow; onClose: () => void }) {
+function LinkDialog({ link, propertyId, onClose }: { link: PaymentLinkRow; propertyId: string; onClose: () => void }) {
   const qc = useQueryClient();
   const [q, setQ] = useState(link.phone);
-  const { data = [], isFetching } = useQuery({ queryKey: ["linkable-bookings", q], queryFn: () => searchLinkableBookings({ data: { q } }) });
+  const { data = [], isFetching } = useQuery({
+    queryKey: ["linkable-bookings", propertyId, q],
+    queryFn: () => searchLinkableBookings({ data: { q, property_id: propertyId } }),
+  });
   const attach = useMutation({
     mutationFn: (booking_id: string) => linkPaymentLinkToBooking({ data: { id: link.id, booking_id } }),
     onSuccess: (r) => { toast.success(`${inr(link.amount)} recorded on ${r.booking_reference}`); qc.invalidateQueries({ queryKey: ["payment-links-console"] }); onClose(); },
