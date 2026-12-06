@@ -191,9 +191,9 @@ export const getAvailability = createServerFn({ method: "POST" })
 
     const nights = nightsBetween(data.check_in, data.check_out);
 
-    const taxKeys = propertyId === DEFAULT_PROPERTY_ID
-      ? [scopedSettingKey("ops", propertyId), "tax"]
-      : [scopedSettingKey("ops", propertyId)];
+    const settingKeys = propertyId === DEFAULT_PROPERTY_ID
+      ? [scopedSettingKey("ops", propertyId), scopedSettingKey("branding", propertyId), "tax"]
+      : [scopedSettingKey("ops", propertyId), scopedSettingKey("branding", propertyId)];
     const [
       { data: rooms },
       { data: rates },
@@ -207,7 +207,7 @@ export const getAvailability = createServerFn({ method: "POST" })
       supabaseAdmin.from("rooms").select("id,room_type").eq("active", true).eq("property_id", propertyId),
       supabaseAdmin.from("room_rates").select("room_type,default_rate,weekday_rate,weekend_rate").eq("property_id", propertyId),
       supabaseAdmin.from("rate_overrides").select("room_type,date,rate").gte("date", data.check_in).lt("date", data.check_out),
-      supabaseAdmin.from("app_settings").select("key,value").in("key", taxKeys),
+      supabaseAdmin.from("app_settings").select("key,value").in("key", settingKeys),
       supabaseAdmin
         .from("bookings")
         .select("id,room_id,room_details,check_in,check_out,status,draft_expires_at")
@@ -234,6 +234,18 @@ export const getAvailability = createServerFn({ method: "POST" })
     const taxSettingsMap: Record<string, any> = {};
     for (const r of (settingRows ?? []) as any[]) taxSettingsMap[r.key] = r.value ?? {};
     const tax_rate = resolveTaxDecimal(taxSettingsMap, propertyId);
+    const scopedBranding = resolvePropertyBranding(
+      propertyId,
+      taxSettingsMap[scopedSettingKey("branding", propertyId)],
+    );
+    const isSecondary = propertyId !== DEFAULT_PROPERTY_ID;
+    const fallbackPhone = isSecondary ? "" : DEFAULT_RECEPTION_PHONE;
+    const whatsappPhone = (
+      scopedBranding.whatsapp_phone ||
+      propertyRow?.phone ||
+      scopedBranding.phone ||
+      fallbackPhone
+    ).trim();
 
     const totalRoomsByType: Record<string, number> = {};
     for (const r of (rooms ?? []) as any[]) {
@@ -307,9 +319,9 @@ export const getAvailability = createServerFn({ method: "POST" })
       property: {
         id: propertyId,
         name: (propertyRow?.name || getPropertyDisplayName(propertyId)).trim(),
-        address: (propertyRow?.address || "").trim(),
-        phone: (propertyRow?.phone || DEFAULT_RECEPTION_PHONE).trim(),
-        gstin: (propertyRow?.gstin || "").trim(),
+        address: (propertyRow?.address || scopedBranding.address || "").trim(),
+        phone: whatsappPhone,
+        gstin: (propertyRow?.gstin || scopedBranding.gstin || "").trim(),
         booking_prefix: propertyRow?.booking_prefix ?? null,
         invoice_prefix: propertyRow?.invoice_prefix ?? null,
       },

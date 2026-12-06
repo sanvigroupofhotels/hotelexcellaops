@@ -304,10 +304,29 @@ UPDATE public.rate_overrides
 SET property_id = 'hotel-the-sunrise-inn'
 WHERE room_type IN ('Deluxe Single', 'Deluxe Double');
 
-ALTER TABLE public.rate_overrides
-  DROP CONSTRAINT IF EXISTS rate_overrides_room_type_date_key;
-ALTER TABLE public.rate_overrides
-  ADD CONSTRAINT rate_overrides_property_room_type_date_key UNIQUE (property_id, room_type, date);
+DO $$
+DECLARE
+  v_con text;
+BEGIN
+  FOR v_con IN
+    SELECT conname
+    FROM pg_constraint
+    WHERE conrelid = 'public.rate_overrides'::regclass
+      AND contype = 'u'
+      AND array_length(conkey, 1) = 2
+  LOOP
+    EXECUTE format('ALTER TABLE public.rate_overrides DROP CONSTRAINT IF EXISTS %I', v_con);
+  END LOOP;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid = 'public.rate_overrides'::regclass
+      AND conname = 'rate_overrides_property_room_type_date_key'
+  ) THEN
+    ALTER TABLE public.rate_overrides
+      ADD CONSTRAINT rate_overrides_property_room_type_date_key UNIQUE (property_id, room_type, date);
+  END IF;
+END $$;
 
 DROP POLICY IF EXISTS "Restrict rate_overrides to assigned property" ON public.rate_overrides;
 CREATE POLICY "Restrict rate_overrides to assigned property"
@@ -343,11 +362,112 @@ CREATE POLICY "Restrict notifications to assigned property"
   USING (property_id IS NULL OR public.has_property_access(property_id));
 
 -- ============================================================================
--- 4. Post-application verification queries (run manually after applying)
+-- 4. Copy authorized signature from Hotel Excella to Hotel The Sunrise Inn
+-- ============================================================================
+-- Both properties operate under SANVI GROUP OF HOTELS with the same authorised
+-- signatory. Idempotently copies Excella's signature_url into Sunrise Inn's
+-- branding row when unset, seeding a clean property-neutral starter row if none
+-- exists yet (so single-shot execution succeeds without manual re-upload).
+DO $$
+DECLARE
+  v_excella_sig text;
+  v_excella_desig text;
+  v_sunrise_name text;
+  v_sunrise_legal text;
+  v_sunrise_addr text;
+  v_sunrise_phone text;
+  v_sunrise_email text;
+  v_sunrise_gstin text;
+  v_target_desig text;
+BEGIN
+  SELECT value->>'signature_url', value->>'signatory_designation'
+  INTO v_excella_sig, v_excella_desig
+  FROM public.app_settings
+  WHERE key = 'branding';
+
+  IF v_excella_sig IS NOT NULL AND length(trim(v_excella_sig)) > 0 THEN
+    SELECT
+      COALESCE(NULLIF(trim(name), ''), 'Hotel The Sunrise Inn'),
+      COALESCE(NULLIF(trim(legal_name), ''), ''),
+      COALESCE(NULLIF(trim(address), ''), ''),
+      COALESCE(NULLIF(trim(phone), ''), ''),
+      COALESCE(NULLIF(trim(email), ''), ''),
+      COALESCE(NULLIF(trim(gstin), ''), '')
+    INTO
+      v_sunrise_name,
+      v_sunrise_legal,
+      v_sunrise_addr,
+      v_sunrise_phone,
+      v_sunrise_email,
+      v_sunrise_gstin
+    FROM public.properties
+    WHERE id = 'hotel-the-sunrise-inn';
+
+    v_sunrise_name := COALESCE(v_sunrise_name, 'Hotel The Sunrise Inn');
+    v_target_desig := COALESCE(
+      NULLIF(trim(v_excella_desig), ''),
+      'Authorised Signatory · ' || v_sunrise_name
+    );
+
+    IF EXISTS (SELECT 1 FROM public.app_settings WHERE key = 'branding:hotel-the-sunrise-inn') THEN
+      UPDATE public.app_settings
+      SET value = jsonb_set(
+        jsonb_set(
+          COALESCE(value, '{}'::jsonb),
+          '{signature_url}',
+          to_jsonb(v_excella_sig),
+          true
+        ),
+        '{signatory_designation}',
+        to_jsonb(
+          COALESCE(
+            NULLIF(trim(COALESCE(value->>'signatory_designation', '')), ''),
+            v_target_desig
+          )
+        ),
+        true
+      ),
+      updated_at = now()
+      WHERE key = 'branding:hotel-the-sunrise-inn'
+        AND COALESCE(trim(value->>'signature_url'), '') = '';
+    ELSE
+      INSERT INTO public.app_settings (key, value, updated_at)
+      VALUES (
+        'branding:hotel-the-sunrise-inn',
+        jsonb_build_object(
+          'name', v_sunrise_name,
+          'legal_name', COALESCE(v_sunrise_legal, ''),
+          'address', COALESCE(v_sunrise_addr, ''),
+          'phone', COALESCE(v_sunrise_phone, ''),
+          'whatsapp_phone', '',
+          'email', COALESCE(v_sunrise_email, ''),
+          'website', '',
+          'gstin', COALESCE(v_sunrise_gstin, ''),
+          'upi_vpa', '',
+          'upi_payee_name', v_sunrise_name,
+          'logo_url', '',
+          'signature_url', v_excella_sig,
+          'signatory_designation', v_target_desig,
+          'portal_title', 'Welcome to ' || v_sunrise_name,
+          'welcome_message', '',
+          'invoice_footer', 'Thank you for staying with ' || v_sunrise_name || '.'
+        ),
+        now()
+      )
+      ON CONFLICT (key) DO NOTHING;
+    END IF;
+  END IF;
+END $$;
+
+-- ============================================================================
+-- 5. Post-application verification queries (run manually after applying)
 -- ============================================================================
 -- SELECT policyname, tablename, permissive FROM pg_policies
 -- WHERE schemaname = 'public' AND policyname LIKE 'Restrict %' ORDER BY tablename;
 --
 -- SELECT id, name, booking_prefix, invoice_prefix, legal_name, gstin FROM public.properties ORDER BY id;
+--
+-- SELECT key, length(value->>'signature_url') AS sig_len, value->>'signatory_designation' AS sig_desig
+-- FROM public.app_settings WHERE key IN ('branding', 'branding:hotel-the-sunrise-inn') ORDER BY key;
 --
 -- SELECT property_id, room_type, COUNT(*) FROM public.rooms GROUP BY property_id, room_type ORDER BY 1, 2;
