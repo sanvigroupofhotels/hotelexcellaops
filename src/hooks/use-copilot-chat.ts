@@ -4,7 +4,7 @@ import { copilotParse, type CopilotDraft, type CopilotActive, type CopilotUpdate
 import { buildCheckInPreview, buildCheckOutPreview, buildPaymentPreview, executeStayOp, type CopilotStayOp } from "@/lib/copilot-stay-ops";
 import { buildUpdatePreview, applyCopilotUpdate, findCopilotMatches, bookingLabel, type CopilotMatch, type CopilotUpdatePreview } from "@/lib/copilot-update";
 import { useQueryClient } from "@tanstack/react-query";
-import { buildCopilotPreview, createCopilotBooking, type CopilotPreview } from "@/lib/copilot-booking";
+import { buildCopilotPreview, createCopilotBooking, parseBookingText, type CopilotPreview } from "@/lib/copilot-booking";
 import { toLocalYMD } from "@/lib/utils";
 
 export type CopilotLang = "en-IN" | "te-IN" | "hi-IN";
@@ -97,10 +97,27 @@ export function useCopilotChat() {
         await runUpdate(r.update, r.reply);
         return;
       }
-      setDraft(r.draft ?? null);
+      const localParsed = parseBookingText(t, { today: toLocalYMD() });
+      const mergedDraft = r.draft
+        ? {
+            ...r.draft,
+            ...(!r.draft.legs?.length && localParsed.legs?.length ? {
+              legs: localParsed.legs,
+              check_in: localParsed.check_in ?? r.draft.check_in,
+              check_out: localParsed.check_out ?? r.draft.check_out,
+              rooms: localParsed.rooms ?? r.draft.rooms,
+              adults: localParsed.adults ?? r.draft.adults,
+            } : {}),
+            security_deposit: r.draft.security_deposit ?? localParsed.security_deposit ?? 0,
+            advance_paid: r.draft.advance_paid ?? localParsed.advance_paid ?? 0,
+            advance_mode: r.draft.advance_mode ?? localParsed.advance_mode ?? null,
+          }
+        : null;
+      setDraft(mergedDraft);
+      const isReady = !!(r.ready || (mergedDraft?.guest_name && mergedDraft?.phone?.length === 10 && mergedDraft?.legs?.length));
       let preview: CopilotPreview | undefined;
-      if (r.ready && r.draft) {
-        try { preview = await buildCopilotPreview(r.draft); } catch (e: any) {
+      if (isReady && mergedDraft) {
+        try { preview = await buildCopilotPreview(mergedDraft); } catch (e: any) {
           push({ role: "assistant", text: `Couldn't check availability: ${e?.message ?? e}` });
         }
       }

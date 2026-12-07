@@ -19,7 +19,7 @@ import { NumField } from "@/components/num-field";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { useRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
 import { cn, toLocalYMD, localYMDOffset } from "@/lib/utils";
-import { deriveLineExtraAdults } from "@/lib/guest-allocation";
+import { applyPerRoomGuests, deriveLineExtraAdults, getOccupancyConfig } from "@/lib/guest-allocation";
 import { chargeFinancials } from "@/lib/expected-times";
 
 
@@ -27,6 +27,8 @@ export interface LineItem {
   room_type: string;
   rooms: number;
   adults: number;
+  adults_per_room?: number;
+  extra_adults_per_room?: number;
   children: number;
   check_in: string;
   check_out: string;
@@ -137,74 +139,131 @@ const inputCls =
 export function LineItemsEditor({
   items,
   onChange,
-  title = "Additional Rooms / Stays",
-  hint = "Add extra rooms with different occupancy, dates, or extras.",
-  startIndex = 2,
+  title = "Stay Schedule & Rooms",
+  hint = "Add rooms or date segments for multi-room and multi-date stays.",
+  addButtonLabel = "Add Room or Date Segment",
+  startIndex = 1,
+  minItems = 0,
   excludeBookingId,
+  defaultNewLine,
+  hideHeader = false,
 }: {
   items: LineItem[];
   onChange: (items: LineItem[]) => void;
   title?: string;
   hint?: string;
-  /** Display number for the first line item (2 when editor is for extras; 1 when it's primary). */
+  addButtonLabel?: string;
+  /** Display number for the first line item (1 for unified schedule; 2 for legacy extras). */
   startIndex?: number;
+  /** Minimum items required (e.g. 1 for unified booking schedule). */
+  minItems?: number;
   /** Passed through to per-line inventory checks so the current booking's own
    *  rooms aren't double-counted in Edit Booking. */
   excludeBookingId?: string | null;
+  defaultNewLine?: () => LineItem;
+  hideHeader?: boolean;
 }) {
+  const propertyRoomTypes = usePropertyRoomTypes();
   const update = (idx: number, patch: Partial<LineItem>) => {
     const next = items.map((it, i) => {
       if (i !== idx) return it;
       const merged = { ...it, ...patch };
+      if (patch.check_in !== undefined && merged.check_out && merged.check_in > merged.check_out) {
+        const d = new Date(`${merged.check_in}T00:00:00`);
+        d.setDate(d.getDate() + 1);
+        merged.check_out = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      }
       if (patch.room_type !== undefined || patch.breakfast_included !== undefined) {
-        merged.rate = getRoomRate(merged.room_type, merged.breakfast_included);
+        const matched = propertyRoomTypes.find((r) => r.name === merged.room_type);
+        if (matched && !merged.breakfast_included) {
+          merged.rate = matched.rate;
+        } else {
+          merged.rate = getRoomRate(merged.room_type, merged.breakfast_included);
+        }
       }
       return merged;
     });
     onChange(next);
   };
-  const remove = (idx: number) => onChange(items.filter((_, i) => i !== idx));
+  const remove = (idx: number) => {
+    if (items.length <= minItems) return;
+    onChange(items.filter((_, i) => i !== idx));
+  };
   const duplicate = (idx: number) => {
-    const copy = [...items.slice(0, idx + 1), { ...items[idx] }, ...items.slice(idx + 1)];
+    const src = items[idx];
+    const copy = [...items.slice(0, idx + 1), { ...src }, ...items.slice(idx + 1)];
     onChange(copy);
   };
-  const add = () => onChange([...items, emptyLine()]);
+  const add = () => {
+    if (defaultNewLine) {
+      onChange([...items, defaultNewLine()]);
+      return;
+    }
+    const last = items[items.length - 1];
+    if (last) {
+      const nextOut = (() => {
+        const d = new Date(`${last.check_out}T00:00:00`);
+        d.setDate(d.getDate() + 1);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      })();
+      onChange([
+        ...items,
+        {
+          ...last,
+          check_in: last.check_out || last.check_in,
+          check_out: nextOut,
+        },
+      ]);
+      return;
+    }
+    const base = emptyLine();
+    if (propertyRoomTypes.length) {
+      base.room_type = propertyRoomTypes[0].name;
+      base.rate = propertyRoomTypes[0].rate;
+    }
+    onChange([...items, base]);
+  };
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between">
-        <div>
-          <h4 className="font-display text-lg flex items-center gap-2">
-            <BedDouble className="h-4 w-4 text-gold" /> {title}
-          </h4>
-          <p className="text-[11px] text-muted-foreground mt-0.5">{hint}</p>
+      {!hideHeader && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h4 className="font-display text-lg flex items-center gap-2">
+              <BedDouble className="h-4 w-4 text-gold" /> {title}
+            </h4>
+            <p className="text-[11px] text-muted-foreground mt-0.5">{hint}</p>
+          </div>
         </div>
-        <button
-          type="button"
-          onClick={add}
-          className="inline-flex items-center gap-1.5 rounded-md border border-gold/40 bg-gold-soft text-gold px-3 py-1.5 text-xs font-medium hover:bg-gold/20"
-        >
-          <Plus className="h-3.5 w-3.5" /> Add Line Item
-        </button>
-      </div>
+      )}
 
       {items.length === 0 && (
         <div className="rounded-md border border-dashed border-border bg-secondary/30 p-4 text-center text-xs text-muted-foreground">
-          No additional items yet.
+          No room segments yet.
         </div>
       )}
 
       {items.map((it, idx) => (
         <LineItemRow
           key={idx}
-          label={`Line #${idx + startIndex}`}
+          label={`Leg #${idx + startIndex}`}
           item={it}
+          canRemove={items.length > minItems}
           onChange={(patch) => update(idx, patch)}
+          onReplace={(next) => onChange(items.map((row, i) => (i === idx ? next : row)))}
           onDuplicate={() => duplicate(idx)}
           onRemove={() => remove(idx)}
           excludeBookingId={excludeBookingId ?? null}
         />
       ))}
+
+      <button
+        type="button"
+        onClick={add}
+        className="w-full inline-flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-gold/50 bg-gold-soft/40 text-gold px-3 py-2.5 text-xs font-medium hover:bg-gold/15 transition"
+      >
+        <Plus className="h-3.5 w-3.5" /> {addButtonLabel}
+      </button>
     </div>
   );
 }
@@ -212,47 +271,69 @@ export function LineItemsEditor({
 function LineItemRow({
   label,
   item,
+  canRemove,
   onChange,
+  onReplace,
   onDuplicate,
   onRemove,
   excludeBookingId,
 }: {
   label: string;
   item: LineItem;
+  canRemove: boolean;
   onChange: (patch: Partial<LineItem>) => void;
+  onReplace: (next: LineItem) => void;
   onDuplicate: () => void;
   onRemove: () => void;
   excludeBookingId?: string | null;
 }) {
-  // Collapsed by default — most bookings don't need extras.
+  // Collapsed by default — most bookings don't need extra timing/pet overrides.
   const [extrasOpen, setExtrasOpen] = useState(false);
   const n = nightsOf(item);
-  // Per-line inventory (shared helper — single source of truth). The line's
-  // own current selection is passed to `maxSelectableRooms` so the user can
-  // retain their existing count while foreign demand still lowers the cap.
+  // Per-line inventory (shared helper — single source of truth).
   const { data: availability } = useRoomTypeAvailability(item.check_in, item.check_out, excludeBookingId ?? null);
   const cap = maxSelectableRooms(availability, item.room_type, item.rooms);
   const propertyRoomTypes = usePropertyRoomTypes();
+  const cfg = getOccupancyConfig(item.room_type);
+  const rooms = Math.max(1, item.rooms || 1);
+  const guestsPerRoom = item.adults_per_room != null
+    ? Math.max(1, item.adults_per_room)
+    : Math.max(1, Math.round((item.adults || cfg.standardAdults * rooms) / rooms));
+  const extraPerRoom = item.extra_adults_per_room != null
+    ? item.extra_adults_per_room
+    : Math.max(0, Math.round((item.extra_adults || 0) / rooms));
+  const extraRatePerNight = extraAdultRateOf(item);
+
   return (
     <div className="rounded-lg border border-border bg-secondary/30 p-4 space-y-3">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] uppercase tracking-wider text-gold">
-          {label} · {n}N{item.rooms > 1 ? ` · ${item.rooms} Rooms` : ""} · ₹{lineSubtotal(item).toLocaleString("en-IN")}
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] uppercase tracking-wider text-gold font-medium">
+          {label} · {n}N · {rooms} {rooms === 1 ? "Room" : "Rooms"} · ₹{lineSubtotal(item).toLocaleString("en-IN")}
         </span>
         <div className="flex gap-1">
           <button type="button" onClick={onDuplicate}
-            className="p-1.5 rounded hover:bg-secondary text-muted-foreground hover:text-foreground" title="Duplicate">
+            className="p-1.5 rounded hover:bg-secondary text-muted-foreground hover:text-foreground" title="Duplicate segment">
             <Copy className="h-3.5 w-3.5" />
           </button>
-          <button type="button" onClick={onRemove}
-            className="p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive" title="Remove">
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
+          {canRemove && (
+            <button type="button" onClick={onRemove}
+              className="p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive" title="Remove segment">
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          )}
         </div>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <label className="block col-span-2">
+        <label className="block">
+          <span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Check-in</span>
+          <input type="date" className={inputCls} value={item.check_in} onChange={(e) => onChange({ check_in: e.target.value })} />
+        </label>
+        <label className="block">
+          <span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Check-out</span>
+          <input type="date" min={item.check_in} className={inputCls} value={item.check_out} onChange={(e) => onChange({ check_out: e.target.value })} />
+        </label>
+        <label className="block col-span-2 sm:col-span-1">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Room Type</span>
           <select className={inputCls} value={item.room_type} onChange={(e) => onChange({ room_type: e.target.value })}>
             {propertyRoomTypes.map((r) => <option key={r.name}>{r.name}</option>)}
@@ -264,7 +345,7 @@ function LineItemRow({
             value={item.rooms}
             min={1}
             max={availability ? Math.max(1, cap.max) : undefined}
-            onChange={(v) => onChange({ rooms: v, extra_adults: deriveExtra(item, { rooms: v }) })}
+            onChange={(v) => onReplace(applyPerRoomGuests(item, { rooms: v }))}
           />
           {availability && (
             <p className={cn(
@@ -275,25 +356,45 @@ function LineItemRow({
             </p>
           )}
         </div>
-        <NumField
-          label="Adults"
-          value={item.adults}
-          min={1}
-          onChange={(v) => onChange({ adults: v, extra_adults: deriveExtra(item, { adults: v }) })}
-        />
 
-        <NumField label="Children" value={item.children} min={0} onChange={(v) => onChange({ children: v })} />
-        <label className="block">
-          <span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Check-in</span>
-          <input type="date" className={inputCls} value={item.check_in} onChange={(e) => onChange({ check_in: e.target.value })} />
-        </label>
-        <label className="block">
-          <span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Check-out</span>
-          <input type="date" className={inputCls} value={item.check_out} onChange={(e) => onChange({ check_out: e.target.value })} />
-        </label>
+        {/* Guests Per Room multiplier selector (1, 2, 3, 4) */}
+        <div className="col-span-2">
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Guests / Room</span>
+            {extraPerRoom > 0 && (
+              <span className="text-[10px] text-gold font-medium">
+                +{extraPerRoom} Extra Adult{extraPerRoom === 1 ? "" : "s"} ₹{(extraPerRoom * extraRatePerNight).toLocaleString("en-IN")}/room/night
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {[1, 2, 3, 4].map((gp) => {
+              const active = guestsPerRoom === gp;
+              return (
+                <button
+                  key={gp}
+                  type="button"
+                  onClick={() => onReplace(applyPerRoomGuests(item, { adultsPerRoom: gp }))}
+                  className={cn(
+                    "rounded-md border px-2 py-1.5 text-xs font-medium transition",
+                    active
+                      ? "border-gold bg-gold-soft text-gold"
+                      : "border-border bg-card/50 text-muted-foreground hover:text-foreground hover:border-gold/30",
+                  )}
+                >
+                  {gp} {gp === 1 ? "Guest" : "Guests"}
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[10px] text-muted-foreground mt-1 tabular-nums">
+            Total: {item.adults} adults · {item.extra_adults} extra adult{item.extra_adults === 1 ? "" : "s"}
+          </p>
+        </div>
 
-        <NumField label="Rate (₹/night)" value={item.rate} min={0} onChange={(v) => onChange({ rate: v })} prefix="₹" />
-        <label className="col-span-2 sm:col-span-3 flex items-center gap-2 text-sm pt-5">
+        <NumField label="Rate (₹/room/night)" value={item.rate} min={0} onChange={(v) => onChange({ rate: v })} prefix="₹" />
+        <NumField label="Children (Line)" value={item.children} min={0} onChange={(v) => onChange({ children: v })} />
+        <label className="col-span-2 sm:col-span-4 flex items-center gap-2 text-sm pt-1">
           <input type="checkbox" checked={item.breakfast_included}
             onChange={(e) => onChange({ breakfast_included: e.target.checked })}
             className="h-4 w-4 accent-gold" />
@@ -306,7 +407,7 @@ function LineItemRow({
         onClick={() => setExtrasOpen((v) => !v)}
         className="w-full inline-flex items-center justify-between rounded-md border border-border bg-card/60 px-3 py-2 text-xs text-muted-foreground hover:text-foreground hover:border-gold/30 transition"
       >
-        <span>Extras (Early / Late / Pet / Extra Adults / Drivers)</span>
+        <span>Extras (Early / Late / Pet / Extra Adult Fee / Drivers)</span>
         {extrasOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
       </button>
 
@@ -375,9 +476,14 @@ function LineItemRow({
               ))}
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <NumField label={`Extra Adults (₹${extraAdultRateOf(item)}/n)`} value={item.extra_adults} min={0} onChange={(v) => onChange({ extra_adults: v })} />
-            <NumField label={`Extra Adult Rate / Night (std ₹${EXTRA_ADULT_RATE})`} value={extraAdultRateOf(item)} min={0} onChange={(v) => onChange({ notes: withExtraAdultRate(item.notes, v) })} />
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            <NumField
+              label={`Extra Adults / Room`}
+              value={extraPerRoom}
+              min={0}
+              onChange={(v) => onReplace(applyPerRoomGuests(item, { extraAdultsPerRoom: v }))}
+            />
+            <NumField label={`Extra Adult Rate / Night (std ₹${EXTRA_ADULT_RATE})`} value={extraRatePerNight} min={0} onChange={(v) => onChange({ notes: withExtraAdultRate(item.notes, v) })} />
             <NumField label={`Drivers (₹${DRIVER_RATE}/n)`} value={item.drivers} min={0} onChange={(v) => onChange({ drivers: v })} />
           </div>
         </div>

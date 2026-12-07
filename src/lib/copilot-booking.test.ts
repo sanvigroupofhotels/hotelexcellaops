@@ -3,10 +3,13 @@ import { describe, it, expect, vi } from "vitest";
 const dupMock = vi.fn();
 vi.mock("@/lib/booking-duplicates-api", () => ({ checkBookingDuplicates: (i: unknown) => dupMock(i) }));
 vi.mock("@/lib/rates-api", () => ({
-  listRoomRates: async () => [{ room_type: "Oak Room", default_rate: 2500, weekday_rate: null, weekend_rate: null, updated_at: "2026-01-01T00:00:00.000Z" }],
+  listRoomRates: async () => [
+    { room_type: "Oak Room", default_rate: 2500, weekday_rate: null, weekend_rate: null, updated_at: "2026-01-01T00:00:00.000Z" },
+    { room_type: "Mapple Room", default_rate: 3000, weekday_rate: null, weekend_rate: null, updated_at: "2026-01-01T00:00:00.000Z" },
+  ],
   listRateOverrides: async () => [],
 }));
-vi.mock("@/lib/room-inventory", () => ({ getRoomTypeAvailability: async () => ({}), maxSelectableRooms: () => ({ available: 5 }) }));
+vi.mock("@/lib/room-inventory", () => ({ getRoomTypeAvailability: async () => ({}), maxSelectableRooms: () => ({ available: 10 }) }));
 vi.mock("@/lib/booking-create", () => ({ submitNewBooking: vi.fn() }));
 vi.mock("@/lib/app-settings-api", () => ({
   getPaymentSettings: vi.fn(),
@@ -14,7 +17,7 @@ vi.mock("@/lib/app-settings-api", () => ({
   getPropertyTaxRate: async () => ({ percent: 5, rate: 0.05 }),
 }));
 
-import { buildCopilotPreview } from "./copilot-booking";
+import { buildCopilotPreview, parseBookingText } from "./copilot-booking";
 
 const draft = { guest_name: "Raju", phone: "9876543210", check_in: "2026-11-20", check_out: "2026-11-22", adults: 2, rooms: 1, room_type: "Oak Room" } as any;
 
@@ -38,5 +41,30 @@ describe("Copilot duplicate safeguard", () => {
     expect(p.totalOverride).toBe(1000);
     expect(p.total).toBe(1000);
     expect(p.draft.expected_departure_time).toBe("18:00");
+  });
+
+  it("parses and previews multi-leg group bookings with per-room extra adults, deposit, and advance", async () => {
+    dupMock.mockResolvedValue([]);
+    const draftParsed = parseBookingText(
+      "Rama 9876543210 Dec 13-14 8 Deluxe for 3 people, Dec 14-15 6 Deluxe and 4 Executive for 3 people, 10k deposit, 33k advance PhonePe",
+      { today: "2026-12-07" },
+    );
+    expect(draftParsed.guest_name).toBe("Rama");
+    expect(draftParsed.phone).toBe("9876543210");
+    expect(draftParsed.legs).toHaveLength(3);
+    expect(draftParsed.security_deposit).toBe(10000);
+    expect(draftParsed.advance_paid).toBe(33000);
+    expect(draftParsed.advance_mode).toBe("UPI");
+
+    const preview = await buildCopilotPreview(draftParsed);
+    expect(preview.draft.check_in).toBe("2026-12-13");
+    expect(preview.draft.check_out).toBe("2026-12-15");
+    expect(preview.nights).toBe(2);
+    expect(preview.total).toBe(56000);
+    expect(preview.securityDeposit).toBe(10000);
+    expect(preview.grandTotal).toBe(66000);
+    expect(preview.advancePaid).toBe(33000);
+    expect(preview.balanceDue).toBe(33000);
+    expect(preview.shortage).toBe(false);
   });
 });

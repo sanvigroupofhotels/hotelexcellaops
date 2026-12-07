@@ -4,6 +4,8 @@ import { normalizePhoneNumber, validatePhoneNumber } from "@/lib/phone";
 import { assertBookingCancellationAllowed, isRestrictedBookingStatus } from "@/lib/booking-cancellation-access";
 
 
+export type SecurityDepositStatus = "none" | "held" | "refunded" | "forfeited";
+
 export interface BookingRow {
   expected_arrival_at?: string | null;
   expected_departure_at?: string | null;
@@ -29,6 +31,11 @@ export interface BookingRow {
   subtotal: number;
   taxes: number;
   tax_rate: number;
+  security_deposit_amount?: number;
+  security_deposit_status?: SecurityDepositStatus;
+  security_deposit_notes?: string | null;
+  security_deposit_refunded_at?: string | null;
+  security_deposit_refund_mode?: string | null;
   notes: string | null;
   internal_notes: string | null;
   status: BookingStatus;
@@ -71,6 +78,11 @@ export interface BookingInput {
   subtotal?: number;
   taxes?: number;
   tax_rate?: number;
+  security_deposit_amount?: number;
+  security_deposit_status?: SecurityDepositStatus;
+  security_deposit_notes?: string | null;
+  security_deposit_refunded_at?: string | null;
+  security_deposit_refund_mode?: string | null;
   notes?: string | null;
   internal_notes?: string | null;
   status?: BookingStatus;
@@ -97,8 +109,10 @@ export function validateBookingInput(b: BookingInput) {
     throw new Error("Check-out cannot be before check-in");
   if (b.adults < 1) throw new Error("At least 1 adult is required");
   if (b.amount < 0) throw new Error("Amount cannot be negative");
+  if ((b.security_deposit_amount ?? 0) < 0) throw new Error("Security deposit cannot be negative");
   if ((b.advance_paid ?? 0) < 0) throw new Error("Advance paid cannot be negative");
-  if ((b.advance_paid ?? 0) > b.amount) throw new Error("Advance paid cannot exceed total amount");
+  const maxCollectible = b.amount + Math.max(0, Number(b.security_deposit_amount ?? 0));
+  if ((b.advance_paid ?? 0) > maxCollectible) throw new Error("Advance paid cannot exceed total payable amount");
 }
 
 export async function listBookings(propertyIdOrContext?: string | unknown) {
@@ -131,6 +145,9 @@ export async function createBooking(input: BookingInput, opts: { skipCreatedActi
   validateBookingInput(input);
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
+  const depositAmount = Math.max(0, Number(input.security_deposit_amount ?? 0) || 0);
+  const depositStatus: SecurityDepositStatus =
+    input.security_deposit_status ?? (depositAmount > 0 ? "held" : "none");
   const row: any = {
     ...input,
     customer_id: input.customer_id || null, // trigger will link or create
@@ -142,6 +159,9 @@ export async function createBooking(input: BookingInput, opts: { skipCreatedActi
     status: input.status ?? "Pending",
     payment_status: input.payment_status ?? "None",
     advance_paid: input.advance_paid ?? 0,
+    security_deposit_amount: depositAmount,
+    security_deposit_status: depositStatus,
+    security_deposit_notes: input.security_deposit_notes ?? null,
     user_id: user.id,
   };
   if (!row.property_id && typeof window !== "undefined") {
@@ -278,4 +298,164 @@ export async function setAdvancePaid(id: string, advance_paid: number) {
 export async function deleteBooking(id: string) {
   const { error } = await supabase.from("bookings" as any).delete().eq("id", id);
   if (error) throw error;
+}
+
+/** Refund a held security deposit, timestamping & logging an audit entry. */
+export async function refundSecurityDeposit(input: {
+  bookingId: string;
+  refundMode: string;
+  notes?: string | null;
+}) {
+  const { data: booking, error: readErr } = await supabase
+    .from("bookings" as any)
+    .select("id, customer_id, amount, advance_paid, security_deposit_amount, security_deposit_status, security_deposit_notes")
+    .eq("id", input.bookingId)
+    .maybeSingle();
+  if (readErr) throw readErr;
+  if (!booking) throw new Error("Booking not found");
+  const b = booking as any;
+  const depositAmt = Math.max(0, Number(b.security_deposit_amount ?? 0));
+  if (depositAmt <= 0 || b.security_deposit_status !== "held") {
+    throw new Error("No held security deposit available to refund.");
+  }
+
+  const { data: chargeRows } = await supabase
+    .from("booking_charges" as any)
+    .select("amount")
+    .eq("booking_id", input.bookingId);
+  const chargesTotal = ((chargeRows ?? []) as any[]).reduce((s, r) => s + Number(r.amount || 0), 0);
+  const excessPaid = Math.max(0, Number(b.advance_paid ?? 0) - (Number(b.amount ?? 0) + chargesTotal));
+  const refundOutflow = Math.min(depositAmt, excessPaid);
+
+  const nowIso = new Date().toISOString();
+  const { error } = await supabase
+    .from("bookings" as any)
+    .update({
+      security_deposit_status: "refunded",
+      security_deposit_refunded_at: nowIso,
+      security_deposit_refund_mode: input.refundMode,
+      security_deposit_notes: input.notes?.trim() || b.security_deposit_notes || null,
+    } as any)
+    .eq("id", input.bookingId);
+  if (error) throw error;
+
+  if (refundOutflow > 0) {
+    const { createBookingPayment } = await import("@/lib/booking-payments-api");
+    const { data: { user } } = await supabase.auth.getUser();
+    const collectedBy = (user?.user_metadata as any)?.display_name || user?.email || "Front Desk";
+    await createBookingPayment({
+      booking_id: input.bookingId,
+      customer_id: b.customer_id ?? null,
+      amount: refundOutflow,
+      payment_mode: input.refundMode,
+      collected_by: collectedBy,
+      is_refund: true,
+      refund_reason: "Refundable security deposit returned",
+      notes: input.notes?.trim() || "Security deposit refund",
+    });
+  }
+
+  try {
+    const { logBookingActivity } = await import("@/lib/booking-activities-api");
+    await logBookingActivity({
+      booking_id: input.bookingId,
+      action: "security_deposit_refunded" as any,
+      from_status: "held",
+      to_status: "refunded",
+      notes: `Refunded security deposit ₹${depositAmt.toLocaleString("en-IN")} via ${input.refundMode}${input.notes?.trim() ? ` · ${input.notes.trim()}` : ""}`,
+    });
+  } catch { /* non-blocking */ }
+}
+
+/** Claim incidentals/damage charges from a held security deposit and forfeit or refund remainder. */
+export async function claimSecurityDepositIncidentals(input: {
+  bookingId: string;
+  claimAmount: number;
+  description: string;
+  refundRemainder?: boolean;
+  refundMode?: string;
+  notes?: string | null;
+}) {
+  const { data: booking, error: readErr } = await supabase
+    .from("bookings" as any)
+    .select("id, customer_id, amount, advance_paid, security_deposit_amount, security_deposit_status, security_deposit_notes")
+    .eq("id", input.bookingId)
+    .maybeSingle();
+  if (readErr) throw readErr;
+  if (!booking) throw new Error("Booking not found");
+  const b = booking as any;
+  const depositAmt = Math.max(0, Number(b.security_deposit_amount ?? 0));
+  if (depositAmt <= 0 || b.security_deposit_status !== "held") {
+    throw new Error("No held security deposit available to claim.");
+  }
+
+  const claimAmt = Math.round(Math.max(0, Number(input.claimAmount) || 0) * 100) / 100;
+  if (claimAmt <= 0 || claimAmt > depositAmt) {
+    throw new Error(`Claim amount must be between ₹1 and ₹${depositAmt.toLocaleString("en-IN")}.`);
+  }
+
+  const { data: chargeRows } = await supabase
+    .from("booking_charges" as any)
+    .select("amount")
+    .eq("booking_id", input.bookingId);
+  const priorCharges = ((chargeRows ?? []) as any[]).reduce((s, r) => s + Number(r.amount || 0), 0);
+  const excessPaidBeforeClaim = Math.max(0, Number(b.advance_paid ?? 0) - (Number(b.amount ?? 0) + priorCharges));
+
+  const { createBookingCharge } = await import("@/lib/booking-charges-api");
+  await createBookingCharge({
+    booking_id: input.bookingId,
+    category: "Other",
+    other_description: input.description.trim() || "Incidentals / Damage claim",
+    quantity: 1,
+    unit_price: claimAmt,
+    notes: `Claimed from security deposit (₹${depositAmt.toLocaleString("en-IN")})`,
+  });
+
+  const remainder = Math.max(0, Math.round((depositAmt - claimAmt) * 100) / 100);
+  const nextStatus: SecurityDepositStatus = remainder > 0 && input.refundRemainder ? "refunded" : "forfeited";
+  const nowIso = new Date().toISOString();
+  const refundMode = input.refundMode || "Cash";
+
+  const { error } = await supabase
+    .from("bookings" as any)
+    .update({
+      security_deposit_status: nextStatus,
+      security_deposit_refunded_at: nextStatus === "refunded" ? nowIso : null,
+      security_deposit_refund_mode: nextStatus === "refunded" ? refundMode : null,
+      security_deposit_notes: input.notes?.trim()
+        || `${input.description.trim() || "Incidentals"}: ₹${claimAmt.toLocaleString("en-IN")} claimed${remainder > 0 ? ` · ₹${remainder.toLocaleString("en-IN")} ${nextStatus}` : ""}`,
+    } as any)
+    .eq("id", input.bookingId);
+  if (error) throw error;
+
+  if (nextStatus === "refunded" && remainder > 0) {
+    const excessAfterClaim = Math.max(0, excessPaidBeforeClaim - claimAmt);
+    const refundOutflow = Math.min(remainder, excessAfterClaim);
+    if (refundOutflow > 0) {
+      const { createBookingPayment } = await import("@/lib/booking-payments-api");
+      const { data: { user } } = await supabase.auth.getUser();
+      const collectedBy = (user?.user_metadata as any)?.display_name || user?.email || "Front Desk";
+      await createBookingPayment({
+        booking_id: input.bookingId,
+        customer_id: b.customer_id ?? null,
+        amount: refundOutflow,
+        payment_mode: refundMode,
+        collected_by: collectedBy,
+        is_refund: true,
+        refund_reason: "Balance security deposit returned after incidental claim",
+        notes: input.description.trim() || "Deposit remainder refund",
+      });
+    }
+  }
+
+  try {
+    const { logBookingActivity } = await import("@/lib/booking-activities-api");
+    await logBookingActivity({
+      booking_id: input.bookingId,
+      action: "security_deposit_claimed" as any,
+      from_status: "held",
+      to_status: nextStatus,
+      notes: `Claimed ₹${claimAmt.toLocaleString("en-IN")} for ${input.description.trim() || "incidentals"}${remainder > 0 ? ` · balance ₹${remainder.toLocaleString("en-IN")} ${nextStatus}` : ""}`,
+    });
+  } catch { /* non-blocking */ }
 }

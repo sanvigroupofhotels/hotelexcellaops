@@ -6,6 +6,7 @@ import {
   allocateRooms,
   allocateGuestsToLines,
   expandLineToRooms,
+  applyPerRoomGuests,
   getOccupancyConfig,
   DEFAULT_OCCUPANCY,
 } from "../src/lib/guest-allocation";
@@ -164,5 +165,46 @@ describe("Guest Allocation Engine — preview API", () => {
     const p = previewAllocation({ lines: [{ room_type: "Oak Room", rooms: 1 }], adults: 9, children: 0 });
     expect(p.over_capacity).toBe(true);
     expect(p.totals.adults).toBe(9);
+  });
+});
+
+describe("Guest Allocation Engine — per-room multipliers", () => {
+  it("multiplies guests per room across all rooms (8 rooms × 3 adults/room => 24 adults & 8 extra adults)", () => {
+    const res = applyPerRoomGuests(line({ room_type: "Oak Room", rooms: 1 }), {
+      rooms: 8,
+      adultsPerRoom: 3,
+    });
+    expect(res.rooms).toBe(8);
+    expect(res.adults_per_room).toBe(3);
+    expect(res.extra_adults_per_room).toBe(1);
+    expect(res.adults).toBe(24);
+    expect(res.extra_adults).toBe(8);
+  });
+
+  it("scales adults & extra adults when room count changes while preserving extraAdultsPerRoom", () => {
+    const initial = applyPerRoomGuests(line({ room_type: "Mapple Room", rooms: 1, rate: 3000 }), {
+      rooms: 1,
+      extraAdultsPerRoom: 1,
+    });
+    expect(initial.adults).toBe(3);
+    expect(initial.extra_adults).toBe(1);
+
+    const scaled = applyPerRoomGuests(initial, { rooms: 4 });
+    expect(scaled.rooms).toBe(4);
+    expect(scaled.adults_per_room).toBe(3);
+    expect(scaled.extra_adults_per_room).toBe(1);
+    expect(scaled.adults).toBe(12);
+    expect(scaled.extra_adults).toBe(4);
+    expect(lineSubtotal(scaled)).toBe(14000);
+  });
+
+  it("preserves per-room extra adults on every physical room item when expanding", () => {
+    const groupLine = applyPerRoomGuests(line({ room_type: "Oak Room", rooms: 6 }), {
+      rooms: 6,
+      adultsPerRoom: 3,
+    });
+    const expanded = expandLineToRooms(groupLine);
+    expect(expanded).toHaveLength(6);
+    expect(expanded.every((r) => r.adults === 3 && r.extra_adults === 1)).toBe(true);
   });
 });

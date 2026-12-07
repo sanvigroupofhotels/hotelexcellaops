@@ -52,6 +52,10 @@ export interface PricingBreakdown {
   overrideApplied: boolean;
   /** True when override was entered as tax-inclusive (gross). */
   taxesIncluded: boolean;
+  /** Refundable security deposit held outside GST / taxable room revenue. */
+  securityDeposit: number;
+  /** Accommodation Total + Refundable Security Deposit. */
+  grandTotal: number;
 }
 
 export interface PricingOptions {
@@ -59,6 +63,8 @@ export interface PricingOptions {
   totalOverride?: number | null;
   /** Whether `totalOverride` already includes taxes. Ignored when override is null. */
   taxesIncluded?: boolean;
+  /** Optional refundable security deposit (0% GST, never added to subtotal or taxes). */
+  securityDeposit?: number;
 }
 
 /** Per-line room×nights subtotal, excluding all extras. */
@@ -197,6 +203,7 @@ export function computePricing(
 
   const baseAfterDiscount = Math.max(0, effectiveItemsTotal - effectiveDiscount);
   const { subtotal, taxes, total } = applyTaxes(baseAfterDiscount, safeTaxRate, taxesIncluded);
+  const securityDeposit = Math.max(0, Math.round((Number(options.securityDeposit) || 0) * 100) / 100);
 
   return {
     itemsTotal: effectiveItemsTotal,
@@ -212,6 +219,37 @@ export function computePricing(
     extrasDiscount,
     overrideApplied: hasOverride,
     taxesIncluded,
+    securityDeposit,
+    grandTotal: total + securityDeposit,
+  };
+}
+
+/**
+ * Derive master booking dates from stay schedule lines:
+ *   check_in = min(line.check_in)
+ *   check_out = max(line.check_out)
+ *   nights = max(1, diffInDays(check_out, check_in))
+ */
+export function computeBookingDatesFromItems(
+  items: Array<{ check_in?: string | null; check_out?: string | null }>,
+  fallback?: { check_in: string; check_out: string },
+): { check_in: string; check_out: string; nights: number } {
+  const valid = (items ?? []).filter((i) => i.check_in && i.check_out);
+  if (valid.length === 0) {
+    const ci = fallback?.check_in ?? "";
+    const co = fallback?.check_out ?? "";
+    return {
+      check_in: ci,
+      check_out: co,
+      nights: ci && co ? nightsOf({ check_in: ci, check_out: co }) : 1,
+    };
+  }
+  const check_in = valid.reduce((min, i) => (i.check_in! < min ? i.check_in! : min), valid[0].check_in!);
+  const check_out = valid.reduce((max, i) => (i.check_out! > max ? i.check_out! : max), valid[0].check_out!);
+  return {
+    check_in,
+    check_out,
+    nights: nightsOf({ check_in, check_out }),
   };
 }
 

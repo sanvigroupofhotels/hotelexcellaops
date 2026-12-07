@@ -43,7 +43,7 @@ export type CheckoutValidation = {
 async function loadBookingFinancials(bookingId: string, client: Db = supabase): Promise<CheckoutValidation> {
   const { data: booking, error: bErr } = await client
     .from("bookings")
-    .select("id, amount, advance_paid, status")
+    .select("id, amount, advance_paid, status, security_deposit_amount, security_deposit_status")
     .eq("id", bookingId)
     .maybeSingle();
   if (bErr) throw bErr;
@@ -60,7 +60,10 @@ async function loadBookingFinancials(bookingId: string, client: Db = supabase): 
     0,
   );
   const status = (booking as any).status as string;
-  const payable = Number((booking as any).amount || 0) + chargesTotal;
+  const heldDeposit = (booking as any).security_deposit_status === "held"
+    ? Math.max(0, Number((booking as any).security_deposit_amount || 0))
+    : 0;
+  const payable = Number((booking as any).amount || 0) + chargesTotal + heldDeposit;
   const advance = Number((booking as any).advance_paid || 0);
   const balance =
     status === "Cancelled" || status === "No-Show" ? 0 : payable - advance;

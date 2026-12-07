@@ -177,17 +177,30 @@ function WhatsAppBooking() {
   const [adults, setAdults] = useState(2);
   const [children, setChildren] = useState(0);
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [guestsPerRoom, setGuestsPerRoom] = useState<Record<string, number>>({});
   const [earlySlot, setEarlySlot] = useState<EarlyCheckInSlot | null>(null);
   const [lateSlot, setLateSlot] = useState<LateCheckOutSlot | null>(null);
   const [types, setTypes] = useState<EngineCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [availabilityError, setAvailabilityError] = useState("");
-  const selections = types.map((type) => ({ room_type: type.room_type_key, rooms: counts[type.room_type_key] ?? 0 }));
+  const selections = types.map((type) => {
+    const count = counts[type.room_type_key] ?? 0;
+    const perRoom = guestsPerRoom[type.room_type_key];
+    return {
+      room_type: type.room_type_key,
+      rooms: count,
+      ...(count > 0 && perRoom != null ? { adults_per_room: perRoom } : {}),
+    };
+  });
   const roomsReq = selections.reduce((sum, row) => sum + row.rooms, 0);
+  const hasPerRoomCounts = selections.some((s) => s.rooms > 0 && s.adults_per_room != null);
+  const effectiveAdults = hasPerRoomCounts
+    ? selections.reduce((s, r) => s + r.rooms * (r.adults_per_room ?? 2), 0)
+    : adults;
   let estimate: ReturnType<typeof planWhatsAppRooms> | null = null;
   let selectionError = "";
   if (roomsReq > 0 && !loading) {
-    try { estimate = planWhatsAppRooms({ selections, categories: types, adults, children, check_in: checkIn, check_out: checkOut, early: earlySlot, late: lateSlot }); }
+    try { estimate = planWhatsAppRooms({ selections, categories: types, adults: effectiveAdults, children, check_in: checkIn, check_out: checkOut, early: earlySlot, late: lateSlot }); }
     catch (e) { selectionError = e instanceof Error ? e.message : "Please check your room selection."; }
   }
   const [busy, setBusy] = useState(false);
@@ -198,7 +211,7 @@ function WhatsAppBooking() {
   const [capturedPayload, setCapturedPayload] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState("");
   const leadPayload = estimate && canCaptureWhatsAppLead(name, phone, roomsReq, checkIn, checkOut) ? JSON.stringify({
-    guest_name: name.trim().length >= 2 ? name.trim() : "WhatsApp enquiry", phone, check_in: checkIn, check_out: checkOut, adults, children, rooms: roomsReq,
+    guest_name: name.trim().length >= 2 ? name.trim() : "WhatsApp enquiry", phone, check_in: checkIn, check_out: checkOut, adults: effectiveAdults, children, rooms: roomsReq,
     room_type_name: estimate.summary, estimated_total: estimate.pricing.total, source_channel: "WhatsApp",
     notes: `[${hotelName}] Unsubmitted WhatsApp quote request. ${bookingTimingLabels(earlySlot, lateSlot).checkIn}; ${bookingTimingLabels(earlySlot, lateSlot).checkOut}`,
   }) : null;
@@ -280,11 +293,11 @@ function WhatsAppBooking() {
       await captureQueue.current.catch(() => undefined);
       const timing = bookingTimingLabels(earlySlot, lateSlot);
       const draft = pendingDraft ?? await createWhatsAppDraft({
-        data: { selections, check_in: checkIn, check_out: checkOut, adults, children, early: earlySlot, late: lateSlot, guest_name: name.trim(), phone: intl, property_id: propertyId },
+        data: { selections, check_in: checkIn, check_out: checkOut, adults: effectiveAdults, children, early: earlySlot, late: lateSlot, guest_name: name.trim(), phone: intl, property_id: propertyId },
       });
       setPendingDraft(draft);
       const conf = await confirmPayAtHotel({ data: { booking_id: draft.booking_id } });
-      const msg = `Hi ${hotelName}, please send me your best direct quote.\nRef: ${conf.reference}\nName: ${name.trim()}\nMobile: ${digits}\nStay: ${checkIn} to ${checkOut}\nRoom: ${label}\nGuests: ${adults} adults, ${children} children\nPublished rate: ${fmtINR(draft.total)} (incl. GST)\nCheck-in: ${timing.checkIn}\nCheck-out: ${timing.checkOut}\nPlease share your best discounted price.`;
+      const msg = `Hi ${hotelName}, please send me your best direct quote.\nRef: ${conf.reference}\nName: ${name.trim()}\nMobile: ${digits}\nStay: ${checkIn} to ${checkOut}\nRoom: ${label}\nGuests: ${effectiveAdults} adults, ${children} children\nPublished rate: ${fmtINR(draft.total)} (incl. GST)\nCheck-in: ${timing.checkIn}\nCheck-out: ${timing.checkOut}\nPlease share your best discounted price.`;
       const link = waLink(receptionWa, msg);
       setDone({ ref: conf.reference, link });
       window.location.href = link;
@@ -396,15 +409,44 @@ function WhatsAppBooking() {
               <Label>Rooms</Label>
               {loading && <p className="text-xs text-muted-foreground" role="status">Checking availability{"\u2026"}</p>}
               {availabilityError && <p className="text-sm text-destructive" role="alert">{availabilityError}</p>}
-              {types.map((t) => <div key={t.room_type_key} className="border-b border-border py-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0"><p className="font-medium">{t.type}</p><p className="text-xs text-muted-foreground">{t.available} available</p></div>
-                  <Counter label={t.type} value={counts[t.room_type_key] ?? 0} max={Math.min(t.available, 20)} onChange={(value) => setCounts((old) => ({ ...old, [t.room_type_key]: value }))} />
-                </div>
-                {isDefaultProperty && (
-                  <a href={TOUR} target="_blank" rel="noreferrer" className="text-xs text-primary inline-flex items-center gap-1"><PlayCircle className="h-3.5 w-3.5" />Room tour</a>
-                )}
-              </div>)}
+              {types.map((t) => {
+                const count = counts[t.room_type_key] ?? 0;
+                const perRoom = guestsPerRoom[t.room_type_key] ?? 2;
+                return (
+                  <div key={t.room_type_key} className="border-b border-border py-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0"><p className="font-medium">{t.type}</p><p className="text-xs text-muted-foreground">{t.available} available</p></div>
+                      <Counter label={t.type} value={count} max={Math.min(t.available, 20)} onChange={(value) => setCounts((old) => ({ ...old, [t.room_type_key]: value }))} />
+                    </div>
+                    {count > 0 && (
+                      <div className="flex items-center justify-between gap-2 pt-1 text-xs">
+                        <span className="text-muted-foreground">
+                          Guests / room{perRoom > 2 ? ` (+${perRoom - 2} extra ₹${((perRoom - 2) * 500).toLocaleString("en-IN")}/n)` : ""}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {[1, 2, 3].map((gp) => (
+                            <button
+                              key={gp}
+                              type="button"
+                              onClick={() => setGuestsPerRoom((old) => ({ ...old, [t.room_type_key]: gp }))}
+                              className={`rounded border px-2 py-0.5 text-[11px] font-medium transition ${
+                                perRoom === gp
+                                  ? "border-primary bg-primary/15 text-primary"
+                                  : "border-border text-muted-foreground hover:text-foreground"
+                              }`}
+                            >
+                              {gp}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {isDefaultProperty && (
+                      <a href={TOUR} target="_blank" rel="noreferrer" className="text-xs text-primary inline-flex items-center gap-1"><PlayCircle className="h-3.5 w-3.5" />Room tour</a>
+                    )}
+                  </div>
+                );
+              })}
               {!roomsReq && <p className="text-xs text-muted-foreground">Select at least one room.</p>}
               {selectionError && <p className="text-sm text-destructive" role="alert">{selectionError}</p>}
             </div>
@@ -412,11 +454,14 @@ function WhatsAppBooking() {
             {leadPayload && !showPrice && !captureError && <p className="text-xs text-muted-foreground" role="status">Saving your enquiry{"\u2026"}</p>}
             {captureError && <p className="text-sm text-destructive" role="alert">{captureError}</p>}
             {estimate && showPrice && <div className="border-t border-border pt-3 space-y-2 text-sm" aria-label="Booking estimate">
-              <div className="flex justify-between gap-2"><span>Published tariff {"\u00b7"} {roomsReq} {roomsReq === 1 ? "room" : "rooms"} (incl. GST)</span><span>{fmtINR(estimate.pricing.mainStayCharges)}</span></div>
+              <div className="flex justify-between gap-2"><span>Base room tariff {"\u00b7"} {roomsReq} {roomsReq === 1 ? "room" : "rooms"}</span><span>{fmtINR(estimate.pricing.mainStayCharges)}</span></div>
               {estimate.pricing.additionalLineItems.map((line) => <div key={line.label} className="flex justify-between gap-3"><span>{line.label}</span><span className="shrink-0">{fmtINR(line.value)}</span></div>)}
-              <div className="flex justify-between text-muted-foreground"><span>Base tariff</span><span>{fmtINR(estimate.pricing.subtotal)}</span></div>
+              <div className="flex justify-between text-muted-foreground"><span>Taxable base tariff</span><span>{fmtINR(estimate.pricing.subtotal)}</span></div>
               <div className="flex justify-between text-muted-foreground"><span>GST ({Math.round(estimate.pricing.taxRate * 100)}%) included</span><span>{fmtINR(estimate.pricing.taxes)}</span></div>
-              <div className="flex justify-between text-base font-semibold"><span>Published rate (incl. GST)</span><span>{fmtINR(estimate.pricing.total)}</span></div>
+              {estimate.pricing.securityDeposit > 0 && (
+                <div className="flex justify-between text-muted-foreground"><span>Security deposit (refundable, 0% GST)</span><span>{fmtINR(estimate.pricing.securityDeposit)}</span></div>
+              )}
+              <div className="flex justify-between text-base font-semibold"><span>Published rate (incl. GST)</span><span>{fmtINR(estimate.pricing.grandTotal)}</span></div>
               <p className="rounded-lg border border-primary/40 bg-primary/10 p-3 text-xs">This is a request form with actual prices, once you submit the request, our Front Desk Team will reply you with a best direct discount for your stay.</p>
             </div>}
             </fieldset>

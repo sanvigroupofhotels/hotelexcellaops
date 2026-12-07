@@ -12,12 +12,13 @@ const hhmmLocal = (iso: string | null | undefined) =>
   iso ? new Date(iso).toTimeString().slice(0, 5) : "";
 import { listBookingItems, replaceBookingItems, rowToLineItem } from "@/lib/booking-items-api";
 import { type LineItem, lineSubtotal, nightsOf } from "@/components/line-items-editor";
-import { aggregateGuests, computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
+import { aggregateGuests, computeBookingDatesFromItems, computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
+import { summarizeActiveBookingRoomDetails } from "@/lib/booking-pricing-sync";
 import { PricingBreakdownCard, StickyPricingFooter } from "@/components/pricing-breakdown";
 import { useResolvedRate } from "@/hooks/use-resolved-rate";
 import { NumField } from "@/components/num-field";
 import {
-  StayFormSections, AdditionalRoomsCollapsibleCard, emptyStayValue, primaryToLineItem, lineItemToPrimary,
+  StayFormSections, emptyStayValue, primaryToLineItem, lineItemToPrimary,
   type SharedStayValue,
 } from "@/components/shared/stay-form-sections";
 
@@ -58,6 +59,9 @@ function EditBooking() {
   const [roomId, setRoomId] = useState<string | null>(null);
   const [totalOverride, setTotalOverride] = useState<number | null>(null);
   const [taxesIncluded, setTaxesIncluded] = useState<boolean>(false);
+  const [securityDepositAmount, setSecurityDepositAmount] = useState<number>(0);
+  const [securityDepositStatus, setSecurityDepositStatus] = useState<"none" | "held" | "refunded" | "forfeited">("none");
+  const [securityDepositNotes, setSecurityDepositNotes] = useState<string>("");
   // P0 — Override-rate preservation: capture the original per-night rate stamped on
   // the primary booking_item at load time. When reception extends the stay (or makes
   // any edit), this rate is reapplied to every night — including the newly added
@@ -96,6 +100,9 @@ function EditBooking() {
     setRoomId((b as any).room_id ?? null);
     setTotalOverride((b as any).total_override == null ? null : Number((b as any).total_override));
     setTaxesIncluded(!!(b as any).taxes_included);
+    setSecurityDepositAmount(Number((b as any).security_deposit_amount ?? 0) || 0);
+    setSecurityDepositStatus(((b as any).security_deposit_status ?? "none") as any);
+    setSecurityDepositNotes((b as any).security_deposit_notes ?? "");
     if ((b as any).total_override != null) {
       const nights = Math.max(1, Math.round((new Date(b.check_out + "T00:00:00").getTime() - new Date(b.check_in + "T00:00:00").getTime()) / 86400000));
       setOriginalOverride(Number((b as any).total_override));
@@ -141,34 +148,47 @@ function EditBooking() {
     originalPrimaryRate != null && stay.room_type === (existingItems[0]?.room_type ?? stay.room_type)
       ? originalPrimaryRate
       : resolvedRate;
+  const activeHeldDeposit = securityDepositStatus === "held" || (securityDepositStatus === "none" && securityDepositAmount > 0)
+    ? Math.max(0, securityDepositAmount)
+    : 0;
   const { pricing, roomCharges, extraCharges, nights } = useMemo(() => {
     const primary = primaryToLineItem(stay, effectivePrimaryRate);
-    const p = computePricing([primary, ...extras], Number(stay.discount) || 0, DEFAULT_TAX_RATE, { totalOverride, taxesIncluded });
+    const all = [primary, ...extras];
+    const p = computePricing(all, Number(stay.discount) || 0, DEFAULT_TAX_RATE, {
+      totalOverride,
+      taxesIncluded,
+      securityDeposit: activeHeldDeposit,
+    });
+    const d = computeBookingDatesFromItems(all, { check_in: stay.check_in, check_out: stay.check_out });
     return {
       pricing: p,
       roomCharges: lineSubtotal(primary),
       extraCharges: extras.reduce((s, i) => s + lineSubtotal(i), 0),
-      nights: nightsOf(primary),
+      nights: d.nights,
     };
-  }, [stay, extras, effectivePrimaryRate, totalOverride, taxesIncluded]);
+  }, [stay, extras, effectivePrimaryRate, totalOverride, taxesIncluded, activeHeldDeposit]);
 
   const amount = pricing.total;
-  const balance = Math.max(0, amount - Number(advancePaid));
+  const balance = Math.max(0, pricing.grandTotal - Number(advancePaid));
 
   const save = useMutation({
     mutationFn: async () => {
+      const primary = primaryToLineItem(stay, effectivePrimaryRate);
+      const allLines = [primary, ...extras];
+      const masterDates = computeBookingDatesFromItems(allLines, { check_in: stay.check_in, check_out: stay.check_out });
+      const roomDetails = summarizeActiveBookingRoomDetails(allLines as any[]) ?? `${stay.room_type} × ${stay.rooms}`;
       // Stay mutations (dates/room) go through the single source of truth.
       // It enforces conflict/maintenance/in-the-past rules and writes activity_log.
       if (
         b &&
-        (stay.check_in !== b.check_in ||
-          stay.check_out !== b.check_out ||
+        (masterDates.check_in !== b.check_in ||
+          masterDates.check_out !== b.check_out ||
           roomId !== ((b as any).room_id ?? null))
       ) {
         await updateBookingStay({
           booking_id: id,
-          new_check_in: stay.check_in,
-          new_check_out: stay.check_out,
+          new_check_in: masterDates.check_in,
+          new_check_out: masterDates.check_out,
           new_room_id: roomId ?? undefined,
           source: "manual",
           page: "Edit Booking",
@@ -177,7 +197,7 @@ function EditBooking() {
       if (b) {
         const changes: Record<string, { from: any; to: any }> = {};
         const cmp: [string, any, any][] = [
-          ["check_in", b.check_in, stay.check_in], ["check_out", b.check_out, stay.check_out],
+          ["check_in", b.check_in, masterDates.check_in], ["check_out", b.check_out, masterDates.check_out],
           ["guest_name", b.guest_name, stay.guest_name], ["phone", b.phone, stay.phone], ["email", (b as any).email, stay.email],
           ["guests", (b as any).guests, stay.guests], ["amount", Number(b.amount), amount],
         ];
@@ -191,15 +211,22 @@ function EditBooking() {
           }).catch(() => {});
         }
       }
+      const nextDepositAmount = Math.max(0, Number(securityDepositAmount) || 0);
+      const nextDepositStatus = nextDepositAmount <= 0
+        ? "none"
+        : (securityDepositStatus === "none" ? "held" : securityDepositStatus);
       // Remaining fields (guest info, pricing, payment flags) — never dates/room.
       await updateBooking(id, {
         guest_name: stay.guest_name, phone: stay.phone, email: stay.email,
-        ...aggregateGuests([primaryToLineItem(stay, effectivePrimaryRate), ...extras], stay),
-        room_details: `${stay.room_type} × ${stay.rooms}`,
+        ...aggregateGuests(allLines, stay),
+        room_details: roomDetails,
         amount,
         subtotal: pricing.subtotal,
         taxes: pricing.taxes,
         tax_rate: pricing.taxRate,
+        security_deposit_amount: nextDepositAmount,
+        security_deposit_status: nextDepositStatus,
+        security_deposit_notes: securityDepositNotes.trim() || null,
         advance_paid: advancePaid, discount: stay.discount,
         notes: stay.special_requests, internal_notes: stay.internal_notes,
         total_override: totalOverride,
@@ -210,8 +237,7 @@ function EditBooking() {
         part_payment_type: "percent",
         part_payment_value: paymentFlags.part_payment_value,
       });
-      const primary = primaryToLineItem(stay, effectivePrimaryRate);
-      await replaceBookingItems(id, [primary, ...extras]);
+      await replaceBookingItems(id, allLines);
       const { syncBookingRoomDetails } = await import("@/lib/booking-pricing-sync");
       await syncBookingRoomDetails(id);
       // Expected Arrival / Departure → Early Check-In / Late Check-Out
@@ -250,19 +276,19 @@ function EditBooking() {
             <StayFormSections
               value={stay} onChange={setStay}
               extras={extras} onExtrasChange={setExtras}
+              primaryRate={effectivePrimaryRate}
               mode="booking"
               hideAdditional
-              hideExtras
               excludeBookingId={id}
             />
 
             <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
               className="luxe-card rounded-xl p-5 md:p-6 space-y-4">
-              <h4 className="font-display text-lg">Pricing &amp; Payment</h4>
+              <h4 className="font-display text-lg">Billing &amp; Payment</h4>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <NumField
-                    label="Total Amount (₹)"
+                    label="Accommodation Total (₹)"
                     value={totalOverride != null ? totalOverride : amount}
                     min={0}
                     onChange={(v) => {
@@ -289,7 +315,30 @@ function EditBooking() {
                   onChange={(v) => setStay((s) => ({ ...s, discount: v }))} prefix="₹" />
                 <NumField label="Advance Paid (₹)" value={advancePaid} min={0} onChange={setAdvancePaid} prefix="₹" />
               </div>
-              <p className="text-[10px] text-muted-foreground -mt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <NumField
+                    label="Refundable Security Deposit (₹)"
+                    value={securityDepositAmount}
+                    min={0}
+                    onChange={setSecurityDepositAmount}
+                    prefix="₹"
+                  />
+                  <p className="text-[10px] text-muted-foreground mt-1">
+                    Status: <span className="uppercase font-medium text-foreground">{securityDepositStatus}</span> · Excluded from room GST.
+                  </p>
+                </div>
+                <label className="block">
+                  <span className="block text-[11px] uppercase tracking-wider text-muted-foreground mb-1.5">Deposit Notes</span>
+                  <input
+                    className={inputCls}
+                    placeholder="e.g. Refundable damage hold"
+                    value={securityDepositNotes}
+                    onChange={(e) => setSecurityDepositNotes(e.target.value)}
+                  />
+                </label>
+              </div>
+              <p className="text-[10px] text-muted-foreground -mt-1">
                 Status is auto-derived from amounts. Use Check-In / Check-Out buttons on the booking page for arrival &amp; departure. Room number is managed from Check-In or House View.
               </p>
               <div className="rounded-md bg-secondary/40 border border-border px-3 py-2.5 flex items-center justify-between">
@@ -314,9 +363,6 @@ function EditBooking() {
               onChange={setPaymentFlags}
               hint="Override global payment settings for this booking only."
             />
-
-            {/* Additional Rooms / Split Stay — last, only needed for multi-room or split dates */}
-            <AdditionalRoomsCollapsibleCard extras={extras} onExtrasChange={setExtras} excludeBookingId={id} />
 
 
 

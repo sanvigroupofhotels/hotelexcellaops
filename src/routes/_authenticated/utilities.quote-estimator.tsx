@@ -37,8 +37,10 @@ function QuoteEstimatorPage() {
   const [checkIn, setCheckIn] = useState(todayInput(new Date()));
   const [checkOut, setCheckOut] = useState(todayInput(tomorrow()));
   const [counts, setCounts] = useState<Record<string, number>>({});
+  const [extraPerRoom, setExtraPerRoom] = useState<Record<string, number>>({});
   const [rates, setRates] = useState<Record<string, number>>({});
   const [extraAdults, setExtraAdults] = useState(0);
+  const [securityDeposit, setSecurityDeposit] = useState(0);
   const [children, setChildren] = useState(0);
   const [early, setEarly] = useState(false);
   const [late, setLate] = useState(false);
@@ -46,6 +48,7 @@ function QuoteEstimatorPage() {
   // Reset counts and sync editable rates cleanly whenever property or its room catalog changes
   useEffect(() => {
     setCounts({});
+    setExtraPerRoom({});
     setRates(Object.fromEntries(propertyRoomTypes.map((r) => [r.name, r.rate])));
   }, [propertyId, propertyRoomTypes]);
 
@@ -60,8 +63,9 @@ function QuoteEstimatorPage() {
       name: r.name,
       count: counts[r.name] ?? 0,
       rate: rates[r.name] ?? r.rate,
+      extraAdultsPerRoom: extraPerRoom[r.name] ?? 0,
     })),
-    [counts, propertyRoomTypes, rates],
+    [counts, extraPerRoom, propertyRoomTypes, rates],
   );
 
   const summary = useMemo(
@@ -74,8 +78,9 @@ function QuoteEstimatorPage() {
       taxRatePercent,
       checkIn,
       checkOut,
+      securityDeposit,
     }),
-    [roomSelections, nights, extraAdults, early, late, taxRatePercent, checkIn, checkOut],
+    [roomSelections, nights, extraAdults, early, late, taxRatePercent, checkIn, checkOut, securityDeposit],
   );
 
   const adjustCount = (name: string, amount: number) =>
@@ -91,6 +96,7 @@ function QuoteEstimatorPage() {
     rooms: roomSelections,
     summary,
     childrenCount: children,
+    securityDeposit,
   });
   const shareQuote = () => window.open("https://wa.me/?text=" + encodeURIComponent(quoteText), "_blank", "noopener,noreferrer");
 
@@ -107,14 +113,27 @@ function QuoteEstimatorPage() {
           <div className="rounded-lg border border-gold/30 bg-gold-soft/30 px-3 py-2 text-sm">{nights} {nights === 1 ? "night" : "nights"}</div>
           <div className="space-y-3">
             <div className="text-sm font-medium">Rooms and nightly rates</div>
-            {propertyRoomTypes.map((room) => <div key={room.name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-border/60 p-3">
-              <div className="min-w-0"><div className="font-medium">{room.name}</div><label className="mt-1 flex max-w-44 items-center gap-1 text-xs text-muted-foreground">₹ <Input aria-label={room.name + " nightly tariff"} className="h-8" type="number" min="0" step="100" value={rates[room.name] ?? room.rate} onChange={(event) => setRates((current) => ({ ...current, [room.name]: Math.max(0, Number(event.target.value) || 0) }))} /> / night</label></div>
-              <div className="flex items-center gap-2"><Button size="icon" variant="outline" aria-label={"Remove one " + room.name} onClick={() => adjustCount(room.name, -1)}><Minus className="h-4 w-4" /></Button><span className="w-5 text-center tabular-nums">{counts[room.name] ?? 0}</span><Button size="icon" variant="outline" aria-label={"Add one " + room.name} onClick={() => adjustCount(room.name, 1)}><Plus className="h-4 w-4" /></Button></div>
+            {propertyRoomTypes.map((room) => <div key={room.name} className="space-y-2 rounded-lg border border-border/60 p-3">
+              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+                <div className="min-w-0"><div className="font-medium">{room.name}</div><label className="mt-1 flex max-w-44 items-center gap-1 text-xs text-muted-foreground">₹ <Input aria-label={room.name + " nightly tariff"} className="h-8" type="number" min="0" step="100" value={rates[room.name] ?? room.rate} onChange={(event) => setRates((current) => ({ ...current, [room.name]: Math.max(0, Number(event.target.value) || 0) }))} /> / night</label></div>
+                <div className="flex items-center gap-2"><Button size="icon" variant="outline" aria-label={"Remove one " + room.name} onClick={() => adjustCount(room.name, -1)}><Minus className="h-4 w-4" /></Button><span className="w-5 text-center tabular-nums">{counts[room.name] ?? 0}</span><Button size="icon" variant="outline" aria-label={"Add one " + room.name} onClick={() => adjustCount(room.name, 1)}><Plus className="h-4 w-4" /></Button></div>
+              </div>
+              {(counts[room.name] ?? 0) > 0 && (
+                <div className="flex items-center justify-between border-t border-border/50 pt-2 text-xs text-muted-foreground">
+                  <span>Extra adults / {room.name} (₹500/night)</span>
+                  <div className="flex items-center gap-2">
+                    <Button size="icon" variant="outline" className="h-7 w-7" aria-label={`Decrease extra adults per ${room.name}`} onClick={() => setExtraPerRoom((c) => ({ ...c, [room.name]: Math.max(0, (c[room.name] ?? 0) - 1) }))}><Minus className="h-3 w-3" /></Button>
+                    <span className="w-5 text-center tabular-nums text-foreground">{extraPerRoom[room.name] ?? 0}</span>
+                    <Button size="icon" variant="outline" className="h-7 w-7" aria-label={`Increase extra adults per ${room.name}`} onClick={() => setExtraPerRoom((c) => ({ ...c, [room.name]: Math.min(3, (c[room.name] ?? 0) + 1) }))}><Plus className="h-3 w-3" /></Button>
+                  </div>
+                </div>
+              )}
             </div>)}
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <CountControl label="Extra adults · ₹500/night" value={extraAdults} onChange={setExtraAdults} />
-            <CountControl label="Children · no add-on included" value={children} onChange={setChildren} />
+          <div className="grid gap-3 sm:grid-cols-3">
+            <CountControl label="Other extra adults · ₹500/n" value={extraAdults} onChange={setExtraAdults} />
+            <CountControl label="Children · no add-on" value={children} onChange={setChildren} />
+            <CountControl label="Security deposit (₹ · 0% GST)" value={securityDeposit} onChange={setSecurityDeposit} />
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-border/60 px-3 text-sm"><input type="checkbox" checked={early} onChange={(event) => setEarly(event.target.checked)} />Early check-in before 12 PM (+₹500)</label>
@@ -130,7 +149,13 @@ function QuoteEstimatorPage() {
             {late && <SummaryLine label="Late checkout" value={inr(500)} />}
             <SummaryLine label="Subtotal" value={inr(summary.subtotal)} />
             <SummaryLine label={"Estimated GST (" + taxRatePercent + "%)"} value={inr(summary.gst)} />
-            <div className="border-t border-border pt-3"><SummaryLine label="Estimated total" value={inr(summary.total)} strong /></div>
+            <div className="border-t border-border pt-3"><SummaryLine label="Accommodation total" value={inr(summary.total)} strong /></div>
+            {summary.securityDeposit > 0 && (
+              <>
+                <SummaryLine label="Refundable security deposit (0% GST)" value={inr(summary.securityDeposit)} />
+                <div className="border-t border-border pt-2"><SummaryLine label="Grand total payable" value={inr(summary.grandTotal)} strong /></div>
+              </>
+            )}
             {children > 0 && <p className="text-xs text-muted-foreground">Children: {children} · included without an added charge in this estimate.</p>}
             <p className="text-[11px] leading-relaxed text-muted-foreground">Estimate uses the property tax rate configured in Operations settings. Confirm the hotel’s registered tax treatment and child policy before quoting.</p>
           </div>

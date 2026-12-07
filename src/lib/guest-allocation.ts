@@ -122,9 +122,30 @@ export function allocateRooms(input: {
   rooms: number;
   adults: number;
   children: number;
+  adults_per_room?: number | null;
+  extra_adults_per_room?: number | null;
 }): RoomAllocation[] {
   const cfg = getOccupancyConfig(input.room_type);
   const rooms = Math.max(1, Math.floor(input.rooms || 1));
+
+  if (input.adults_per_room != null || input.extra_adults_per_room != null) {
+    const perRoomAdults = input.adults_per_room != null
+      ? Math.max(1, Math.floor(input.adults_per_room))
+      : Math.max(1, Math.round((input.adults || rooms * cfg.standardAdults) / rooms));
+    const derivedExtra = Math.max(0, perRoomAdults - cfg.standardAdults);
+    const perRoomExtra = Math.max(
+      derivedExtra,
+      input.extra_adults_per_room != null ? Math.max(0, Math.floor(input.extra_adults_per_room)) : 0,
+    );
+    const children = spreadHeads(input.children, rooms, cfg.standardChildren, cfg.maxChildren);
+    return Array.from({ length: rooms }, (_, i) => ({
+      adults: perRoomAdults,
+      children: children[i] ?? 0,
+      extra_adults: perRoomExtra,
+      extra_children: Math.max(0, (children[i] ?? 0) - cfg.standardChildren),
+    }));
+  }
+
   const adults = spreadHeads(input.adults, rooms, cfg.standardAdults, cfg.maxAdults);
   const children = spreadHeads(input.children, rooms, cfg.standardChildren, cfg.maxChildren);
   return adults.map((a, i) => ({
@@ -135,25 +156,72 @@ export function allocateRooms(input: {
   }));
 }
 
+/**
+ * Recompute total `adults` and `extra_adults` from per-room guest counts:
+ *   Line Adults = Rooms × Adults Per Room
+ *   Line Extra Adults = Rooms × Extra Adults Per Room
+ */
+export function applyPerRoomGuests(
+  line: LineItem,
+  opts: { rooms?: number; adultsPerRoom?: number; extraAdultsPerRoom?: number },
+): LineItem {
+  const cfg = getOccupancyConfig(line.room_type);
+  const rooms = Math.max(1, Math.floor(opts.rooms ?? line.rooms ?? 1));
+  const explicitExtra = opts.extraAdultsPerRoom != null ? Math.max(0, Math.floor(opts.extraAdultsPerRoom)) : null;
+  const adultsPerRoom = opts.adultsPerRoom != null
+    ? Math.max(1, Math.floor(opts.adultsPerRoom))
+    : explicitExtra != null
+      ? Math.max(1, cfg.standardAdults + explicitExtra)
+      : (line.adults_per_room != null
+        ? Math.max(1, Math.floor(line.adults_per_room))
+        : Math.max(1, Math.round((line.adults || cfg.standardAdults) / Math.max(1, line.rooms || 1))));
+  const impliedExtraPerRoom = Math.max(0, adultsPerRoom - cfg.standardAdults);
+  const extraAdultsPerRoom = explicitExtra != null
+    ? explicitExtra
+    : opts.adultsPerRoom != null
+      ? impliedExtraPerRoom
+      : (line.extra_adults_per_room != null
+        ? Math.max(impliedExtraPerRoom, Math.floor(line.extra_adults_per_room))
+        : impliedExtraPerRoom);
+
+  return {
+    ...line,
+    rooms,
+    adults_per_room: adultsPerRoom,
+    extra_adults_per_room: extraAdultsPerRoom,
+    adults: rooms * adultsPerRoom,
+    extra_adults: rooms * extraAdultsPerRoom,
+  };
+}
+
 /** Derived Extra Adults for a whole line (sum of its per-room extras). */
-export function deriveLineExtraAdults(line: Pick<LineItem, "room_type" | "rooms" | "adults">): number {
+export function deriveLineExtraAdults(
+  line: Pick<LineItem, "room_type" | "rooms" | "adults" | "adults_per_room" | "extra_adults_per_room">,
+): number {
   return allocateRooms({
     room_type: line.room_type,
     rooms: line.rooms ?? 1,
     adults: line.adults ?? 0,
     children: 0,
+    adults_per_room: line.adults_per_room,
+    extra_adults_per_room: line.extra_adults_per_room,
   }).reduce((s, a) => s + a.extra_adults, 0);
 }
 
 /**
- * Normalise a line so its Extra Adults reflect the occupancy rules. Manual
- * over-rides above the derived value are preserved (reception may add a
- * mattress voluntarily); values below it are corrected upward so pricing is
- * never understated.
+ * Normalise a line so its Extra Adults (and Adults when per-room occupancy is set)
+ * reflect the occupancy rules:
+ *   Line Extra Adults = Rooms × Extra Adults Per Room
+ * Manual over-rides above the derived value are preserved so pricing is never understated.
  */
 export function normalizeLineGuests(line: LineItem): LineItem {
-  const derived = deriveLineExtraAdults(line);
-  return { ...line, extra_adults: Math.max(derived, line.extra_adults ?? 0) };
+  const rooms = Math.max(1, Math.floor(line.rooms ?? 1));
+  const adults = line.adults_per_room != null
+    ? rooms * Math.max(1, Math.floor(line.adults_per_room))
+    : (line.adults ?? 0);
+  const nextLine = { ...line, rooms, adults };
+  const derived = deriveLineExtraAdults(nextLine);
+  return { ...nextLine, extra_adults: Math.max(derived, line.extra_adults ?? 0) };
 }
 
 /**
@@ -162,23 +230,28 @@ export function normalizeLineGuests(line: LineItem): LineItem {
  */
 export function expandLineToRooms(line: LineItem): LineItem[] {
   const rooms = Math.max(1, Math.floor(line.rooms ?? 1));
+  const normalized = normalizeLineGuests(line);
   const alloc = allocateRooms({
-    room_type: line.room_type,
+    room_type: normalized.room_type,
     rooms,
-    adults: line.adults ?? 0,
-    children: line.children ?? 0,
+    adults: normalized.adults ?? 0,
+    children: normalized.children ?? 0,
+    adults_per_room: normalized.adults_per_room,
+    extra_adults_per_room: normalized.extra_adults_per_room,
   });
   // Manual extras above the derived total are shared out room-by-room.
   const derivedTotal = alloc.reduce((s, a) => s + a.extra_adults, 0);
-  const manualSurplus = Math.max(0, (line.extra_adults ?? 0) - derivedTotal);
+  const manualSurplus = Math.max(0, (normalized.extra_adults ?? 0) - derivedTotal);
   const surplus = spreadHeads(manualSurplus, rooms, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
-  const drivers = spreadHeads(line.drivers ?? 0, rooms, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
-  const extraBeds = spreadHeads(line.extra_bed ?? 0, rooms, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+  const drivers = spreadHeads(normalized.drivers ?? 0, rooms, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+  const extraBeds = spreadHeads(normalized.extra_bed ?? 0, rooms, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
 
   return alloc.map((a, i) => ({
-    ...line,
+    ...normalized,
     rooms: 1,
     adults: a.adults,
+    adults_per_room: a.adults,
+    extra_adults_per_room: a.extra_adults + (surplus[i] ?? 0),
     children: a.children,
     extra_adults: a.extra_adults + (surplus[i] ?? 0),
     drivers: drivers[i] ?? 0,

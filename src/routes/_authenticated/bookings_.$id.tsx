@@ -13,6 +13,7 @@ import { listBookingActivities, logBookingActivity } from "@/lib/booking-activit
 import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
 import { InvoiceDialog, CompanyBillingDialog } from "@/components/invoice-dialog";
 import { InHouseChargesSection } from "@/components/in-house-charges-section";
+import { SecurityDepositCard } from "@/components/security-deposit-card";
 import { type WhatsAppTemplate } from "@/components/whatsapp-menu";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -474,7 +475,10 @@ function BookingDetail() {
   if (isLoading || !b) return <div className="p-20 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>;
 
   const chargesTotal = sumCharges(charges);
-  const payable = Number(b.amount) + chargesTotal;
+  const heldDeposit = (b as any).security_deposit_status === "held"
+    ? Math.max(0, Number((b as any).security_deposit_amount || 0))
+    : 0;
+  const payable = Number(b.amount) + chargesTotal + heldDeposit;
   const advance = Number(b.advance_paid || 0);
   // Signed balance: negative = overpaid (Guest Credit). Cancelled/No-Show forced to 0.
   // UAT-044: preserve negative sign so UI can render "Guest Credit". Downstream
@@ -803,8 +807,11 @@ function BookingDetail() {
 
             <InHouseChargesSection bookingId={id} />
 
+            <SecurityDepositCard booking={b} onMutated={invalidateAll} />
+
             <PaymentsLedger
               bookingId={id} bookingAmount={Number(b.amount)} chargesTotal={chargesTotal}
+              heldDeposit={heldDeposit}
               advance={Number(b.advance_paid || 0)} balance={balance} customerId={b.customer_id}
               onRequestRefund={(suggested) => {
                 setRefundAmount(suggested);
@@ -2116,16 +2123,26 @@ function BookingCard({ b, items = [], balance, chargesTotal = 0, charges = [] }:
 
       <div className="relative py-3 border-b border-border">
         <h4 className="text-[10px] uppercase tracking-[0.25em] text-gold mb-1.5">Payment Summary</h4>
-        <ul className="text-sm space-y-0.5">
-          <PriceRow label="Room & Stay Total" value={Number(b.amount)} />
-          {chargesTotal > 0 && <PriceRow label="In-House Charges" value={chargesTotal} />}
-          <PriceRow label="Total Payable" value={Number(b.amount) + chargesTotal} />
-          <PriceRow label="Amount Paid" value={-Number(b.advance_paid || 0)} />
-          <li className="flex items-baseline justify-between pt-1.5 mt-1 border-t border-border">
-            <span className="text-sm font-medium">{balance < 0 ? "Guest Credit" : "Balance Due"}</span>
-            <span className={cn("font-display text-lg", balance < 0 ? "text-success" : "text-gold")}>₹{Math.abs(balance).toLocaleString("en-IN")}</span>
-          </li>
-        </ul>
+        {(() => {
+          const depAmt = Math.max(0, Number((b as any).security_deposit_amount || 0));
+          const depStatus = (b as any).security_deposit_status || (depAmt > 0 ? "held" : "none");
+          const heldAmt = depStatus === "held" ? depAmt : 0;
+          return (
+            <ul className="text-sm space-y-0.5">
+              <PriceRow label="Room & Stay Total" value={Number(b.amount)} />
+              {chargesTotal > 0 && <PriceRow label="In-House Charges" value={chargesTotal} />}
+              {depAmt > 0 && (
+                <PriceRow label={`Refundable Security Deposit (${depStatus}, 0% GST)`} value={depAmt} />
+              )}
+              <PriceRow label={heldAmt > 0 ? "Grand Total Payable" : "Total Payable"} value={Number(b.amount) + chargesTotal + heldAmt} />
+              <PriceRow label="Amount Paid" value={-Number(b.advance_paid || 0)} />
+              <li className="flex items-baseline justify-between pt-1.5 mt-1 border-t border-border">
+                <span className="text-sm font-medium">{balance < 0 ? "Guest Credit" : "Balance Due"}</span>
+                <span className={cn("font-display text-lg", balance < 0 ? "text-success" : "text-gold")}>₹{Math.abs(balance).toLocaleString("en-IN")}</span>
+              </li>
+            </ul>
+          );
+        })()}
       </div>
 
 
@@ -2164,8 +2181,8 @@ function PriceRow({ label, value, percent }: { label: string; value: number; per
 
 
 
-function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, advance, balance, customerId, onRequestRefund }: {
-  bookingId: string; bookingAmount: number; chargesTotal?: number; advance: number; balance: number; customerId: string;
+function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposit = 0, advance, balance, customerId, onRequestRefund }: {
+  bookingId: string; bookingAmount: number; chargesTotal?: number; heldDeposit?: number; advance: number; balance: number; customerId: string;
   onRequestRefund?: (suggestedAmount: number) => void;
 }) {
   const qc = useQueryClient();
@@ -2227,7 +2244,10 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, advance, b
         {chargesTotal > 0 && (
           <div className="flex justify-between items-baseline gap-3"><span className="text-muted-foreground">In-House Charges</span><Money value={chargesTotal} size="sm" /></div>
         )}
-        <div className="flex justify-between items-baseline gap-3"><span className="text-muted-foreground">Total Payable</span><Money value={bookingAmount + chargesTotal} size="sm" /></div>
+        {heldDeposit > 0 && (
+          <div className="flex justify-between items-baseline gap-3"><span className="text-muted-foreground">Security Deposit (Held, 0% GST)</span><Money value={heldDeposit} size="sm" /></div>
+        )}
+        <div className="flex justify-between items-baseline gap-3"><span className="text-muted-foreground">{heldDeposit > 0 ? "Grand Total Payable" : "Total Payable"}</span><Money value={bookingAmount + chargesTotal + heldDeposit} size="sm" /></div>
         <div className="flex justify-between items-baseline gap-3"><span className="text-muted-foreground">Total Advance Paid (net of refunds)</span><Money value={advance} size="sm" /></div>
         <div className="flex justify-between items-baseline gap-3 border-t border-border pt-2"><span className="font-medium">{balance < 0 ? "Guest Credit" : "Balance Due"}</span><Money value={Math.abs(balance)} size="lg" className={balance < 0 ? "text-success" : "gold-text-gradient"} /></div>
       </div>

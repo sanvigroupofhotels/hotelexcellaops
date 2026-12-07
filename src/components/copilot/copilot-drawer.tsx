@@ -157,18 +157,42 @@ function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; o
   const p = m.preview;
   if (!p) return null;
   const d = p.draft;
-  const short = p.available < d.rooms;
+  const short = p.shortage;
   const dups = p.duplicates ?? [];
+  const isGroup = p.items.length > 1 || d.rooms > 1 || p.securityDeposit > 0;
   return (
     <div className="mt-2 rounded-xl border border-border bg-card p-3 text-sm space-y-1.5">
       <div className="font-display text-base">{d.guest_name}</div>
       <div className="text-muted-foreground">+91 {d.phone}</div>
       <div>{d.check_in} → {d.check_out} · {isDayUse(d.check_in, d.check_out) ? <span className="text-gold">Day-Use / Transit</span> : <>{p.nights} night{p.nights === 1 ? "" : "s"}</>}</div>
       {isDayUse(d.check_in, d.check_out) && <div className="text-muted-foreground">{d.expected_arrival_time ? `${d.expected_arrival_time} → ` : "Departure "}{d.expected_departure_time}</div>}
-      <div>{d.room_type} × {d.rooms} · {formatGuestParty(d)}</div>
-      <div>Inventory {inr(p.rate)}/night (incl. GST){p.discount > 0 ? ` · Discount ${inr(p.discount)} (${Math.round((p.discount / (p.rate * p.nights * p.draft.rooms)) * 100)}%)` : ""} · Payable {inr(p.total)} · GST {inr(p.taxes)}</div>
-      <div className="font-semibold text-gold">Total {inr(p.total)}</div>
-      <div className={short ? "text-destructive text-xs" : "text-muted-foreground text-xs"}>{p.available} {d.room_type} available</div>
+      {p.legChecks.length > 1 ? (
+        <div className="space-y-1 rounded-lg border border-border/60 bg-secondary/20 p-2 text-xs">
+          {p.legChecks.map((leg, i) => (
+            <div key={i} className="flex items-center justify-between gap-2">
+              <span>{leg.check_in} → {leg.check_out} · {leg.rooms}× {leg.room_type} ({leg.adults_per_room}/rm)</span>
+              <span className={leg.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}>
+                {leg.available} free
+              </span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <>
+          <div>{d.room_type} × {d.rooms} · {formatGuestParty(d)}</div>
+          <div className={short ? "text-destructive text-xs" : "text-muted-foreground text-xs"}>{p.available} {d.room_type} available</div>
+        </>
+      )}
+      <div className="text-xs text-muted-foreground">Stay Tariff {inr(p.total)} (GST {inr(p.taxes)}){p.discount > 0 ? ` · Discount ${inr(p.discount)}` : ""}</div>
+      {p.securityDeposit > 0 && (
+        <div className="text-xs text-muted-foreground">Refundable Deposit (0% GST): {inr(p.securityDeposit)}</div>
+      )}
+      <div className="font-semibold text-gold">Grand Total Payable {inr(p.grandTotal)}</div>
+      {p.advancePaid > 0 && (
+        <div className="text-xs text-muted-foreground">
+          Advance {inr(p.advancePaid)}{p.advanceMode ? ` (${p.advanceMode})` : ""} · <span className="text-foreground font-medium">Balance Due {inr(p.balanceDue)}</span>
+        </div>
+      )}
       {dups.length > 0 && m.status !== "created" && m.status !== "dismissed" && (
         <div role="alert" className="rounded-lg border border-gold/50 bg-gold/10 p-2 text-xs space-y-1">
           <div className="font-semibold text-gold">Guest already has an active stay for overlapping dates</div>
@@ -187,7 +211,8 @@ function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; o
       ) : (
         <div className="flex gap-2 pt-1">
           <Button size="sm" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm(); } finally { setBusy(false); } }}>
-            {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />} {dups.length ? "Proceed Anyway & Create" : "Confirm & Create"}
+            {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+            {dups.length ? "Proceed Anyway & Create" : isGroup ? "Confirm & Create Group Booking" : "Confirm & Create"}
           </Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>Cancel</Button>
         </div>
