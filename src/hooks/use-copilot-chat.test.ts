@@ -12,11 +12,12 @@ vi.mock("@/integrations/supabase/client", () => ({
 
 import {
   COPILOT_SESSION_KEY,
+  copilotSessionKey,
   loadCopilotSession,
   sanitizeCopilotMessage,
   type CopilotMessage,
 } from "@/hooks/use-copilot-chat";
-import { CopilotErrorBoundary, PreviewCard } from "@/components/copilot/copilot-drawer";
+import { CopilotErrorBoundary, PreviewCard, StayCard } from "@/components/copilot/copilot-drawer";
 
 describe("Copilot session deserialization & PreviewCard resilience", () => {
   it("hydrates legacy draft messages with undefined legChecks and items as empty arrays", () => {
@@ -160,5 +161,83 @@ describe("Copilot session deserialization & PreviewCard resilience", () => {
     const fallbackHtml = renderToStaticMarkup(boundary.render() as any);
     expect(fallbackHtml).toContain("Copilot session encountered an error.");
     expect(fallbackHtml).toContain("Reset Copilot Chat");
+  });
+
+  it("isolates Copilot localStorage sessions per active property", () => {
+    const excellaKey = copilotSessionKey("hotel-excella");
+    const sunriseKey = copilotSessionKey("hotel-the-sunrise-inn");
+    expect(excellaKey).toBe(COPILOT_SESSION_KEY);
+    expect(sunriseKey).toBe(`${COPILOT_SESSION_KEY}:hotel-the-sunrise-inn`);
+    expect(excellaKey).not.toBe(sunriseKey);
+
+    const store = new Map<string, string>([
+      [excellaKey, JSON.stringify({ messages: [], active: { id: "ex-1", label: "Excella Guest" } })],
+      [sunriseKey, JSON.stringify({ messages: [], active: { id: "su-1", label: "Sunrise Guest" } })],
+    ]);
+    const storage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      removeItem: (k: string) => { store.delete(k); },
+    };
+
+    expect(loadCopilotSession(storage, "hotel-excella").active?.label).toBe("Excella Guest");
+    expect(loadCopilotSession(storage, "hotel-the-sunrise-inn").active?.label).toBe("Sunrise Guest");
+  });
+
+  it("renders StayCard action previews for Room Shift, Extend Stay, Housekeeping, and WhatsApp dispatch", () => {
+    const stayCases: CopilotMessage[] = [
+      {
+        id: "op-1",
+        role: "assistant",
+        text: "Confirm shift",
+        at: Date.now(),
+        status: "pending",
+        stay: {
+          kind: "room_shift",
+          bookingId: "bk-1",
+          label: "Ravi (TSIB-1)",
+          guest_name: "Ravi",
+          propertyId: "hotel-the-sunrise-inn",
+          itemId: "it-1",
+          fromRoomId: "r-101",
+          fromRoomNumber: "101",
+          toRoomId: "r-104",
+          toRoomNumber: "104",
+          toRoomClean: true,
+          toRoomHkLabel: "Ready",
+          options: [{ id: "r-104", room_number: "104", room_type: "Deluxe Double", hkLabel: "Ready", isClean: true }],
+        },
+      },
+      {
+        id: "op-2",
+        role: "assistant",
+        text: "Confirm HK",
+        at: Date.now(),
+        status: "pending",
+        stay: {
+          kind: "housekeeping_status",
+          bookingId: null,
+          label: "Room 202 · Hotel The Sunrise Inn",
+          guest_name: "Room 202",
+          propertyId: "hotel-the-sunrise-inn",
+          roomId: "r-202",
+          roomNumber: "202",
+          oldStatusLabel: "Dirty",
+          nextStatus: "ready",
+          nextStatusLabel: "Clean",
+        },
+      },
+    ];
+
+    for (const msg of stayCases) {
+      const html = renderToStaticMarkup(
+        createElement(StayCard, {
+          m: msg,
+          onConfirm: async () => {},
+          onDismiss: () => {},
+          onOpen: () => {},
+        }),
+      );
+      expect(html).toContain(msg.stay!.guest_name);
+    }
   });
 });

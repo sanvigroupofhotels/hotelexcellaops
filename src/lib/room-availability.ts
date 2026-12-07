@@ -32,6 +32,8 @@ export interface AvailableRoomsInput {
   exclude_booking_id?: string | null;
   /** Optional: restrict to this room_type / category */
   room_type?: string | null;
+  /** Optional: restrict to rooms belonging to a specific property */
+  property_id?: string | null;
 }
 
 export interface AvailableRoomRow {
@@ -47,14 +49,15 @@ export interface AvailableRoomRow {
  * Two stays overlap when: a.check_in < b.check_out AND b.check_in < a.check_out.
  */
 export async function listAvailableRoomsForStay(input: AvailableRoomsInput): Promise<AvailableRoomRow[]> {
-  const { check_in, check_out, exclude_booking_id, room_type } = input;
+  const { check_in, check_out, exclude_booking_id, room_type, property_id } = input;
   if (!check_in || !check_out || check_in > check_out) return [];
 
-  const roomsQ = supabase
+  let roomsQ = supabase
     .from("rooms")
     .select("id, room_number, room_type, floor")
     .eq("active", true);
-  if (room_type) roomsQ.eq("room_type", room_type);
+  if (room_type) roomsQ = roomsQ.eq("room_type", room_type);
+  if (property_id) roomsQ = roomsQ.eq("property_id", property_id);
 
   // UAT-047: physical occupancy + maintenance both come from the shared
   // occupancy source (`src/lib/occupancy-source.ts`). No inline segment or

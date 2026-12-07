@@ -1,11 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { copilotParse, type CopilotDraft, type CopilotActive, type CopilotUpdate, type CopilotOp } from "@/lib/copilot.functions";
-import { buildCheckInPreview, buildCheckOutPreview, buildPaymentPreview, executeStayOp, type CopilotStayOp } from "@/lib/copilot-stay-ops";
+import {
+  buildCancelPreview,
+  buildCheckInPreview,
+  buildCheckOutPreview,
+  buildDepositOpPreview,
+  buildDiscountPreview,
+  buildExtendStayPreview,
+  buildFolioChargePreview,
+  buildHousekeepingPreview,
+  buildPaymentPreview,
+  buildRoomShiftPreview,
+  buildWhatsAppSharePreview,
+  executeStayOp,
+  type CopilotStayOp,
+} from "@/lib/copilot-stay-ops";
 import { buildUpdatePreview, applyCopilotUpdate, findCopilotMatches, bookingLabel, type CopilotMatch, type CopilotUpdatePreview } from "@/lib/copilot-update";
 import { useQueryClient } from "@tanstack/react-query";
 import { buildCopilotPreview, createCopilotBooking, parseBookingText, type CopilotPreview } from "@/lib/copilot-booking";
 import { toLocalYMD } from "@/lib/utils";
+import { useProperty } from "@/context/property-context";
+import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 
 export type CopilotLang = "en-IN" | "te-IN" | "hi-IN";
 export type CopilotMessage = {
@@ -16,7 +32,12 @@ export type CopilotMessage = {
 };
 
 export const COPILOT_SESSION_KEY = "heos-copilot-session-v1";
-const KEY = COPILOT_SESSION_KEY;
+
+/** Return the localStorage session key isolated per active property. */
+export function copilotSessionKey(propertyId?: string | null): string {
+  const id = (propertyId ?? "").trim();
+  return !id || id === "hotel-excella" ? COPILOT_SESSION_KEY : `${COPILOT_SESSION_KEY}:${id}`;
+}
 
 function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -70,15 +91,17 @@ export type HydratedCopilotSession = {
  */
 export function loadCopilotSession(
   storage?: Pick<Storage, "getItem" | "removeItem"> | null,
+  propertyId?: string | null,
 ): HydratedCopilotSession {
   const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
   if (!store) return { messages: [] };
+  const key = copilotSessionKey(propertyId);
   try {
-    const raw = store.getItem(KEY);
+    const raw = store.getItem(key);
     if (!raw) return { messages: [] };
     const s = JSON.parse(raw);
     if (!s || typeof s !== "object") {
-      try { store.removeItem(KEY); } catch {}
+      try { store.removeItem(key); } catch {}
       return { messages: [] };
     }
     const messages = Array.isArray(s.messages)
@@ -92,13 +115,17 @@ export function loadCopilotSession(
       voiceOn: typeof s.voiceOn === "boolean" ? s.voiceOn : undefined,
     };
   } catch {
-    try { store.removeItem(KEY); } catch {}
+    try { store.removeItem(key); } catch {}
     return { messages: [] };
   }
 }
 
-/** Single active conversation, stored in this browser only. */
+/** Single active conversation, scoped & isolated per property in this browser. */
 export function useCopilotChat() {
+  const { activePropertyId, activeProperty } = useProperty();
+  const roomCategories = usePropertyRoomTypes();
+  const roomCategoryNames = roomCategories.map((c) => c.name);
+  const sessionKey = copilotSessionKey(activePropertyId);
   const [messages, setMessages] = useState<CopilotMessage[]>([]);
   const [draft, setDraft] = useState<CopilotDraft | null>(null);
   const [active, setActive] = useState<CopilotActive>(null);
@@ -128,19 +155,20 @@ export function useCopilotChat() {
   }, []);
 
   useEffect(() => {
-    const s = loadCopilotSession();
-    if (s.messages.length > 0) setMessages(s.messages);
+    loaded.current = false;
+    const s = loadCopilotSession(undefined, activePropertyId);
+    setMessages(s.messages);
     if (s.lang) setLang(s.lang);
-    if (s.draft !== undefined) setDraft(s.draft);
-    if (s.active !== undefined) setActive(s.active);
+    setDraft(s.draft ?? null);
+    setActive(s.active ?? null);
     if (typeof s.voiceOn === "boolean") setVoiceOn(s.voiceOn);
     loaded.current = true;
-  }, []);
+  }, [activePropertyId]);
 
   useEffect(() => {
     if (!loaded.current) return;
-    try { localStorage.setItem(KEY, JSON.stringify({ messages, lang, draft, active, voiceOn })); } catch {}
-  }, [messages, lang, draft, active, voiceOn]);
+    try { localStorage.setItem(sessionKey, JSON.stringify({ messages, lang, draft, active, voiceOn })); } catch {}
+  }, [sessionKey, messages, lang, draft, active, voiceOn]);
 
   const push = (m: Omit<CopilotMessage, "id" | "at">) => {
     setMessages((prev) => [...prev, { ...m, id: makeId(), at: Date.now() }]);
@@ -155,10 +183,21 @@ export function useCopilotChat() {
     setMessages((m) => [...m, user]);
     setThinking(true);
     try {
-      const r: any = await parse({ data: { turns: history, today: toLocalYMD(), draft, active } });
+      const r: any = await parse({
+        data: {
+          turns: history,
+          today: toLocalYMD(),
+          draft,
+          active,
+          property_id: activePropertyId,
+          property_name: activeProperty?.name ?? "Hotel Excella",
+          booking_prefix: activeProperty?.booking_prefix ?? "HEXB-",
+          room_categories: roomCategoryNames,
+        },
+      });
       if (r.query) {
         const { answerCopilotQuery } = await import("@/lib/copilot-queries");
-        const a = await answerCopilotQuery(r.query);
+        const a = await answerCopilotQuery(r.query, activePropertyId);
         if (a.bookingId && a.label) setActive({ id: a.bookingId, label: a.label });
         push({ role: "assistant", text: a.text, bookingId: a.bookingId, status: a.bookingId ? "applied" : undefined });
         return;
@@ -168,7 +207,7 @@ export function useCopilotChat() {
         await runUpdate(r.update, r.reply);
         return;
       }
-      const localParsed = parseBookingText(t, { today: toLocalYMD() });
+      const localParsed = parseBookingText(t, { today: toLocalYMD(), roomCategories: roomCategoryNames });
       const mergedDraft = r.draft
         ? {
             ...r.draft,
@@ -188,7 +227,12 @@ export function useCopilotChat() {
       const isReady = !!(r.ready || (mergedDraft?.guest_name && mergedDraft?.phone?.length === 10 && mergedDraft?.legs?.length));
       let preview: CopilotPreview | undefined;
       if (isReady && mergedDraft) {
-        try { preview = await buildCopilotPreview(mergedDraft); } catch (e: any) {
+        try {
+          preview = await buildCopilotPreview(mergedDraft, {
+            propertyId: activePropertyId,
+            roomCategories: roomCategoryNames,
+          });
+        } catch (e: any) {
           push({ role: "assistant", text: `Couldn't check availability: ${e?.message ?? e}` });
         }
       }
@@ -199,13 +243,13 @@ export function useCopilotChat() {
     } finally {
       setThinking(false);
     }
-  }, [messages, draft, active, thinking, parse]);
+  }, [messages, draft, active, thinking, parse, activePropertyId, activeProperty?.name, activeProperty?.booking_prefix, roomCategoryNames.join("|")]);
 
   /** Resolve target booking, then show an update preview card. */
   const runUpdate = async (u: CopilotUpdate, reply?: string) => {
     let id = active?.id ?? null;
     if (u.target) {
-      const m = await findCopilotMatches(u.target);
+      const m = await findCopilotMatches(u.target, activePropertyId);
       if (m.length === 0) { push({ role: "assistant", text: `I couldn't find an open booking for "${u.target}".` }); return; }
       if (m.length > 1) { push({ role: "assistant", text: "Which booking? Tap one:", matches: m, pendingUpdate: u }); return; }
       id = m[0].id;
@@ -220,17 +264,58 @@ export function useCopilotChat() {
 
   const opPreview = async (id: string, o: CopilotOp, reply?: string) => {
     try {
-      const op = o.kind === "check_in" ? await buildCheckInPreview(id) : o.kind === "check_out" ? await buildCheckOutPreview(id) : await buildPaymentPreview(id, o.amount ?? null, o.mode ?? null, o.utr ?? null);
-      setActive({ id, label: op.label });
+      let op: CopilotStayOp;
+      switch (o.kind) {
+        case "check_in":
+          op = await buildCheckInPreview(id);
+          break;
+        case "check_out":
+          op = await buildCheckOutPreview(id);
+          break;
+        case "payment":
+          op = await buildPaymentPreview(id, o.amount ?? null, o.mode ?? null, o.utr ?? null);
+          break;
+        case "room_shift":
+          op = await buildRoomShiftPreview(id, { targetRoom: o.target_room, currentRoom: o.current_room, propertyId: activePropertyId });
+          break;
+        case "extend_stay":
+          op = await buildExtendStayPreview(id, { additionalNights: o.additional_nights, newCheckoutDate: o.new_checkout_date });
+          break;
+        case "folio_charge":
+          op = await buildFolioChargePreview(id, { amount: o.amount, description: o.description, category: o.category });
+          break;
+        case "apply_discount":
+          op = await buildDiscountPreview(id, { discountAmount: o.discount_amount, discountPercent: o.discount_percent });
+          break;
+        case "security_deposit_op":
+          op = await buildDepositOpPreview(id, { action: o.action, amount: o.amount, mode: o.mode, reason: o.reason });
+          break;
+        case "cancel_booking":
+          op = await buildCancelPreview(id, { reason: o.reason, isNoShow: o.is_no_show });
+          break;
+        case "whatsapp_share":
+          op = await buildWhatsAppSharePreview(id, { shareType: o.share_type, amount: o.amount });
+          break;
+        case "housekeeping_status":
+          op = await buildHousekeepingPreview(o.room_number, o.status, activePropertyId);
+          break;
+      }
+      if (op.bookingId) {
+        setActive({ id: op.bookingId, label: op.label });
+      }
       push({ role: "assistant", text: reply || "Please review and confirm.", stay: op, status: "pending" });
     } catch (e: any) { push({ role: "assistant", text: e?.message ?? "Couldn't prepare that." }); }
   };
 
-  /** Resolve target booking for check-in / check-out / payment. */
+  /** Resolve target booking (or room for housekeeping) before showing Action Preview Card. */
   const runOp = async (o: CopilotOp, reply?: string) => {
+    if (o.kind === "housekeeping_status") {
+      await opPreview("", o, reply);
+      return;
+    }
     let id = active?.id ?? null;
     if (o.target) {
-      const m = await findCopilotMatches(o.target);
+      const m = await findCopilotMatches(o.target, activePropertyId);
       if (m.length === 0) { push({ role: "assistant", text: `I couldn't find an open booking for "${o.target}".` }); return; }
       if (m.length > 1) { push({ role: "assistant", text: "Which booking? Tap one:", matches: m, pendingOp: o }); return; }
       id = m[0].id;
@@ -239,13 +324,35 @@ export function useCopilotChat() {
     await opPreview(id, o, reply);
   };
 
-  const confirmStay = useCallback(async (msgId: string, opts: { collectedBy: string; rooms?: Record<string, string>; overrideDocs?: boolean; settleMode?: string }) => {
+  const confirmStay = useCallback(async (
+    msgId: string,
+    opts: { collectedBy: string; rooms?: Record<string, string>; overrideDocs?: boolean; settleMode?: string; targetRoomId?: string; reason?: string; mode?: string },
+  ) => {
     const msg = messages.find((m) => m.id === msgId);
     if (!msg?.stay) return;
     await executeStayOp(msg.stay, opts, qc);
-    setMessages((prev) => prev.map((m) => (m.id === msgId ? { ...m, status: "applied", bookingId: msg.stay!.bookingId } : m)));
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, status: "applied", bookingId: msg.stay!.bookingId ?? undefined } : m)),
+    );
     const s = msg.stay;
-    push({ role: "assistant", text: s.kind === "check_in" ? `${s.guest_name} is checked in.` : s.kind === "check_out" ? `${s.guest_name} is checked out.` : `Payment recorded for ${s.guest_name}.` });
+    const summaryByKind: Record<CopilotStayOp["kind"], string> = {
+      check_in: `${s.guest_name} is checked in.`,
+      check_out: `${s.guest_name} is checked out.`,
+      payment: `Payment recorded for ${s.guest_name}.`,
+      room_shift: s.kind === "room_shift"
+        ? `Shifted ${s.guest_name} to Room ${s.options.find((o) => o.id === (opts.targetRoomId ?? s.toRoomId))?.room_number ?? s.toRoomNumber ?? "assigned"}.`
+        : "Room shifted.",
+      extend_stay: s.kind === "extend_stay" ? `Stay updated for ${s.guest_name} through ${s.newCheckOut}.` : "Stay updated.",
+      folio_charge: s.kind === "folio_charge" ? `Posted ₹${s.amount.toLocaleString("en-IN")} (${s.description}) to ${s.guest_name}'s folio.` : "Charge posted.",
+      apply_discount: s.kind === "apply_discount" ? `Applied ₹${s.newDiscount.toLocaleString("en-IN")} discount for ${s.guest_name}.` : "Discount applied.",
+      security_deposit_op: s.kind === "security_deposit_op"
+        ? `${s.action === "claim" ? "Claimed incidentals" : "Refunded security deposit"} (₹${s.amount.toLocaleString("en-IN")}) for ${s.guest_name}.`
+        : "Security deposit processed.",
+      housekeeping_status: s.kind === "housekeeping_status" ? `Room ${s.roomNumber} marked ${s.nextStatusLabel}.` : "Housekeeping updated.",
+      cancel_booking: s.kind === "cancel_booking" ? `${s.guest_name}'s booking marked ${s.isNoShow ? "No-Show" : "Cancelled"}.` : "Booking cancelled.",
+      whatsapp_share: `Prepared WhatsApp dispatch for ${s.guest_name}.`,
+    };
+    push({ role: "assistant", text: summaryByKind[s.kind] });
   }, [messages, qc]);
 
   const pickMatch = useCallback(async (msgId: string, b: CopilotMatch) => {
@@ -286,11 +393,11 @@ export function useCopilotChat() {
   }, []);
 
   const clearSession = useCallback(() => {
-    try { localStorage.removeItem(KEY); } catch {}
+    try { localStorage.removeItem(sessionKey); } catch {}
     setMessages([]);
     setDraft(null);
     setActive(null);
-  }, []);
+  }, [sessionKey]);
 
   const speechSupported =
     typeof window !== "undefined" &&

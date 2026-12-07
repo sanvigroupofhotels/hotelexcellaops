@@ -1,28 +1,183 @@
 /**
- * Copilot stay & billing ops. Thin previews over canonical HEOS engines only:
- * check-in → addAssignment + checkInBookingItem, check-out → validateCheckout +
- * checkOutBookingItem, payments → createBookingPayment. No parallel logic.
+ * Copilot stay, room-ops, charge, discount, deposit, housekeeping, cancel & WhatsApp ops.
+ * Thin previews over canonical HEOS engines only (no direct SQL / parallel math):
+ *   check-in        → addAssignment + checkInBookingItem
+ *   check-out       → validateCheckout + checkOutBookingItem
+ *   payment         → createBookingPayment
+ *   room_shift      → listAvailableRoomsForStay + moveBookingItemRoom / addAssignment
+ *   extend_stay     → updateBookingStay (per-night availability check) + pricing recompute
+ *   folio_charge    → createBookingCharge
+ *   apply_discount  → updateBooking + computePricing
+ *   security_deposit→ refundSecurityDeposit / claimSecurityDepositIncidentals
+ *   housekeeping    → setRoomHousekeepingStatus
+ *   cancel_booking  → assertBookingCancellationAllowed + updateBookingStatus
+ *   whatsapp_share  → getGuestPortalUrl + createPaymentLink + confirmationMessage/paymentLinkMessage
  */
 import type { QueryClient } from "@tanstack/react-query";
-import { getBooking } from "@/lib/bookings-api";
-import { listBookingItems } from "@/lib/booking-items-api";
+import {
+  claimSecurityDepositIncidentals,
+  getBooking,
+  refundSecurityDeposit,
+  setBookingStatus,
+  updateBooking,
+} from "@/lib/bookings-api";
+import { listBookingItems, rowToLineItem } from "@/lib/booking-items-api";
 import { listAvailableRoomsForStay } from "@/lib/room-availability";
 import { addAssignment } from "@/lib/booking-room-assignments-api";
-import { checkInBookingItem, checkOutBookingItem } from "@/lib/booking-item-operations-api";
+import {
+  checkInBookingItem,
+  checkOutBookingItem,
+  moveBookingItemRoom,
+} from "@/lib/booking-item-operations-api";
 import { validateCheckout } from "@/lib/checkout-validation";
 import { createBookingPayment } from "@/lib/booking-payments-api";
+import { createBookingCharge } from "@/lib/booking-charges-api";
+import { computePerNightRoomDemand, updateBookingStay } from "@/lib/booking-stay";
+import { getRoomTypeAvailability } from "@/lib/room-inventory";
+import { computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
+import { setRoomHousekeepingStatus, mapDisplayHkStatus, type HousekeepingStatus } from "@/lib/hk-status";
+import { assertBookingCancellationAllowed } from "@/lib/booking-cancellation-access";
+import { logBookingActivity } from "@/lib/booking-activities-api";
 import { refreshAfterBookingMutation } from "@/lib/booking-pricing-sync";
 import { bookingLabel } from "@/lib/copilot-update";
+import { confirmationMessage, paymentLinkMessage, bookingWhatsAppLink } from "@/lib/booking-messages";
+import { getGuestPortalUrl, getPropertyDisplayName } from "@/lib/property-domain";
+import { phoneToWaDigits } from "@/lib/phone";
+import { createPaymentLink } from "@/lib/payment-links.functions";
+import { getActivePropertyIdSnapshot } from "@/context/property-context";
 import { supabase } from "@/integrations/supabase/client";
 
 export type CopilotRoomOpt = { id: string; room_number: string };
-export type CopilotStayItem = { id: string; room_type: string; roomId: string | null; roomNumber: string | null; options: CopilotRoomOpt[] };
+export type CopilotShiftRoomOpt = {
+  id: string;
+  room_number: string;
+  room_type: string;
+  hkLabel: string;
+  isClean: boolean;
+};
+export type CopilotStayItem = {
+  id: string;
+  room_type: string;
+  roomId: string | null;
+  roomNumber: string | null;
+  options: CopilotRoomOpt[];
+};
+
 export type CopilotStayOp =
   | { kind: "check_in"; bookingId: string; label: string; guest_name: string; items: CopilotStayItem[]; docsPending: boolean }
   | { kind: "check_out"; bookingId: string; label: string; guest_name: string; itemIds: string[]; rooms: string[]; balance: number; blocker: string | null }
-  | { kind: "payment"; bookingId: string; label: string; guest_name: string; customer_id: string | null; amount: number; mode: string; utr: string; balance: number };
+  | { kind: "payment"; bookingId: string; label: string; guest_name: string; customer_id: string | null; amount: number; mode: string; utr: string; balance: number }
+  | {
+      kind: "room_shift";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      propertyId: string;
+      itemId: string;
+      fromRoomId: string | null;
+      fromRoomNumber: string;
+      toRoomId: string | null;
+      toRoomNumber: string | null;
+      toRoomClean: boolean;
+      toRoomHkLabel: string;
+      options: CopilotShiftRoomOpt[];
+    }
+  | {
+      kind: "extend_stay";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      oldCheckIn: string;
+      oldCheckOut: string;
+      newCheckOut: string;
+      extraNights: number;
+      oldTotal: number;
+      newTotal: number;
+    }
+  | {
+      kind: "folio_charge";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      category: string;
+      description: string;
+      amount: number;
+    }
+  | {
+      kind: "apply_discount";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      oldDiscount: number;
+      newDiscount: number;
+      discountPercent: number | null;
+      oldTotal: number;
+      newTotal: number;
+      newSubtotal: number;
+      newTaxes: number;
+    }
+  | {
+      kind: "security_deposit_op";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      action: "refund" | "claim";
+      heldAmount: number;
+      amount: number;
+      mode: string;
+      reason: string;
+    }
+  | {
+      kind: "housekeeping_status";
+      bookingId: null;
+      label: string;
+      guest_name: string;
+      propertyId: string;
+      roomId: string;
+      roomNumber: string;
+      oldStatusLabel: string;
+      nextStatus: HousekeepingStatus;
+      nextStatusLabel: "Clean" | "Dirty" | "Under Maintenance";
+    }
+  | {
+      kind: "cancel_booking";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      previousStatus: string;
+      isNoShow: boolean;
+      reason: string;
+      advancePaid: number;
+    }
+  | {
+      kind: "whatsapp_share";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      phone: string;
+      phoneDigits10: string;
+      propertyId: string;
+      shareType: "invoice" | "payment_link" | "confirmation";
+      amount: number | null;
+      portalUrl: string;
+      waUrl: string;
+      messagePreview: string;
+    };
 
 const ymd = (v: any) => String(v ?? "").slice(0, 10);
+
+function ymdAddDays(dateISO: string, n: number): string {
+  const d = new Date(dateISO + "T00:00:00");
+  d.setDate(d.getDate() + n);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function diffDays(a: string, b: string): number {
+  return Math.round((new Date(a + "T00:00:00").getTime() - new Date(b + "T00:00:00").getTime()) / 86400000);
+}
 
 async function base(bookingId: string) {
   const b: any = await getBooking(bookingId);
@@ -31,29 +186,46 @@ async function base(bookingId: string) {
   return { b, rows: rows as any[] };
 }
 
-async function roomNumbers(ids: string[]) {
+async function roomNumbers(ids: string[], propertyId?: string) {
   if (!ids.length) return new Map<string, string>();
-  const { data } = await supabase.from("rooms").select("id, room_number").in("id", ids);
+  let q = supabase.from("rooms").select("id, room_number").in("id", ids);
+  if (propertyId) q = q.eq("property_id", propertyId);
+  const { data } = await q;
   return new Map(((data ?? []) as any[]).map((r) => [r.id, r.room_number]));
 }
 
 export async function buildCheckInPreview(bookingId: string): Promise<CopilotStayOp> {
   const { b, rows } = await base(bookingId);
   if (["Checked-Out", "Cancelled", "No-Show"].includes(b.status)) throw new Error(`This booking is ${b.status}.`);
+  const propertyId = String(b.property_id || getActivePropertyIdSnapshot());
   const todo = rows.filter((r) => (r.item_status ?? "Confirmed") === "Confirmed");
   if (!todo.length) throw new Error(`${b.guest_name} is already checked in.`);
-  const nums = await roomNumbers(todo.map((r) => r.assigned_room_id).filter(Boolean));
+  const nums = await roomNumbers(todo.map((r) => r.assigned_room_id).filter(Boolean), propertyId);
   const ci = ymd(b.check_in), co = ymd(b.check_out);
-  const free = await listAvailableRoomsForStay({ check_in: ci, check_out: co > ci ? co : ci, exclude_booking_id: bookingId });
+  const free = await listAvailableRoomsForStay({
+    check_in: ci,
+    check_out: co > ci ? co : ci,
+    exclude_booking_id: bookingId,
+    property_id: propertyId,
+  });
   let hk = new Map<string, string>();
   if (free.length) {
-    const { data } = await supabase.from("rooms" as any).select("id, housekeeping_status").in("id", free.map((r) => r.id));
+    const { data } = await supabase
+      .from("rooms" as any)
+      .select("id, housekeeping_status")
+      .eq("property_id", propertyId)
+      .in("id", free.map((r) => r.id));
     hk = new Map(((data ?? []) as any[]).map((r) => [r.id, String(r.housekeeping_status ?? "")]));
   }
   const isClean = (id: string) => !/dirty|service|out/i.test(hk.get(id) ?? "");
   const items: CopilotStayItem[] = todo.map((r) => ({
-    id: r.id, room_type: r.room_type, roomId: r.assigned_room_id ?? null, roomNumber: r.assigned_room_id ? nums.get(r.assigned_room_id) ?? null : null,
-    options: r.assigned_room_id ? [] : free.filter((f) => f.room_type === r.room_type && isClean(f.id)).slice(0, 8).map((f) => ({ id: f.id, room_number: f.room_number })),
+    id: r.id,
+    room_type: r.room_type,
+    roomId: r.assigned_room_id ?? null,
+    roomNumber: r.assigned_room_id ? nums.get(r.assigned_room_id) ?? null : null,
+    options: r.assigned_room_id
+      ? []
+      : free.filter((f) => f.room_type === r.room_type && isClean(f.id)).slice(0, 8).map((f) => ({ id: f.id, room_number: f.room_number })),
   }));
   const { listGuestDocuments } = await import("@/lib/guest-documents-api");
   const docs = await listGuestDocuments(bookingId);
@@ -62,25 +234,424 @@ export async function buildCheckInPreview(bookingId: string): Promise<CopilotSta
 
 export async function buildCheckOutPreview(bookingId: string): Promise<CopilotStayOp> {
   const { b, rows } = await base(bookingId);
+  const propertyId = String(b.property_id || getActivePropertyIdSnapshot());
   const inHouse = rows.filter((r) => r.item_status === "Checked-In");
   if (!inHouse.length) throw new Error(`${b.guest_name} is not checked in.`);
-  const nums = await roomNumbers(inHouse.map((r) => r.assigned_room_id).filter(Boolean));
+  const nums = await roomNumbers(inHouse.map((r) => r.assigned_room_id).filter(Boolean), propertyId);
   const v = await validateCheckout(bookingId);
   const over = v.blockers.find((x) => x.code === "overpayment");
-  return { kind: "check_out", bookingId, label: bookingLabel(b), guest_name: b.guest_name, itemIds: inHouse.map((r) => r.id),
-    rooms: inHouse.map((r) => nums.get(r.assigned_room_id) ?? "—"), balance: Math.max(0, Math.round(v.balance)), blocker: over?.message ?? null };
+  return {
+    kind: "check_out",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    itemIds: inHouse.map((r) => r.id),
+    rooms: inHouse.map((r) => nums.get(r.assigned_room_id) ?? "—"),
+    balance: Math.max(0, Math.round(v.balance)),
+    blocker: over?.message ?? null,
+  };
 }
 
-export async function buildPaymentPreview(bookingId: string, amount: number | null, mode: string | null, utr: string | null): Promise<CopilotStayOp> {
+export async function buildPaymentPreview(
+  bookingId: string,
+  amount: number | null,
+  mode: string | null,
+  utr: string | null,
+): Promise<CopilotStayOp> {
   const { b } = await base(bookingId);
   const v = await validateCheckout(bookingId);
   const balance = Math.max(0, Math.round(v.balance));
-  return { kind: "payment", bookingId, label: bookingLabel(b), guest_name: b.guest_name, customer_id: b.customer_id ?? null,
-    amount: amount && amount > 0 ? amount : balance, mode: mode || "Cash", utr: utr ?? "", balance };
+  return {
+    kind: "payment",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    customer_id: b.customer_id ?? null,
+    amount: amount && amount > 0 ? amount : balance,
+    mode: mode || "Cash",
+    utr: utr ?? "",
+    balance,
+  };
+}
+
+/** Preview moving an operational room item to a vacant destination room at the same hotel. */
+export async function buildRoomShiftPreview(
+  bookingId: string,
+  opts: { targetRoom?: string | null; currentRoom?: string | null; propertyId?: string },
+): Promise<CopilotStayOp> {
+  const { b, rows } = await base(bookingId);
+  if (["Checked-Out", "Cancelled", "No-Show"].includes(b.status)) throw new Error(`This booking is ${b.status}.`);
+  const propertyId = opts.propertyId ?? String(b.property_id || getActivePropertyIdSnapshot());
+  const nums = await roomNumbers(rows.map((r) => r.assigned_room_id).filter(Boolean), propertyId);
+
+  let source = opts.currentRoom
+    ? rows.find((r) => nums.get(r.assigned_room_id)?.toLowerCase() === opts.currentRoom?.trim().toLowerCase())
+    : undefined;
+  if (!source) {
+    source = rows.find((r) => r.assigned_room_id && r.item_status === "Checked-In")
+      ?? rows.find((r) => r.assigned_room_id)
+      ?? rows[0];
+  }
+  if (!source) throw new Error("No active room line found on this booking.");
+
+  const fromRoomId: string | null = source.assigned_room_id ?? null;
+  const fromRoomNumber = fromRoomId ? nums.get(fromRoomId) ?? "Unassigned" : "Unassigned";
+  const ci = ymd(source.check_in || b.check_in);
+  const co = ymd(source.check_out || b.check_out);
+
+  const free = await listAvailableRoomsForStay({
+    check_in: ci,
+    check_out: co > ci ? co : ci,
+    exclude_booking_id: bookingId,
+    property_id: propertyId,
+  });
+
+  const { data: propRooms } = await supabase
+    .from("rooms" as any)
+    .select("id, room_number, room_type, housekeeping_status, active")
+    .eq("property_id", propertyId)
+    .eq("active", true);
+  const roomRows = (propRooms ?? []) as any[];
+  const roomById = new Map(roomRows.map((r) => [r.id, r]));
+
+  const hkIsClean = (statusRaw: any) => !/dirty|service|out/i.test(String(statusRaw ?? ""));
+  const options: CopilotShiftRoomOpt[] = free
+    .filter((f) => f.id !== fromRoomId)
+    .map((f) => {
+      const meta = roomById.get(f.id);
+      const hkStatus = meta?.housekeeping_status as HousekeepingStatus | undefined;
+      return {
+        id: f.id,
+        room_number: f.room_number,
+        room_type: f.room_type ?? "Room",
+        hkLabel: mapDisplayHkStatus(hkStatus),
+        isClean: hkIsClean(hkStatus),
+      };
+    })
+    .slice(0, 12);
+
+  let toRoomId: string | null = null;
+  let toRoomNumber: string | null = null;
+  let toRoomClean = true;
+  let toRoomHkLabel = "Ready";
+
+  if (opts.targetRoom) {
+    const cleanTarget = opts.targetRoom.trim();
+    const targetRow = roomRows.find((r) => String(r.room_number).toLowerCase() === cleanTarget.toLowerCase());
+    if (!targetRow) throw new Error(`Room ${cleanTarget} not found at this hotel.`);
+    if (targetRow.id === fromRoomId) throw new Error(`Guest is already assigned to Room ${targetRow.room_number}.`);
+    const isFree = free.some((f) => f.id === targetRow.id);
+    if (!isFree) throw new Error(`Room ${targetRow.room_number} is occupied or blocked for ${ci} → ${co}.`);
+    toRoomId = targetRow.id;
+    toRoomNumber = targetRow.room_number;
+    toRoomHkLabel = mapDisplayHkStatus(targetRow.housekeeping_status);
+    toRoomClean = hkIsClean(targetRow.housekeeping_status);
+  }
+
+  return {
+    kind: "room_shift",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    propertyId,
+    itemId: source.id,
+    fromRoomId,
+    fromRoomNumber,
+    toRoomId,
+    toRoomNumber,
+    toRoomClean,
+    toRoomHkLabel,
+    options,
+  };
+}
+
+/** Preview extending or changing checkout date, running the per-night availability guard and tariff recalculation. */
+export async function buildExtendStayPreview(
+  bookingId: string,
+  opts: { additionalNights?: number | null; newCheckoutDate?: string | null },
+): Promise<CopilotStayOp> {
+  const { b, rows } = await base(bookingId);
+  if (["Checked-Out", "Cancelled", "No-Show"].includes(b.status)) throw new Error(`This booking is ${b.status}.`);
+  const oldIn = ymd(b.check_in);
+  const oldOut = ymd(b.check_out);
+  const newCheckOut = opts.newCheckoutDate
+    ? ymd(opts.newCheckoutDate)
+    : opts.additionalNights && opts.additionalNights > 0
+      ? ymdAddDays(oldOut, opts.additionalNights)
+      : "";
+
+  if (!newCheckOut || newCheckOut <= oldIn) {
+    throw new Error("Provide additional nights or a valid new checkout date.");
+  }
+  const extraNights = diffDays(newCheckOut, oldOut);
+  if (extraNights === 0) throw new Error(`Checkout is already ${oldOut}.`);
+
+  const propertyId = String(b.property_id || getActivePropertyIdSnapshot());
+  const resizedItems = rows.map((r) => {
+    const line = rowToLineItem(r);
+    const itemOut = ymd(r.check_out || oldOut);
+    return {
+      ...line,
+      check_out: itemOut === oldOut ? newCheckOut : itemOut,
+    };
+  });
+
+  // Verify availability using the same per-night peak demand engine as updateBookingStay.
+  const { peakDemand } = computePerNightRoomDemand(resizedItems, oldIn, newCheckOut);
+  if (Object.keys(peakDemand).length > 0) {
+    const avail = await getRoomTypeAvailability({
+      check_in: oldIn,
+      check_out: newCheckOut,
+      exclude_booking_id: bookingId,
+      property_id: propertyId,
+    });
+    const norm = (s: string) => s.trim().replace(/\s+room$/i, "").toLowerCase();
+    for (const [label, need] of Object.entries(peakDemand)) {
+      const row = Object.values(avail.byType).find((r) => norm(r.room_type) === norm(label));
+      const freeCount = row?.available ?? 0;
+      if (freeCount < need) {
+        throw new Error(`Insufficient availability for ${label} through ${newCheckOut} (need ${need}, ${freeCount} available).`);
+      }
+    }
+  }
+
+  const taxRate = Number(b.tax_rate ?? DEFAULT_TAX_RATE) || DEFAULT_TAX_RATE;
+  const discount = Number(b.discount ?? 0) || 0;
+  const p = computePricing(resizedItems, discount, taxRate, {
+    totalOverride: null,
+    taxesIncluded: !!b.taxes_included,
+  });
+
+  return {
+    kind: "extend_stay",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    oldCheckIn: oldIn,
+    oldCheckOut: oldOut,
+    newCheckOut,
+    extraNights,
+    oldTotal: Number(b.amount ?? 0),
+    newTotal: p.total,
+  };
+}
+
+/** Preview posting an incidental / F&B / Extra Bed charge to the folio. */
+export async function buildFolioChargePreview(
+  bookingId: string,
+  opts: { amount?: number | null; description?: string | null; category?: string | null },
+): Promise<CopilotStayOp> {
+  const { b } = await base(bookingId);
+  if (["Cancelled", "No-Show"].includes(b.status)) throw new Error(`This booking is ${b.status}.`);
+  const amount = Math.round(Number(opts.amount ?? 0));
+  if (!(amount > 0)) throw new Error("Specify a valid charge amount greater than ₹0.");
+  const category = (opts.category ?? "").trim() || "Other";
+  const description = (opts.description ?? "").trim() || `${category} charge`;
+  return {
+    kind: "folio_charge",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    category,
+    description,
+    amount,
+  };
+}
+
+/** Preview applying a fixed or percentage discount to an active booking. */
+export async function buildDiscountPreview(
+  bookingId: string,
+  opts: { discountAmount?: number | null; discountPercent?: number | null },
+): Promise<CopilotStayOp> {
+  const { b, rows } = await base(bookingId);
+  if (["Checked-Out", "Cancelled", "No-Show"].includes(b.status)) throw new Error(`This booking is ${b.status}.`);
+  const items = rows.map(rowToLineItem);
+  const taxRate = Number(b.tax_rate ?? DEFAULT_TAX_RATE) || DEFAULT_TAX_RATE;
+  const basePricing = computePricing(items, 0, taxRate, {
+    totalOverride: null,
+    taxesIncluded: !!b.taxes_included,
+  });
+  const oldDiscount = Math.max(0, Number(b.discount ?? 0) || 0);
+
+  let nextDiscount = 0;
+  let pct: number | null = null;
+  if (opts.discountPercent && opts.discountPercent > 0) {
+    pct = Math.min(100, Math.round(opts.discountPercent * 100) / 100);
+    nextDiscount = Math.round((basePricing.itemsTotal * pct) / 100);
+  } else if (opts.discountAmount && opts.discountAmount > 0) {
+    nextDiscount = Math.round(opts.discountAmount);
+  }
+  if (!(nextDiscount > 0)) throw new Error("Specify a discount amount or percentage.");
+  nextDiscount = Math.min(basePricing.itemsTotal, nextDiscount);
+
+  const p = computePricing(items, nextDiscount, taxRate, {
+    totalOverride: null,
+    taxesIncluded: !!b.taxes_included,
+  });
+
+  return {
+    kind: "apply_discount",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    oldDiscount,
+    newDiscount: nextDiscount,
+    discountPercent: pct,
+    oldTotal: Number(b.amount ?? 0),
+    newTotal: p.total,
+    newSubtotal: p.subtotal,
+    newTaxes: p.taxes,
+  };
+}
+
+/** Preview refunding or deducting incidentals from a held refundable security deposit. */
+export async function buildDepositOpPreview(
+  bookingId: string,
+  opts: { action?: "refund" | "claim" | null; amount?: number | null; mode?: string | null; reason?: string | null },
+): Promise<CopilotStayOp> {
+  const { b } = await base(bookingId);
+  const heldAmount = Math.max(0, Number(b.security_deposit_amount ?? 0));
+  if (heldAmount <= 0 || b.security_deposit_status !== "held") {
+    throw new Error(`${b.guest_name} does not have a held security deposit.`);
+  }
+  const action = opts.action === "claim" ? "claim" : "refund";
+  const amount = action === "refund"
+    ? (opts.amount && opts.amount > 0 ? Math.min(heldAmount, Math.round(opts.amount)) : heldAmount)
+    : Math.min(heldAmount, Math.max(0, Math.round(Number(opts.amount ?? 0))));
+  if (action === "claim" && !(amount > 0)) {
+    throw new Error("Specify the incidental deduction amount from the security deposit.");
+  }
+  return {
+    kind: "security_deposit_op",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    action,
+    heldAmount,
+    amount,
+    mode: opts.mode || "Cash",
+    reason: opts.reason?.trim() || (action === "claim" ? "Incidentals / Damage claim" : "Security deposit refunded"),
+  };
+}
+
+/** Preview changing room housekeeping status for a room belonging to the active hotel. */
+export async function buildHousekeepingPreview(
+  roomNumber: string | null | undefined,
+  status: "Clean" | "Dirty" | "Under Maintenance" | null | undefined,
+  propertyId?: string,
+): Promise<CopilotStayOp> {
+  const cleanRoom = (roomNumber ?? "").trim();
+  if (!cleanRoom) throw new Error("Which room number should I update?");
+  const effectivePropertyId = propertyId ?? getActivePropertyIdSnapshot();
+  const { data: room, error } = await supabase
+    .from("rooms" as any)
+    .select("id, room_number, housekeeping_status, property_id")
+    .eq("property_id", effectivePropertyId)
+    .eq("room_number", cleanRoom)
+    .maybeSingle();
+  if (error) throw error;
+  if (!room) throw new Error(`Room ${cleanRoom} not found at this hotel.`);
+  const r = room as any;
+  const targetLabel: "Clean" | "Dirty" | "Under Maintenance" =
+    status === "Dirty" ? "Dirty" : status === "Under Maintenance" ? "Under Maintenance" : "Clean";
+  const nextStatus: HousekeepingStatus =
+    targetLabel === "Dirty" ? "dirty" : targetLabel === "Under Maintenance" ? "out_of_service" : "ready";
+  return {
+    kind: "housekeeping_status",
+    bookingId: null,
+    label: `Room ${r.room_number} · ${getPropertyDisplayName(effectivePropertyId)}`,
+    guest_name: `Room ${r.room_number}`,
+    propertyId: effectivePropertyId,
+    roomId: r.id,
+    roomNumber: r.room_number,
+    oldStatusLabel: mapDisplayHkStatus(r.housekeeping_status),
+    nextStatus,
+    nextStatusLabel: targetLabel,
+  };
+}
+
+/** Preview cancelling or marking a booking as No-Show (Owner/Admin role verified). */
+export async function buildCancelPreview(
+  bookingId: string,
+  opts: { reason?: string | null; isNoShow?: boolean | null },
+): Promise<CopilotStayOp> {
+  await assertBookingCancellationAllowed();
+  const { b } = await base(bookingId);
+  if (["Checked-Out", "Cancelled", "No-Show"].includes(b.status)) {
+    throw new Error(`This booking is already ${b.status}.`);
+  }
+  const isNoShow = Boolean(opts.isNoShow);
+  return {
+    kind: "cancel_booking",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    previousStatus: b.status,
+    isNoShow,
+    reason: opts.reason?.trim() || (isNoShow ? "Guest no-show" : "Guest cancelled"),
+    advancePaid: Math.max(0, Number(b.advance_paid ?? 0) || 0),
+  };
+}
+
+/** Preview preparing a 1-click WhatsApp invoice, portal, confirmation, or payment-link message. */
+export async function buildWhatsAppSharePreview(
+  bookingId: string,
+  opts: { shareType?: "invoice" | "payment_link" | "confirmation" | null; amount?: number | null },
+): Promise<CopilotStayOp> {
+  const { b, rows } = await base(bookingId);
+  const propertyId = String(b.property_id || getActivePropertyIdSnapshot());
+  const portalUrl = getGuestPortalUrl(propertyId, b.portal_token || b.booking_reference || b.id);
+  const propCtx = { id: propertyId, name: getPropertyDisplayName(propertyId) };
+  const shareType = opts.shareType ?? "invoice";
+  const amount = opts.amount && opts.amount > 0 ? Math.round(opts.amount) : null;
+
+  let text: string;
+  if (shareType === "confirmation") {
+    text = confirmationMessage(b, rows, propCtx);
+  } else if (shareType === "payment_link") {
+    text = paymentLinkMessage(b, portalUrl, propCtx) + (amount ? `\n\nAmount requested: ₹${amount.toLocaleString("en-IN")}` : "");
+  } else {
+    text = [
+      `Dear ${(b.guest_name || "Guest").trim()},`,
+      ``,
+      `Please view your booking folio & invoice for ${propCtx.name} (Ref: ${b.booking_reference}):`,
+      portalUrl,
+      ``,
+      `Warm Regards,`,
+      propCtx.name,
+    ].join("\n");
+  }
+
+  return {
+    kind: "whatsapp_share",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    phone: b.phone ?? "",
+    phoneDigits10: phoneToWaDigits(b.phone).slice(-10),
+    propertyId,
+    shareType,
+    amount,
+    portalUrl,
+    waUrl: bookingWhatsAppLink(b, text),
+    messagePreview: text,
+  };
 }
 
 /** Executes through canonical engines; RLS and engine guards apply as the signed-in user. */
-export async function executeStayOp(op: CopilotStayOp, opts: { collectedBy: string; rooms?: Record<string, string>; overrideDocs?: boolean; settleMode?: string }, qc: QueryClient) {
+export async function executeStayOp(
+  op: CopilotStayOp,
+  opts: {
+    collectedBy: string;
+    rooms?: Record<string, string>;
+    overrideDocs?: boolean;
+    settleMode?: string;
+    targetRoomId?: string;
+    reason?: string;
+    mode?: string;
+  },
+  qc: QueryClient,
+) {
   if (op.kind === "check_in") {
     for (const it of op.items) {
       const roomId = it.roomId ?? opts.rooms?.[it.id];
@@ -92,12 +663,138 @@ export async function executeStayOp(op: CopilotStayOp, opts: { collectedBy: stri
     if (op.balance > 0) {
       if (!opts.settleMode) throw new Error(`Balance ₹${op.balance} is due. Pick a payment mode to settle.`);
       const { data: bk } = await supabase.from("bookings").select("customer_id").eq("id", op.bookingId).maybeSingle();
-      await createBookingPayment({ booking_id: op.bookingId, customer_id: (bk as any)?.customer_id ?? null, amount: op.balance, payment_mode: opts.settleMode, collected_by: opts.collectedBy, notes: "Settled at checkout via Copilot" });
+      await createBookingPayment({
+        booking_id: op.bookingId,
+        customer_id: (bk as any)?.customer_id ?? null,
+        amount: op.balance,
+        payment_mode: opts.settleMode,
+        collected_by: opts.collectedBy,
+        notes: "Settled at checkout via Copilot",
+      });
     }
     for (const id of op.itemIds) await checkOutBookingItem(id);
-  } else {
-    await createBookingPayment({ booking_id: op.bookingId, customer_id: op.customer_id, amount: op.amount, payment_mode: op.mode, collected_by: opts.collectedBy, utr: op.utr || null, notes: "Recorded via Copilot" });
+  } else if (op.kind === "payment") {
+    await createBookingPayment({
+      booking_id: op.bookingId,
+      customer_id: op.customer_id,
+      amount: op.amount,
+      payment_mode: op.mode,
+      collected_by: opts.collectedBy,
+      utr: op.utr || null,
+      notes: "Recorded via Copilot",
+    });
+  } else if (op.kind === "room_shift") {
+    const destRoomId = opts.targetRoomId ?? op.toRoomId;
+    if (!destRoomId) throw new Error("Pick a vacant destination room.");
+    if (op.fromRoomId) {
+      await moveBookingItemRoom({ itemId: op.itemId, newRoomId: destRoomId });
+    } else {
+      await addAssignment(op.bookingId, destRoomId, { item_id: op.itemId });
+    }
+  } else if (op.kind === "extend_stay") {
+    await updateBookingStay({
+      booking_id: op.bookingId,
+      new_check_out: op.newCheckOut,
+      source: "manual",
+      page: "copilot",
+    });
+  } else if (op.kind === "folio_charge") {
+    await createBookingCharge({
+      booking_id: op.bookingId,
+      category: op.category,
+      other_description: op.description,
+      quantity: 1,
+      unit_price: op.amount,
+      added_by: opts.collectedBy,
+      notes: "Added via HEOS Copilot",
+    });
+  } else if (op.kind === "apply_discount") {
+    await updateBooking(op.bookingId, {
+      discount: op.newDiscount,
+      amount: op.newTotal,
+      subtotal: op.newSubtotal,
+      taxes: op.newTaxes,
+      total_override: null,
+    });
+    await logBookingActivity({
+      booking_id: op.bookingId,
+      action: "booking_updated",
+      notes: `Discount updated via Copilot: ₹${op.oldDiscount} → ₹${op.newDiscount}`,
+    }).catch(() => {});
+  } else if (op.kind === "security_deposit_op") {
+    const mode = opts.mode || op.mode || "Cash";
+    const reason = opts.reason?.trim() || op.reason;
+    if (op.action === "claim") {
+      await claimSecurityDepositIncidentals({
+        bookingId: op.bookingId,
+        claimAmount: op.amount,
+        description: reason,
+        refundRemainder: op.heldAmount > op.amount,
+        refundMode: mode,
+        notes: `Processed via HEOS Copilot · ${reason}`,
+      });
+    } else {
+      await refundSecurityDeposit({
+        bookingId: op.bookingId,
+        refundMode: mode,
+        notes: reason,
+      });
+    }
+  } else if (op.kind === "housekeeping_status") {
+    await setRoomHousekeepingStatus({
+      roomId: op.roomId,
+      next: op.nextStatus,
+      reason: "Updated via HEOS Copilot",
+      actorName: opts.collectedBy,
+    });
+    qc.invalidateQueries({ queryKey: ["house-view"] });
+    qc.invalidateQueries({ queryKey: ["rooms"] });
+    return;
+  } else if (op.kind === "cancel_booking") {
+    await assertBookingCancellationAllowed();
+    const reason = opts.reason?.trim() || op.reason;
+    if (!op.isNoShow && reason) {
+      await supabase.from("bookings" as any).update({ cancel_reason: reason } as any).eq("id", op.bookingId);
+    }
+    const targetStatus = op.isNoShow ? "No-Show" : "Cancelled";
+    await setBookingStatus(op.bookingId, targetStatus as any);
+    await logBookingActivity({
+      booking_id: op.bookingId,
+      action: op.isNoShow ? "no_show" : "cancelled",
+      from_status: op.previousStatus,
+      to_status: targetStatus,
+      notes: reason ? `${reason} (via HEOS Copilot)` : "Processed via HEOS Copilot",
+    }).catch(() => {});
+  } else if (op.kind === "whatsapp_share") {
+    let url = op.waUrl;
+    if (op.shareType === "payment_link" && op.amount && op.amount > 0 && op.phoneDigits10.length === 10) {
+      try {
+        const res = await createPaymentLink({
+          data: {
+            amount: op.amount,
+            guest_name: op.guest_name,
+            phone: op.phoneDigits10,
+            purpose: `Stay payment · ${op.label}`,
+            expiry: "24h",
+            property_id: op.propertyId,
+          },
+        });
+        if (res?.short_url) {
+          const text = `${op.messagePreview}\n\nRazorpay Payment Link: ${res.short_url}`;
+          url = `https://wa.me/91${op.phoneDigits10}?text=${encodeURIComponent(text)}`;
+        }
+      } catch {
+        // Fallback to guest portal payment link if Razorpay keys aren't configured
+      }
+    }
+    if (typeof window !== "undefined") {
+      window.open(url, "_blank", "noopener");
+    }
+    return;
   }
-  await refreshAfterBookingMutation(qc, op.bookingId);
+
+  if (op.bookingId) {
+    await refreshAfterBookingMutation(qc, op.bookingId);
+  }
   qc.invalidateQueries();
 }
