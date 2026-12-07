@@ -88,6 +88,8 @@ export function rowToLineItem(it: BookingItemRow): LineItem {
     breakfast_included: it.breakfast_included,
     extra_bed: it.extra_bed,
     rate: Number(it.rate),
+    adults_per_room: it.adults,
+    extra_adults_per_room: it.extra_adults ?? 0,
     early_check_in: it.early_check_in ?? false,
     early_check_in_slot: (it.early_check_in_slot ?? null) as EarlyCheckInSlot | null,
     late_check_out: it.late_check_out ?? false,
@@ -111,6 +113,32 @@ export async function listBookingItems(booking_id: string) {
   return (data ?? []) as unknown as BookingItemRow[];
 }
 
+function toPersistedItemFields(line: BookingItemInput, position: number) {
+  return {
+    position,
+    room_type: line.room_type,
+    rooms: 1,
+    adults: line.adults,
+    children: line.children,
+    check_in: line.check_in,
+    check_out: line.check_out,
+    breakfast_included: line.breakfast_included,
+    extra_bed: line.extra_bed,
+    rate: line.rate,
+    subtotal: computeBookingItemSubtotal(line),
+    notes: line.notes ?? null,
+    early_check_in: line.early_check_in,
+    early_check_in_slot: line.early_check_in ? line.early_check_in_slot : null,
+    late_check_out: line.late_check_out,
+    late_check_out_slot: line.late_check_out ? line.late_check_out_slot : null,
+    early_check_in_override: line.early_check_in ? (line.early_check_in_override ?? null) : null,
+    late_check_out_override: line.late_check_out ? (line.late_check_out_override ?? null) : null,
+    pet_size: line.pet_size,
+    extra_adults: line.extra_adults,
+    drivers: line.drivers,
+  };
+}
+
 export async function addBookingItems(booking_id: string, items: BookingItemInput[]) {
   if (items.length === 0) return [];
   let position = 0;
@@ -121,27 +149,7 @@ export async function addBookingItems(booking_id: string, items: BookingItemInpu
   const rows = items.flatMap((it) =>
     expandLineToRooms(it).map((perRoom) => ({
       booking_id,
-      position: position++,
-      room_type: perRoom.room_type,
-      rooms: 1,
-      adults: perRoom.adults,
-      children: perRoom.children,
-      check_in: perRoom.check_in,
-      check_out: perRoom.check_out,
-      breakfast_included: perRoom.breakfast_included,
-      extra_bed: perRoom.extra_bed,
-      rate: perRoom.rate,
-      subtotal: computeBookingItemSubtotal(perRoom),
-      notes: perRoom.notes ?? null,
-      early_check_in: perRoom.early_check_in,
-      early_check_in_slot: perRoom.early_check_in ? perRoom.early_check_in_slot : null,
-      late_check_out: perRoom.late_check_out,
-      late_check_out_slot: perRoom.late_check_out ? perRoom.late_check_out_slot : null,
-      early_check_in_override: perRoom.early_check_in ? (perRoom.early_check_in_override ?? null) : null,
-      late_check_out_override: perRoom.late_check_out ? (perRoom.late_check_out_override ?? null) : null,
-      pet_size: perRoom.pet_size,
-      extra_adults: perRoom.extra_adults,
-      drivers: perRoom.drivers,
+      ...toPersistedItemFields(perRoom, position++),
     })),
   );
   const { data, error } = await supabase.from("booking_items" as any).insert(rows as any).select();
@@ -171,14 +179,10 @@ export async function replaceBookingItems(booking_id: string, items: BookingItem
       }
       continue;
     }
-    const { error } = await supabase.from("booking_items" as any).update({
-      ...line, rooms: 1, position,
-      subtotal: computeBookingItemSubtotal(line),
-      early_check_in_slot: line.early_check_in ? line.early_check_in_slot : null,
-      late_check_out_slot: line.late_check_out ? line.late_check_out_slot : null,
-      early_check_in_override: line.early_check_in ? (line.early_check_in_override ?? null) : null,
-      late_check_out_override: line.late_check_out ? (line.late_check_out_override ?? null) : null,
-    } as any).eq("id", existing.id).eq("booking_id", booking_id);
+    const { error } = await supabase.from("booking_items" as any)
+      .update(toPersistedItemFields(line, position) as any)
+      .eq("id", existing.id)
+      .eq("booking_id", booking_id);
     if (error) throw error;
   }
   if (plan.removableIds.length) {

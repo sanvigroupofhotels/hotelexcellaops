@@ -38,6 +38,9 @@ export interface QuoteRoomSelection {
   name: string;
   count: number;
   rate: number;
+  extraAdultsPerRoom?: number;
+  checkIn?: string;
+  checkOut?: string;
 }
 
 export function buildQuoteEstimateSummary(input: {
@@ -49,6 +52,7 @@ export function buildQuoteEstimateSummary(input: {
   taxRatePercent: number;
   checkIn: string;
   checkOut: string;
+  securityDeposit?: number;
 }) {
   const nights = Math.max(1, input.nights);
   const ratePct = Number.isFinite(input.taxRatePercent) ? Math.max(0, Math.min(100, input.taxRatePercent)) : DEFAULT_TAX_RATE * 100;
@@ -56,42 +60,64 @@ export function buildQuoteEstimateSummary(input: {
 
   const lineItems = input.rooms
     .filter((r) => r.count > 0)
-    .map((r) => ({
-      room_type: r.name,
-      rooms: r.count,
-      adults: r.count * 2,
-      children: 0,
-      check_in: input.checkIn,
-      check_out: input.checkOut,
-      breakfast_included: false,
-      extra_bed: 0,
-      rate: Math.max(0, Number(r.rate) || 0),
-      early_check_in: false,
-      early_check_in_slot: null,
-      late_check_out: false,
-      late_check_out_slot: null,
-      pet_size: "none" as const,
-      extra_adults: 0,
-      drivers: 0,
-    }));
+    .map((r) => {
+      const ci = r.checkIn || input.checkIn;
+      const co = r.checkOut || input.checkOut;
+      const perRoomExtra = Math.max(0, Math.floor(Number(r.extraAdultsPerRoom) || 0));
+      return {
+        room_type: r.name,
+        rooms: r.count,
+        adults: r.count * (2 + perRoomExtra),
+        adults_per_room: 2 + perRoomExtra,
+        extra_adults_per_room: perRoomExtra,
+        children: 0,
+        check_in: ci,
+        check_out: co,
+        breakfast_included: false,
+        extra_bed: 0,
+        rate: Math.max(0, Number(r.rate) || 0),
+        early_check_in: false,
+        early_check_in_slot: null,
+        late_check_out: false,
+        late_check_out_slot: null,
+        pet_size: "none" as const,
+        extra_adults: r.count * perRoomExtra,
+        drivers: 0,
+      };
+    });
 
-  const roomRent = lineItems.reduce((sum, li) => sum + li.rate * li.rooms * nights, 0);
-  const extraCharge = Math.max(0, input.extraAdults) * 500 * nights;
+  const roomRent = lineItems.reduce((sum, li) => {
+    const start = new Date(`${li.check_in}T00:00:00`).getTime();
+    const end = new Date(`${li.check_out}T00:00:00`).getTime();
+    const liNights = Number.isFinite(start) && Number.isFinite(end) ? Math.max(1, Math.round((end - start) / 86_400_000)) : nights;
+    return sum + li.rate * li.rooms * liNights;
+  }, 0);
+  const perRoomExtraCharge = lineItems.reduce((sum, li) => {
+    const start = new Date(`${li.check_in}T00:00:00`).getTime();
+    const end = new Date(`${li.check_out}T00:00:00`).getTime();
+    const liNights = Number.isFinite(start) && Number.isFinite(end) ? Math.max(1, Math.round((end - start) / 86_400_000)) : nights;
+    return sum + li.extra_adults * 500 * liNights;
+  }, 0);
+  const extraCharge = perRoomExtraCharge + Math.max(0, input.extraAdults) * 500 * nights;
   const timingCharge = (Number(input.early) + Number(input.late)) * 500;
+  const securityDeposit = Math.max(0, Math.round(Number(input.securityDeposit) || 0));
   const basePricing = lineItems.length > 0
-    ? computePricing(lineItems, 0, taxRate, { taxesIncluded: false })
+    ? computePricing(lineItems.map((li) => ({ ...li, extra_adults: 0, adults: li.rooms * 2 })), 0, taxRate, { taxesIncluded: false })
     : { subtotal: 0, taxes: 0, total: 0 };
 
-  // Include estimator's quick add-ons using the exact same taxRate rounding rule
+  // Security deposit is strictly excluded from taxable subtotal and GST.
   const subtotal = basePricing.subtotal + extraCharge + timingCharge;
   const gst = Math.round(subtotal * taxRate);
+  const total = subtotal + gst;
   return {
     roomRent,
     extraCharge,
     timingCharge,
     subtotal,
     gst,
-    total: subtotal + gst,
+    total,
+    securityDeposit,
+    grandTotal: total + securityDeposit,
     taxRatePercent: ratePct,
   };
 }
@@ -106,22 +132,28 @@ export function buildQuoteShareText(input: {
   rooms: QuoteRoomSelection[];
   summary: ReturnType<typeof buildQuoteEstimateSummary>;
   childrenCount: number;
+  securityDeposit?: number;
 }): string {
   const isDefault = !input.propertyId || input.propertyId === DEFAULT_PROPERTY_ID;
   const hotelTitle = (input.propertyName || getPropertyDisplayName(input.propertyId)).trim().toUpperCase();
   const contactPhone = (input.phone ?? "").trim() || (isDefault ? DEFAULT_RECEPTION_PHONE : "");
   const inr = (v: number) => "₹" + v.toLocaleString("en-IN", { maximumFractionDigits: 0 });
+  const deposit = Math.max(0, Number(input.securityDeposit ?? input.summary.securityDeposit) || 0);
   return [
     `✨ ${hotelTitle} — STAY QUOTE ✨`,
     `Check-in: ${input.checkInDisplay} | Check-out: ${input.checkOutDisplay} (${input.nights}${input.nights === 1 ? " night)" : " nights)"}`,
     ...input.rooms
       .filter((r) => r.count > 0)
-      .map((r) => `${r.count} × ${r.name} · ${inr(r.rate)}/night`),
+      .map((r) => `${r.count} × ${r.name}${r.extraAdultsPerRoom ? ` (+${r.extraAdultsPerRoom} extra/room)` : ""} · ${inr(r.rate)}/night`),
     `Room rent: ${inr(input.summary.roomRent)}`,
     ...(input.summary.extraCharge ? [`Extra adults: ${inr(input.summary.extraCharge)}`] : []),
     ...(input.summary.timingCharge ? [`Timing charges: ${inr(input.summary.timingCharge)}`] : []),
     `Estimated GST (${input.summary.taxRatePercent}%): ${inr(input.summary.gst)}`,
-    `Estimated total: ${inr(input.summary.total)}`,
+    `Accommodation total: ${inr(input.summary.total)}`,
+    ...(deposit > 0 ? [
+      `Refundable security deposit (0% GST): ${inr(deposit)}`,
+      `Grand total payable: ${inr(input.summary.total + deposit)}`,
+    ] : []),
     `Children: ${input.childrenCount} (subject to hotel policy)`,
     ...(contactPhone ? [`For availability and confirmation, contact reception: ${contactPhone}`] : []),
     "Rates are an estimate and subject to availability and applicable taxes.",

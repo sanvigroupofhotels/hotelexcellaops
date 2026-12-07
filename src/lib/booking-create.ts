@@ -35,7 +35,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { createCustomer } from "@/lib/customers-api";
 import { createBooking, type BookingInput, type BookingRow } from "@/lib/bookings-api";
 import { addBookingItems, type BookingItemInput } from "@/lib/booking-items-api";
-import { aggregateGuests } from "@/lib/pricing";
+import { aggregateGuests, computeBookingDatesFromItems } from "@/lib/pricing";
+import { summarizeActiveBookingRoomDetails } from "@/lib/booking-pricing-sync";
 import { canAccessFrontdeskData } from "@/lib/access-policy";
 
 export interface SubmitNewBookingInput {
@@ -84,8 +85,22 @@ export async function submitNewBooking(input: SubmitNewBookingInput): Promise<Su
     createdCustomerId = created.id;
   }
 
+  const derivedDates = input.items.length > 0
+    ? computeBookingDatesFromItems(input.items, { check_in: input.booking.check_in, check_out: input.booking.check_out })
+    : { check_in: input.booking.check_in, check_out: input.booking.check_out };
+  const derivedRoomDetails = input.items.length > 0
+    ? summarizeActiveBookingRoomDetails(input.items as any[])
+    : null;
+  const depositAmt = Math.max(0, Number(input.booking.security_deposit_amount ?? 0) || 0);
+  const depositStatus = input.booking.security_deposit_status ?? (depositAmt > 0 ? "held" : "none");
+
   const payload: BookingInput = {
     ...input.booking,
+    check_in: derivedDates.check_in,
+    check_out: derivedDates.check_out,
+    room_details: input.booking.room_details || derivedRoomDetails || null,
+    security_deposit_amount: depositAmt,
+    security_deposit_status: depositStatus,
     // Booking header always stores the party total across every room line.
     ...(() => {
       const g = aggregateGuests(input.items as any, input.booking as any);

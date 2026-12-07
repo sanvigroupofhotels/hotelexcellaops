@@ -140,6 +140,18 @@ export function PricingBreakdownCard({
         )}
       </div>
 
+      {pricing.securityDeposit > 0 && (
+        <div className="mt-2 pt-2 border-t border-border/60 space-y-1">
+          <Row label="Refundable Security Deposit (0% GST)" value={pricing.securityDeposit} />
+          <div className="flex items-baseline justify-between gap-2 pt-0.5">
+            <span className="text-sm font-medium text-foreground">Grand Total Payable</span>
+            <span className="font-display text-xl text-gold tabular-nums">
+              ₹{pricing.grandTotal.toLocaleString("en-IN")}
+            </span>
+          </div>
+        </div>
+      )}
+
       {editable && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
           <label className="inline-flex items-center gap-1.5 cursor-pointer">

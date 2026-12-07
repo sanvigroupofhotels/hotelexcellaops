@@ -18,7 +18,7 @@
  */
 import { motion } from "framer-motion";
 import { useEffect, useState } from "react";
-import { User, Phone, Mail, Users, CalendarDays, Bed, ChevronDown, ChevronRight } from "lucide-react";
+import { User, Phone, Mail, Users, CalendarDays, ChevronDown, ChevronRight } from "lucide-react";
 import {
   roomTypes,
   LEAD_SOURCES,
@@ -26,9 +26,6 @@ import {
   type LateCheckOutSlot,
   type PetSize,
 } from "@/lib/mock-data";
-import { NumField } from "@/components/num-field";
-import { RoomStepper } from "@/components/room-stepper";
-import { PolicyFields } from "@/components/policy-fields";
 import {
   LineItemsEditor,
   lineItemsTotal,
@@ -36,9 +33,9 @@ import {
   type LineItem,
 } from "@/components/line-items-editor";
 import { useMasterData } from "@/hooks/use-master-data";
-import { useRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
 import { cn, toLocalYMD, localYMDOffset } from "@/lib/utils";
 import { normalizeLineGuests } from "@/lib/guest-allocation";
+import { aggregateGuests, computeBookingDatesFromItems } from "@/lib/pricing";
 import { PhoneField } from "@/components/phone-field";
 import { resolveEarlyCheckInWindow, resolveLateCheckOutWindow } from "@/lib/expected-times";
 import { departureAfterDateChange, isDayUse } from "@/lib/day-use";
@@ -76,9 +73,12 @@ export interface SharedStayValue {
   expected_arrival_time: string;
   expected_departure_time: string;
 
-  // 3. Room & Extras (primary room)
+  // 3. Room & Schedule fields (Line 1 adapter)
   room_type: string;
   rooms: number;
+  rate?: number | null;
+  adults_per_room?: number;
+  extra_adults_per_room?: number;
   extra_bed: number;
   breakfast_included: boolean;
   extra_breakfast_guests: number;
@@ -93,6 +93,9 @@ export interface SharedStayValue {
   pet_charges: boolean;
   extra_adults: number;
   drivers: number;
+  line1_check_in?: string;
+  line1_check_out?: string;
+  line1_notes?: string | null;
 
   // 5. Additional
   discount: number;
@@ -108,13 +111,15 @@ export function emptyStayValue(): SharedStayValue {
     adults: 2, children: 0, guests: 2,
     check_in: today, check_out: tomorrow,
     expected_arrival_time: "", expected_departure_time: "",
-    room_type: roomTypes[0].name, rooms: 1, extra_bed: 0,
+    room_type: roomTypes[0].name, rooms: 1, rate: null,
+    adults_per_room: 2, extra_adults_per_room: 0, extra_bed: 0,
     breakfast_included: false, extra_breakfast_guests: 0,
     early_check_in: false, early_check_in_slot: null,
     late_check_out: false, late_check_out_slot: null,
     early_check_in_override: null, late_check_out_override: null,
     pet_size: "none", pet_charges: false,
     extra_adults: 0, drivers: 0,
+    line1_check_in: today, line1_check_out: tomorrow, line1_notes: null,
     discount: 0, internal_notes: "",
   };
 }
@@ -123,16 +128,21 @@ export function emptyStayValue(): SharedStayValue {
 export function primaryToLineItem(v: SharedStayValue, rate: number): LineItem {
   // Normalised through the Guest Allocation Engine so the primary line's Extra
   // Adults match what will be persisted per room — no post-save total jump.
+  const effectiveRate = v.rate != null && Number.isFinite(v.rate) ? v.rate : rate;
+  const lineCheckIn = v.line1_check_in || v.check_in;
+  const lineCheckOut = v.line1_check_out || v.check_out;
   return normalizeLineGuests({
     room_type: v.room_type,
     rooms: v.rooms,
     adults: v.adults,
+    adults_per_room: v.adults_per_room,
+    extra_adults_per_room: v.extra_adults_per_room,
     children: v.children,
-    check_in: v.check_in,
-    check_out: v.check_out,
+    check_in: lineCheckIn,
+    check_out: lineCheckOut,
     breakfast_included: v.breakfast_included,
     extra_bed: v.extra_bed,
-    rate,
+    rate: effectiveRate,
     early_check_in: v.early_check_in,
     early_check_in_slot: v.early_check_in ? v.early_check_in_slot : null,
     late_check_out: v.late_check_out,
@@ -142,18 +152,25 @@ export function primaryToLineItem(v: SharedStayValue, rate: number): LineItem {
     pet_size: v.pet_size,
     extra_adults: v.extra_adults,
     drivers: v.drivers,
+    notes: v.line1_notes ?? null,
   });
 }
 
 /** Adopt a primary-room LineItem back into SharedStayValue (for editing a booking). */
 export function lineItemToPrimary(it: LineItem): Partial<SharedStayValue> {
+  const rooms = Math.max(1, it.rooms || 1);
   return {
     room_type: it.room_type,
-    rooms: it.rooms,
+    rooms,
+    rate: Number.isFinite(it.rate) ? it.rate : null,
     adults: it.adults,
+    adults_per_room: it.adults_per_room ?? Math.max(1, Math.round((it.adults || 2 * rooms) / rooms)),
+    extra_adults_per_room: it.extra_adults_per_room ?? Math.max(0, Math.round((it.extra_adults || 0) / rooms)),
     children: it.children,
     check_in: it.check_in,
     check_out: it.check_out,
+    line1_check_in: it.check_in,
+    line1_check_out: it.check_out,
     breakfast_included: it.breakfast_included,
     extra_bed: it.extra_bed,
     early_check_in: it.early_check_in,
@@ -166,6 +183,7 @@ export function lineItemToPrimary(it: LineItem): Partial<SharedStayValue> {
     pet_charges: it.pet_size !== "none",
     extra_adults: it.extra_adults,
     drivers: it.drivers,
+    line1_notes: it.notes ?? null,
   };
 }
 
@@ -187,49 +205,68 @@ export interface StayFormSectionsProps {
   mode?: "quote" | "booking";
   /** Hide the trailing Additional (discount + internal notes) card. Hosts can render their own. */
   hideAdditional?: boolean;
-  /** Hide the Additional Rooms / Split Stay card. Hosts can render <AdditionalRoomsCollapsibleCard /> in their own slot. */
+  /** Legacy prop kept for backwards compatibility; schedule is unified in StayFormSections. */
   hideExtras?: boolean;
+  /** Resolved nightly rate for Line #1 when not manually overridden on the line. */
+  primaryRate?: number;
   /** When editing an existing booking, exclude it from the live inventory check. */
   excludeBookingId?: string | null;
 }
 
 export function StayFormSections({
-  value, onChange, extras, onExtrasChange, customerSlot, nightsLabel, hideAdditional, hideExtras, excludeBookingId, mode,
+  value, onChange, extras, onExtrasChange, customerSlot, nightsLabel, hideAdditional, excludeBookingId, mode, primaryRate,
 }: StayFormSectionsProps) {
 
   const update = <K extends keyof SharedStayValue>(k: K, v: SharedStayValue[K]) =>
     onChange({ ...value, [k]: v });
-  // Atomic multi-field write — prevents the closure-based clobber that
-  // occurred when PolicyFields called `update(...)` twice in a row for paired
-  // fields (e.g. early_check_in + early_check_in_slot, pet_size + pet_charges).
-  const apply = (patch: Partial<SharedStayValue>) => onChange({ ...value, ...patch });
-  const dayUse = mode === "booking" && isDayUse(value.check_in, value.check_out);
-  const updateDate = (key: "check_in" | "check_out", date: string) => {
-    const next = { ...value, [key]: date };
-    if (mode === "booking") next.expected_departure_time = departureAfterDateChange(next.check_in, next.check_out, value.expected_departure_time);
-    onChange(next);
-  };
 
   // Single source of truth: Master Data → lead_source. Hardcoded LEAD_SOURCES used only as fallback.
   const { values: leadSources, labels: leadLabels } = useMasterData("lead_source", [...LEAD_SOURCES]);
-  // Ensure the currently-selected value is always visible even if it has been deactivated.
   const leadOptions = leadSources.includes(value.lead_source) ? leadSources : [value.lead_source, ...leadSources].filter(Boolean);
 
-  // Live inventory — same helper used by Quick Booking + any future widget.
-  // Auto-refreshes on date change AND on any mutation that invalidates the
-  // bookings/assignments/maintenance keys (Create/Edit/Cancel/Delete/Extend).
-  const { data: availability } = useRoomTypeAvailability(value.check_in, value.check_out, excludeBookingId ?? null);
-  const cap = maxSelectableRooms(availability, value.room_type, 0);
   const propertyRoomTypes = usePropertyRoomTypes();
   const roomTypeKey = propertyRoomTypes.map((r) => r.name).join("|");
   useEffect(() => {
     // Switching hotels must never keep the other hotel's category selected.
     if (propertyRoomTypes.length && !propertyRoomTypes.some((r) => r.name === value.room_type)) {
-      onChange({ ...value, room_type: propertyRoomTypes[0].name });
+      onChange({
+        ...value,
+        room_type: propertyRoomTypes[0].name,
+        rate: propertyRoomTypes[0].rate,
+      });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomTypeKey, value.room_type]);
 
+  const defaultLineRate = primaryRate ?? propertyRoomTypes.find((r) => r.name === value.room_type)?.rate ?? 2500;
+  const line0 = primaryToLineItem(value, defaultLineRate);
+  const allLines: LineItem[] = [line0, ...extras];
+  const derivedDates = computeBookingDatesFromItems(allLines, { check_in: value.check_in, check_out: value.check_out });
+  const dayUse = mode === "booking" && isDayUse(derivedDates.check_in, derivedDates.check_out);
+  const partyTotals = aggregateGuests(allLines, value);
+  const totalRoomCount = allLines.reduce((s, l) => s + Math.max(1, l.rooms || 1), 0);
+
+  const handleScheduleChange = (nextLines: LineItem[]) => {
+    const safeLines = nextLines.length > 0 ? nextLines : [line0];
+    const [first, ...rest] = safeLines;
+    const dates = computeBookingDatesFromItems(safeLines, { check_in: value.check_in, check_out: value.check_out });
+    const totals = aggregateGuests(safeLines, value);
+    const firstPatch = lineItemToPrimary(first);
+    const nextDepartureTime = mode === "booking"
+      ? departureAfterDateChange(dates.check_in, dates.check_out, value.expected_departure_time)
+      : value.expected_departure_time;
+    onChange({
+      ...value,
+      ...firstPatch,
+      check_in: dates.check_in,
+      check_out: dates.check_out,
+      adults: totals.adults,
+      children: totals.children,
+      guests: totals.guests,
+      expected_departure_time: nextDepartureTime,
+    });
+    onExtrasChange(rest);
+  };
 
   // Live preview of the derived Early/Late window (pricing itself is applied
   // by the shared expected-time engine once the booking is saved).
@@ -271,41 +308,55 @@ export function StayFormSections({
           </Field>
         </div>
 
-        <div className="mt-5 rounded-lg border border-border bg-secondary/30 p-4">
-          <div className="flex items-center gap-2 mb-3">
+        <div className="mt-5 rounded-lg border border-border bg-secondary/30 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
             <Users className="h-4 w-4 text-gold" />
-            <span className="text-sm font-medium">Group Size</span>
+            <span className="font-medium text-foreground">Party Total (derived from schedule):</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <NumField label="# of Guests" hint="Primary count" value={value.guests} min={1}
-              onChange={(v) => {
-                const next = { ...value, guests: v };
-                if (value.adults > v) next.adults = v;
-                onChange(next);
-              }} />
-            <NumField label="# of Adults" value={value.adults} min={0} onChange={(v) => update("adults", v)} />
-            <NumField label="# of Children" hint="Age below 8 years" value={value.children} min={0} onChange={(v) => update("children", v)} />
+          <div className="tabular-nums text-muted-foreground">
+            <span className="text-foreground font-semibold">{partyTotals.adults} Adults</span>
+            {partyTotals.children > 0 && <> · <span className="text-foreground font-semibold">{partyTotals.children} Children</span></>}
+            {" · "}
+            <span>{totalRoomCount} {totalRoomCount === 1 ? "Room" : "Rooms"}</span>
           </div>
-          {value.adults > 0 && value.adults + value.children !== value.guests && (
-            <p className="mt-2 text-[11px] text-warning">
-              Adults ({value.adults}) + Children ({value.children}) ≠ Total Guests ({value.guests}).
-            </p>
-          )}
         </div>
       </Card>
 
-      {/* 2. Stay Details */}
-      <Card title="Stay Details">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Check-in" icon={CalendarDays} required>
-            <input type="date" className={inputCls} value={value.check_in} onChange={(e) => updateDate("check_in", e.target.value)} />
-          </Field>
-          <Field label="Check-out" icon={CalendarDays} required>
-            <input type="date" min={value.check_in} className={inputCls} value={value.check_out} onChange={(e) => updateDate("check_out", e.target.value)} />
-          </Field>
+      {/* 2. Unified Stay Schedule & Rooms */}
+      <Card
+        title="Stay Schedule & Rooms"
+        subtitle="Master booking dates & totals derive automatically from your room lines. Add extra lines for split dates or mixed room categories."
+      >
+        <div className="mb-4 rounded-lg border border-gold/30 bg-gold-soft/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <CalendarDays className="h-3.5 w-3.5 text-gold" />
+            <span className="text-muted-foreground">Master Stay Span:</span>
+            <span className="font-medium text-foreground tabular-nums">
+              {derivedDates.check_in} → {derivedDates.check_out}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {dayUse && (
+              <span className="rounded border border-gold/40 bg-gold-soft px-2 py-0.5 text-[10px] font-medium text-gold">
+                Day-Use / Transit
+              </span>
+            )}
+            <span className="text-gold font-medium tabular-nums">
+              {nightsLabel || `${derivedDates.nights} night${derivedDates.nights === 1 ? "" : "s"}`}
+            </span>
+          </div>
         </div>
-        {dayUse && <div className="mt-3 inline-flex rounded-md border border-gold/40 bg-gold-soft px-2 py-1 text-xs font-medium text-gold">Day-Use / Transit</div>}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
+
+        <LineItemsEditor
+          items={allLines}
+          onChange={handleScheduleChange}
+          minItems={1}
+          startIndex={1}
+          hideHeader
+          excludeBookingId={excludeBookingId ?? null}
+        />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-5 pt-4 border-t border-border/60">
           <Field label="Expected Arrival Time" icon={CalendarDays}>
             <input type="time" className={inputCls} value={value.expected_arrival_time}
               onChange={(e) => update("expected_arrival_time", e.target.value)} />
@@ -321,52 +372,9 @@ export function StayFormSections({
             </p>
           </Field>
         </div>
-        {nightsLabel && <div className="mt-2 text-right text-xs text-gold">{nightsLabel}</div>}
       </Card>
 
-      {/* 3. Rooms & Extras */}
-      <Card title="Rooms & Extras">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Room Type" icon={Bed}>
-            <select className={inputCls} value={value.room_type} onChange={(e) => update("room_type", e.target.value)}>
-              {propertyRoomTypes.map((r) => <option key={r.name}>{r.name}</option>)}
-            </select>
-          </Field>
-          <Field label="Rooms">
-            <RoomStepper
-              value={value.rooms}
-              min={1}
-              max={availability ? Math.max(1, cap.available) : undefined}
-              onChange={(v) => {
-                // Clamp against live inventory (single source of truth — see room-inventory.ts).
-                const clamped = availability ? Math.min(v, Math.max(1, cap.available)) : v;
-                update("rooms", Math.max(1, clamped));
-              }}
-            />
-            {availability && (
-              <p className={cn(
-                "text-[10px] mt-1.5",
-                cap.available <= 0 ? "text-destructive" : cap.available < value.rooms ? "text-warning" : "text-muted-foreground",
-              )}>
-                {cap.label}
-              </p>
-            )}
-          </Field>
-        </div>
-        <div className="mt-4">
-          <PolicyFields form={value as any} update={update as any} apply={apply as any} allowNegotiatedExtras />
-        </div>
-      </Card>
-
-
-      {/* 4. Additional Rooms / Split Stay — collapsed by default.
-          Hosts may opt-out (hideExtras) and render <AdditionalRoomsCollapsibleCard /> in a custom slot
-          (e.g. the very end of the form, after Guest Portal Overrides). */}
-      {!hideExtras && (
-        <AdditionalRoomsCollapsibleCard extras={extras} onExtrasChange={onExtrasChange} excludeBookingId={excludeBookingId ?? null} />
-      )}
-
-      {/* 5. Additional */}
+      {/* 3. Additional */}
       {!hideAdditional && (
         <Card title="Internal Notes">
           <textarea rows={3} className={cn(inputCls, "resize-none")} placeholder="Never shared with guest" value={value.internal_notes} onChange={(e) => update("internal_notes", e.target.value)} />

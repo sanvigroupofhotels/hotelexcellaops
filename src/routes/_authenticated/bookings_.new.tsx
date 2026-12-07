@@ -19,14 +19,15 @@ import { CustomerAutocomplete, ExistingCustomerBanner } from "@/components/custo
 import {
   type LineItem,
 } from "@/components/line-items-editor";
-import { aggregateGuests, computePricing } from "@/lib/pricing";
+import { aggregateGuests, computeBookingDatesFromItems, computePricing } from "@/lib/pricing";
+import { summarizeActiveBookingRoomDetails } from "@/lib/booking-pricing-sync";
 import { PricingBreakdownCard, StickyPricingFooter } from "@/components/pricing-breakdown";
 import { lineSubtotal, nightsOf } from "@/components/line-items-editor";
 import { useResolvedRate } from "@/hooks/use-resolved-rate";
 import { NumField } from "@/components/num-field";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
 import {
-  StayFormSections, AdditionalRoomsCollapsibleCard, emptyStayValue, primaryToLineItem, lineItemToPrimary,
+  StayFormSections, emptyStayValue, primaryToLineItem, lineItemToPrimary,
   type SharedStayValue,
 } from "@/components/shared/stay-form-sections";
 
@@ -97,6 +98,8 @@ function NewBooking() {
   const [forceNew, setForceNew] = useState(false);
   const [totalOverride, setTotalOverride] = useState<number | null>(null);
   const [taxesIncluded, setTaxesIncluded] = useState<boolean>(true);
+  const [securityDepositAmount, setSecurityDepositAmount] = useState<number>(0);
+  const [securityDepositNotes, setSecurityDepositNotes] = useState<string>("");
   const { canManage } = useUserRole();
   const propertyId = useActivePropertyId();
   const { data: paymentDefaults = DEFAULT_PAYMENT_SETTINGS } = useQuery({
@@ -284,20 +287,26 @@ function NewBooking() {
   const rateFromRules = useResolvedRate(stay.room_type, stay.check_in, stay.check_out, stay.breakfast_included);
   // Clone keeps the negotiated rate; everything else resolves from Rates.
   const resolvedRate = cloneRate ?? rateFromRules;
-  const { pricing, roomCharges, extraCharges, nights } = useMemo(() => {
+  const { pricing, roomCharges, extraCharges, nights, derivedDates } = useMemo(() => {
     const primary = primaryToLineItem(stay, resolvedRate);
 
     const all = [primary, ...extras];
-    const p = computePricing(all, Number(stay.discount) || 0, propertyTaxRate, { totalOverride, taxesIncluded });
+    const p = computePricing(all, Number(stay.discount) || 0, propertyTaxRate, {
+      totalOverride,
+      taxesIncluded,
+      securityDeposit: securityDepositAmount,
+    });
+    const d = computeBookingDatesFromItems(all, { check_in: stay.check_in, check_out: stay.check_out });
     return {
       pricing: p,
       roomCharges: lineSubtotal(primary),
       extraCharges: extras.reduce((s, i) => s + lineSubtotal(i), 0),
-      nights: nightsOf(primary),
+      nights: d.nights,
+      derivedDates: d,
     };
-  }, [stay, extras, resolvedRate, totalOverride, taxesIncluded, propertyTaxRate]);
+  }, [stay, extras, resolvedRate, totalOverride, taxesIncluded, propertyTaxRate, securityDepositAmount]);
   const amount = pricing.total;
-  const balance = Math.max(0, amount - Number(advancePaid || 0));
+  const balance = Math.max(0, pricing.grandTotal - Number(advancePaid || 0));
 
 
   // Reset the customer link entirely (P3 — Change button reopens search fresh)
@@ -333,20 +342,27 @@ function NewBooking() {
         throw new Error("Day-use departure must be after arrival.");
       }
       const primary = primaryToLineItem(stay, resolvedRate);
+      const allLines = [primary, ...extras];
+      const masterDates = computeBookingDatesFromItems(allLines, { check_in: stay.check_in, check_out: stay.check_out });
+      const roomDetails = summarizeActiveBookingRoomDetails(allLines as any[]) ?? `${stay.room_type} × ${stay.rooms}`;
+      const depositAmt = Math.max(0, Number(securityDepositAmount) || 0);
       const booking: Omit<BookingInput, "customer_id"> = {
         source_quote_id: fromQuoteId ?? null,
         guest_name: stay.guest_name, phone: stay.phone, email: stay.email,
-        check_in: stay.check_in, check_out: stay.check_out,
-        expected_arrival_at: stay.expected_arrival_time ? stayTimeISO(stay.check_in, stay.expected_arrival_time) : null,
-        expected_departure_at: stay.expected_departure_time ? stayTimeISO(stay.check_out, stay.expected_departure_time) : null,
-        ...aggregateGuests([primaryToLineItem(stay, resolvedRate), ...extras], stay),
-        room_details: `${stay.room_type} × ${stay.rooms}`,
+        check_in: masterDates.check_in, check_out: masterDates.check_out,
+        expected_arrival_at: stay.expected_arrival_time ? stayTimeISO(masterDates.check_in, stay.expected_arrival_time) : null,
+        expected_departure_at: stay.expected_departure_time ? stayTimeISO(masterDates.check_out, stay.expected_departure_time) : null,
+        ...aggregateGuests(allLines, stay),
+        room_details: roomDetails,
         room_id: null,
         amount,
         subtotal: pricing.subtotal,
         taxes: pricing.taxes,
         tax_rate: pricing.taxRate,
         discount: stay.discount,
+        security_deposit_amount: depositAmt,
+        security_deposit_status: depositAmt > 0 ? "held" : "none",
+        security_deposit_notes: securityDepositNotes.trim() || null,
         notes: stay.special_requests, internal_notes: stay.internal_notes,
         payment_status: "None",
         lead_source: stay.lead_source || "Direct",
@@ -363,7 +379,7 @@ function NewBooking() {
         forceNew,
         fromQuoteId: fromQuoteId ?? null,
         booking,
-        items: [primary, ...extras],
+        items: allLines,
         advance: advancePaid > 0 ? { amount: advancePaid, payment_mode: paymentMethod } : undefined,
       });
       if (fromLeadId) {
@@ -455,19 +471,19 @@ function NewBooking() {
               value={stay} onChange={setStay}
               extras={extras} onExtrasChange={setExtras}
               customerSlot={customerSlot}
+              primaryRate={resolvedRate}
               mode="booking"
               hideAdditional
-              hideExtras
             />
 
             {/* Pricing & Payment (status is auto-derived server-side) */}
             <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}
               className="luxe-card rounded-xl p-5 md:p-6 space-y-4">
-              <h4 className="font-display text-lg">Pricing &amp; Payment</h4>
+              <h4 className="font-display text-lg">Billing &amp; Advance Payment</h4>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <NumField
-                    label="Total Amount (₹)"
+                    label="Accommodation Total (₹)"
                     value={totalOverride != null ? totalOverride : amount}
                     min={0}
                     onChange={(v) => setTotalOverride(Number(v))}
@@ -487,6 +503,29 @@ function NewBooking() {
                   onChange={(v) => setStay((s) => ({ ...s, discount: v }))} prefix="₹" />
                 <NumField label="Advance Paid (₹)" value={advancePaid} min={0} onChange={setAdvancePaid} prefix="₹" />
               </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <NumField
+                    label="Refundable Security Deposit (₹)"
+                    value={securityDepositAmount}
+                    min={0}
+                    onChange={setSecurityDepositAmount}
+                    prefix="₹"
+                  />
+                  <p className="text-[10px] text-muted-foreground mt-1">
+                    Held for incidentals/damages. Excluded from room GST invoice.
+                  </p>
+                </div>
+                <label className="block">
+                  <span className="block text-[11px] uppercase tracking-wider text-muted-foreground mb-1.5">Deposit Notes (optional)</span>
+                  <input
+                    className={inputCls}
+                    placeholder="e.g. Refundable damage hold"
+                    value={securityDepositNotes}
+                    onChange={(e) => setSecurityDepositNotes(e.target.value)}
+                  />
+                </label>
+              </div>
               <label className="block">
                 <span className="block text-[11px] uppercase tracking-wider text-muted-foreground mb-1.5">Advance Payment Method</span>
                 <select className={inputCls} value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
@@ -494,11 +533,23 @@ function NewBooking() {
                 </select>
               </label>
               <p className="text-[10px] text-muted-foreground">
-                Room number is assigned later from Check-In or House View.
+                Room number is assigned later from Check-In or House View. Dates: {derivedDates.check_in} → {derivedDates.check_out}.
               </p>
-              <div className="rounded-md bg-secondary/40 border border-border px-3 py-2.5 flex items-center justify-between">
-                <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Balance Payable</span>
-                <span className="font-display text-lg gold-text-gradient">₹{balance.toLocaleString("en-IN")}</span>
+              <div className="rounded-md bg-secondary/40 border border-border px-3 py-2.5 space-y-1 text-xs">
+                <div className="flex justify-between"><span className="text-muted-foreground">Accommodation Charges (Tariff + Extra Persons)</span><span className="tabular-nums">₹{pricing.itemsTotal.toLocaleString("en-IN")}</span></div>
+                <div className="flex justify-between"><span className="text-muted-foreground">GST ({Math.round(pricing.taxRate * 100)}%)</span><span className="tabular-nums">₹{pricing.taxes.toLocaleString("en-IN")}</span></div>
+                <div className="flex justify-between font-medium"><span>Total Accommodation</span><span className="tabular-nums">₹{pricing.total.toLocaleString("en-IN")}</span></div>
+                {pricing.securityDeposit > 0 && (
+                  <div className="flex justify-between"><span className="text-muted-foreground">Refundable Security Deposit</span><span className="tabular-nums">₹{pricing.securityDeposit.toLocaleString("en-IN")}</span></div>
+                )}
+                <div className="flex justify-between font-semibold pt-1 border-t border-border/60"><span>Grand Total Payable</span><span className="tabular-nums">₹{pricing.grandTotal.toLocaleString("en-IN")}</span></div>
+                {advancePaid > 0 && (
+                  <div className="flex justify-between text-success"><span>Less: Advance Paid</span><span className="tabular-nums">−₹{advancePaid.toLocaleString("en-IN")}</span></div>
+                )}
+                <div className="flex items-center justify-between pt-1 border-t border-border/60">
+                  <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Balance Due</span>
+                  <span className="font-display text-lg gold-text-gradient tabular-nums">₹{balance.toLocaleString("en-IN")}</span>
+                </div>
               </div>
             </motion.section>
 
@@ -521,9 +572,6 @@ function NewBooking() {
               />
             )}
 
-            {/* Additional Rooms / Split Stay — last, only needed for multi-room or split dates */}
-            <AdditionalRoomsCollapsibleCard extras={extras} onExtrasChange={setExtras} />
-
 
 
             {/* Inline breakdown is hidden on mobile — the sticky footer below shows the
@@ -542,9 +590,10 @@ function NewBooking() {
               onOverrideChange={setTotalOverride}
               onTaxesIncludedChange={setTaxesIncluded}
             />
-            {advancePaid > 0 && (
+            {(advancePaid > 0 || securityDepositAmount > 0) && (
               <div className="luxe-card rounded-xl p-5">
-                <SummaryRow label="Advance Paid" value={-Number(advancePaid)} />
+                <SummaryRow label="Grand Total Payable" value={pricing.grandTotal} />
+                {advancePaid > 0 && <SummaryRow label="Advance Paid" value={-Number(advancePaid)} />}
                 <div className="luxe-divider my-2" />
                 <div className="flex items-baseline justify-between">
                   <span className="text-sm text-muted-foreground">Balance</span>

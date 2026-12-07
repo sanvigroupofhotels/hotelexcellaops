@@ -32,9 +32,10 @@ import { toast } from "sonner";
 
 import { type CustomerRow } from "@/lib/customers-api";
 import { useExistingCustomerByPhone } from "@/lib/customer-resolution";
-import { computePricing } from "@/lib/pricing";
+import { computeBookingDatesFromItems, computePricing } from "@/lib/pricing";
+import { summarizeActiveBookingRoomDetails } from "@/lib/booking-pricing-sync";
 import { PricingBreakdownCard } from "@/components/pricing-breakdown";
-import { type LineItem, nightsOf } from "@/components/line-items-editor";
+import { LineItemsEditor, type LineItem, nightsOf } from "@/components/line-items-editor";
 import { useResolvedRate } from "@/hooks/use-resolved-rate";
 import { useRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
 import { submitNewBooking } from "@/lib/booking-create";
@@ -43,7 +44,7 @@ import { updateBooking, type BookingInput } from "@/lib/bookings-api";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { updateBookingStay } from "@/lib/booking-stay";
 import { replaceBookingItems } from "@/lib/booking-items-api";
-import { allocateGuestsToLines } from "@/lib/guest-allocation";
+import { allocateGuestsToLines, applyPerRoomGuests } from "@/lib/guest-allocation";
 import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS, getOpsSettings } from "@/lib/app-settings-api";
 import { toLocalYMD, localYMDOffset, cn } from "@/lib/utils";
 import { ChargeFormDialog } from "@/components/in-house-charges-section";
@@ -129,13 +130,17 @@ function QuickBookingPage() {
   const [kids, setKids] = useState(0);
   const [oakRooms, setOakRooms] = useState(1);
   const [mappleRooms, setMappleRooms] = useState(0);
+  const [oakExtraPerRoom, setOakExtraPerRoom] = useState(0);
+  const [mappleExtraPerRoom, setMappleExtraPerRoom] = useState(0);
+  const [extraLines, setExtraLines] = useState<LineItem[]>([]);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
 
-  // ---- Pricing override / discount / other charges ----
-  // Parity with Detailed Booking: totalOverride is number|null and taxesIncluded
-  // is user-toggleable via the shared editable PricingBreakdownCard.
+  // ---- Pricing override / discount / other charges / refundable deposit ----
   const [otherCharges, setOtherCharges] = useState(0);
   const [otherDescription, setOtherDescription] = useState("");
   const [discount, setDiscount] = useState(0);
+  const [securityDepositAmount, setSecurityDepositAmount] = useState(0);
+  const [securityDepositNotes, setSecurityDepositNotes] = useState("");
   const [totalOverride, setTotalOverride] = useState<number | null>(null);
   const [taxesIncluded, setTaxesIncluded] = useState<boolean>(true);
 
@@ -211,11 +216,41 @@ function QuickBookingPage() {
   // booking creation path.
   const items = useMemo(() => {
     const base: LineItem[] = [];
-    if (oakRooms > 0) base.push(makeRoomLine("Oak Room", oakRooms, 0, 0, checkIn, checkOut, oakRate));
-    if (mappleRooms > 0) base.push(makeRoomLine("Mapple Room", mappleRooms, 0, 0, checkIn, checkOut, mappleRate));
-    if (base.length === 0) return base;
-    return allocateGuestsToLines(base, { adults, children: kids });
-  }, [oakRooms, mappleRooms, adults, kids, checkIn, checkOut, oakRate, mappleRate]);
+    const usesPerRoomMultiplier = oakExtraPerRoom > 0 || mappleExtraPerRoom > 0;
+    if (oakRooms > 0) {
+      const line = makeRoomLine("Oak Room", oakRooms, 0, 0, checkIn, checkOut, oakRate);
+      base.push(usesPerRoomMultiplier
+        ? applyPerRoomGuests(line, { rooms: oakRooms, adultsPerRoom: 2 + oakExtraPerRoom, extraAdultsPerRoom: oakExtraPerRoom })
+        : line);
+    }
+    if (mappleRooms > 0) {
+      const line = makeRoomLine("Mapple Room", mappleRooms, 0, 0, checkIn, checkOut, mappleRate);
+      base.push(usesPerRoomMultiplier
+        ? applyPerRoomGuests(line, { rooms: mappleRooms, adultsPerRoom: 2 + mappleExtraPerRoom, extraAdultsPerRoom: mappleExtraPerRoom })
+        : line);
+    }
+    const primaryAllocated = base.length === 0
+      ? []
+      : usesPerRoomMultiplier
+        ? base.map((l, idx) => (idx === 0 ? { ...l, children: kids } : l))
+        : allocateGuestsToLines(base, { adults, children: kids });
+    return [...primaryAllocated, ...extraLines];
+  }, [oakRooms, mappleRooms, oakExtraPerRoom, mappleExtraPerRoom, adults, kids, checkIn, checkOut, oakRate, mappleRate, extraLines]);
+
+  const masterDates = useMemo(
+    () => computeBookingDatesFromItems(items, { check_in: checkIn, check_out: checkOut }),
+    [items, checkIn, checkOut],
+  );
+  const effectiveAdults = useMemo(
+    () => (oakExtraPerRoom > 0 || mappleExtraPerRoom > 0 || extraLines.length > 0)
+      ? items.reduce((s, i) => s + (i.adults || 0), 0)
+      : adults,
+    [items, oakExtraPerRoom, mappleExtraPerRoom, extraLines.length, adults],
+  );
+  const effectiveKids = useMemo(
+    () => (extraLines.length > 0 ? items.reduce((s, i) => s + (i.children || 0), 0) : kids),
+    [items, extraLines.length, kids],
+  );
 
   // ---- Other Charges modelled as a synthetic LineItem so it flows through the
   // shared pricing engine (taxable + GST + override math). Stripped from
@@ -226,7 +261,7 @@ function QuickBookingPage() {
     const synthetic: LineItem = {
       room_type: "Other Charges",
       rooms: 1, adults: 0, children: 0,
-      check_in: checkIn, check_out: checkOut,
+      check_in: masterDates.check_in, check_out: masterDates.check_out,
       breakfast_included: false, extra_bed: 0,
       rate: otherCharges / n,
       early_check_in: false, early_check_in_slot: null,
@@ -234,12 +269,13 @@ function QuickBookingPage() {
       pet_size: "none", extra_adults: 0, drivers: 0,
     };
     return [...items, synthetic];
-  }, [items, otherCharges, nights, checkIn, checkOut]);
+  }, [items, otherCharges, nights, masterDates.check_in, masterDates.check_out]);
 
   const overrideNum = totalOverride;
   const pricing = computePricing(pricingItems, discount, propertyTaxRate, {
     totalOverride: overrideNum,
     taxesIncluded,
+    securityDeposit: securityDepositAmount,
   });
 
   // ---- Advance payment captured inline (stored via createBookingPayment) ----
@@ -254,11 +290,11 @@ function QuickBookingPage() {
     if (!phoneValid) e.push("Enter a valid phone number for the selected country");
     if (!checkIn || !checkOut || checkOut < checkIn) e.push("Check-out cannot be before Check-in");
     if (dayUse && arrivalTime && departureTime && departureTime <= arrivalTime) e.push("Day-use departure must be after arrival");
-    if (oakRooms + mappleRooms < 1) e.push("Select at least one room");
+    if (oakRooms + mappleRooms + extraLines.reduce((s, l) => s + Math.max(1, l.rooms || 1), 0) < 1) e.push("Select at least one room");
     if (oakRooms > oakInv.max || mappleRooms > mappleInv.max) e.push("Room count exceeds available inventory");
-    if (adults < 1) e.push("At least one adult required");
+    if (effectiveAdults < 1) e.push("At least one adult required");
     return e;
-  }, [guestName, phoneValid, checkIn, checkOut, oakRooms, mappleRooms, oakInv.max, mappleInv.max, adults, dayUse, arrivalTime, departureTime]);
+  }, [guestName, phoneValid, checkIn, checkOut, oakRooms, mappleRooms, extraLines, oakInv.max, mappleInv.max, effectiveAdults, dayUse, arrivalTime, departureTime]);
 
   // ---- Booking creation (shared submitNewBooking helper) ----
   const [createdBookingId, setCreatedBookingId] = useState<string | null>(null);
@@ -274,22 +310,23 @@ function QuickBookingPage() {
       if (errors.length > 0) throw new Error(errors[0]);
       const settings = await getPaymentSettings().catch(() => DEFAULT_PAYMENT_SETTINGS);
       const totalRooms = oakRooms + mappleRooms;
-      const roomDetails = [
+      const roomDetails = summarizeActiveBookingRoomDetails(items as any[]) || [
         oakRooms > 0 ? `Oak × ${oakRooms}` : null,
         mappleRooms > 0 ? `Mapple × ${mappleRooms}` : null,
       ].filter(Boolean).join(", ");
+      const depositAmt = Math.max(0, Number(securityDepositAmount) || 0);
 
       const booking: Omit<BookingInput, "customer_id"> = {
         source_quote_id: null,
         guest_name: guestName.trim(),
         phone: normalizedPhone,
         email: email.trim() || null,
-        check_in: checkIn,
-        check_out: checkOut,
-        expected_arrival_at: dayUse && arrivalTime ? stayTimeISO(checkIn, arrivalTime) : null,
-        expected_departure_at: dayUse && departureTime ? stayTimeISO(checkOut, departureTime) : null,
-        adults, children: kids,
-        guests: adults + kids,
+        check_in: masterDates.check_in,
+        check_out: masterDates.check_out,
+        expected_arrival_at: dayUse && arrivalTime ? stayTimeISO(masterDates.check_in, arrivalTime) : null,
+        expected_departure_at: dayUse && departureTime ? stayTimeISO(masterDates.check_out, departureTime) : null,
+        adults: effectiveAdults, children: effectiveKids,
+        guests: effectiveAdults + effectiveKids,
         room_details: roomDetails,
         room_id: null,
         amount: pricing.total,
@@ -297,6 +334,9 @@ function QuickBookingPage() {
         taxes: pricing.taxes,
         tax_rate: pricing.taxRate,
         discount: pricing.discount,
+        security_deposit_amount: depositAmt,
+        security_deposit_status: depositAmt > 0 ? "held" : "none",
+        security_deposit_notes: securityDepositNotes.trim() || null,
         notes: specialRequests.trim() || null,
         internal_notes: internalNotes.trim() || null,
         payment_status: "None",
@@ -361,7 +401,8 @@ function QuickBookingPage() {
   // ----------------------------------------------------------------------
   function currentSnapshot() {
     return JSON.stringify({
-      checkIn, checkOut, arrivalTime, departureTime, adults, kids, oakRooms, mappleRooms,
+      checkIn, checkOut, arrivalTime, departureTime, effectiveAdults, effectiveKids, oakRooms, mappleRooms,
+      oakExtraPerRoom, mappleExtraPerRoom, securityDepositAmount, securityDepositNotes,
       otherCharges, otherDescription, discount,
       totalOverride: overrideNum, taxesIncluded,
       leadSource, specialRequests, internalNotes,
@@ -377,34 +418,38 @@ function QuickBookingPage() {
       if (!createdBookingId) throw new Error("Booking has not been created yet");
       if (errors.length > 0) throw new Error(errors[0]);
       const settings = await getPaymentSettings().catch(() => DEFAULT_PAYMENT_SETTINGS);
-      const roomDetails = [
+      const roomDetails = summarizeActiveBookingRoomDetails(items as any[]) || [
         oakRooms > 0 ? `Oak × ${oakRooms}` : null,
         mappleRooms > 0 ? `Mapple × ${mappleRooms}` : null,
       ].filter(Boolean).join(", ");
+      const depositAmt = Math.max(0, Number(securityDepositAmount) || 0);
 
       // 1. Dates (single source of truth — activity log + availability checks).
       await updateBookingStay({
         booking_id: createdBookingId,
-        new_check_in: checkIn,
-        new_check_out: checkOut,
+        new_check_in: masterDates.check_in,
+        new_check_out: masterDates.check_out,
         source: "manual",
         page: "Quick Booking",
       });
 
-      // 2. Scalar booking fields (guests, pricing, override, payment flags).
+      // 2. Scalar booking fields (guests, pricing, override, deposit, payment flags).
       await updateBooking(createdBookingId, {
         guest_name: guestName.trim(),
         phone: normalizedPhone,
         email: email.trim() || null,
-        expected_arrival_at: dayUse && arrivalTime ? stayTimeISO(checkIn, arrivalTime) : null,
-        expected_departure_at: dayUse && departureTime ? stayTimeISO(checkOut, departureTime) : null,
-        adults, children: kids, guests: adults + kids,
+        expected_arrival_at: dayUse && arrivalTime ? stayTimeISO(masterDates.check_in, arrivalTime) : null,
+        expected_departure_at: dayUse && departureTime ? stayTimeISO(masterDates.check_out, departureTime) : null,
+        adults: effectiveAdults, children: effectiveKids, guests: effectiveAdults + effectiveKids,
         room_details: roomDetails,
         amount: pricing.total,
         subtotal: pricing.subtotal,
         taxes: pricing.taxes,
         tax_rate: pricing.taxRate,
         discount: pricing.discount,
+        security_deposit_amount: depositAmt,
+        security_deposit_status: depositAmt > 0 ? "held" : "none",
+        security_deposit_notes: securityDepositNotes.trim() || null,
         notes: specialRequests.trim() || null,
         internal_notes: internalNotes.trim() || null,
         lead_source: leadSource || "Direct",
@@ -566,34 +611,70 @@ function QuickBookingPage() {
           </div>
           <div className="grid grid-cols-2 gap-3 pt-1">
             <div>
-              {/* Rooms use the SAME shared RoomStepper as the Detailed Booking Form.
-                  The `max` prop is driven by the shared `room-inventory.ts` helper —
-                  the single source of truth — so the +/- buttons and any
-                  programmatic value change are clamped identically across every
-                  booking entry point. */}
               <span className="block text-[11px] uppercase tracking-wider text-muted-foreground mb-1">Oak Rooms</span>
               <RoomStepper value={oakRooms} min={0} max={Math.max(0, oakInv.max)} onChange={setOakRooms} />
               <div className={cn("text-[11px] mt-1", oakInv.available <= 0 ? "text-destructive" : "text-muted-foreground")}>{oakInv.label}</div>
+              {oakRooms > 0 && (
+                <div className="mt-2">
+                  <NumField label="Extra Adults / Oak Room (₹500/n)" value={oakExtraPerRoom} min={0} max={3} onChange={setOakExtraPerRoom} />
+                </div>
+              )}
             </div>
             <div>
               <span className="block text-[11px] uppercase tracking-wider text-muted-foreground mb-1">Mapple Rooms</span>
               <RoomStepper value={mappleRooms} min={0} max={Math.max(0, mappleInv.max)} onChange={setMappleRooms} />
               <div className={cn("text-[11px] mt-1", mappleInv.available <= 0 ? "text-destructive" : "text-muted-foreground")}>{mappleInv.label}</div>
+              {mappleRooms > 0 && (
+                <div className="mt-2">
+                  <NumField label="Extra Adults / Mapple Room (₹500/n)" value={mappleExtraPerRoom} min={0} max={3} onChange={setMappleExtraPerRoom} />
+                </div>
+              )}
             </div>
+          </div>
+
+          <div className="pt-2 border-t border-border/60">
+            <button
+              type="button"
+              onClick={() => setScheduleOpen((v) => !v)}
+              className="w-full inline-flex items-center justify-between text-xs text-gold hover:underline"
+            >
+              <span>+ Add Extra Room / Different Date Segment ({extraLines.length} added)</span>
+              {scheduleOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+            </button>
+            {scheduleOpen && (
+              <div className="mt-3">
+                <LineItemsEditor
+                  items={extraLines}
+                  onChange={setExtraLines}
+                  minItems={0}
+                  startIndex={2}
+                  hideHeader
+                  addButtonLabel="Add Room / Date Segment"
+                />
+              </div>
+            )}
           </div>
         </section>
 
-        {/* GROUP 4 — Other Charges + discount + override */}
+        {/* GROUP 4 — Other Charges + discount + deposit + override */}
         <section className="luxe-card rounded-xl p-4 space-y-3">
-          <div className="text-xs uppercase tracking-wider text-gold">Adjustments</div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="text-xs uppercase tracking-wider text-gold">Adjustments &amp; Refundable Deposit</div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <Field label="Other charges (₹)">
               <NumField value={otherCharges} onChange={(n) => setOtherCharges(Math.max(0, Number(n) || 0))} min={0} />
             </Field>
             <Field label="Discount (₹)">
               <NumField value={discount} onChange={(n) => setDiscount(Math.max(0, Number(n) || 0))} min={0} />
             </Field>
+            <Field label="Security Deposit (₹ · 0% GST)">
+              <NumField value={securityDepositAmount} onChange={(n) => setSecurityDepositAmount(Math.max(0, Number(n) || 0))} min={0} />
+            </Field>
           </div>
+          {securityDepositAmount > 0 && (
+            <Field label="Deposit notes (optional)">
+              <input value={securityDepositNotes} onChange={(e) => setSecurityDepositNotes(e.target.value)} placeholder="e.g. Refundable damage hold" className="qb-input" />
+            </Field>
+          )}
           {otherCharges > 0 && (
             <Field label="Other charges description">
               <input value={otherDescription} onChange={(e) => setOtherDescription(e.target.value)} placeholder="e.g. Airport pickup" className="qb-input" />
@@ -613,8 +694,8 @@ function QuickBookingPage() {
           overrideValue={totalOverride}
           onOverrideChange={setTotalOverride}
           onTaxesIncludedChange={setTaxesIncluded}
-          nights={nights}
-          party={{ adults, children: kids }}
+          nights={masterDates.nights}
+          party={{ adults: effectiveAdults, children: effectiveKids }}
         />
 
         {/* GROUP 5b — More Options (parity: lead source, requests, notes, per-booking payment flags) */}
@@ -657,7 +738,7 @@ function QuickBookingPage() {
           <div className="text-xs uppercase tracking-wider text-gold">Initial Advance (optional)</div>
           <div className="grid grid-cols-2 gap-3">
             <Field label="Amount (₹)">
-              <NumField value={advanceAmount} onChange={(n) => setAdvanceAmount(Math.max(0, Math.min(pricing.total, Number(n) || 0)))} min={0} />
+              <NumField value={advanceAmount} onChange={(n) => setAdvanceAmount(Math.max(0, Math.min(pricing.grandTotal, Number(n) || 0)))} min={0} />
             </Field>
             <Field label="Mode">
               <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className="qb-input">
@@ -748,7 +829,7 @@ function QuickBookingPage() {
         <AddBookingPaymentModal
           bookingId={createdBookingId}
           customerId={createdCustomerId ?? null}
-          maxAmount={Math.max(0, pricing.total - advanceAmount)}
+          maxAmount={Math.max(0, pricing.grandTotal - advanceAmount)}
           payment={null}
           onClose={() => setPaymentOpen(false)}
           onSaved={() => setPaymentOpen(false)}
