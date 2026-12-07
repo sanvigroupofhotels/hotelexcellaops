@@ -115,7 +115,7 @@ describe("Booking room_details synchronization & HEXB-5F30AF restoration", () =>
 
   it("prepares idempotent 0032 restoration & trigger SQL with pg_trigger_depth guard and audit logging", () => {
     const sql32 = readFileSync(
-      resolve(process.cwd(), "drizzle/proposed/0032_restore_hexb_5f30af_and_room_details_sync_trigger.sql"),
+      resolve(process.cwd(), "drizzle/migrations/0032_restore_hexb_5f30af_and_room_details_sync_trigger.sql"),
       "utf8",
     );
     expect(sql32).toContain("0806a014-583d-4601-bf40-1203031a9f50");

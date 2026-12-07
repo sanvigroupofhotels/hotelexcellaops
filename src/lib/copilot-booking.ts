@@ -7,7 +7,7 @@ import { normalizeCopilotRoomType, type CopilotDraft, type CopilotDraftLeg } fro
 import { listRoomRates, listRateOverrides } from "@/lib/rates-api";
 import { resolveAverageRate } from "@/lib/rates";
 import { getRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
-import { allocateGuestsToLines, applyPerRoomGuests } from "@/lib/guest-allocation";
+import { allocateGuestsToLines, applyPerRoomGuests, getOccupancyConfig } from "@/lib/guest-allocation";
 import { computeBookingDatesFromItems, computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
 import { summarizeActiveBookingRoomDetails } from "@/lib/booking-pricing-sync";
 import { submitNewBooking } from "@/lib/booking-create";
@@ -202,6 +202,7 @@ export async function buildCopilotPreview(d: CopilotDraft): Promise<CopilotPrevi
         ...l,
         room_type: normalizeCopilotRoomType(l.room_type),
         rooms: Math.max(1, l.rooms || 1),
+        adults_per_room: l.adults_per_room ?? (getOccupancyConfig(normalizeCopilotRoomType(l.room_type)).standardAdults + Math.max(0, l.extra_adults_per_room ?? 0)),
       }))
     : [{
         check_in: baseCheckIn,

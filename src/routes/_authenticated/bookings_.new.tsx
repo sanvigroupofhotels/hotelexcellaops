@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { getCustomer, type CustomerRow } from "@/lib/customers-api";
 import { useExistingCustomerByContact } from "@/lib/customer-resolution";
@@ -76,6 +76,7 @@ const inputCls =
 
 function NewBooking() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { customerId, fromQuoteId, fromBookingId, fromLeadId, roomType: prefillRoomType, checkIn: prefillIn, checkOut: prefillOut, fromPaymentLinkId } = Route.useSearch();
 
   // Shared stay sections shape (same as Quote forms).
@@ -414,7 +415,8 @@ function NewBooking() {
       }
       return b;
     },
-    onSuccess: (b) => {
+    onSuccess: async (b) => {
+      await queryClient.invalidateQueries();
       toast.success(`Booking ${b.booking_reference} created`);
       navigate({ to: "/bookings/$id", params: { id: b.id } });
     },

@@ -11,7 +11,17 @@ import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { buildQuoteEstimateSummary, buildQuoteShareText } from "@/lib/utilities-helpers";
 
-export const Route = createFileRoute("/_authenticated/utilities/quote-estimator")({ component: QuoteEstimatorPage });
+export const Route = createFileRoute("/_authenticated/utilities/quote-estimator")({
+  head: () => ({ meta: [
+    { title: "Stay Quote Estimator — Hotel Excella Operations" },
+    { name: "description", content: "Estimate hotel room tariffs, extra guests and refundable deposits for a stay quote." },
+    { property: "og:title", content: "Stay Quote Estimator — Hotel Excella Operations" },
+    { property: "og:description", content: "Estimate hotel room tariffs, extra guests and refundable deposits for a stay quote." },
+    { property: "og:type", content: "website" },
+    { name: "twitter:card", content: "summary" },
+  ] }),
+  component: QuoteEstimatorPage,
+});
 
 const todayInput = (date: Date) => {
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);

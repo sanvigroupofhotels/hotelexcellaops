@@ -67,4 +67,16 @@ describe("Copilot duplicate safeguard", () => {
     expect(preview.balanceDue).toBe(33000);
     expect(preview.shortage).toBe(false);
   });
+
+  it("shows three guests per room when the parser supplies one extra adult per room", async () => {
+    dupMock.mockResolvedValue([]);
+    const preview = await buildCopilotPreview({
+      ...draft,
+      legs: [{ check_in: "2026-12-13", check_out: "2026-12-14", room_type: "Oak Room", rooms: 8, adults_per_room: null, extra_adults_per_room: 1 }],
+    });
+    expect(preview.legChecks[0]?.adults_per_room).toBe(3);
+    expect(preview.draft.adults).toBe(24);
+    expect(preview.items[0]?.adults).toBe(24);
+    expect(preview.total).toBe(24000);
+  });
 });

@@ -727,6 +727,11 @@ export type Database = {
           property_id: string
           room_details: string | null
           room_id: string | null
+          security_deposit_amount: number
+          security_deposit_notes: string | null
+          security_deposit_refund_mode: string | null
+          security_deposit_refunded_at: string | null
+          security_deposit_status: string
           source_channel: string
           source_quote_id: string | null
           special_requests: string | null
@@ -788,6 +793,11 @@ export type Database = {
           property_id?: string
           room_details?: string | null
           room_id?: string | null
+          security_deposit_amount?: number
+          security_deposit_notes?: string | null
+          security_deposit_refund_mode?: string | null
+          security_deposit_refunded_at?: string | null
+          security_deposit_status?: string
           source_channel?: string
           source_quote_id?: string | null
           special_requests?: string | null
@@ -848,6 +858,11 @@ export type Database = {
           property_id?: string
           room_details?: string | null
           room_id?: string | null
+          security_deposit_amount?: number
+          security_deposit_notes?: string | null
+          security_deposit_refund_mode?: string | null
+          security_deposit_refunded_at?: string | null
+          security_deposit_status?: string
           source_channel?: string
           source_quote_id?: string | null
           special_requests?: string | null

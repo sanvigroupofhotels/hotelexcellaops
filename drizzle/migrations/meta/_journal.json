@@ -232,6 +232,13 @@
       "when": 1796548924552,
       "tag": "0032_restore_hexb_5f30af_and_room_details_sync_trigger",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1796616650627,
+      "tag": "0033_add_booking_security_deposit",
+      "breakpoints": true
     }
   ]
 }
