@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import { openWhatsAppPitch } from "@/components/whatsapp-pitch";
 import { History, BotMessageSquare, Loader2, Mic, MicOff, RotateCcw, Send, Volume2, VolumeX } from "lucide-react";
 import { Link } from "@tanstack/react-router";
@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { useCopilotChat, type CopilotLang, type CopilotMessage } from "@/hooks/use-copilot-chat";
+import { COPILOT_SESSION_KEY, useCopilotChat, type CopilotLang, type CopilotMessage } from "@/hooks/use-copilot-chat";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { listRecentBookings, bookingLabel } from "@/lib/copilot-update";
@@ -152,23 +152,69 @@ function UpdateCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; on
   );
 }
 
-function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: () => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
+export class CopilotErrorBoundary extends Component<
+  { children: ReactNode; onReset: () => void },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("[HEOS Copilot] Drawer render error:", error, info);
+  }
+
+  handleReset = () => {
+    try { localStorage.removeItem(COPILOT_SESSION_KEY); } catch {}
+    this.props.onReset();
+    this.setState({ hasError: false });
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex-1 min-h-0 p-4 flex items-center justify-center">
+          <div className="w-full rounded-xl border border-destructive/40 bg-card p-5 text-center space-y-3">
+            <div className="font-display text-base text-foreground">Copilot session encountered an error.</div>
+            <p className="text-xs text-muted-foreground">
+              Reset the chat session to clear stale preview data and continue without reloading.
+            </p>
+            <Button size="sm" onClick={this.handleReset}>
+              <RotateCcw className="h-3.5 w-3.5 mr-1.5" /> Reset Copilot Chat
+            </Button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: () => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
   const [busy, setBusy] = useState(false);
   const p = m.preview;
   if (!p) return null;
   const d = p.draft;
-  const short = p.shortage;
-  const dups = p.duplicates ?? [];
-  const isGroup = p.items.length > 1 || d.rooms > 1 || p.securityDeposit > 0;
+  const short = Boolean(p.shortage);
+  const dups = Array.isArray(p.duplicates) ? p.duplicates : [];
+  const legChecks = Array.isArray(p.legChecks) ? p.legChecks : [];
+  const items = Array.isArray(p.items) ? p.items : [];
+  const securityDeposit = p.securityDeposit ?? 0;
+  const grandTotal = p.grandTotal ?? p.total ?? 0;
+  const advancePaid = p.advancePaid ?? 0;
+  const balanceDue = p.balanceDue ?? Math.max(0, grandTotal - advancePaid);
+  const isGroup = (items?.length ?? 0) > 1 || (d?.rooms ?? 0) > 1 || securityDeposit > 0;
   return (
     <div className="mt-2 rounded-xl border border-border bg-card p-3 text-sm space-y-1.5">
-      <div className="font-display text-base">{d.guest_name}</div>
-      <div className="text-muted-foreground">+91 {d.phone}</div>
-      <div>{d.check_in} → {d.check_out} · {isDayUse(d.check_in, d.check_out) ? <span className="text-gold">Day-Use / Transit</span> : <>{p.nights} night{p.nights === 1 ? "" : "s"}</>}</div>
-      {isDayUse(d.check_in, d.check_out) && <div className="text-muted-foreground">{d.expected_arrival_time ? `${d.expected_arrival_time} → ` : "Departure "}{d.expected_departure_time}</div>}
-      {p.legChecks.length > 1 ? (
+      <div className="font-display text-base">{d?.guest_name ?? "Guest"}</div>
+      <div className="text-muted-foreground">+91 {d?.phone ?? ""}</div>
+      <div>{d?.check_in} → {d?.check_out} · {isDayUse(d?.check_in ?? "", d?.check_out ?? "") ? <span className="text-gold">Day-Use / Transit</span> : <>{p.nights ?? 1} night{(p.nights ?? 1) === 1 ? "" : "s"}</>}</div>
+      {isDayUse(d?.check_in ?? "", d?.check_out ?? "") && <div className="text-muted-foreground">{d?.expected_arrival_time ? `${d.expected_arrival_time} → ` : "Departure "}{d?.expected_departure_time}</div>}
+      {legChecks.length > 1 ? (
         <div className="space-y-1 rounded-lg border border-border/60 bg-secondary/20 p-2 text-xs">
-          {p.legChecks.map((leg, i) => (
+          {legChecks.map((leg, i) => (
             <div key={i} className="flex items-center justify-between gap-2">
               <span>{leg.check_in} → {leg.check_out} · {leg.rooms}× {leg.room_type} ({leg.adults_per_room}/rm)</span>
               <span className={leg.ok ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}>
@@ -179,18 +225,18 @@ function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; o
         </div>
       ) : (
         <>
-          <div>{d.room_type} × {d.rooms} · {formatGuestParty(d)}</div>
-          <div className={short ? "text-destructive text-xs" : "text-muted-foreground text-xs"}>{p.available} {d.room_type} available</div>
+          <div>{d?.room_type ?? "Room"} × {d?.rooms ?? 1}{d ? ` · ${formatGuestParty(d)}` : ""}</div>
+          <div className={short ? "text-destructive text-xs" : "text-muted-foreground text-xs"}>{p.available ?? 0} {d?.room_type ?? "Room"} available</div>
         </>
       )}
-      <div className="text-xs text-muted-foreground">Stay Tariff {inr(p.total)} (GST {inr(p.taxes)}){p.discount > 0 ? ` · Discount ${inr(p.discount)}` : ""}</div>
-      {p.securityDeposit > 0 && (
-        <div className="text-xs text-muted-foreground">Refundable Deposit (0% GST): {inr(p.securityDeposit)}</div>
+      <div className="text-xs text-muted-foreground">Stay Tariff {inr(p.total ?? 0)} (GST {inr(p.taxes ?? 0)}){(p.discount ?? 0) > 0 ? ` · Discount ${inr(p.discount ?? 0)}` : ""}</div>
+      {securityDeposit > 0 && (
+        <div className="text-xs text-muted-foreground">Refundable Deposit (0% GST): {inr(securityDeposit)}</div>
       )}
-      <div className="font-semibold text-gold">Grand Total Payable {inr(p.grandTotal)}</div>
-      {p.advancePaid > 0 && (
+      <div className="font-semibold text-gold">Grand Total Payable {inr(grandTotal)}</div>
+      {advancePaid > 0 && (
         <div className="text-xs text-muted-foreground">
-          Advance {inr(p.advancePaid)}{p.advanceMode ? ` (${p.advanceMode})` : ""} · <span className="text-foreground font-medium">Balance Due {inr(p.balanceDue)}</span>
+          Advance {inr(advancePaid)}{p.advanceMode ? ` (${p.advanceMode})` : ""} · <span className="text-foreground font-medium">Balance Due {inr(balanceDue)}</span>
         </div>
       )}
       {dups.length > 0 && m.status !== "created" && m.status !== "dismissed" && (
@@ -198,7 +244,7 @@ function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; o
           <div className="font-semibold text-gold">Guest already has an active stay for overlapping dates</div>
           {dups.map((b) => (
             <div key={b.id} className="flex items-center justify-between gap-2">
-              <span>#{b.booking_reference ?? b.id.slice(0, 8)} · {b.check_in} → {b.check_out}{b.rooms.length ? ` · Room ${b.rooms.join(", ")}` : ""}</span>
+              <span>#{b.booking_reference ?? b.id.slice(0, 8)} · {b.check_in} → {b.check_out}{b.rooms?.length ? ` · Room ${b.rooms.join(", ")}` : ""}</span>
               <Link to="/bookings/$id" params={{ id: b.id }} onClick={onOpen} className="shrink-0 text-primary underline">View Booking</Link>
             </div>
           ))}
@@ -308,6 +354,7 @@ export function CopilotDrawer() {
             )}
           </SheetHeader>
 
+          <CopilotErrorBoundary onReset={c.clearSession}>
           <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col">
             <div className="mt-auto space-y-3">
               {c.messages.length === 0 && (
@@ -404,6 +451,7 @@ export function CopilotDrawer() {
               <Send className="h-4 w-4" />
             </Button>
           </div>
+          </CopilotErrorBoundary>
         </SheetContent>
       </Sheet>
     </>

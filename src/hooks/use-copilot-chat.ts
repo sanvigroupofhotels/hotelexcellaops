@@ -15,10 +15,86 @@ export type CopilotMessage = {
   stay?: CopilotStayOp; pendingOp?: CopilotOp;
 };
 
-const KEY = "heos-copilot-session-v1";
+export const COPILOT_SESSION_KEY = "heos-copilot-session-v1";
+const KEY = COPILOT_SESSION_KEY;
 
 function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+/**
+ * Sanitize a hydrated Copilot message so pre-upgrade or partial `localStorage`
+ * drafts never trigger runtime render crashes (e.g. missing `legChecks`, `items`, or `rooms`).
+ */
+export function sanitizeCopilotMessage(raw: unknown): CopilotMessage | null {
+  if (!raw || typeof raw !== "object") return null;
+  const m = raw as Record<string, any>;
+  if (typeof m.id !== "string" || (m.role !== "user" && m.role !== "assistant")) return null;
+  const preview = m.preview && typeof m.preview === "object"
+    ? ({
+        ...m.preview,
+        items: Array.isArray(m.preview.items) ? m.preview.items : [],
+        legChecks: Array.isArray(m.preview.legChecks) ? m.preview.legChecks : [],
+        duplicates: Array.isArray(m.preview.duplicates)
+          ? m.preview.duplicates.map((b: any) => (b && typeof b === "object" ? { ...b, rooms: Array.isArray(b.rooms) ? b.rooms : [] } : b)).filter(Boolean)
+          : [],
+        securityDeposit: Number(m.preview.securityDeposit) || 0,
+        grandTotal: Number(m.preview.grandTotal ?? m.preview.total) || 0,
+        advancePaid: Number(m.preview.advancePaid) || 0,
+        balanceDue: Number(m.preview.balanceDue) || 0,
+        discount: Number(m.preview.discount) || 0,
+        taxes: Number(m.preview.taxes) || 0,
+        total: Number(m.preview.total) || 0,
+        nights: Number(m.preview.nights) || 1,
+      } as CopilotPreview)
+    : undefined;
+  return {
+    ...(m as CopilotMessage),
+    text: typeof m.text === "string" ? m.text : "",
+    at: typeof m.at === "number" ? m.at : Date.now(),
+    preview,
+  };
+}
+
+export type HydratedCopilotSession = {
+  messages: CopilotMessage[];
+  lang?: CopilotLang;
+  draft?: CopilotDraft | null;
+  active?: CopilotActive;
+  voiceOn?: boolean;
+};
+
+/**
+ * Safely parse and sanitize persisted Copilot session state from `localStorage`.
+ * Clears corrupted JSON instead of crashing the app.
+ */
+export function loadCopilotSession(
+  storage?: Pick<Storage, "getItem" | "removeItem"> | null,
+): HydratedCopilotSession {
+  const store = storage ?? (typeof window !== "undefined" ? window.localStorage : null);
+  if (!store) return { messages: [] };
+  try {
+    const raw = store.getItem(KEY);
+    if (!raw) return { messages: [] };
+    const s = JSON.parse(raw);
+    if (!s || typeof s !== "object") {
+      try { store.removeItem(KEY); } catch {}
+      return { messages: [] };
+    }
+    const messages = Array.isArray(s.messages)
+      ? s.messages.map(sanitizeCopilotMessage).filter((m: CopilotMessage | null): m is CopilotMessage => m !== null)
+      : [];
+    return {
+      messages,
+      lang: s.lang,
+      draft: s.draft ?? null,
+      active: s.active ?? null,
+      voiceOn: typeof s.voiceOn === "boolean" ? s.voiceOn : undefined,
+    };
+  } catch {
+    try { store.removeItem(KEY); } catch {}
+    return { messages: [] };
+  }
 }
 
 /** Single active conversation, stored in this browser only. */
@@ -52,17 +128,12 @@ export function useCopilotChat() {
   }, []);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(KEY);
-      if (raw) {
-        const s = JSON.parse(raw);
-        if (Array.isArray(s.messages)) setMessages(s.messages);
-        if (s.lang) setLang(s.lang);
-        if (s.draft) setDraft(s.draft);
-        if (s.active) setActive(s.active);
-        if (typeof s.voiceOn === "boolean") setVoiceOn(s.voiceOn);
-      }
-    } catch {}
+    const s = loadCopilotSession();
+    if (s.messages.length > 0) setMessages(s.messages);
+    if (s.lang) setLang(s.lang);
+    if (s.draft !== undefined) setDraft(s.draft);
+    if (s.active !== undefined) setActive(s.active);
+    if (typeof s.voiceOn === "boolean") setVoiceOn(s.voiceOn);
     loaded.current = true;
   }, []);
 
@@ -214,7 +285,12 @@ export function useCopilotChat() {
     setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, status: "dismissed" } : m)));
   }, []);
 
-  const clearSession = useCallback(() => { setMessages([]); setDraft(null); setActive(null); }, []);
+  const clearSession = useCallback(() => {
+    try { localStorage.removeItem(KEY); } catch {}
+    setMessages([]);
+    setDraft(null);
+    setActive(null);
+  }, []);
 
   const speechSupported =
     typeof window !== "undefined" &&
