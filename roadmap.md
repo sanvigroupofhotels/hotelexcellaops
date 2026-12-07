@@ -1,5 +1,9 @@
 # Roadmap
 
+## Current request — Multi-Property Front-Office Copilot Operations Suite
+- [x] Expanded HEOS Copilot (`copilot.functions.ts`, `copilot-stay-ops.ts`, `copilot-queries.ts`, `copilot-update.ts`, `copilot-booking.ts`, `use-copilot-chat.ts`, `copilot-drawer.tsx`) with dynamic property context injection (`property_id`, `property_name`, `booking_prefix`, `room_categories`), per-property isolated sessions (`copilotSessionKey`), and interactive 1-click Action Preview Cards for 8 new front-office operations: Room Shift, Extend Stay, Folio Charges, Fixed/% Discounts, Security Deposit Refund/Claim, Housekeeping Status, Owner/Admin-guarded Cancellations & No-Shows, and WhatsApp Invoice/Payment-Link Dispatch.
+- [x] Added unit test suites covering dynamic property prompts & normalization (`src/lib/copilot.functions.test.ts`), all 8 action preview/execution paths (`src/lib/copilot-stay-ops.test.ts`), and property-isolated session/card rendering (`src/hooks/use-copilot-chat.test.ts`).
+
 ## Current request — Multi-Date Per-Night Inventory Validation & Edit-Form Stay Sync
 - [x] Updated `updateBookingStay()` (`src/lib/booking-stay.ts`) with `computePerNightRoomDemand()`, active status filtering (`Removed` / `Cancelled` / `Checked-Out`), per-night availability verification, property-scoped lookup, and optional in-memory `items` parameter passed from Edit Booking (`bookings_.$id_.edit.tsx`) and Quick Booking (`bookings_.quick.tsx`) so split/multi-date group bookings evaluate peak simultaneous per-night demand instead of naively summing across dates (`src/lib/booking-stay.test.ts`).
 

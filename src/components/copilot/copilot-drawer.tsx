@@ -14,20 +14,45 @@ import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { Input } from "@/components/ui/input";
 import { formatGuestParty } from "@/lib/pricing";
 import { isDayUse } from "@/lib/day-use";
+import { useProperty } from "@/context/property-context";
 
-type StayOpts = { collectedBy?: string; rooms?: Record<string, string>; overrideDocs?: boolean; settleMode?: string };
+type StayOpts = {
+  collectedBy?: string;
+  rooms?: Record<string, string>;
+  overrideDocs?: boolean;
+  settleMode?: string;
+  targetRoomId?: string;
+  reason?: string;
+  mode?: string;
+};
 const MODES = ["Cash", "UPI", "Card"];
 
-function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (o: StayOpts) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
+export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (o: StayOpts) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
   const op = m.stay!;
   const [busy, setBusy] = useState(false);
   const [rooms, setRooms] = useState<Record<string, string>>({});
   const [amount, setAmount] = useState(op.kind === "payment" ? String(op.amount || "") : "");
-  const [mode, setMode] = useState(op.kind === "payment" ? op.mode : "Cash");
+  const [mode, setMode] = useState(op.kind === "payment" ? op.mode : op.kind === "security_deposit_op" ? op.mode : "Cash");
   const [utr, setUtr] = useState(op.kind === "payment" ? op.utr : "");
+  const [shiftRoomId, setShiftRoomId] = useState(op.kind === "room_shift" ? (op.toRoomId ?? "") : "");
+  const [cancelReason, setCancelReason] = useState(op.kind === "cancel_booking" ? op.reason : "");
   const run = async (o: StayOpts) => { setBusy(true); try { await onConfirm(o); } finally { setBusy(false); } };
   const done = m.status === "applied", gone = m.status === "dismissed";
-  const title = op.kind === "check_in" ? "Check-In" : op.kind === "check_out" ? "Check-Out" : "Record Payment";
+  const titles: Record<typeof op.kind, string> = {
+    check_in: "Check-In",
+    check_out: "Check-Out",
+    payment: "Record Payment",
+    room_shift: "Room Shift",
+    extend_stay: "Extend Stay",
+    folio_charge: "Folio Charge",
+    apply_discount: "Apply Discount",
+    security_deposit_op: op.kind === "security_deposit_op" && op.action === "claim" ? "Deduct Security Deposit" : "Refund Security Deposit",
+    housekeeping_status: "Housekeeping Update",
+    cancel_booking: op.kind === "cancel_booking" && op.isNoShow ? "Mark No-Show" : "Cancel Booking",
+    whatsapp_share: "WhatsApp Dispatch",
+  };
+  const title = titles[op.kind];
+  const selectedShift = op.kind === "room_shift" ? op.options.find((o) => o.id === shiftRoomId) : undefined;
   return (
     <div className="mt-2 rounded-xl border border-border bg-card p-3 text-sm space-y-2">
       <div className="text-xs uppercase tracking-wide text-gold">{title}</div>
@@ -65,8 +90,71 @@ function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onCo
         </div>
         {mode !== "Cash" && <Input value={utr} onChange={(e) => setUtr(e.target.value)} placeholder="UTR / reference (optional)" />}
       </>)}
+      {op.kind === "room_shift" && (<>
+        <div className="flex items-center gap-2 flex-wrap">
+          <span>From Room <b>{op.fromRoomNumber}</b> →</span>
+          <b>{selectedShift ? `Room ${selectedShift.room_number}` : op.toRoomNumber ? `Room ${op.toRoomNumber}` : "Pick a vacant room"}</b>
+          {(selectedShift || op.toRoomNumber) && (
+            <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${(selectedShift ? selectedShift.isClean : op.toRoomClean) ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-amber-500/15 text-amber-600 dark:text-amber-400"}`}>
+              {selectedShift ? selectedShift.hkLabel : op.toRoomHkLabel}
+            </span>
+          )}
+        </div>
+        {!done && op.options.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {op.options.map((o) => (
+              <button key={o.id} type="button" onClick={() => setShiftRoomId(o.id)}
+                className={`px-2.5 py-1 rounded-full border text-xs ${shiftRoomId === o.id ? "bg-primary text-primary-foreground border-primary" : "border-border"}`}>
+                {o.room_number} · {o.hkLabel}
+              </button>
+            ))}
+          </div>
+        )}
+      </>)}
+      {op.kind === "extend_stay" && (<>
+        <div>Checkout: <s className="text-muted-foreground">{op.oldCheckOut}</s> → <b>{op.newCheckOut}</b> ({op.extraNights > 0 ? `+${op.extraNights}` : op.extraNights} night{Math.abs(op.extraNights) === 1 ? "" : "s"})</div>
+        <div className="font-semibold text-gold">Tariff {inr(op.oldTotal)} → {inr(op.newTotal)}</div>
+      </>)}
+      {op.kind === "folio_charge" && (<>
+        <div><span className="inline-block rounded-full border border-border px-2 py-0.5 text-xs mr-1.5">{op.category}</span>{op.description}</div>
+        <div className="font-semibold text-gold">Amount {inr(op.amount)}</div>
+      </>)}
+      {op.kind === "apply_discount" && (<>
+        <div>Discount{op.discountPercent ? ` (${op.discountPercent}%)` : ""}: <s className="text-muted-foreground">{inr(op.oldDiscount)}</s> → <b>{inr(op.newDiscount)}</b></div>
+        <div className="font-semibold text-gold">Total {inr(op.oldTotal)} → {inr(op.newTotal)}</div>
+      </>)}
+      {op.kind === "security_deposit_op" && (<>
+        <div>Held Deposit: <b>{inr(op.heldAmount)}</b> · {op.action === "claim" ? "Deduct" : "Refund"} <b className="text-gold">{inr(op.amount)}</b></div>
+        <div className="text-xs text-muted-foreground">{op.reason}</div>
+        {!done && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {[...MODES, "Bank Transfer"].map((x) => (
+              <button key={x} type="button" onClick={() => setMode(x)} className={`px-2.5 py-1 rounded-full border text-xs ${mode === x ? "bg-primary text-primary-foreground border-primary" : "border-border"}`}>{x}</button>
+            ))}
+          </div>
+        )}
+      </>)}
+      {op.kind === "housekeeping_status" && (<>
+        <div>Room <b>{op.roomNumber}</b>: <s className="text-muted-foreground">{op.oldStatusLabel}</s> → <b className="text-gold">{op.nextStatusLabel}</b></div>
+      </>)}
+      {op.kind === "cancel_booking" && (<>
+        <div className="text-xs rounded-md bg-destructive/10 text-destructive px-2 py-1">
+          {op.isNoShow ? "Mark booking as No-Show (releases inventory)." : "Cancel this booking (releases rooms & inventory)."}{op.advancePaid > 0 ? ` Advance paid: ${inr(op.advancePaid)}.` : ""}
+        </div>
+        {!done && <Input value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} placeholder="Cancellation / No-Show reason" />}
+      </>)}
+      {op.kind === "whatsapp_share" && (<>
+        <div className="text-xs text-muted-foreground">
+          {op.phone ? `+91 ${phoneToDisplay(op.phone)}` : "No phone"} · {op.shareType === "payment_link" ? `Payment Link${op.amount ? ` (${inr(op.amount)})` : ""}` : op.shareType === "confirmation" ? "Confirmation" : "Invoice & Portal Link"}
+        </div>
+        <div className="rounded-md bg-secondary/40 p-2 text-xs text-muted-foreground line-clamp-3 whitespace-pre-line">{op.messagePreview}</div>
+      </>)}
       {done ? (
-        <Link to="/bookings/$id" params={{ id: op.bookingId }} onClick={onOpen} className="inline-block text-primary underline text-sm">Open booking</Link>
+        op.bookingId ? (
+          <Link to="/bookings/$id" params={{ id: op.bookingId }} onClick={onOpen} className="inline-block text-primary underline text-sm">Open booking</Link>
+        ) : (
+          <div className="text-xs text-emerald-600 dark:text-emerald-400">Updated successfully</div>
+        )
       ) : gone ? (
         <div className="text-xs text-muted-foreground">Dismissed</div>
       ) : (
@@ -89,11 +177,55 @@ function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onCo
               {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm {amount ? inr(Number(amount)) : ""} Payment
             </Button>
           )}
+          {op.kind === "room_shift" && (
+            <Button size="sm" disabled={busy || !(shiftRoomId || op.toRoomId)} onClick={() => run({ targetRoomId: shiftRoomId || op.toRoomId || undefined })}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm Shift
+            </Button>
+          )}
+          {op.kind === "extend_stay" && (
+            <Button size="sm" disabled={busy} onClick={() => run({})}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm Extension
+            </Button>
+          )}
+          {op.kind === "folio_charge" && (
+            <Button size="sm" disabled={busy} onClick={() => run({})}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Post Charge
+            </Button>
+          )}
+          {op.kind === "apply_discount" && (
+            <Button size="sm" disabled={busy} onClick={() => run({})}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Apply Discount
+            </Button>
+          )}
+          {op.kind === "security_deposit_op" && (
+            <Button size="sm" disabled={busy} onClick={() => run({ mode })}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm Process
+            </Button>
+          )}
+          {op.kind === "housekeeping_status" && (
+            <Button size="sm" disabled={busy} onClick={() => run({})}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Update Room
+            </Button>
+          )}
+          {op.kind === "cancel_booking" && (
+            <Button size="sm" variant="destructive" disabled={busy} onClick={() => run({ reason: cancelReason })}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}{op.isNoShow ? "Confirm No-Show" : "Confirm Cancel"}
+            </Button>
+          )}
+          {op.kind === "whatsapp_share" && (
+            <Button size="sm" disabled={busy} onClick={() => run({})}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Open WhatsApp
+            </Button>
+          )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>Cancel</Button>
         </div>
       )}
     </div>
   );
+}
+
+function phoneToDisplay(p: string) {
+  return p.replace(/\D/g, "").slice(-10);
 }
 
 /** Open Copilot from anywhere, optionally targeting a booking. */
@@ -271,6 +403,7 @@ export function CopilotDrawer() {
   const lift = useBottomBarLift();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
+  const { activePropertyId, activeProperty } = useProperty();
   const c = useCopilotChat();
   const staff = useCurrentStaff();
   const qc = useQueryClient();
@@ -278,7 +411,11 @@ export function CopilotDrawer() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const vh = useVisualHeight();
   const [showRecent, setShowRecent] = useState(false);
-  const recent = useQuery({ queryKey: ["copilot-recent"], queryFn: listRecentBookings, enabled: open && showRecent });
+  const recent = useQuery({
+    queryKey: ["copilot-recent", activePropertyId],
+    queryFn: () => listRecentBookings(activePropertyId),
+    enabled: open && showRecent,
+  });
   useEffect(() => {
     const on = (e: Event) => {
       const d = (e as CustomEvent).detail as { id: string; label: string } | undefined;
@@ -317,8 +454,11 @@ export function CopilotDrawer() {
           className="w-full sm:max-w-md flex flex-col p-0 gap-0 h-[100dvh]"
         >
           <SheetHeader className="p-4 border-b border-border shrink-0">
-            <SheetTitle className="font-display flex items-center gap-2">
-              <BotMessageSquare className="h-5 w-5 text-gold" /> HEOS Copilot
+            <SheetTitle className="font-display flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2"><BotMessageSquare className="h-5 w-5 text-gold" /> HEOS Copilot</span>
+              <span className="text-[11px] font-sans font-normal rounded-full border border-gold/40 bg-gold-soft px-2 py-0.5 text-gold truncate max-w-[160px]">
+                {activeProperty?.name ?? "Hotel Excella"}
+              </span>
             </SheetTitle>
             <div className="flex items-center gap-2 pt-1">
               {LANGS.map((l) => (

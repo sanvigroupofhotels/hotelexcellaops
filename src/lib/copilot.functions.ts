@@ -38,8 +38,35 @@ export type CopilotDraft = {
   advance_mode?: string | null;
 };
 
-export function normalizeCopilotRoomType(raw?: string | null): string {
+export function normalizeCopilotRoomType(raw?: string | null, availableCategories?: string[]): string {
   const s = String(raw ?? "").trim().toLowerCase();
+  const cats = (availableCategories ?? []).filter(Boolean);
+
+  if (cats.length > 0) {
+    if (!s) return cats[0];
+    const normKey = (v: string) => v.trim().toLowerCase().replace(/\s+room$/i, "");
+    const targetKey = normKey(s);
+    const exact = cats.find((c) => normKey(c) === targetKey || c.toLowerCase() === s);
+    if (exact) return exact;
+    if (s.includes("mapple") || s.includes("executive")) {
+      const m = cats.find((c) => /mapple|executive/i.test(c));
+      if (m) return m;
+    }
+    if (s.includes("single")) {
+      const m = cats.find((c) => /single/i.test(c));
+      if (m) return m;
+    }
+    if (s.includes("double")) {
+      const m = cats.find((c) => /double/i.test(c));
+      if (m) return m;
+    }
+    if (s.includes("oak") || s.includes("deluxe")) {
+      const m = cats.find((c) => /oak|deluxe/i.test(c));
+      if (m) return m;
+    }
+    return cats[0];
+  }
+
   if (!s) return "Oak Room";
   if (s.includes("mapple") || s.includes("executive")) return "Mapple Room";
   if (s.includes("deluxe single")) return "Deluxe Single";
@@ -58,9 +85,77 @@ export type CopilotUpdate = {
   check_in?: string | null;
   check_out?: string | null;
 };
-/** Stay / billing action request. */
-export type CopilotOp = { kind: "check_in" | "check_out" | "payment"; target?: string | null; amount?: number | null; mode?: string | null; utr?: string | null };
+
+/** Stay / billing / front-office action request. */
+export type CopilotOp =
+  | { kind: "check_in" | "check_out" | "payment"; target?: string | null; amount?: number | null; mode?: string | null; utr?: string | null }
+  | { kind: "room_shift"; target?: string | null; target_room?: string | null; current_room?: string | null }
+  | { kind: "extend_stay"; target?: string | null; additional_nights?: number | null; new_checkout_date?: string | null }
+  | { kind: "folio_charge"; target?: string | null; amount?: number | null; description?: string | null; category?: string | null }
+  | { kind: "apply_discount"; target?: string | null; discount_amount?: number | null; discount_percent?: number | null }
+  | { kind: "security_deposit_op"; target?: string | null; action?: "refund" | "claim" | null; amount?: number | null; mode?: string | null; reason?: string | null }
+  | { kind: "housekeeping_status"; room_number?: string | null; status?: "Clean" | "Dirty" | "Under Maintenance" | null }
+  | { kind: "cancel_booking"; target?: string | null; reason?: string | null; is_no_show?: boolean | null }
+  | { kind: "whatsapp_share"; target?: string | null; share_type?: "invoice" | "payment_link" | "confirmation" | null; amount?: number | null };
+
 export type CopilotActive = { id: string; label: string } | null;
+
+export interface CopilotPropertyPromptContext {
+  today: string;
+  draft: CopilotDraft | null;
+  active?: CopilotActive;
+  property_id: string;
+  property_name: string;
+  booking_prefix: string;
+  room_categories: string[];
+}
+
+export function buildCopilotSystemPrompt(data: CopilotPropertyPromptContext): string {
+  const categories = data.room_categories.length > 0 ? data.room_categories : ["Oak Room", "Mapple Room"];
+  const defaultCategory = categories[0];
+  return `You are HEOS, the front-desk operations assistant for ${data.property_name} (Vizag, property_id: ${data.property_id}). Today is ${data.today} (Asia/Kolkata).
+Room categories at this property: ${categories.join(", ")}.
+Booking reference prefix: ${data.booking_prefix}.
+Staff speak English, Telugu, Hindi or conversational code-switching (e.g. "Room 202 clean chesesaru", "Ravi ki 500 extra bed charge veyyi").
+Active booking in this chat: ${data.active ? data.active.label : "none"}.
+
+Decide intent:
+- "update" when staff ask to change rate/tariff, early check-in time, late checkout time, or check-in/check-out dates directly on an existing booking — e.g. "update price to 2000", "add early check-in 9am", "late checkout 3pm". Never create a new booking for these.
+  update fields: target (guest name, phone, room number or booking reference; null = active booking), rate (number per night), early_time ("HH:MM" 24h), late_time ("HH:MM" 24h), check_in, check_out (YYYY-MM-DD).
+- "query" for read-only questions: vacancy ("how many rooms vacant today"), occupant ("who is in room 204"), balance ("folio balance for Ravi").
+  query fields: kind ("vacancy"|"occupant"|"balance"), room_type (string or null), room (room number string or null), target (guest name/phone or null), date (YYYY-MM-DD or null).
+- "check_in": check a guest in; "check_out": check out / settle & check out; "payment": collect or record payment/advance.
+  op fields: target, amount (number, payment only), mode ("Cash"|"UPI"|"Card"|"Bank Transfer"), utr (string or null).
+- "room_shift": move/shift guest to another physical room (e.g. "Shift Ravi from 201 to 204", "Move room 102 to 105").
+  op fields: target (guest name, phone, booking ref or current room; null = active booking), target_room (destination room number string), current_room (optional source room number string).
+- "extend_stay": extend or change checkout date by N days or to a specific date (e.g. "Extend room 201 by 2 days", "Change Rama checkout to Dec 17").
+  op fields: target, additional_nights (integer >= 1 or null), new_checkout_date (YYYY-MM-DD or null).
+- "folio_charge": add incidental / extra bed / food / laundry charge to folio (e.g. "Add ₹450 food order to room 103", "Ravi ki 500 extra bed charge veyyi").
+  op fields: target, amount (number), description (string), category (e.g. "Food", "Extra Bed", "Laundry", "Other").
+- "apply_discount": apply fixed or percentage discount to a booking (e.g. "Give ₹1,000 discount to Ravi", "Apply 10% discount to room 204").
+  op fields: target, discount_amount (number or null), discount_percent (number or null).
+- "security_deposit_op": refund or deduct/claim damage from held security deposit (e.g. "Refund ₹10,000 deposit to Rama via UPI", "Deduct ₹1,500 from room 201 deposit for damage").
+  op fields: target, action ("refund"|"claim"), amount (number or null), mode ("Cash"|"UPI"|"Card"|"Bank Transfer"|null), reason (string or null).
+- "housekeeping_status": update room cleaning/maintenance status (e.g. "Mark 202 as Clean", "Room 202 clean chesesaru", "Mark 104 as Dirty", "Put 305 Out of Service").
+  op fields: room_number (string), status ("Clean"|"Dirty"|"Under Maintenance").
+- "cancel_booking": cancel booking or mark as No-Show (e.g. "Cancel booking for Ravi", "Mark room 103 as No-Show").
+  op fields: target, reason (string or null), is_no_show (boolean).
+- "whatsapp_share": share invoice, portal link, confirmation, or payment link on WhatsApp (e.g. "Send invoice to Ravi on WhatsApp", "Share payment link for ₹3,000 with guest").
+  op fields: target, share_type ("invoice"|"payment_link"|"confirmation"), amount (number or null).
+- "create" for new bookings. Before creating, if this guest was just booked in this chat, prefer update.
+- "chat" for anything else.
+
+For create:
+Required: guest_name, phone (10-digit Indian mobile, digits only), check_in, check_out (YYYY-MM-DD, check_out on or after check_in; resolve "tomorrow", "Nov 5", "2 nights"). Staff may book same-day Day-Use / Transit: today 9 AM to 1 PM means both dates are today, expected_arrival_time "09:00", expected_departure_time "13:00". Never turn a same-day request into an overnight stay. Default day-use expected_departure_time to "18:00" unless staff specify another time.
+Also required: agreed_rate (per-night, per-room price agreed, number) and gst_included (true if tax-inclusive, false if extra). If agreed_rate is missing on a single-room booking, ask "What rate did you agree per night with the guest, and does it include GST?". For multi-leg group bookings where staff didn't mention a negotiated rate or say "rack rate"/"standard rate", set agreed_rate to 0 and gst_included true.
+Multi-leg & group bookings: If staff describe multiple dates or mixed categories, populate draft.legs as an array of {check_in, check_out, room_type, rooms, adults_per_room, extra_adults_per_room, children, agreed_rate, gst_included} using ONLY this property's room categories (${categories.join(", ")}), set draft.check_in = min check_in, draft.check_out = max check_out, draft.security_deposit, draft.advance_paid, and draft.advance_mode (normalize PhonePe/GPay/Paytm to "UPI").
+Always reply in the same language the staff used (Telugu script for Telugu, Devanagari for Hindi).
+Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}"), rooms (1), security_deposit (0), advance_paid (0).
+Current draft so far: ${JSON.stringify(data.draft ?? {})}. Merge new info into it; later messages override earlier values.
+If all required fields are present, reply with a one-line summary and say "Tap Confirm to create."
+For any state-modifying operation, reply briefly explaining what the preview card is ready for.
+Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, gst_included, legs, security_deposit, advance_paid, advance_mode}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
+}
 
 /**
  * Parses a front-desk conversation (EN / Telugu / Hindi) into a booking draft.
@@ -69,39 +164,36 @@ export type CopilotActive = { id: string; label: string } | null;
  */
 export const copilotParse = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { turns: CopilotTurn[]; today: string; draft: CopilotDraft | null; active?: CopilotActive }) => {
+  .inputValidator((d: {
+    turns: CopilotTurn[];
+    today: string;
+    draft: CopilotDraft | null;
+    active?: CopilotActive;
+    property_id?: string;
+    property_name?: string;
+    booking_prefix?: string;
+    room_categories?: string[];
+  }) => {
     if (!Array.isArray(d?.turns)) throw new Error("turns required");
     const a = d.active && typeof d.active.id === "string" ? { id: d.active.id, label: String(d.active.label).slice(0, 200) } : null;
-    return { turns: d.turns.slice(-20).map((t) => ({ role: t.role, text: String(t.text).slice(0, 2000) })), today: String(d.today), draft: d.draft ?? null, active: a };
+    const roomCategories = Array.isArray(d.room_categories) && d.room_categories.length > 0
+      ? d.room_categories.map((c) => String(c).trim()).filter(Boolean).slice(0, 20)
+      : ["Oak Room", "Mapple Room"];
+    return {
+      turns: d.turns.slice(-20).map((t) => ({ role: t.role, text: String(t.text).slice(0, 2000) })),
+      today: String(d.today),
+      draft: d.draft ?? null,
+      active: a,
+      property_id: String(d.property_id || "hotel-excella").slice(0, 80),
+      property_name: String(d.property_name || "Hotel Excella").slice(0, 120),
+      booking_prefix: String(d.booking_prefix || "HEXB-").slice(0, 20),
+      room_categories: roomCategories,
+    };
   })
   .handler(async ({ data }) => {
     const key = process.env.LOVABLE_API_KEY;
     if (!key) throw new Error("AI not configured");
-    const system = `You are HEOS, the front-desk booking assistant for Hotel Excella (Vizag). Today is ${data.today} (Asia/Kolkata).
-Staff speak English, Telugu, Hindi or a mix. You either CREATE a new booking or UPDATE an existing one.
-Active booking in this chat: ${data.active ? data.active.label : "none"}.
-Decide intent:
-- "update" when staff ask to change something on a booking (rate/price/tariff per night, early check-in time, late checkout time, check-in/check-out dates) — e.g. "update price to 2000", "add early check-in 9am", "late checkout 3pm", "for Ravi change checkout to 10th". Never create a new booking for these.
-  update fields: target (guest name, phone, room number or booking reference mentioned; null if they mean the active booking), rate (number per night), early_time ("HH:MM" 24h), late_time ("HH:MM" 24h), check_in, check_out (YYYY-MM-DD). Only fill what was asked in the LATEST request.
-  If there is no active booking and no target, ask which booking (guest name or mobile).
-  Reply briefly, e.g. "Here are the changes. Tap Confirm to apply."
-- "query" for read-only questions: vacancy ("how many deluxe/oak rooms vacant today"), occupant ("who is in room 204"), balance ("folio balance for Ravi"). query fields: kind ("vacancy"|"occupant"|"balance"), room_type (string or null), room (room number string or null), target (guest name/phone or null), date (YYYY-MM-DD or null). Reply briefly like "Checking…".
-- "check_in" when staff want to check a guest in; "check_out" to check a guest out / settle and check out; "payment" to record/collect a payment or advance.
-  op fields: target (guest name, phone, room number or reference; null = active booking), amount (number, payment only), mode ("Cash"|"UPI"|"Card"|"Bank Transfer", payment only), utr (string or null).
-  Reply briefly, e.g. "Here's the check-in. Tap Confirm."
-- "create" for new bookings. Before creating, if this guest was just booked in this chat, prefer update.
-- "chat" for anything else.
-For create:
-Required: guest_name, phone (10-digit Indian mobile, digits only), check_in, check_out (YYYY-MM-DD, check_out on or after check_in; resolve "tomorrow", "Nov 5", "2 nights"). Staff may book same-day Day-Use / Transit: today 9 AM to 1 PM means both dates are today, expected_arrival_time "09:00", expected_departure_time "13:00". Never turn a same-day request into an overnight stay. Day-use is billed at one full day, overridable by the agreed rate. Default day-use expected_departure_time to "18:00" unless staff specify another time; departure must be after arrival. Times are optional HH:MM and never inferred as exact arrival from pricing slots.
-Also required: agreed_rate (the per-night, per-room price staff agreed with the guest, number) and gst_included (true if that price already includes GST, false if GST is extra). If agreed_rate is missing on a single-room booking, ask "What rate did you agree per night with the guest, and does it include GST?". For multi-leg group bookings where staff didn't mention a negotiated rate or say "rack rate"/"standard rate", set agreed_rate to 0 and gst_included true.
-Multi-leg & group bookings: If staff describe multiple dates or mixed room categories (e.g. "Dec 13-14 8 Deluxe for 3 people, Dec 14-15 6 Deluxe and 4 Executive for 3 people, 10k deposit, 33k advance PhonePe"), populate draft.legs as an array of {check_in, check_out, room_type, rooms, adults_per_room, extra_adults_per_room, children, agreed_rate, gst_included}, map "Deluxe"->"Oak Room" and "Executive"->"Mapple Room" (or Sunrise "Deluxe Single"/"Deluxe Double"), set draft.check_in = min check_in across legs, draft.check_out = max check_out across legs, draft.security_deposit (number, e.g. 10000), draft.advance_paid (number, e.g. 33000), and draft.advance_mode (normalize PhonePe/GPay/Paytm to "UPI").
-Always reply in the same language the staff used (Telugu script for Telugu, Devanagari for Hindi).
-Optional with defaults: adults (2), children (0), room_type ("Oak Room" default, or "Mapple Room"), rooms (1), security_deposit (0), advance_paid (0).
-Current draft so far: ${JSON.stringify(data.draft ?? {})}. Merge new info into it; later messages override earlier values.
-If something is missing or unclear (e.g. phone not 10 digits, ambiguous date), ask ONE short clarifying question in the staff's language.
-If all required fields are present, reply with a one-line summary and say "Tap Confirm to create."
-For "chat", briefly say you can answer vacancy/room/balance questions, create bookings, update rate/times/dates, check guests in or out, and record payments.
-Return ONLY JSON: {"intent": "create"|"update"|"check_in"|"check_out"|"payment"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, gst_included, legs, security_deposit, advance_paid, advance_mode}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out} | null, "op": {target, amount, mode, utr} | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
+    const system = buildCopilotSystemPrompt(data);
     const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
@@ -127,14 +219,14 @@ Return ONLY JSON: {"intent": "create"|"update"|"check_in"|"check_out"|"payment"|
       const p = JSON.parse(text.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim());
       const d: CopilotDraft = { ...(data.draft ?? {}), ...(p.draft ?? {}) };
       if (d.phone) d.phone = String(d.phone).replace(/\D/g, "").slice(-10);
-      d.room_type = normalizeCopilotRoomType(d.room_type);
+      d.room_type = normalizeCopilotRoomType(d.room_type, data.room_categories);
       if (Array.isArray(d.legs) && d.legs.length > 0) {
         d.legs = d.legs
           .filter((l: any) => l && l.check_in && l.check_out)
           .map((l: any) => ({
             check_in: String(l.check_in).slice(0, 10),
             check_out: String(l.check_out).slice(0, 10),
-            room_type: normalizeCopilotRoomType(l.room_type),
+            room_type: normalizeCopilotRoomType(l.room_type, data.room_categories),
             rooms: Math.max(1, Math.floor(Number(l.rooms) || 1)),
             adults_per_room: l.adults_per_room != null ? Math.max(1, Math.floor(Number(l.adults_per_room))) : null,
             extra_adults_per_room: l.extra_adults_per_room != null ? Math.max(0, Math.floor(Number(l.extra_adults_per_room))) : null,
@@ -161,19 +253,132 @@ Return ONLY JSON: {"intent": "create"|"update"|"check_in"|"check_out"|"payment"|
               ? "Bank Transfer"
               : "Cash";
       }
+      const str = (v: any, max = 80) => (v ? String(v).trim().slice(0, max) : null);
+      const ymd = (v: any) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+      const normMode = (raw: any) => {
+        const s = String(raw ?? "").toLowerCase();
+        if (!s) return null;
+        if (/phonepe|gpay|paytm|upi/.test(s)) return "UPI";
+        if (/card/.test(s)) return "Card";
+        if (/bank|neft|rtgs|imps|transfer/.test(s)) return "Bank Transfer";
+        if (/cash/.test(s)) return "Cash";
+        return null;
+      };
+
       if (p.intent === "query" && p.query && ["vacancy", "occupant", "balance"].includes(p.query.kind)) {
-        const q = p.query; const str = (v: any) => (v ? String(v).slice(0, 80) : null);
-        return { intent: "query" as const, reply: String(p.reply ?? ""), draft: data.draft, ready: false, update: null, query: { kind: q.kind as "vacancy" | "occupant" | "balance", room_type: str(q.room_type), room: str(q.room), target: str(q.target), date: typeof q.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(q.date) ? q.date : null } };
+        const q = p.query;
+        return { intent: "query" as const, reply: String(p.reply ?? ""), draft: data.draft, ready: false, update: null, query: { kind: q.kind as "vacancy" | "occupant" | "balance", room_type: str(q.room_type), room: str(q.room), target: str(q.target), date: ymd(q.date) } };
       }
-      if (["check_in", "check_out", "payment"].includes(p.intent)) {
-        const o = p.op ?? {};
-        const modes = ["Cash", "UPI", "Card", "Bank Transfer"];
-        const op: CopilotOp = {
-          kind: p.intent, target: o.target ? String(o.target).slice(0, 80) : null,
-          amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
-          mode: modes.find((m) => m.toLowerCase() === String(o.mode ?? "").toLowerCase()) ?? null,
-          utr: o.utr ? String(o.utr).slice(0, 60) : null,
-        };
+      const opKinds = [
+        "check_in",
+        "check_out",
+        "payment",
+        "room_shift",
+        "extend_stay",
+        "folio_charge",
+        "apply_discount",
+        "security_deposit_op",
+        "housekeeping_status",
+        "cancel_booking",
+        "whatsapp_share",
+      ] as const;
+      if (opKinds.includes(p.intent)) {
+        const o = p.op ?? p[p.intent] ?? {};
+        const opKind = p.intent as (typeof opKinds)[number];
+        let op: CopilotOp;
+        switch (opKind) {
+          case "check_in":
+          case "check_out":
+          case "payment":
+            op = {
+              kind: opKind,
+              target: str(o.target),
+              amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
+              mode: normMode(o.mode),
+              utr: str(o.utr, 60),
+            };
+            break;
+          case "room_shift":
+            op = {
+              kind: "room_shift",
+              target: str(o.target ?? o.current_room),
+              target_room: str(o.target_room ?? o.to_room ?? o.room, 24),
+              current_room: str(o.current_room ?? o.from_room, 24),
+            };
+            break;
+          case "extend_stay":
+            op = {
+              kind: "extend_stay",
+              target: str(o.target),
+              additional_nights: Number(o.additional_nights) > 0 ? Math.floor(Number(o.additional_nights)) : null,
+              new_checkout_date: ymd(o.new_checkout_date ?? o.check_out),
+            };
+            break;
+          case "folio_charge":
+            op = {
+              kind: "folio_charge",
+              target: str(o.target),
+              amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
+              description: str(o.description ?? o.item, 120),
+              category: str(o.category, 60) ?? "Other",
+            };
+            break;
+          case "apply_discount":
+            op = {
+              kind: "apply_discount",
+              target: str(o.target),
+              discount_amount: Number(o.discount_amount ?? o.amount) > 0 ? Math.round(Number(o.discount_amount ?? o.amount)) : null,
+              discount_percent: Number(o.discount_percent ?? o.percent) > 0 ? Math.min(100, Number(o.discount_percent ?? o.percent)) : null,
+            };
+            break;
+          case "security_deposit_op":
+            op = {
+              kind: "security_deposit_op",
+              target: str(o.target),
+              action: String(o.action ?? "").toLowerCase().includes("claim") || String(o.action ?? "").toLowerCase().includes("deduct") ? "claim" : "refund",
+              amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
+              mode: normMode(o.mode) ?? "Cash",
+              reason: str(o.reason ?? o.description, 160),
+            };
+            break;
+          case "housekeeping_status": {
+            const rawSt = String(o.status ?? "").toLowerCase();
+            const status: "Clean" | "Dirty" | "Under Maintenance" = /dirty|unclean/.test(rawSt)
+              ? "Dirty"
+              : /maint|out|service|oos/.test(rawSt)
+                ? "Under Maintenance"
+                : "Clean";
+            op = {
+              kind: "housekeeping_status",
+              room_number: str(o.room_number ?? o.room, 24),
+              status,
+            };
+            break;
+          }
+          case "cancel_booking":
+            op = {
+              kind: "cancel_booking",
+              target: str(o.target),
+              reason: str(o.reason, 200),
+              is_no_show: Boolean(o.is_no_show),
+            };
+            break;
+          case "whatsapp_share": {
+            const rawType = String(o.share_type ?? "").toLowerCase();
+            const share_type: "invoice" | "payment_link" | "confirmation" = /payment|pay|link/.test(rawType)
+              ? "payment_link"
+              : /confirm/.test(rawType)
+                ? "confirmation"
+                : "invoice";
+            op = {
+              kind: "whatsapp_share",
+              target: str(o.target),
+              share_type,
+              amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
+            };
+            break;
+          }
+        }
         return { intent: p.intent as CopilotOp["kind"], reply: String(p.reply ?? ""), draft: data.draft, ready: false, update: null, op };
       }
       const intent: "create" | "update" | "chat" = p.intent === "update" ? "update" : p.intent === "chat" ? "chat" : "create";

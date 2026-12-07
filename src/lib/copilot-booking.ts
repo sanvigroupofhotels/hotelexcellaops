@@ -94,7 +94,7 @@ function toIsoDate(year: number, monthIdx: number, day: number): string {
  * Deterministic parser for multi-leg / group booking prompts, e.g.:
  * "Rama 9876543210 Dec 13-14 8 Deluxe for 3 people, Dec 14-15 6 Deluxe and 4 Executive for 3 people, 10k deposit, 33k advance PhonePe"
  */
-export function parseBookingText(text: string, opts: { today?: string } = {}): CopilotDraft {
+export function parseBookingText(text: string, opts: { today?: string; roomCategories?: string[] } = {}): CopilotDraft {
   const todayStr = opts.today || new Date().toISOString().slice(0, 10);
   const baseYear = Number(todayStr.slice(0, 4)) || new Date().getFullYear();
 
@@ -142,7 +142,7 @@ export function parseBookingText(text: string, opts: { today?: string } = {}): C
 
     for (const rm of roomMatches) {
       const rooms = Math.max(1, Number(rm[1]) || 1);
-      const room_type = normalizeCopilotRoomType(rm[2]);
+      const room_type = normalizeCopilotRoomType(rm[2], opts.roomCategories);
       const adults_per_room = Math.max(1, rm[3] ? Number(rm[3]) : fallbackParty);
       legs.push({
         check_in,
@@ -178,7 +178,7 @@ export function parseBookingText(text: string, opts: { today?: string } = {}): C
     check_out,
     adults,
     children: 0,
-    room_type: legs[0]?.room_type ?? "Oak Room",
+    room_type: legs[0]?.room_type ?? opts.roomCategories?.[0] ?? "Oak Room",
     rooms,
     agreed_rate: 0,
     gst_included: true,
@@ -189,7 +189,7 @@ export function parseBookingText(text: string, opts: { today?: string } = {}): C
   };
 }
 
-export async function buildCopilotPreview(d: CopilotDraft): Promise<CopilotPreview> {
+export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?: string; roomCategories?: string[] }): Promise<CopilotPreview> {
   const hasLegs = Array.isArray(d.legs) && d.legs.length > 0;
   const baseCheckIn = d.check_in || (hasLegs ? computeBookingDatesFromItems(d.legs!).check_in : "");
   const baseCheckOut = d.check_out || (hasLegs ? computeBookingDatesFromItems(d.legs!).check_out : "");
@@ -197,17 +197,23 @@ export async function buildCopilotPreview(d: CopilotDraft): Promise<CopilotPrevi
     throw new Error("Guest contact and valid stay dates are required.");
   }
 
+  const propertyId = opts?.propertyId ?? getActivePropertyIdSnapshot();
+  const cats = opts?.roomCategories;
+
   const legs: CopilotDraftLeg[] = hasLegs
-    ? d.legs!.map((l) => ({
-        ...l,
-        room_type: normalizeCopilotRoomType(l.room_type),
-        rooms: Math.max(1, l.rooms || 1),
-        adults_per_room: l.adults_per_room ?? (getOccupancyConfig(normalizeCopilotRoomType(l.room_type)).standardAdults + Math.max(0, l.extra_adults_per_room ?? 0)),
-      }))
+    ? d.legs!.map((l) => {
+        const roomType = normalizeCopilotRoomType(l.room_type, cats);
+        return {
+          ...l,
+          room_type: roomType,
+          rooms: Math.max(1, l.rooms || 1),
+          adults_per_room: l.adults_per_room ?? (getOccupancyConfig(roomType).standardAdults + Math.max(0, l.extra_adults_per_room ?? 0)),
+        };
+      })
     : [{
         check_in: baseCheckIn,
         check_out: baseCheckOut,
-        room_type: normalizeCopilotRoomType(d.room_type ?? "Oak Room"),
+        room_type: normalizeCopilotRoomType(d.room_type ?? cats?.[0] ?? "Oak Room", cats),
         rooms: Math.max(1, d.rooms ?? 1),
         adults_per_room: null,
         extra_adults_per_room: null,
@@ -242,7 +248,6 @@ export async function buildCopilotPreview(d: CopilotDraft): Promise<CopilotPrevi
     throw new Error("Day-use departure must be after arrival.");
   }
 
-  const propertyId = getActivePropertyIdSnapshot();
   const uniqueWindows = Array.from(new Set(legs.map((l) => `${l.check_in}|${l.check_out}`)));
 
   const [rates, overrides, duplicates, taxInfo, ...avails] = await Promise.all([

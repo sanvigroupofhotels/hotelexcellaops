@@ -37,9 +37,9 @@ export function bookingLabel(b: { guest_name: string; booking_reference?: string
   return `${b.guest_name}${b.booking_reference ? ` (${b.booking_reference})` : ""}, ${String(b.check_in).slice(0, 10)} → ${String(b.check_out).slice(0, 10)}`;
 }
 
-export async function findCopilotMatches(q: string): Promise<CopilotMatch[]> {
-  const propertyId = getActivePropertyIdSnapshot();
-  const r = await searchBookings(q, { limit: 8, propertyId });
+export async function findCopilotMatches(q: string, propertyId?: string): Promise<CopilotMatch[]> {
+  const effectivePropertyId = propertyId ?? getActivePropertyIdSnapshot();
+  const r = await searchBookings(q, { limit: 8, propertyId: effectivePropertyId });
   return r.filter((b) => !CLOSED.includes(b.status));
 }
 
@@ -107,10 +107,16 @@ export async function applyCopilotUpdate(pv: CopilotUpdatePreview, qc: QueryClie
 }
 
 export type CopilotRecent = { id: string; booking_reference: string | null; guest_name: string; phone: string | null; check_in: string; check_out: string; status: string; amount: number; room_details: string | null };
-/** Last 10 bookings for the Copilot "Recent" panel (caller-scoped read). */
-export async function listRecentBookings(): Promise<CopilotRecent[]> {
+/** Last 10 bookings for the Copilot "Recent" panel (caller-scoped read, filtered by active property). */
+export async function listRecentBookings(propertyId?: string): Promise<CopilotRecent[]> {
   const { supabase } = await import("@/integrations/supabase/client");
-  const { data, error } = await supabase.from("bookings").select("id, booking_reference, guest_name, phone, check_in, check_out, status, amount, room_details").order("created_at", { ascending: false }).limit(10);
+  const effectivePropertyId = propertyId ?? getActivePropertyIdSnapshot();
+  const { data, error } = await supabase
+    .from("bookings")
+    .select("id, booking_reference, guest_name, phone, check_in, check_out, status, amount, room_details")
+    .eq("property_id", effectivePropertyId)
+    .order("created_at", { ascending: false })
+    .limit(10);
   if (error) throw error;
   return (data ?? []) as any;
 }
