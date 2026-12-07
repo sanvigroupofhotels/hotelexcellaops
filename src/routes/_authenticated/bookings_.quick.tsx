@@ -467,6 +467,7 @@ function QuickBookingPage() {
         new_check_out: masterDates.check_out,
         source: "manual",
         page: "Quick Booking",
+        items,
       });
 
       // 2. Scalar booking fields (guests, pricing, override, deposit, payment flags).

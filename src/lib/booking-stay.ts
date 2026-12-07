@@ -27,6 +27,14 @@ export type StayMutationSource =
   | "system"
   | "api";
 
+export interface StayCheckItem {
+  room_type?: string | null;
+  rooms?: number | null;
+  check_in?: string | null;
+  check_out?: string | null;
+  item_status?: string | null;
+}
+
 export interface UpdateBookingStayInput {
   booking_id: string;
   /** Optional new check-in (YYYY-MM-DD) */
@@ -43,6 +51,8 @@ export interface UpdateBookingStayInput {
   page?: string;
   /** Optional correlation id to group this event with sibling events in the same business transaction. */
   correlation_id?: string | null;
+  /** Optional current/in-memory line items from caller to avoid stale DB reads */
+  items?: StayCheckItem[];
 }
 
 export interface UpdateBookingStayResult {
@@ -55,6 +65,68 @@ export interface UpdateBookingStayResult {
 }
 
 const CLOSED = new Set(["Checked-Out", "Stay Completed", "Cancelled", "No-Show"]);
+const NON_ACTIVE_ITEM_STATUSES = new Set(["Removed", "Cancelled", "Checked-Out"]);
+
+/**
+ * Enumerate the individual nights covered by [checkIn, checkOut).
+ * Day-use stays (checkIn === checkOut) resolve to the single [checkIn] date.
+ */
+export function enumerateStayNights(checkIn: string, checkOut: string): string[] {
+  if (!checkIn || !checkOut || checkIn > checkOut) return [];
+  if (checkIn === checkOut) return [checkIn];
+  const nights: string[] = [];
+  for (let d = checkIn; d < checkOut; d = ymdAddDays(d, 1)) {
+    nights.push(d);
+    if (nights.length > 366) break;
+  }
+  return nights;
+}
+
+/**
+ * Compute per-night room demand and peak simultaneous demand per room type across [checkIn, checkOut),
+ * ignoring non-active items (`Removed`, `Cancelled`, `Checked-Out`).
+ */
+export function computePerNightRoomDemand(
+  items: StayCheckItem[],
+  checkIn: string,
+  checkOut: string,
+): {
+  nights: string[];
+  demandByNight: Record<string, Record<string, number>>;
+  peakDemand: Record<string, number>;
+} {
+  const nights = enumerateStayNights(checkIn, checkOut);
+  const activeItems = items.filter(
+    (it) => !NON_ACTIVE_ITEM_STATUSES.has(String(it.item_status ?? "")),
+  );
+  const demandByNight: Record<string, Record<string, number>> = {};
+
+  for (const it of activeItems) {
+    const key = String(it.room_type ?? "").trim();
+    if (!key) continue;
+    const itemIn = String(it.check_in ?? checkIn).slice(0, 10) || checkIn;
+    const itemOut = String(it.check_out ?? checkOut).slice(0, 10) || checkOut;
+    const count = Math.max(1, Number(it.rooms ?? 1) || 1);
+    const itemDayUse = itemIn === itemOut;
+    if (!demandByNight[key]) demandByNight[key] = {};
+    for (const night of nights) {
+      const overlaps = itemDayUse ? itemIn === night : itemIn <= night && night < itemOut;
+      if (overlaps) {
+        demandByNight[key][night] = (demandByNight[key][night] ?? 0) + count;
+      }
+    }
+  }
+
+  const peakDemand: Record<string, number> = {};
+  for (const [key, nightCounts] of Object.entries(demandByNight)) {
+    const counts = Object.values(nightCounts);
+    if (counts.length > 0) {
+      peakDemand[key] = Math.max(0, ...counts);
+    }
+  }
+
+  return { nights, demandByNight, peakDemand };
+}
 
 function todayKolkata(): string {
   const fmt = new Intl.DateTimeFormat("en-CA", {
@@ -117,7 +189,7 @@ export async function updateBookingStay(input: UpdateBookingStayInput): Promise<
   // Load current booking
   const { data: current, error: loadErr } = await supabase
     .from("bookings")
-    .select("id, status, room_id, check_in, check_out, booking_reference, total_override")
+    .select("id, status, room_id, check_in, check_out, booking_reference, total_override, property_id")
     .eq("id", booking_id)
     .maybeSingle();
   if (loadErr) throw loadErr;
@@ -209,32 +281,64 @@ export async function updateBookingStay(input: UpdateBookingStayInput): Promise<
   const pastStayAdminEdit = isAdmin && newOut <= todayKolkata();
   if ((newIn !== oldIn || newOut !== oldOut) && !pastStayAdminEdit) {
     const { getRoomTypeAvailability } = await import("@/lib/room-inventory");
-    const { data: bookingItems } = await supabase
-      .from("booking_items" as any)
-      .select("room_type, rooms")
-      .eq("booking_id", booking_id);
-    const demand: Record<string, number> = {};
-    for (const it of (bookingItems ?? []) as any[]) {
-      const key = String(it.room_type ?? "").trim();
-      if (!key) continue;
-      demand[key] = (demand[key] ?? 0) + Math.max(1, Number(it.rooms ?? 1) || 1);
+    let sourceItems = input.items;
+    if (!sourceItems) {
+      const { data: bookingItems } = await supabase
+        .from("booking_items" as any)
+        .select("room_type, rooms, check_in, check_out, item_status")
+        .eq("booking_id", booking_id);
+      sourceItems = (bookingItems as any[]) ?? [];
     }
-    if (Object.keys(demand).length > 0) {
+
+    const { demandByNight, peakDemand } = computePerNightRoomDemand(sourceItems, newIn, newOut);
+    const propertyId: string | undefined = (current as any).property_id ?? undefined;
+
+    if (Object.keys(peakDemand).length > 0) {
       const avail = await getRoomTypeAvailability({
         check_in: newIn,
         check_out: newOut,
         exclude_booking_id: booking_id,
+        property_id: propertyId,
       });
       const norm = (s: string) => s.trim().replace(/\s+room$/i, "").toLowerCase();
       const shortages: string[] = [];
-      for (const [label, need] of Object.entries(demand)) {
+
+      for (const [label, peakNeed] of Object.entries(peakDemand)) {
         const key = norm(label);
         const row = Object.values(avail.byType).find((r) => norm(r.room_type) === key);
-        const availCount = row?.available ?? 0;
-        if (availCount < need) {
-          shortages.push(`${label}: need ${need}, ${availCount} available`);
+        const windowAvail = row?.available ?? 0;
+        if (windowAvail >= peakNeed) continue;
+
+        // If full-window min availability looks short (e.g. a split category only occupied on Night 2
+        // while Night 1 is sold out), check each individual night where this room type is needed.
+        const occupiedNights = Object.entries(demandByNight[label] ?? {}).filter(([, c]) => c > 0);
+        if (occupiedNights.length > 0) {
+          let worstDeficit = -1;
+          let worstNightNeed = 0;
+          let worstNightAvail = 0;
+          for (const [night, nightNeed] of occupiedNights) {
+            const nightAvailRes = await getRoomTypeAvailability({
+              check_in: night,
+              check_out: ymdAddDays(night, 1),
+              exclude_booking_id: booking_id,
+              property_id: propertyId,
+            });
+            const nightRow = Object.values(nightAvailRes.byType).find((r) => norm(r.room_type) === key);
+            const nightAvail = nightRow?.available ?? 0;
+            if (nightAvail < nightNeed && nightNeed - nightAvail > worstDeficit) {
+              worstDeficit = nightNeed - nightAvail;
+              worstNightNeed = nightNeed;
+              worstNightAvail = nightAvail;
+            }
+          }
+          if (worstDeficit >= 0) {
+            shortages.push(`${label}: need ${worstNightNeed}, ${worstNightAvail} available`);
+          }
+        } else {
+          shortages.push(`${label}: need ${peakNeed}, ${windowAvail} available`);
         }
       }
+
       if (shortages.length > 0) {
         throw new Error(
           `Unable to update booking. Insufficient inventory for the requested dates — ${shortages.join("; ")}. Please shorten the stay, reduce rooms, or pick another room type.`,
