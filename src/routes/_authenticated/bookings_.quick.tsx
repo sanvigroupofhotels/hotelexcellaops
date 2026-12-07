@@ -33,10 +33,11 @@ import { toast } from "sonner";
 import { type CustomerRow } from "@/lib/customers-api";
 import { useExistingCustomerByPhone } from "@/lib/customer-resolution";
 import { computeBookingDatesFromItems, computePricing } from "@/lib/pricing";
-import { summarizeActiveBookingRoomDetails } from "@/lib/booking-pricing-sync";
 import { PricingBreakdownCard } from "@/components/pricing-breakdown";
 import { LineItemsEditor, type LineItem, nightsOf } from "@/components/line-items-editor";
-import { useResolvedRate } from "@/hooks/use-resolved-rate";
+import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
+import { listRoomRates, listRateOverrides } from "@/lib/rates-api";
+import { resolveAverageRate } from "@/lib/rates";
 import { useRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
 import { submitNewBooking } from "@/lib/booking-create";
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
@@ -44,7 +45,12 @@ import { updateBooking, type BookingInput } from "@/lib/bookings-api";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { updateBookingStay } from "@/lib/booking-stay";
 import { replaceBookingItems } from "@/lib/booking-items-api";
-import { allocateGuestsToLines, applyPerRoomGuests } from "@/lib/guest-allocation";
+import {
+  buildQuickBookingCategoryItems,
+  formatQuickBookingRoomDetails,
+  initQuickCategorySelections,
+  type QuickCategorySelectionMap,
+} from "@/lib/quick-booking-categories";
 import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS, getOpsSettings } from "@/lib/app-settings-api";
 import { toLocalYMD, localYMDOffset, cn } from "@/lib/utils";
 import { ChargeFormDialog } from "@/components/in-house-charges-section";
@@ -61,48 +67,23 @@ import { departureAfterDateChange, isDayUse, stayTimeISO } from "@/lib/day-use";
 
 export const Route = createFileRoute("/_authenticated/bookings_/quick")({
   head: () => ({ meta: [
-    { title: "Quick Booking — Hotel Excella Operations" },
-    { name: "description", content: "Create Hotel Excella reception bookings with inventory rates and guest parties." },
-    { property: "og:title", content: "Quick Booking — Hotel Excella Operations" },
-    { property: "og:description", content: "Create Hotel Excella reception bookings with inventory rates and guest parties." },
+    { title: "Quick Booking — Operations Portal" },
+    { name: "description", content: "Create reception bookings quickly with live room categories, tariffs, and guest parties." },
+    { property: "og:title", content: "Quick Booking — Operations Portal" },
+    { property: "og:description", content: "Create reception bookings quickly with live room categories, tariffs, and guest parties." },
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
   ] }),
-  component: QuickBookingGate,
+  component: QuickBookingPage,
 });
 
 // PAYMENT_MODES legacy fallback kept only for zero-import initial paint;
 // the actual dropdown reads `usePaymentModes()` (Master Data → Finance).
 const PAYMENT_MODES = ["Cash", "UPI", "Card", "Bank Transfer", "Other"];
 
-function makeRoomLine(room_type: string, rooms: number, adults: number, children: number, check_in: string, check_out: string, rate: number): LineItem {
-  return {
-    room_type, rooms, adults, children, check_in, check_out,
-    breakfast_included: false, extra_bed: 0, rate,
-    early_check_in: false, early_check_in_slot: null,
-    late_check_out: false, late_check_out_slot: null,
-    pet_size: "none", extra_adults: 0, drivers: 0,
-  };
-}
-
-function QuickBookingGate() {
-  const propertyId = useActivePropertyId();
-  // Quick Booking's steppers are the original hotel's categories; other hotels use the full form.
-  if (propertyId !== "hotel-excella") {
-    return (
-      <div className="mx-auto max-w-lg p-6">
-        <div className="luxe-card rounded-xl border border-gold/30 p-6 text-center space-y-3">
-          <h1 className="font-display text-xl">Quick Booking is for Hotel Excella</h1>
-          <p className="text-sm text-muted-foreground">Use New Booking to book rooms at this hotel with its own room categories and tariffs.</p>
-          <Link to="/bookings/new" className="inline-flex rounded-md bg-gold px-4 py-2 text-sm font-medium text-black">Open New Booking</Link>
-        </div>
-      </div>
-    );
-  }
-  return <QuickBookingPage />;
-}
-
 function QuickBookingPage() {
+  const propertyId = useActivePropertyId();
+  const roomCategories = usePropertyRoomTypes();
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -125,15 +106,43 @@ function QuickBookingPage() {
   const [email, setEmail] = useState("");
   const [linkedCustomer, setLinkedCustomer] = useState<CustomerRow | null>(null);
 
-  // ---- Occupancy & rooms ----
+  // ---- Occupancy & dynamic room category steppers ----
   const [adults, setAdults] = useState(2);
   const [kids, setKids] = useState(0);
-  const [oakRooms, setOakRooms] = useState(1);
-  const [mappleRooms, setMappleRooms] = useState(0);
-  const [oakExtraPerRoom, setOakExtraPerRoom] = useState(0);
-  const [mappleExtraPerRoom, setMappleExtraPerRoom] = useState(0);
+  const [categorySelections, setCategorySelections] = useState<QuickCategorySelectionMap>(() =>
+    initQuickCategorySelections(roomCategories),
+  );
+  const lastPropertyRef = useRef(propertyId);
   const [extraLines, setExtraLines] = useState<LineItem[]>([]);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+
+  const categorySignature = roomCategories.map((c) => c.name).join("|");
+  useEffect(() => {
+    const propertyChanged = lastPropertyRef.current !== propertyId;
+    lastPropertyRef.current = propertyId;
+    setCategorySelections((prev) => initQuickCategorySelections(roomCategories, propertyChanged ? undefined : prev));
+    if (propertyChanged) setExtraLines([]);
+  }, [propertyId, categorySignature]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const setRooms = (roomType: string, count: number) => {
+    setCategorySelections((prev) => ({
+      ...prev,
+      [roomType]: {
+        rooms: Math.max(0, Math.floor(count || 0)),
+        extraPerRoom: prev[roomType]?.extraPerRoom ?? 0,
+      },
+    }));
+  };
+
+  const setExtraPerRoom = (roomType: string, count: number) => {
+    setCategorySelections((prev) => ({
+      ...prev,
+      [roomType]: {
+        rooms: prev[roomType]?.rooms ?? 0,
+        extraPerRoom: Math.max(0, Math.min(3, Math.floor(count || 0))),
+      },
+    }));
+  };
 
   // ---- Pricing override / discount / other charges / refundable deposit ----
   const [otherCharges, setOtherCharges] = useState(0);
@@ -149,24 +158,29 @@ function QuickBookingPage() {
   // hardcoded fallback would seed the form and get persisted on submit, silently
   // overriding options the owner explicitly turned off.
   const { data: paymentDefaults, isSuccess: paymentDefaultsLoaded } = useQuery({
-    queryKey: ["app-settings", "payment_settings"],
-    queryFn: getPaymentSettings,
+    queryKey: ["app-settings", "payment_settings", propertyId],
+    queryFn: () => getPaymentSettings(propertyId),
     staleTime: 5 * 60 * 1000,
   });
-  const { data: opsSettings } = useQuery({ queryKey: ["ops-settings"], queryFn: getOpsSettings, staleTime: 5 * 60 * 1000 });
+  const { data: opsSettings } = useQuery({
+    queryKey: ["ops-settings", propertyId],
+    queryFn: () => getOpsSettings(propertyId),
+    staleTime: 5 * 60 * 1000,
+  });
   const propertyTaxRate = (opsSettings?.tax_rate_percent ?? 5) / 100;
   const [paymentFlags, setPaymentFlags] = useState<BookingPaymentFlags | null>(null);
+  const [paymentFlagsPropertyId, setPaymentFlagsPropertyId] = useState<string>(propertyId);
   useEffect(() => {
     if (!paymentDefaultsLoaded || !paymentDefaults) return;
-    if (paymentFlags) return;
+    if (paymentFlags && paymentFlagsPropertyId === propertyId) return;
+    setPaymentFlagsPropertyId(propertyId);
     setPaymentFlags({
       allow_full_payment: paymentDefaults.allow_full_payment,
       allow_part_payment: paymentDefaults.allow_part_payment,
       allow_pay_at_hotel: paymentDefaults.allow_pay_at_hotel,
       part_payment_value: paymentDefaults.default_part_percent,
     });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paymentDefaultsLoaded, paymentDefaults]);
+  }, [paymentDefaultsLoaded, paymentDefaults, propertyId, paymentFlags, paymentFlagsPropertyId]);
 
   // ---- More Options (lead source / requests / internal notes) ----
   const [leadSource, setLeadSource] = useState<string>("Direct");
@@ -193,59 +207,83 @@ function QuickBookingPage() {
     }
   }, [matchedCustomer]); // eslint-disable-line
 
-  // ---- Rate resolution (same hook as Detailed form) ----
-  const oakRate = useResolvedRate("Oak Room", checkIn, checkOut, false);
-  const mappleRate = useResolvedRate("Mapple Room", checkIn, checkOut, false);
+  // ---- Rate resolution for active property categories ----
+  const { data: rates = [] } = useQuery({
+    queryKey: ["room-rates", propertyId],
+    queryFn: () => listRoomRates(propertyId),
+    staleTime: 60_000,
+  });
+  const { data: overrides = [] } = useQuery({
+    queryKey: ["rate-overrides", propertyId, checkIn, checkOut],
+    queryFn: () => listRateOverrides({ from: checkIn, to: checkOut, propertyId }),
+    enabled: !!(checkIn && checkOut && checkOut >= checkIn),
+    staleTime: 30_000,
+  });
+
+  const resolvedRatesByType = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const cat of roomCategories) {
+      const resolved = checkIn && checkOut && checkOut >= checkIn
+        ? resolveAverageRate(cat.name, checkIn, checkOut, rates, overrides)
+        : null;
+      map[cat.name] = resolved ?? cat.rate;
+    }
+    return map;
+  }, [roomCategories, checkIn, checkOut, rates, overrides]);
 
   // ---- Inventory (same hook + helper as Detailed form) ----
   const { data: availability } = useRoomTypeAvailability(checkIn, checkOut);
-  const oakInv = maxSelectableRooms(availability, "Oak Room", oakRooms);
-  const mappleInv = maxSelectableRooms(availability, "Mapple Room", mappleRooms);
+  const categoryInventories = useMemo(() => {
+    const map: Record<string, ReturnType<typeof maxSelectableRooms>> = {};
+    for (const cat of roomCategories) {
+      const selected = categorySelections[cat.name]?.rooms ?? 0;
+      map[cat.name] = maxSelectableRooms(availability, cat.name, selected);
+    }
+    return map;
+  }, [roomCategories, availability, categorySelections]);
 
-  // Clamp room counts to inventory (single guard rail — UI prevents in the steppers too).
+  // Clamp room counts to available inventory across all active categories.
   useEffect(() => {
-    if (oakRooms > oakInv.max) setOakRooms(Math.max(0, oakInv.max));
-  }, [oakInv.max]); // eslint-disable-line
-  useEffect(() => {
-    if (mappleRooms > mappleInv.max) setMappleRooms(Math.max(0, mappleInv.max));
-  }, [mappleInv.max]); // eslint-disable-line
+    setCategorySelections((prev) => {
+      let changed = false;
+      const next: QuickCategorySelectionMap = { ...prev };
+      for (const cat of roomCategories) {
+        const cur = prev[cat.name];
+        const maxAvail = Math.max(0, categoryInventories[cat.name]?.max ?? 0);
+        if (cur && cur.rooms > maxAvail) {
+          next[cat.name] = { ...cur, rooms: maxAvail };
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [roomCategories, categoryInventories]);
 
   // ---- Line items (rooms only — Other Charges is persisted via booking_charges) ----
-  // Guest distribution + Extra Adult derivation is delegated to the shared
-  // Guest Allocation Engine so Quick Booking behaves exactly like every other
-  // booking creation path.
-  const items = useMemo(() => {
-    const base: LineItem[] = [];
-    const usesPerRoomMultiplier = oakExtraPerRoom > 0 || mappleExtraPerRoom > 0;
-    if (oakRooms > 0) {
-      const line = makeRoomLine("Oak Room", oakRooms, 0, 0, checkIn, checkOut, oakRate);
-      base.push(usesPerRoomMultiplier
-        ? applyPerRoomGuests(line, { rooms: oakRooms, adultsPerRoom: 2 + oakExtraPerRoom, extraAdultsPerRoom: oakExtraPerRoom })
-        : line);
-    }
-    if (mappleRooms > 0) {
-      const line = makeRoomLine("Mapple Room", mappleRooms, 0, 0, checkIn, checkOut, mappleRate);
-      base.push(usesPerRoomMultiplier
-        ? applyPerRoomGuests(line, { rooms: mappleRooms, adultsPerRoom: 2 + mappleExtraPerRoom, extraAdultsPerRoom: mappleExtraPerRoom })
-        : line);
-    }
-    const primaryAllocated = base.length === 0
-      ? []
-      : usesPerRoomMultiplier
-        ? base.map((l, idx) => (idx === 0 ? { ...l, children: kids } : l))
-        : allocateGuestsToLines(base, { adults, children: kids });
-    return [...primaryAllocated, ...extraLines];
-  }, [oakRooms, mappleRooms, oakExtraPerRoom, mappleExtraPerRoom, adults, kids, checkIn, checkOut, oakRate, mappleRate, extraLines]);
+  const { items, activeCategories, usesPerRoomMultiplier } = useMemo(
+    () =>
+      buildQuickBookingCategoryItems({
+        categories: roomCategories,
+        selections: categorySelections,
+        resolvedRates: resolvedRatesByType,
+        checkIn,
+        checkOut,
+        adults,
+        children: kids,
+        extraLines,
+      }),
+    [roomCategories, categorySelections, resolvedRatesByType, checkIn, checkOut, adults, kids, extraLines],
+  );
 
   const masterDates = useMemo(
     () => computeBookingDatesFromItems(items, { check_in: checkIn, check_out: checkOut }),
     [items, checkIn, checkOut],
   );
   const effectiveAdults = useMemo(
-    () => (oakExtraPerRoom > 0 || mappleExtraPerRoom > 0 || extraLines.length > 0)
+    () => (usesPerRoomMultiplier || extraLines.length > 0)
       ? items.reduce((s, i) => s + (i.adults || 0), 0)
       : adults,
-    [items, oakExtraPerRoom, mappleExtraPerRoom, extraLines.length, adults],
+    [items, usesPerRoomMultiplier, extraLines.length, adults],
   );
   const effectiveKids = useMemo(
     () => (extraLines.length > 0 ? items.reduce((s, i) => s + (i.children || 0), 0) : kids),
@@ -290,11 +328,15 @@ function QuickBookingPage() {
     if (!phoneValid) e.push("Enter a valid phone number for the selected country");
     if (!checkIn || !checkOut || checkOut < checkIn) e.push("Check-out cannot be before Check-in");
     if (dayUse && arrivalTime && departureTime && departureTime <= arrivalTime) e.push("Day-use departure must be after arrival");
-    if (oakRooms + mappleRooms + extraLines.reduce((s, l) => s + Math.max(1, l.rooms || 1), 0) < 1) e.push("Select at least one room");
-    if (oakRooms > oakInv.max || mappleRooms > mappleInv.max) e.push("Room count exceeds available inventory");
+    const selectedRoomsTotal = activeCategories.reduce((s, c) => s + c.rooms, 0) +
+      extraLines.reduce((s, l) => s + Math.max(1, l.rooms || 1), 0);
+    if (selectedRoomsTotal < 1) e.push("Select at least one room");
+    if (activeCategories.some((c) => c.rooms > Math.max(0, categoryInventories[c.roomType]?.max ?? 0))) {
+      e.push("Room count exceeds available inventory");
+    }
     if (effectiveAdults < 1) e.push("At least one adult required");
     return e;
-  }, [guestName, phoneValid, checkIn, checkOut, oakRooms, mappleRooms, extraLines, oakInv.max, mappleInv.max, effectiveAdults, dayUse, arrivalTime, departureTime]);
+  }, [guestName, phoneValid, checkIn, checkOut, activeCategories, extraLines, categoryInventories, effectiveAdults, dayUse, arrivalTime, departureTime]);
 
   // ---- Booking creation (shared submitNewBooking helper) ----
   const [createdBookingId, setCreatedBookingId] = useState<string | null>(null);
@@ -308,12 +350,9 @@ function QuickBookingPage() {
   const save = useMutation({
     mutationFn: async () => {
       if (errors.length > 0) throw new Error(errors[0]);
-      const settings = await getPaymentSettings().catch(() => DEFAULT_PAYMENT_SETTINGS);
-      const totalRooms = oakRooms + mappleRooms;
-      const roomDetails = summarizeActiveBookingRoomDetails(items as any[]) || [
-        oakRooms > 0 ? `Oak × ${oakRooms}` : null,
-        mappleRooms > 0 ? `Mapple × ${mappleRooms}` : null,
-      ].filter(Boolean).join(", ");
+      const settings = await getPaymentSettings(propertyId).catch(() => DEFAULT_PAYMENT_SETTINGS);
+      const totalRooms = activeCategories.reduce((s, c) => s + c.rooms, 0);
+      const roomDetails = formatQuickBookingRoomDetails(activeCategories, items);
       const depositAmt = Math.max(0, Number(securityDepositAmount) || 0);
 
       const booking: Omit<BookingInput, "customer_id"> = {
@@ -401,8 +440,8 @@ function QuickBookingPage() {
   // ----------------------------------------------------------------------
   function currentSnapshot() {
     return JSON.stringify({
-      checkIn, checkOut, arrivalTime, departureTime, effectiveAdults, effectiveKids, oakRooms, mappleRooms,
-      oakExtraPerRoom, mappleExtraPerRoom, securityDepositAmount, securityDepositNotes,
+      propertyId, checkIn, checkOut, arrivalTime, departureTime, effectiveAdults, effectiveKids,
+      categorySelections, securityDepositAmount, securityDepositNotes,
       otherCharges, otherDescription, discount,
       totalOverride: overrideNum, taxesIncluded,
       leadSource, specialRequests, internalNotes,
@@ -417,11 +456,8 @@ function QuickBookingPage() {
     mutationFn: async () => {
       if (!createdBookingId) throw new Error("Booking has not been created yet");
       if (errors.length > 0) throw new Error(errors[0]);
-      const settings = await getPaymentSettings().catch(() => DEFAULT_PAYMENT_SETTINGS);
-      const roomDetails = summarizeActiveBookingRoomDetails(items as any[]) || [
-        oakRooms > 0 ? `Oak × ${oakRooms}` : null,
-        mappleRooms > 0 ? `Mapple × ${mappleRooms}` : null,
-      ].filter(Boolean).join(", ");
+      const settings = await getPaymentSettings(propertyId).catch(() => DEFAULT_PAYMENT_SETTINGS);
+      const roomDetails = formatQuickBookingRoomDetails(activeCategories, items);
       const depositAmt = Math.max(0, Number(securityDepositAmount) || 0);
 
       // 1. Dates (single source of truth — activity log + availability checks).
@@ -609,27 +645,33 @@ function QuickBookingPage() {
             <NumField label="Adults" value={adults} min={1} onChange={setAdults} />
             <NumField label="Kids" value={kids} min={0} onChange={setKids} />
           </div>
-          <div className="grid grid-cols-2 gap-3 pt-1">
-            <div>
-              <span className="block text-[11px] uppercase tracking-wider text-muted-foreground mb-1">Oak Rooms</span>
-              <RoomStepper value={oakRooms} min={0} max={Math.max(0, oakInv.max)} onChange={setOakRooms} />
-              <div className={cn("text-[11px] mt-1", oakInv.available <= 0 ? "text-destructive" : "text-muted-foreground")}>{oakInv.label}</div>
-              {oakRooms > 0 && (
-                <div className="mt-2">
-                  <NumField label="Extra Adults / Oak Room (₹500/n)" value={oakExtraPerRoom} min={0} max={3} onChange={setOakExtraPerRoom} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            {roomCategories.map((cat) => {
+              const sel = categorySelections[cat.name] ?? { rooms: 0, extraPerRoom: 0 };
+              const inv = categoryInventories[cat.name] ?? { available: 0, max: 0, label: "Loading…" };
+              const rate = resolvedRatesByType[cat.name] ?? cat.rate;
+              return (
+                <div key={cat.name} className="rounded-lg border border-border/50 p-2.5">
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="text-[11px] uppercase tracking-wider text-muted-foreground">{cat.name}</span>
+                    <span className="text-[11px] font-medium text-gold">₹{rate.toLocaleString("en-IN")}/n</span>
+                  </div>
+                  <RoomStepper value={sel.rooms} min={0} max={Math.max(0, inv.max)} onChange={(n) => setRooms(cat.name, n)} />
+                  <div className={cn("text-[11px] mt-1", inv.available <= 0 ? "text-destructive" : "text-muted-foreground")}>{inv.label}</div>
+                  {sel.rooms > 0 && (
+                    <div className="mt-2">
+                      <NumField
+                        label={`Extra Adults / ${cat.name.replace(/ Room$/i, "")} (₹500/n)`}
+                        value={sel.extraPerRoom}
+                        min={0}
+                        max={3}
+                        onChange={(n) => setExtraPerRoom(cat.name, n)}
+                      />
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
-            <div>
-              <span className="block text-[11px] uppercase tracking-wider text-muted-foreground mb-1">Mapple Rooms</span>
-              <RoomStepper value={mappleRooms} min={0} max={Math.max(0, mappleInv.max)} onChange={setMappleRooms} />
-              <div className={cn("text-[11px] mt-1", mappleInv.available <= 0 ? "text-destructive" : "text-muted-foreground")}>{mappleInv.label}</div>
-              {mappleRooms > 0 && (
-                <div className="mt-2">
-                  <NumField label="Extra Adults / Mapple Room (₹500/n)" value={mappleExtraPerRoom} min={0} max={3} onChange={setMappleExtraPerRoom} />
-                </div>
-              )}
-            </div>
+              );
+            })}
           </div>
 
           <div className="pt-2 border-t border-border/60">
