@@ -192,6 +192,7 @@ function EditBooking() {
           new_room_id: roomId ?? undefined,
           source: "manual",
           page: "Edit Booking",
+          items: allLines,
         });
       }
       if (b) {

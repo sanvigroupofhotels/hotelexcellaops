@@ -1,5 +1,8 @@
 # Roadmap
 
+## Current request — Multi-Date Per-Night Inventory Validation & Edit-Form Stay Sync
+- [x] Updated `updateBookingStay()` (`src/lib/booking-stay.ts`) with `computePerNightRoomDemand()`, active status filtering (`Removed` / `Cancelled` / `Checked-Out`), per-night availability verification, property-scoped lookup, and optional in-memory `items` parameter passed from Edit Booking (`bookings_.$id_.edit.tsx`) and Quick Booking (`bookings_.quick.tsx`) so split/multi-date group bookings evaluate peak simultaneous per-night demand instead of naively summing across dates (`src/lib/booking-stay.test.ts`).
+
 ## Current request — Copilot Session Safety & Multi-Property Quick Booking
 - [x] Fixed `undefined.length` crash in `PreviewCard` (`src/components/copilot/copilot-drawer.tsx`), sanitized legacy/corrupted `heos-copilot-session-v1` payloads in `loadCopilotSession()` (`src/hooks/use-copilot-chat.ts`), and wrapped Copilot chat content inside `<CopilotErrorBoundary>` with a 1-click **Reset Copilot Chat** action (`src/hooks/use-copilot-chat.test.ts`).
 - [x] Unlocked Quick Booking (`src/routes/_authenticated/bookings_.quick.tsx`) for all properties (`hotel-excella`, `hotel-the-sunrise-inn`, etc.) by removing `QuickBookingGate` and replacing hardcoded Oak/Mapple state with dynamic `usePropertyRoomTypes()`, `initQuickCategorySelections()`, and `buildQuickBookingCategoryItems()` (`src/lib/quick-booking-categories.ts`, `tests/quick-booking-multi-property.test.ts`).
