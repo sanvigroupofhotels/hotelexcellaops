@@ -20,7 +20,7 @@ import { buildUpdatePreview, applyCopilotUpdate, findCopilotMatches, bookingLabe
 import { useQueryClient } from "@tanstack/react-query";
 import { buildCopilotPreview, createCopilotBooking, parseBookingText, type CopilotPreview } from "@/lib/copilot-booking";
 import { toLocalYMD } from "@/lib/utils";
-import { useProperty } from "@/context/property-context";
+import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 
 export type CopilotLang = "en-IN" | "te-IN" | "hi-IN";
@@ -182,6 +182,7 @@ export function useCopilotChat() {
     const history = [...messages, user].map((m) => ({ role: m.role, text: m.text }));
     setMessages((m) => [...m, user]);
     setThinking(true);
+    const concretePropertyId = resolveConcretePropertyId(activePropertyId);
     try {
       const r: any = await parse({
         data: {
@@ -189,7 +190,7 @@ export function useCopilotChat() {
           today: toLocalYMD(),
           draft,
           active,
-          property_id: activePropertyId,
+          property_id: concretePropertyId,
           property_name: activeProperty?.name ?? "Hotel Excella",
           booking_prefix: activeProperty?.booking_prefix ?? "HEXB-",
           room_categories: roomCategoryNames,
@@ -197,7 +198,7 @@ export function useCopilotChat() {
       });
       if (r.query) {
         const { answerCopilotQuery } = await import("@/lib/copilot-queries");
-        const a = await answerCopilotQuery(r.query, activePropertyId);
+        const a = await answerCopilotQuery(r.query, concretePropertyId);
         if (a.bookingId && a.label) setActive({ id: a.bookingId, label: a.label });
         push({ role: "assistant", text: a.text, bookingId: a.bookingId, status: a.bookingId ? "applied" : undefined });
         return;
@@ -218,6 +219,16 @@ export function useCopilotChat() {
               rooms: localParsed.rooms ?? r.draft.rooms,
               adults: localParsed.adults ?? r.draft.adults,
             } : {}),
+            pet_size: (r.draft.pet_size && r.draft.pet_size !== "none") ? r.draft.pet_size : (localParsed.pet_size ?? "none"),
+            extra_bed: r.draft.extra_bed ?? localParsed.extra_bed ?? 0,
+            extra_adults: r.draft.extra_adults ?? localParsed.extra_adults ?? 0,
+            early_check_in: r.draft.early_check_in ?? localParsed.early_check_in ?? false,
+            early_check_in_slot: r.draft.early_check_in_slot ?? localParsed.early_check_in_slot ?? null,
+            late_check_out: r.draft.late_check_out ?? localParsed.late_check_out ?? false,
+            late_check_out_slot: r.draft.late_check_out_slot ?? localParsed.late_check_out_slot ?? null,
+            expected_arrival_time: r.draft.expected_arrival_time ?? localParsed.expected_arrival_time ?? null,
+            expected_departure_time: r.draft.expected_departure_time ?? localParsed.expected_departure_time ?? null,
+            agreed_rate: (r.draft.agreed_rate != null && r.draft.agreed_rate > 0) ? r.draft.agreed_rate : (localParsed.agreed_rate ?? r.draft.agreed_rate ?? 0),
             security_deposit: r.draft.security_deposit ?? localParsed.security_deposit ?? 0,
             advance_paid: r.draft.advance_paid ?? localParsed.advance_paid ?? 0,
             advance_mode: r.draft.advance_mode ?? localParsed.advance_mode ?? null,
@@ -229,7 +240,7 @@ export function useCopilotChat() {
       if (isReady && mergedDraft) {
         try {
           preview = await buildCopilotPreview(mergedDraft, {
-            propertyId: activePropertyId,
+            propertyId: concretePropertyId,
             roomCategories: roomCategoryNames,
           });
         } catch (e: any) {

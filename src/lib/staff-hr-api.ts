@@ -1,9 +1,16 @@
+import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  getRawActivePropertyIdSnapshot,
+  resolveConcretePropertyId,
+  scopedPropertyFilter,
+} from "@/context/property-context";
 
 // ---------- Staff (extended) ----------
 export interface StaffHrRow {
   id: string;
   user_id: string;
+  property_id?: string | null;
   name: string;
   mobile: string | null;
   active: boolean;
@@ -22,9 +29,17 @@ export interface StaffHrRow {
   updated_at: string;
 }
 
-export async function listStaffHr(activeOnly = false): Promise<StaffHrRow[]> {
-  let q = supabase.from("staff" as any).select("*").order("name");
+export async function listStaffHr(
+  activeOnlyOrOpts: boolean | { activeOnly?: boolean; propertyId?: string | null } = false,
+  propertyIdArg?: string | null,
+  client: Db = supabase,
+): Promise<StaffHrRow[]> {
+  const activeOnly = typeof activeOnlyOrOpts === "boolean" ? activeOnlyOrOpts : Boolean(activeOnlyOrOpts?.activeOnly);
+  const rawProp = typeof activeOnlyOrOpts === "boolean" ? propertyIdArg : activeOnlyOrOpts?.propertyId;
+  const scoped = scopedPropertyFilter(rawProp);
+  let q = client.from("staff" as any).select("*").order("name");
   if (activeOnly) q = q.eq("active", true);
+  if (scoped) q = q.eq("property_id", scoped);
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []) as unknown as StaffHrRow[];
@@ -33,7 +48,9 @@ export async function listStaffHr(activeOnly = false): Promise<StaffHrRow[]> {
 export async function createStaffHr(input: Partial<StaffHrRow> & { name: string }) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
-  const row: any = { user_id: user.id, ...input };
+  const property_id = resolveConcretePropertyId(input.property_id ?? getRawActivePropertyIdSnapshot());
+  const row: any = { user_id: user.id, property_id, ...input };
+  if (!row.property_id || row.property_id === "all") row.property_id = property_id;
   const { data, error } = await supabase.from("staff" as any).insert(row).select().single();
   if (error) throw error;
   return data as unknown as StaffHrRow;
@@ -60,8 +77,15 @@ export interface AttendanceRow {
   updated_at: string;
 }
 
-export async function listAttendance(opts: { from: string; to: string; staff_id?: string }) {
-  let q = supabase.from("staff_attendance" as any).select("*").gte("date", opts.from).lte("date", opts.to);
+export async function listAttendance(
+  opts: { from: string; to: string; staff_id?: string; propertyId?: string | null },
+  client: Db = supabase,
+) {
+  const scoped = scopedPropertyFilter(opts.propertyId);
+  let q = scoped
+    ? client.from("staff_attendance" as any).select("*, staff!inner(property_id)").eq("staff.property_id", scoped)
+    : client.from("staff_attendance" as any).select("*");
+  q = q.gte("date", opts.from).lte("date", opts.to);
   if (opts.staff_id) q = q.eq("staff_id", opts.staff_id);
   const { data, error } = await q.order("date");
   if (error) throw error;
@@ -104,8 +128,14 @@ export interface AdvanceRow {
   updated_at: string;
 }
 
-export async function listAdvances(opts?: { staff_id?: string; unrecovered?: boolean; month?: string }) {
-  let q = supabase.from("salary_advances" as any).select("*").order("advance_date", { ascending: false });
+export async function listAdvances(
+  opts?: { staff_id?: string; unrecovered?: boolean; month?: string; propertyId?: string | null },
+  client: Db = supabase,
+) {
+  const scoped = scopedPropertyFilter(opts?.propertyId);
+  let q = (scoped
+    ? client.from("salary_advances" as any).select("*, staff!inner(property_id)").eq("staff.property_id", scoped)
+    : client.from("salary_advances" as any).select("*")).order("advance_date", { ascending: false });
   if (opts?.staff_id) q = q.eq("staff_id", opts.staff_id);
   if (opts?.unrecovered) q = q.is("recovered_in_month", null);
   if (opts?.month) q = q.eq("recovered_in_month", opts.month);
@@ -165,8 +195,14 @@ export interface SalaryPaymentRow {
   updated_at: string;
 }
 
-export async function listSalaryPayments(opts?: { month?: string; staff_id?: string }) {
-  let q = supabase.from("salary_payments" as any).select("*").order("month", { ascending: false });
+export async function listSalaryPayments(
+  opts?: { month?: string; staff_id?: string; propertyId?: string | null },
+  client: Db = supabase,
+) {
+  const scoped = scopedPropertyFilter(opts?.propertyId);
+  let q = (scoped
+    ? client.from("salary_payments" as any).select("*, staff!inner(property_id)").eq("staff.property_id", scoped)
+    : client.from("salary_payments" as any).select("*")).order("month", { ascending: false });
   if (opts?.month) q = q.eq("month", opts.month);
   if (opts?.staff_id) q = q.eq("staff_id", opts.staff_id);
   const { data, error } = await q;

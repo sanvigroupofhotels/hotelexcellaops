@@ -5,6 +5,7 @@ import { Download, Printer, Loader2, StickyNote } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { EodShell } from "@/components/eod-shell";
 import { Button } from "@/components/ui/button";
+import { scopedPropertyFilter, useProperty } from "@/context/property-context";
 
 const Schema = z.object({ session_id: z.string().uuid().optional() });
 
@@ -31,11 +32,14 @@ async function getSessionById(id: string): Promise<ClosedSession | null> {
   return (data as any) ?? null;
 }
 
-async function getLastClosedSession(): Promise<ClosedSession | null> {
-  const { data, error } = await supabase
+async function getLastClosedSession(propertyId?: string | null): Promise<ClosedSession | null> {
+  let q = supabase
     .from("night_audit_sessions" as any)
     .select("id,business_date,closed_at,closed_by_name,totals")
-    .eq("status", "closed")
+    .eq("status", "closed");
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
+  const { data, error } = await q
     .order("closed_at", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -56,9 +60,10 @@ function fmtDT(iso?: string | null): string {
 function EodReportPage() {
   const search = useSearch({ from: "/_authenticated/night-audit/eod-report" });
   const sessionId = search.session_id;
+  const { activePropertyId } = useProperty();
   const q = useQuery({
-    queryKey: ["eod-session", sessionId ?? "last"],
-    queryFn: () => (sessionId ? getSessionById(sessionId) : getLastClosedSession()),
+    queryKey: ["eod-session", activePropertyId, sessionId ?? "last"],
+    queryFn: () => (sessionId ? getSessionById(sessionId) : getLastClosedSession(activePropertyId)),
   });
   const session = q.data;
   const t = (session?.totals ?? {}) as Record<string, any>;

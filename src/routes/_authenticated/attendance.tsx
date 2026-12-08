@@ -11,6 +11,7 @@ import {
   type AttendanceStatus, listStaffHr, monthRange, monthKey,
 } from "@/lib/staff-hr-api";
 import { useUserRole } from "@/hooks/use-role";
+import { useProperty } from "@/context/property-context";
 import { PermissionGate } from "@/components/permission-gate";
 
 export const Route = createFileRoute("/_authenticated/attendance")({
@@ -29,16 +30,20 @@ const STATUS_COLOR: Record<AttendanceStatus, string> = {
 export function AttendancePage() {
   const qc = useQueryClient();
   const { isAdmin } = useUserRole();
+  const { activePropertyId } = useProperty();
   const [monthDate, setMonthDate] = useState(() => { const d = new Date(); d.setDate(1); return d; });
   const month = monthKey(monthDate);
   const range = monthRange(month);
   const numDays = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate();
   const today = new Date().toISOString().slice(0, 10);
 
-  const { data: staff = [] } = useQuery({ queryKey: ["staff-hr-active"], queryFn: () => listStaffHr(true) });
+  const { data: staff = [] } = useQuery({
+    queryKey: ["staff-hr-active", activePropertyId],
+    queryFn: () => listStaffHr(true, activePropertyId),
+  });
   const { data: att = [] } = useQuery({
-    queryKey: ["attendance", range.from, range.to],
-    queryFn: () => listAttendance({ from: range.from, to: range.to }),
+    queryKey: ["attendance", activePropertyId, range.from, range.to],
+    queryFn: () => listAttendance({ from: range.from, to: range.to, propertyId: activePropertyId }),
   });
 
   const map = useMemo(() => {

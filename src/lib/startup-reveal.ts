@@ -1,13 +1,21 @@
 export const STARTUP_REVEAL_KEY = "excella-crown-reveal-v1";
 
 export function startupRevealAllowed(pathname: string) {
-  return !/^\/(\.well-known|\.lovable|mcp|api|oauth|auth\/callback)(\/|\.|$)/.test(pathname);
+  return !/^\/(\.well-known|\.lovable|mcp|api|oauth|auth\/callback|portal)(\/|\.|$)/.test(pathname);
 }
 
-export function claimStartupReveal(storage: Pick<Storage, "getItem" | "setItem">) {
+export function startupRevealKeyForProperty(propertyId?: string | null): string {
+  const clean = (propertyId ?? "").trim();
+  return clean && clean !== "hotel-excella" ? `${STARTUP_REVEAL_KEY}:${clean}` : STARTUP_REVEAL_KEY;
+}
+
+export function claimStartupReveal(
+  storage: Pick<Storage, "getItem" | "setItem">,
+  key: string = STARTUP_REVEAL_KEY,
+) {
   try {
-    if (storage.getItem(STARTUP_REVEAL_KEY)) return false;
-    storage.setItem(STARTUP_REVEAL_KEY, "seen");
+    if (storage.getItem(key)) return false;
+    storage.setItem(key, "seen");
   } catch {
     // Storage restrictions must never prevent entry to the hotel application.
   }

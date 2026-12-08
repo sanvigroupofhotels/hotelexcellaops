@@ -3,7 +3,12 @@
  * rates (resolveAverageRate), inventory (getRoomTypeAvailability), guest
  * allocation, pricing (computePricing) and creation (submitNewBooking).
  */
-import { normalizeCopilotRoomType, type CopilotDraft, type CopilotDraftLeg } from "@/lib/copilot.functions";
+import {
+  normalizeCopilotPetSize,
+  normalizeCopilotRoomType,
+  type CopilotDraft,
+  type CopilotDraftLeg,
+} from "@/lib/copilot.functions";
 import { listRoomRates, listRateOverrides } from "@/lib/rates-api";
 import { resolveAverageRate } from "@/lib/rates";
 import { getRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
@@ -12,7 +17,7 @@ import { computeBookingDatesFromItems, computePricing, DEFAULT_TAX_RATE } from "
 import { summarizeActiveBookingRoomDetails } from "@/lib/booking-pricing-sync";
 import { submitNewBooking } from "@/lib/booking-create";
 import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS, getPropertyTaxRate } from "@/lib/app-settings-api";
-import { getActivePropertyIdSnapshot } from "@/context/property-context";
+import { getActivePropertyIdSnapshot, resolveConcretePropertyId } from "@/context/property-context";
 import type { LineItem } from "@/components/line-items-editor";
 import { checkBookingDuplicates, type DuplicateBookingMatch } from "@/lib/booking-duplicates-api";
 import { billableStayDays, DAY_USE_DEPARTURE_TIME, isDayUse, stayTimeISO } from "@/lib/day-use";
@@ -49,6 +54,8 @@ export type CopilotPreview = {
   nights: number;
   available: number;
   total: number;
+  itemsTotal: number;
+  additionalStayCharges: number;
   subtotal: number;
   taxes: number;
   taxRate: number;
@@ -91,8 +98,29 @@ function toIsoDate(year: number, monthIdx: number, day: number): string {
 }
 
 /**
- * Deterministic parser for multi-leg / group booking prompts, e.g.:
- * "Rama 9876543210 Dec 13-14 8 Deluxe for 3 people, Dec 14-15 6 Deluxe and 4 Executive for 3 people, 10k deposit, 33k advance PhonePe"
+ * Extract time as "HH:MM" from phrases like "1 pm or later", "13:30", "9:30 am".
+ */
+function parseTimePhrase(raw: string): string | null {
+  const m24 = raw.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  const m12 = raw.match(/\b(\d{1,2})(?::([0-5]\d))?\s*(am|pm)\b/i);
+  if (m12) {
+    let h = Number(m12[1]);
+    const min = Number(m12[2] ?? "0");
+    const mer = m12[3].toLowerCase();
+    if (mer === "pm" && h < 12) h += 12;
+    if (mer === "am" && h === 12) h = 0;
+    return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+  }
+  if (m24) {
+    return `${String(Number(m24[1])).padStart(2, "0")}:${m24[2]}`;
+  }
+  return null;
+}
+
+/**
+ * Extract structured pet charge size, extra beds, early/late times, room tariff,
+ * refundable security deposit, and advance payment from both free-text and
+ * multi-line staff summary formats (e.g. TSIB-BC05D9).
  */
 export function parseBookingText(text: string, opts: { today?: string; roomCategories?: string[] } = {}): CopilotDraft {
   const todayStr = opts.today || new Date().toISOString().slice(0, 10);
@@ -102,12 +130,55 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
   const phone = phoneMatch ? phoneMatch[1] : null;
 
   let security_deposit = 0;
-  const depMatch = text.match(/(?:(\d[\d,.]*\s*k?)\s*(?:security\s*)?deposit|(?:security\s*)?deposit\s*(?:of\s*)?(?:₹|rs\.?\s*)?(\d[\d,.]*\s*k?))/i);
+  const depMatch = text.match(/(?:(\d[\d,.]*\s*k?)\s*(?:security\s*)?deposit|(?:security\s*)?deposit\s*[:=-]?\s*(?:of\s*)?(?:₹|rs\.?\s*)?(\d[\d,.]*\s*k?))/i);
   if (depMatch) security_deposit = parseAmountToken(depMatch[1] || depMatch[2] || "0");
 
   let advance_paid = 0;
-  const advMatch = text.match(/(?:(\d[\d,.]*\s*k?)\s*advance|advance\s*(?:of\s*|paid\s*)?(?:₹|rs\.?\s*)?(\d[\d,.]*\s*k?))/i);
+  const advMatch = text.match(/(?:(\d[\d,.]*\s*k?)\s*(?:advance|adv\b)|(?:advance|adv)(?:\s*paid)?\s*[:=-]?\s*(?:of\s*|paid\s*)?(?:₹|rs\.?\s*)?(\d[\d,.]*\s*k?))/i);
   if (advMatch) advance_paid = parseAmountToken(advMatch[1] || advMatch[2] || "0");
+
+  let agreed_rate: number | null = null;
+  const tariffMatch = text.match(/(?:room\s*)?tarr?iff\s*[:=-]?\s*(?:₹|rs\.?\s*)?(\d[\d,.]*\s*k?)/i);
+  if (tariffMatch) agreed_rate = parseAmountToken(tariffMatch[1] || "0");
+
+  // Pet extraction: detect explicit extra pet charge (₹1,000 => large, ₹750 => medium) or pet count/keywords
+  let pet_size: "none" | "medium" | "large" = "none";
+  const petChargeMatch = text.match(/(?:extra\s*)?pet(?:\s*(?:charge|fee|stay))?\s*[:=-]?\s*(?:₹|rs\.?\s*)?(\d[\d,.]*\s*k?)/i);
+  const hasPetCount = /(?:#\s*of\s*pets?|pets?)\s*[:=-]?\s*([1-9]\d*)/i.test(text);
+  const hasLargePetKeyword = /\blarge\s+pet\b|\bbig\s+dog\b|\blarge\s+dog\b/i.test(text);
+  const hasAnyPetKeyword = /\bmedium\s+pet\b|\bsmall\s+pet\b|\bwith\s+pet\b|\bpet\s+(?:stay|allowed|friendly)\b|\b1\s+pet\b|\bdog\b/i.test(text);
+  if (petChargeMatch) {
+    const amt = parseAmountToken(petChargeMatch[1]);
+    if (amt >= 1000) pet_size = "large";
+    else if (amt > 0) pet_size = "medium";
+  } else if (hasLargePetKeyword) {
+    pet_size = "large";
+  } else if (hasPetCount || hasAnyPetKeyword) {
+    pet_size = "medium";
+  }
+
+  let extra_bed = 0;
+  const bedMatch = text.match(/(?:extra\s*beds?\s*[:=-]?\s*(\d+)|(\d+)\s*extra\s*beds?)/i);
+  if (bedMatch) extra_bed = Math.max(0, Number(bedMatch[1] || bedMatch[2] || 0));
+
+  let extra_adults = 0;
+  const extraAdultMatch = text.match(/(?:extra\s*adults?\s*[:=-]?\s*(\d+)|(\d+)\s*extra\s*adults?)/i);
+  if (extraAdultMatch) extra_adults = Math.max(0, Number(extraAdultMatch[1] || extraAdultMatch[2] || 0));
+
+  const early_check_in = /\bearly\s*check[\s-]*in\b/i.test(text);
+  const late_check_out = /\blate\s*check[\s-]*out\b/i.test(text);
+
+  let expected_arrival_time: string | null = null;
+  const arrivalLine = text.match(/(?:arrival(?:\s*time)?|check[\s-]*in\s*time|arriving)\s*[:=-]?\s*([^\n,;]+)/i);
+  if (arrivalLine) expected_arrival_time = parseTimePhrase(arrivalLine[1]);
+  else {
+    const orLaterMatch = text.match(/\b(\d{1,2}(?::[0-5]\d)?\s*(?:am|pm))\s*(?:or\s*later|onwards)?/i);
+    if (orLaterMatch) expected_arrival_time = parseTimePhrase(orLaterMatch[1]);
+  }
+
+  let expected_departure_time: string | null = null;
+  const depLine = text.match(/(?:departure(?:\s*time)?|check[\s-]*out\s*time|departing)\s*[:=-]?\s*([^\n,;]+)/i);
+  if (depLine) expected_departure_time = parseTimePhrase(depLine[1]);
 
   let advance_mode: string | null = null;
   if (/phonepe|gpay|paytm|upi/i.test(text)) advance_mode = "UPI";
@@ -156,8 +227,21 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
     }
   }
 
+  // Fallback for ISO / key-value Check-in & Check-out lines when range syntax wasn't matched
+  let isoCheckIn: string | null = null;
+  let isoCheckOut: string | null = null;
+  if (legs.length === 0) {
+    const ciIsoMatch = text.match(/check[\s-]*in\s*[:=-]\s*(\d{4}-\d{2}-\d{2})/i);
+    const coIsoMatch = text.match(/check[\s-]*out\s*[:=-]\s*(\d{4}-\d{2}-\d{2})/i);
+    if (ciIsoMatch) isoCheckIn = ciIsoMatch[1];
+    if (coIsoMatch) isoCheckOut = coIsoMatch[1];
+  }
+
   let guest_name: string | null = null;
-  if (matches.length > 0) {
+  const kvNameMatch = text.match(/(?:guest\s*name|name)\s*[:=-]\s*([^\n]+)/i);
+  if (kvNameMatch) {
+    guest_name = kvNameMatch[1].trim();
+  } else if (matches.length > 0) {
     const prefix = text.slice(0, matches[0].index ?? 0)
       .replace(/(?:\+91[\s-]*)?[6-9]\d{9}\b/g, "")
       .replace(/\b(?:book(?:ing)?|for|reserve|group)\b/gi, "")
@@ -166,22 +250,38 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
     if (prefix.length >= 2) guest_name = prefix;
   }
 
-  const check_in = legs.length ? legs.reduce((min, l) => (l.check_in < min ? l.check_in : min), legs[0].check_in) : null;
-  const check_out = legs.length ? legs.reduce((max, l) => (l.check_out > max ? l.check_out : max), legs[0].check_out) : null;
-  const rooms = legs.reduce((s, l) => s + l.rooms, 0) || 1;
-  const adults = legs.reduce((s, l) => s + l.rooms * (l.adults_per_room ?? 2), 0) || 2;
+  const kvRoomMatch = text.match(/room\s*(?:type|category)?\s*[:=-]\s*([^\n]+)/i);
+  const room_type = legs[0]?.room_type
+    ?? (kvRoomMatch ? normalizeCopilotRoomType(kvRoomMatch[1], opts.roomCategories) : opts.roomCategories?.[0] ?? "Oak Room");
+
+  const adultsLine = text.match(/(?:#\s*of\s*)?(?:adults?|guests?|pax)\s*[:=-]\s*(\d+)/i);
+  const check_in = legs.length ? legs.reduce((min, l) => (l.check_in < min ? l.check_in : min), legs[0].check_in) : isoCheckIn;
+  const check_out = legs.length ? legs.reduce((max, l) => (l.check_out > max ? l.check_out : max), legs[0].check_out) : isoCheckOut;
+  const rooms = legs.length ? legs.reduce((s, l) => s + l.rooms, 0) : 1;
+  const adults = legs.length
+    ? legs.reduce((s, l) => s + l.rooms * (l.adults_per_room ?? 2), 0)
+    : (adultsLine ? Math.max(1, Number(adultsLine[1]) || 2) : 2);
 
   return {
     guest_name,
     phone,
     check_in,
     check_out,
+    expected_arrival_time,
+    expected_departure_time,
     adults,
     children: 0,
-    room_type: legs[0]?.room_type ?? opts.roomCategories?.[0] ?? "Oak Room",
+    room_type,
     rooms,
-    agreed_rate: 0,
+    agreed_rate: agreed_rate ?? 0,
     gst_included: true,
+    pet_size,
+    extra_adults,
+    extra_bed,
+    early_check_in,
+    early_check_in_slot: early_check_in ? "10am_12pm" : null,
+    late_check_out,
+    late_check_out_slot: late_check_out ? "2pm_5pm" : null,
     legs: legs.length > 0 ? legs : null,
     security_deposit,
     advance_paid,
@@ -197,7 +297,7 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
     throw new Error("Guest contact and valid stay dates are required.");
   }
 
-  const propertyId = opts?.propertyId ?? getActivePropertyIdSnapshot();
+  const propertyId = resolveConcretePropertyId(opts?.propertyId ?? getActivePropertyIdSnapshot());
   const cats = opts?.roomCategories;
 
   const legs: CopilotDraftLeg[] = hasLegs
@@ -216,10 +316,17 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
         room_type: normalizeCopilotRoomType(d.room_type ?? cats?.[0] ?? "Oak Room", cats),
         rooms: Math.max(1, d.rooms ?? 1),
         adults_per_room: null,
-        extra_adults_per_room: null,
+        extra_adults_per_room: d.extra_adults ?? null,
         children: Math.max(0, d.children ?? 0),
         agreed_rate: d.agreed_rate ?? 0,
         gst_included: d.gst_included ?? true,
+        pet_size: d.pet_size ?? "none",
+        extra_adults: d.extra_adults ?? 0,
+        extra_bed: d.extra_bed ?? 0,
+        early_check_in: d.early_check_in ?? false,
+        early_check_in_slot: d.early_check_in_slot ?? null,
+        late_check_out: d.late_check_out ?? false,
+        late_check_out_slot: d.late_check_out_slot ?? null,
       }];
 
   const masterDates = computeBookingDatesFromItems(legs, { check_in: baseCheckIn, check_out: baseCheckOut });
@@ -286,6 +393,38 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
       ok: inv.available >= leg.rooms,
     });
 
+    const legPetSize = normalizeCopilotPetSize(leg.pet_size ?? (leg === legs[0] ? d.pet_size : "none"));
+    const legExtraBed = Math.max(0, Math.floor(Number(leg.extra_bed ?? (leg === legs[0] ? d.extra_bed : 0)) || 0));
+    const legEarlyCi = Boolean(leg.early_check_in ?? (leg === legs[0] ? d.early_check_in : false));
+    const rawEarlySlot = (leg.early_check_in_slot ?? (leg === legs[0] ? d.early_check_in_slot : null) ?? "").trim();
+    const legEarlySlot: LineItem["early_check_in_slot"] =
+      rawEarlySlot === "before-6" || rawEarlySlot === "6-8" || rawEarlySlot === "8-10" || rawEarlySlot === "10-13"
+        ? rawEarlySlot
+        : rawEarlySlot === "6am_8am"
+          ? "6-8"
+          : rawEarlySlot === "8am_10am"
+            ? "8-10"
+            : rawEarlySlot === "10am_12pm"
+              ? "10-13"
+              : legEarlyCi
+                ? "10-13"
+                : null;
+    const legLateCo = Boolean(leg.late_check_out ?? (leg === legs[0] ? d.late_check_out : false));
+    const rawLateSlot = (leg.late_check_out_slot ?? (leg === legs[0] ? d.late_check_out_slot : null) ?? "").trim();
+    const legLateSlot: LineItem["late_check_out_slot"] =
+      rawLateSlot === "upto-2pm" || rawLateSlot === "2-4pm" || rawLateSlot === "after-4pm"
+        ? rawLateSlot
+        : rawLateSlot === "11am_2pm"
+          ? "upto-2pm"
+          : rawLateSlot === "2pm_5pm"
+            ? "2-4pm"
+            : rawLateSlot === "after_5pm"
+              ? "after-4pm"
+              : legLateCo
+                ? "upto-2pm"
+                : null;
+    const legExtraAdults = Math.max(0, Math.floor(Number(leg.extra_adults ?? leg.extra_adults_per_room ?? (leg === legs[0] ? d.extra_adults : 0)) || 0));
+
     const baseLine: LineItem = {
       room_type: leg.room_type,
       rooms: leg.rooms,
@@ -294,14 +433,14 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
       check_in: leg.check_in,
       check_out: leg.check_out,
       breakfast_included: false,
-      extra_bed: 0,
+      extra_bed: legExtraBed,
       rate: legRate,
-      early_check_in: false,
-      early_check_in_slot: null,
-      late_check_out: false,
-      late_check_out_slot: null,
-      pet_size: "none",
-      extra_adults: 0,
+      early_check_in: legEarlyCi,
+      early_check_in_slot: legEarlySlot,
+      late_check_out: legLateCo,
+      late_check_out_slot: legLateSlot,
+      pet_size: legPetSize,
+      extra_adults: legExtraAdults,
       drivers: 0,
     };
 
@@ -313,7 +452,10 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
       }));
     } else {
       const [allocated] = allocateGuestsToLines([baseLine], { adults: draft.adults, children: draft.children });
-      items.push(allocated);
+      items.push({
+        ...allocated,
+        extra_adults: Math.max(allocated.extra_adults || 0, legExtraAdults),
+      });
     }
 
     const legAgreed = leg.agreed_rate ?? d.agreed_rate ?? 0;
@@ -328,10 +470,13 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
   const advancePaid = Math.max(0, Math.round(Number(d.advance_paid ?? 0) || 0));
   const advanceMode = d.advance_mode ?? (advancePaid > 0 ? "UPI" : null);
 
-  const taxesIncluded = true;
+  const rawPricing = computePricing(items, 0, taxInfo.rate);
+  const taxesIncluded = d.gst_included ?? true;
+  // Pure room tariff override adds canonical extras (pets, extra beds/adults, early CI, late CO)
+  // on top so negotiated room rates never erase guest extras.
   const totalOverride = allLegsHaveAgreedRate && explicitAgreedTotal > 0
-    ? explicitAgreedTotal
-    : (hasLegs ? computePricing(items, 0, taxInfo.rate).itemsTotal : null);
+    ? explicitAgreedTotal + rawPricing.additionalStayCharges
+    : (hasLegs ? rawPricing.itemsTotal : null);
 
   const p = computePricing(items, 0, taxInfo.rate, {
     totalOverride,
@@ -353,6 +498,8 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
     nights: masterDates.nights,
     available: Number.isFinite(minAvailable) ? minAvailable : 0,
     total: p.total,
+    itemsTotal: p.itemsTotal,
+    additionalStayCharges: p.additionalStayCharges,
     subtotal: p.subtotal,
     taxes: p.taxes,
     taxRate: p.taxRate,

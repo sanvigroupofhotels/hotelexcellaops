@@ -10,6 +10,7 @@
  */
 
 import { db } from "@/lib/db";
+import { getRawActivePropertyIdSnapshot, resolveConcretePropertyId } from "@/context/property-context";
 
 export type ActivitySource =
   | "manual"
@@ -76,6 +77,10 @@ export interface LogActivityInput {
 
 export async function logActivity(input: LogActivityInput): Promise<void> {
   try {
+    const resolvedPropertyId =
+      input.property_id && input.property_id !== "all"
+        ? input.property_id
+        : resolveConcretePropertyId(getRawActivePropertyIdSnapshot());
     await db().rpc("log_activity" as any, {
       p_page: input.page,
       p_action: input.action,
@@ -87,7 +92,7 @@ export async function logActivity(input: LogActivityInput): Promise<void> {
       p_after: (input.after ?? null) as any,
       p_metadata: (input.metadata ?? null) as any,
       p_source: input.source ?? "manual",
-      p_property_id: input.property_id ?? null,
+      p_property_id: resolvedPropertyId,
       p_correlation_id: input.correlation_id ?? null,
     } as any);
   } catch {

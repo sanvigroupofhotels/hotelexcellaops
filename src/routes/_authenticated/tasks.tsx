@@ -4,6 +4,8 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Topbar } from "@/components/topbar";
 import { listTasks, createTask, completeTask, deleteTask } from "@/lib/tasks-api";
+import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { TASK_TYPES, TASK_PRIORITIES, taskPriorityStyles } from "@/lib/mock-data";
 import { CheckCircle2, Loader2, Plus, Trash2, Clock } from "lucide-react";
@@ -16,13 +18,17 @@ export const Route = createFileRoute("/_authenticated/tasks")({
 
 function TasksPage() {
   const qc = useQueryClient();
+  const { activePropertyId, isAllPropertiesMode } = useProperty();
   useRealtimeInvalidate(["tasks"], ["tasks"], "tasks");
-  const { data: tasks = [], isLoading } = useQuery({ queryKey: ["tasks"], queryFn: listTasks });
+  const { data: tasks = [], isLoading } = useQuery({
+    queryKey: ["tasks", activePropertyId],
+    queryFn: () => listTasks(activePropertyId),
+  });
   const [tab, setTab] = useState<"today" | "upcoming" | "overdue" | "done">("today");
   const [form, setForm] = useState({ title: "", type: "Follow-up", priority: "Medium", due_date: toLocalYMD(), notes: "" });
 
   const create = useMutation({
-    mutationFn: () => createTask(form),
+    mutationFn: () => createTask({ ...form, property_id: resolveConcretePropertyId(activePropertyId) }),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["tasks"] }); toast.success("Task created"); setForm({ ...form, title: "", notes: "" }); },
     onError: (e: any) => toast.error(e.message),
   });
@@ -85,7 +91,14 @@ function TasksPage() {
             <motion.div key={t.id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.02 }}
               className="grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-3 px-4 md:px-6 py-3 border-b border-border/60 last:border-0 hover:bg-secondary/40">
               <div className="md:col-span-5">
-                <div className={cn("text-sm font-medium", t.status === "Done" && "line-through text-muted-foreground")}>{t.title}</div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className={cn("text-sm font-medium", t.status === "Done" && "line-through text-muted-foreground")}>{t.title}</div>
+                  {isAllPropertiesMode && t.property_id && (
+                    <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                      {getPropertyDisplayName(t.property_id)}
+                    </span>
+                  )}
+                </div>
                 {t.notes && <div className="text-[11px] text-muted-foreground mt-0.5">{t.notes}</div>}
               </div>
               <div className="md:col-span-2 text-xs text-muted-foreground">{t.type}</div>

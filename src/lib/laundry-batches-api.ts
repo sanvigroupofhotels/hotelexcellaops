@@ -10,8 +10,10 @@
  * state (per operational feedback): the queue stays a pure pending-work
  * signal, and `processing_method` records how each row was handled.
  */
+import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
 import { compressUploadImage } from "@/lib/compress-upload-image";
+import { scopedPropertyFilter } from "@/context/property-context";
 import { logActivity } from "@/lib/activity-log";
 
 const SLIP_BUCKET = "laundry-slips";
@@ -20,6 +22,7 @@ export type LaundryBatchState = "sent" | "returned" | "cancelled";
 
 export interface LaundryBatchRow {
   id: string;
+  property_id?: string | null;
   batch_number: string;
   vendor_id: string;
   vendor_name_at_time: string;
@@ -602,14 +605,18 @@ export async function editSentBatchLines(
   });
 }
 
-export async function listBatches(opts?: {
-  vendorId?: string;
-  state?: LaundryBatchState;
-  fromDate?: string;
-  toDate?: string;
-  limit?: number;
-}): Promise<LaundryBatchRow[]> {
-  let q = supabase
+export async function listBatches(
+  opts?: {
+    vendorId?: string;
+    state?: LaundryBatchState;
+    fromDate?: string;
+    toDate?: string;
+    propertyId?: string | null;
+    limit?: number;
+  },
+  client: Db = supabase,
+): Promise<LaundryBatchRow[]> {
+  let q = client
     .from("laundry_batches" as any)
     .select("*")
     .order("business_date", { ascending: false })
@@ -618,6 +625,8 @@ export async function listBatches(opts?: {
   if (opts?.state) q = q.eq("state", opts.state);
   if (opts?.fromDate) q = q.gte("business_date", opts.fromDate);
   if (opts?.toDate) q = q.lte("business_date", opts.toDate);
+  const scoped = scopedPropertyFilter(opts?.propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
   const { data, error } = await q.limit(opts?.limit ?? 100);
   if (error) throw error;
   return (data ?? []) as any;

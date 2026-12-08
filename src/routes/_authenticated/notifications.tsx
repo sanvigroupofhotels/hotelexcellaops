@@ -13,6 +13,7 @@ import {
 } from "@/lib/notifications-api";
 import { Bell, Search, Check, CheckCheck, Trash2, Loader2, X, Filter } from "lucide-react";
 import { useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -29,7 +30,7 @@ export const Route = createFileRoute("/_authenticated/notifications")({
  */
 function NotificationCenter() {
   const qc = useQueryClient();
-  const { activePropertyId, activeProperty } = useProperty();
+  const { activePropertyId, activeProperty, isAllPropertiesMode } = useProperty();
   const [status, setStatus] = useState<"active" | "unread" | "read" | "dismissed">("active");
   const [type, setType] = useState<string>("");
   const [search, setSearch] = useState("");
@@ -95,7 +96,7 @@ function NotificationCenter() {
     <>
       <Topbar
         title="Notifications"
-        subtitle={activeProperty ? `${activeProperty.name} — search, filter, bulk actions` : "Complete history — search, filter, bulk actions"}
+        subtitle={isAllPropertiesMode ? "All Properties (Group View) — search, filter, bulk actions" : activeProperty ? `${activeProperty.name} — search, filter, bulk actions` : "Complete history — search, filter, bulk actions"}
       />
       <div className="px-4 md:px-8 py-6 md:py-8 max-w-[1100px] space-y-4">
         {/* Filters */}
@@ -208,6 +209,7 @@ function NotificationCenter() {
                 <NotificationRow
                   key={n.id}
                   n={n}
+                  showPropertyBadge={isAllPropertiesMode}
                   selected={selected.has(n.id)}
                   onToggle={() => toggleSelect(n.id)}
                   onRead={() => readOne.mutate(n.id)}
@@ -222,9 +224,10 @@ function NotificationCenter() {
 }
 
 function NotificationRow({
-  n, selected, onToggle, onRead,
+  n, showPropertyBadge, selected, onToggle, onRead,
 }: {
   n: NotificationRowType;
+  showPropertyBadge?: boolean;
   selected: boolean;
   onToggle: () => void;
   onRead: () => void;
@@ -252,8 +255,15 @@ function NotificationRow({
       <span className={cn("mt-1.5 h-2 w-2 rounded-full flex-shrink-0", priorityDot)} />
       <div className="flex-1 min-w-0">
         <div className="flex items-start justify-between gap-2">
-          <div className={cn("text-sm font-medium", isUnread ? "text-foreground" : "text-muted-foreground")}>
-            {n.title}
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className={cn("text-sm font-medium", isUnread ? "text-foreground" : "text-muted-foreground")}>
+              {n.title}
+            </div>
+            {showPropertyBadge && n.property_id && (
+              <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/40 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                {getPropertyDisplayName(n.property_id)}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">{n.type}</span>

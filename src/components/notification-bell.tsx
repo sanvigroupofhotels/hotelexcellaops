@@ -12,6 +12,7 @@ import {
 } from "@/lib/notifications-api";
 import { supabase } from "@/integrations/supabase/client";
 import { useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -41,7 +42,7 @@ export function NotificationBell({
   variant = "desktop",
 }: { className?: string; variant?: "desktop" | "mobile" }) {
   const isMobile = useIsMobile();
-  const { activePropertyId } = useProperty();
+  const { activePropertyId, isAllPropertiesMode } = useProperty();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
 
@@ -187,6 +188,7 @@ export function NotificationBell({
                 <NotificationItem
                   key={n.id}
                   n={n}
+                  showPropertyBadge={isAllPropertiesMode}
                   onRead={() => readOne.mutate(n.id)}
                   onDelete={() => del.mutate(n.id)}
                   onNavigate={() => setOpen(false)}
@@ -209,9 +211,10 @@ export function NotificationBell({
 }
 
 function NotificationItem({
-  n, onRead, onDelete, onNavigate,
+  n, showPropertyBadge, onRead, onDelete, onNavigate,
 }: {
   n: NotificationRow;
+  showPropertyBadge?: boolean;
   onRead: () => void;
   onDelete: () => void;
   onNavigate: () => void;
@@ -236,6 +239,13 @@ function NotificationItem({
           </div>
           <span className="text-[10px] text-muted-foreground flex-shrink-0">{timeAgo(n.created_at)}</span>
         </div>
+        {showPropertyBadge && n.property_id && (
+          <div className="mt-1">
+            <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/40 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+              {getPropertyDisplayName(n.property_id)}
+            </span>
+          </div>
+        )}
         <div className="text-[11px] text-muted-foreground whitespace-pre-line mt-0.5 line-clamp-3">
           {n.body}
         </div>

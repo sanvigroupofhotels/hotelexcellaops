@@ -117,7 +117,7 @@ function BookingDetail() {
   useRealtimeInvalidate(["bookings"], [["booking", id], "bookings"], `booking-${id}`);
 
   const { data: b, isLoading } = useQuery({ queryKey: ["booking", id], queryFn: () => getBooking(id) });
-  const propertyMismatch = Boolean(b?.property_id && b.property_id !== activePropertyId);
+  const propertyMismatch = Boolean(b?.property_id && activePropertyId !== "all" && b.property_id !== activePropertyId);
   const bookingBranding = usePropertyBranding(b?.property_id);
   const { data: items = [] } = useQuery({
     queryKey: ["booking-items", id], queryFn: () => listBookingItems(id), enabled: !!b && !propertyMismatch,

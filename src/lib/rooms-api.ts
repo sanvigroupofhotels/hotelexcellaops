@@ -4,7 +4,7 @@ import {
   datesOverlap,
   listOccupancySegments,
 } from "@/lib/occupancy-source";
-import { getActivePropertyIdSnapshot } from "@/context/property-context";
+import { getActivePropertyIdSnapshot, scopedPropertyFilter } from "@/context/property-context";
 
 // Canonical overlap predicate lives in occupancy-source; re-exported for
 // existing consumers so there is exactly one implementation.
@@ -36,7 +36,8 @@ export interface RoomMaintenanceRow {
 export async function listRooms(activeOnly = false, propertyId?: string, client: Db = supabase) {
   let q = client.from("rooms" as any).select("*").order("floor").order("room_number");
   if (activeOnly) q = q.eq("active", true);
-  if (propertyId) q = q.eq("property_id", propertyId);
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []) as unknown as RoomRow[];

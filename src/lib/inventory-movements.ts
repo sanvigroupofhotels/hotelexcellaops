@@ -1,4 +1,10 @@
+import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  getRawActivePropertyIdSnapshot,
+  resolveConcretePropertyId,
+  scopedPropertyFilter,
+} from "@/context/property-context";
 
 export type InventoryMovementReason =
   | "stock_in"
@@ -11,6 +17,7 @@ export type InventoryMovementReason =
 
 export interface InventoryMovementRow {
   id: string;
+  property_id?: string | null;
   item_id: string;
   delta: number;
   reason: InventoryMovementReason;
@@ -40,6 +47,7 @@ export interface RecordMovementInput {
   batch_id?: string | null;
   correlation_id?: string | null;
   occurred_at?: string;
+  property_id?: string | null;
 }
 
 /**
@@ -52,8 +60,21 @@ export async function recordMovement(input: RecordMovementInput): Promise<Invent
     throw new Error("delta must be a non-zero number");
   }
   const { data: u } = await supabase.auth.getUser();
+  let resolvedPropertyId = scopedPropertyFilter(input.property_id);
+  if (!resolvedPropertyId) {
+    try {
+      const { data: itemRow } = await supabase
+        .from("inventory_items" as any)
+        .select("property_id")
+        .eq("id", input.item_id)
+        .maybeSingle();
+      resolvedPropertyId = scopedPropertyFilter((itemRow as any)?.property_id);
+    } catch { /* fallback below */ }
+  }
+  const property_id = resolveConcretePropertyId(resolvedPropertyId ?? getRawActivePropertyIdSnapshot());
   const row: any = {
     item_id: input.item_id,
+    property_id,
     delta: Number(input.delta),
     reason: input.reason,
     source_type: input.source_type ?? null,
@@ -133,11 +154,14 @@ export async function recordBulkMovement(input: {
   return { batch_id, movements: rows };
 }
 
-export async function listMovements(opts?: {
-  item_id?: string; limit?: number;
-}): Promise<InventoryMovementRow[]> {
-  let q = supabase.from("inventory_movements" as any).select("*").order("occurred_at", { ascending: false });
+export async function listMovements(
+  opts?: { item_id?: string; limit?: number; propertyId?: string | null },
+  client: Db = supabase,
+): Promise<InventoryMovementRow[]> {
+  let q = client.from("inventory_movements" as any).select("*").order("occurred_at", { ascending: false });
   if (opts?.item_id) q = q.eq("item_id", opts.item_id);
+  const scoped = scopedPropertyFilter(opts?.propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
   q = q.limit(opts?.limit ?? 200);
   const { data, error } = await q;
   if (error) throw error;

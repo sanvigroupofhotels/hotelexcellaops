@@ -362,6 +362,25 @@ export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMes
         </>
       )}
       <div className="text-xs text-muted-foreground">Stay Tariff {inr(p.total ?? 0)} (GST {inr(p.taxes ?? 0)}){(p.discount ?? 0) > 0 ? ` · Discount ${inr(p.discount ?? 0)}` : ""}</div>
+      {((d?.pet_size && d.pet_size !== "none") || (d?.extra_bed ?? 0) > 0 || (d?.extra_adults ?? 0) > 0 || d?.early_check_in || d?.late_check_out) && (
+        <div className="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+          {d?.pet_size && d.pet_size !== "none" && (
+            <span className="rounded border border-gold/30 bg-gold-soft/20 px-1.5 py-0.5 text-gold">Pet ({d.pet_size})</span>
+          )}
+          {(d?.extra_bed ?? 0) > 0 && (
+            <span className="rounded border border-border px-1.5 py-0.5">Extra Bed × {d?.extra_bed}</span>
+          )}
+          {(d?.extra_adults ?? 0) > 0 && (
+            <span className="rounded border border-border px-1.5 py-0.5">Extra Adults × {d?.extra_adults}</span>
+          )}
+          {d?.early_check_in && (
+            <span className="rounded border border-border px-1.5 py-0.5">Early Check-In</span>
+          )}
+          {d?.late_check_out && (
+            <span className="rounded border border-border px-1.5 py-0.5">Late Check-Out</span>
+          )}
+        </div>
+      )}
       {securityDeposit > 0 && (
         <div className="text-xs text-muted-foreground">Refundable Deposit (0% GST): {inr(securityDeposit)}</div>
       )}

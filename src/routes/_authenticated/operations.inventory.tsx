@@ -9,6 +9,8 @@ import {
 import { cn } from "@/lib/utils";
 import { useMasterData } from "@/hooks/use-master-data";
 import { useUserRole } from "@/hooks/use-role";
+import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { listVendors, type VendorRow } from "@/lib/vendors-api";
 import { listChargeCatalog, type ChargeCatalogRow } from "@/lib/charge-catalog-api";
 import {
@@ -28,6 +30,7 @@ const inputCls = "w-full bg-input/60 border border-border rounded-md px-3 py-2 t
 const labelCls = "text-[11px] uppercase tracking-wider text-muted-foreground";
 
 function InventoryPage() {
+  const { activePropertyId, isAllPropertiesMode } = useProperty();
   const [tab, setTab] = useState<Tab>("low");
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<InventoryItemRow | null>(null);
@@ -38,7 +41,8 @@ function InventoryPage() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   const { data: items = [], isLoading } = useQuery({
-    queryKey: ["inventory-items"], queryFn: () => listInventoryItems(),
+    queryKey: ["inventory-items", activePropertyId],
+    queryFn: () => listInventoryItems({ propertyId: activePropertyId }),
   });
   const { data: vendors = [] } = useQuery({ queryKey: ["vendors", { active: true }], queryFn: () => listVendors({ activeOnly: true }) });
   const vendorMap = useMemo(() => new Map(vendors.map((v) => [v.id, v])), [vendors]);
@@ -84,25 +88,26 @@ function InventoryPage() {
       </div>
 
       {tab === "low" && (
-        <LowStockList items={lowItems} vendorMap={vendorMap} loading={isLoading}
+        <LowStockList items={lowItems} vendorMap={vendorMap} loading={isLoading} showPropertyBadge={isAllPropertiesMode}
           onStockIn={(item) => setMovementFor({ item, kind: "in" })} onOpen={(item) => setEditing(item)} />
       )}
 
       {tab === "items" && (
         <>
+          {isAllPropertiesMode && items.length > 0 && <GroupConsolidatedSkuSummary items={items} />}
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search items…"
               className={cn(inputCls, "pl-9")} />
           </div>
-          <ItemsList items={filtered} vendorMap={vendorMap} loading={isLoading}
+          <ItemsList items={filtered} vendorMap={vendorMap} loading={isLoading} showPropertyBadge={isAllPropertiesMode}
             onOpen={(item) => setEditing(item)}
             onStockIn={(item) => setMovementFor({ item, kind: "in" })}
             onStockOut={(item) => setMovementFor({ item, kind: "out" })} />
         </>
       )}
 
-      {tab === "history" && <HistoryFeed items={items} />}
+      {tab === "history" && <HistoryFeed items={items} activePropertyId={activePropertyId} />}
 
       {creating && <ItemDialog onClose={() => setCreating(false)} />}
       {editing && (
@@ -132,8 +137,45 @@ function TabBtn({ active, children, onClick }: { active: boolean; children: Reac
 
 /* -------------------------------------------------------------- Low Stock */
 
-function LowStockList({ items, vendorMap, loading, onStockIn, onOpen }: {
-  items: InventoryItemRow[]; vendorMap: Map<string, VendorRow>; loading: boolean;
+function GroupConsolidatedSkuSummary({ items }: { items: InventoryItemRow[] }) {
+  const consolidated = useMemo(() => {
+    const map = new Map<string, { name: string; unit: string; total: number; breakdown: Record<string, number> }>();
+    for (const item of items) {
+      const key = item.name.trim().toLowerCase();
+      const pid = item.property_id || "hotel-excella";
+      const cur = map.get(key) ?? { name: item.name, unit: item.unit, total: 0, breakdown: {} };
+      const stock = Number(item.current_stock ?? 0);
+      cur.total += stock;
+      cur.breakdown[pid] = (cur.breakdown[pid] ?? 0) + stock;
+      map.set(key, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [items]);
+
+  return (
+    <div className="luxe-card rounded-xl p-3 space-y-2 border border-gold/30 bg-gold-soft/15">
+      <div className="text-xs font-medium text-gold">Group Consolidated Stock by SKU</div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        {consolidated.map((sku) => (
+          <div key={sku.name} className="rounded-md border border-border/60 bg-card/60 px-2.5 py-2 text-xs">
+            <div className="font-medium flex items-center justify-between gap-2">
+              <span className="truncate">{sku.name}</span>
+              <span className="font-semibold tabular-nums text-gold">{sku.total} {sku.unit}</span>
+            </div>
+            <div className="text-[10px] text-muted-foreground mt-0.5 flex flex-wrap gap-2">
+              {Object.entries(sku.breakdown).map(([pid, qty]) => (
+                <span key={pid}>{getPropertyDisplayName(pid)}: {qty}</span>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function LowStockList({ items, vendorMap, loading, showPropertyBadge, onStockIn, onOpen }: {
+  items: InventoryItemRow[]; vendorMap: Map<string, VendorRow>; loading: boolean; showPropertyBadge?: boolean;
   onStockIn: (i: InventoryItemRow) => void; onOpen: (i: InventoryItemRow) => void;
 }) {
   if (loading) return <div className="luxe-card rounded-xl p-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>;
@@ -147,9 +189,14 @@ function LowStockList({ items, vendorMap, loading, onStockIn, onOpen }: {
         return (
           <div key={i.id} className="luxe-card rounded-xl p-3.5 flex flex-col gap-2">
             <button onClick={() => onOpen(i)} className="text-left">
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <AlertTriangle className="h-4 w-4 text-destructive shrink-0" />
                 <div className="font-medium text-sm">{i.name}</div>
+                {showPropertyBadge && i.property_id && (
+                  <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                    {getPropertyDisplayName(i.property_id)}
+                  </span>
+                )}
               </div>
               <div className="text-xs text-muted-foreground mt-1">
                 <span className="text-destructive font-semibold tabular-nums">{Number(i.current_stock)}</span>
@@ -184,8 +231,8 @@ function LowStockList({ items, vendorMap, loading, onStockIn, onOpen }: {
 
 /* ----------------------------------------------------------------- Items */
 
-function ItemsList({ items, vendorMap, loading, onOpen, onStockIn, onStockOut }: {
-  items: InventoryItemRow[]; vendorMap: Map<string, VendorRow>; loading: boolean;
+function ItemsList({ items, vendorMap, loading, showPropertyBadge, onOpen, onStockIn, onStockOut }: {
+  items: InventoryItemRow[]; vendorMap: Map<string, VendorRow>; loading: boolean; showPropertyBadge?: boolean;
   onOpen: (i: InventoryItemRow) => void;
   onStockIn: (i: InventoryItemRow) => void;
   onStockOut: (i: InventoryItemRow) => void;
@@ -206,6 +253,11 @@ function ItemsList({ items, vendorMap, loading, onOpen, onStockIn, onStockOut }:
               <div className="text-sm font-medium truncate flex items-center gap-1.5">
                 {low && <AlertTriangle className="h-3.5 w-3.5 text-destructive shrink-0" />}
                 {i.name}
+                {showPropertyBadge && i.property_id && (
+                  <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold shrink-0">
+                    {getPropertyDisplayName(i.property_id)}
+                  </span>
+                )}
                 {!i.active && <span className="text-[10px] text-muted-foreground">(inactive)</span>}
               </div>
               <div className="text-[11px] text-muted-foreground mt-0.5 truncate">
@@ -254,9 +306,10 @@ function ItemThumb({ path }: { path: string | null }) {
 
 /* --------------------------------------------------------------- History */
 
-function HistoryFeed({ items }: { items: InventoryItemRow[] }) {
+function HistoryFeed({ items, activePropertyId }: { items: InventoryItemRow[]; activePropertyId: string }) {
   const { data: rows = [], isLoading } = useQuery({
-    queryKey: ["inv-movements", "all"], queryFn: () => listMovements({ limit: 200 }),
+    queryKey: ["inv-movements", activePropertyId],
+    queryFn: () => listMovements({ limit: 200, propertyId: activePropertyId }),
   });
   const itemMap = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   if (isLoading) return <div className="luxe-card rounded-xl p-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>;
@@ -303,9 +356,13 @@ function ItemDialog({ item, onClose, onStockIn, onStockOut }: {
   const qc = useQueryClient();
   const { isAdmin, isOwner } = useUserRole();
   const canDelete = isAdmin || isOwner;
+  const { activePropertyId } = useProperty();
   const { values: categoryValues, labels: categoryLabels } = useMasterData("inventory_category");
   const { data: vendors = [] } = useQuery({ queryKey: ["vendors", { active: true }], queryFn: () => listVendors({ activeOnly: true }) });
-  const { data: catalog = [] } = useQuery({ queryKey: ["charge-catalog", { active: true }], queryFn: () => listChargeCatalog({ activeOnly: true }) });
+  const { data: catalog = [] } = useQuery({
+    queryKey: ["charge-catalog", activePropertyId, { active: true }],
+    queryFn: () => listChargeCatalog({ activeOnly: true, propertyId: activePropertyId }),
+  });
 
   const [name, setName] = useState(item?.name ?? "");
   const [unit, setUnit] = useState(item?.unit ?? "piece");
@@ -338,6 +395,7 @@ function ItemDialog({ item, onClose, onStockIn, onStockOut }: {
         show_in_housekeeping: !!showInHk,
         hk_default_qty: Math.max(1, Math.floor(Number(hkDefaultQty) || 1)),
         active,
+        property_id: resolveConcretePropertyId(item?.property_id ?? activePropertyId),
       };
       let id = item?.id;
       if (!id) {

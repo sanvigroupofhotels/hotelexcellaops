@@ -7,6 +7,22 @@ import { registerDynamicProperties } from "@/lib/property-domain";
 
 const STORAGE_KEY = "heos_active_property_id";
 const DEFAULT_PROPERTY_ID = "hotel-excella";
+export const ALL_PROPERTIES_ID = "all" as const;
+export type ActivePropertySelection = string | typeof ALL_PROPERTIES_ID;
+
+export function isAllProperties(propertyId?: string | null): boolean {
+  return propertyId === ALL_PROPERTIES_ID;
+}
+
+export function scopedPropertyFilter(propertyId?: string | null): string | undefined {
+  const clean = (propertyId ?? "").trim();
+  if (!clean || clean === ALL_PROPERTIES_ID) return undefined;
+  return clean;
+}
+
+export function resolveConcretePropertyId(propertyId?: string | null): string {
+  return scopedPropertyFilter(propertyId) ?? DEFAULT_PROPERTY_ID;
+}
 
 export interface Property {
   id: string;
@@ -25,11 +41,12 @@ export interface Property {
 
 type PropertyContextValue = {
   properties: Property[];
-  activePropertyId: string;
+  activePropertyId: ActivePropertySelection;
   activeProperty: Property | null;
+  isAllPropertiesMode: boolean;
   canSwitchProperty: boolean;
   isLoading: boolean;
-  setActivePropertyId: (propertyId: string) => void;
+  setActivePropertyId: (propertyId: ActivePropertySelection) => void;
 };
 
 const PropertyContext = createContext<PropertyContextValue | null>(null);
@@ -99,15 +116,19 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
     if (roleLoading || propertiesQuery.isLoading || assignedPropertyQuery.isLoading || properties.length === 0) return;
     const validIds = new Set(visibleProperties.map((property) => property.id));
     const preferredId = lockedPropertyId ?? activePropertyId;
-    const nextId = validIds.has(preferredId)
-      ? preferredId
-      : (validIds.has(DEFAULT_PROPERTY_ID) ? DEFAULT_PROPERTY_ID : visibleProperties[0]?.id ?? DEFAULT_PROPERTY_ID);
+    const allowAll = canSwitchProperty && preferredId === ALL_PROPERTIES_ID;
+    const nextId = allowAll
+      ? ALL_PROPERTIES_ID
+      : validIds.has(preferredId)
+        ? preferredId
+        : (validIds.has(DEFAULT_PROPERTY_ID) ? DEFAULT_PROPERTY_ID : visibleProperties[0]?.id ?? DEFAULT_PROPERTY_ID);
     if (nextId !== activePropertyId) setActivePropertyIdState(nextId);
     try { window.localStorage.setItem(STORAGE_KEY, nextId); } catch { /* storage is optional */ }
-  }, [activePropertyId, assignedPropertyQuery.isLoading, lockedPropertyId, properties.length, propertiesQuery.isLoading, roleLoading, visibleProperties]);
+  }, [activePropertyId, assignedPropertyQuery.isLoading, canSwitchProperty, lockedPropertyId, properties.length, propertiesQuery.isLoading, roleLoading, visibleProperties]);
 
-  const setActivePropertyId = useCallback((propertyId: string) => {
-    if (!canSwitchProperty || !properties.some((property) => property.id === propertyId)) return;
+  const setActivePropertyId = useCallback((propertyId: ActivePropertySelection) => {
+    if (!canSwitchProperty) return;
+    if (propertyId !== ALL_PROPERTIES_ID && !properties.some((property) => property.id === propertyId)) return;
     setActivePropertyIdState(propertyId);
     try { window.localStorage.setItem(STORAGE_KEY, propertyId); } catch { /* storage is optional */ }
     for (const queryKey of [
@@ -124,6 +145,8 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
       ["cash-audit-history"],
       ["booking-payments-today-home"],
       ["night-audit-pending"],
+      ["night-audit-history-sessions"],
+      ["eod-session"],
       ["hk-tasks"],
       ["hk-assignment-rooms"],
       ["complaints"],
@@ -141,32 +164,51 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
       ["payments-reports"],
       ["reporting-hk"],
       ["reporting-laundry"],
+      ["staff-hr"],
+      ["staff-hr-active"],
+      ["attendance"],
+      ["advances"],
+      ["salary-payments"],
+      ["inventory-items"],
+      ["inventory-movements"],
+      ["charge-catalog"],
+      ["tasks"],
+      ["activity-log"],
     ]) {
       void queryClient.invalidateQueries({ queryKey });
     }
   }, [canSwitchProperty, properties, queryClient]);
 
   const effectiveActivePropertyId = lockedPropertyId ?? activePropertyId;
+  const isAllPropertiesMode = canSwitchProperty && effectiveActivePropertyId === ALL_PROPERTIES_ID;
 
   const value = useMemo<PropertyContextValue>(() => ({
     properties: visibleProperties,
     activePropertyId: effectiveActivePropertyId,
-    activeProperty: visibleProperties.find((property) => property.id === effectiveActivePropertyId) ?? null,
+    activeProperty: isAllPropertiesMode
+      ? null
+      : visibleProperties.find((property) => property.id === effectiveActivePropertyId) ?? null,
+    isAllPropertiesMode,
     canSwitchProperty,
     isLoading: roleLoading || propertiesQuery.isLoading || assignedPropertyQuery.isLoading,
     setActivePropertyId,
-  }), [assignedPropertyQuery.isLoading, canSwitchProperty, effectiveActivePropertyId, propertiesQuery.isLoading, roleLoading, setActivePropertyId, visibleProperties]);
+  }), [assignedPropertyQuery.isLoading, canSwitchProperty, effectiveActivePropertyId, isAllPropertiesMode, propertiesQuery.isLoading, roleLoading, setActivePropertyId, visibleProperties]);
 
   return <PropertyContext.Provider value={value}>{children}</PropertyContext.Provider>;
 }
 
-/** Active property for code outside React (booking writes). Falls back to the default hotel. */
-export function getActivePropertyIdSnapshot(): string {
+/** Active selection snapshot including `"all"` when Group View is selected. */
+export function getRawActivePropertyIdSnapshot(): ActivePropertySelection {
   return readStoredPropertyId();
 }
 
-/** Provider-safe active property id; defaults to the original hotel outside the staff shell. */
-export function useActivePropertyId(): string {
+/** Concrete property id for writes / creation forms; defaults from `"all"` to DEFAULT_PROPERTY_ID. */
+export function getActivePropertyIdSnapshot(): string {
+  return resolveConcretePropertyId(readStoredPropertyId());
+}
+
+/** Provider-safe active property id (or `"all"`); defaults to the original hotel outside the staff shell. */
+export function useActivePropertyId(): ActivePropertySelection {
   return useContext(PropertyContext)?.activePropertyId ?? DEFAULT_PROPERTY_ID;
 }
 

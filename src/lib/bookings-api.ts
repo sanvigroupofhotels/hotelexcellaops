@@ -116,7 +116,8 @@ export function validateBookingInput(b: BookingInput) {
 }
 
 export async function listBookings(propertyIdOrContext?: string | unknown) {
-  const propertyId = typeof propertyIdOrContext === "string" ? propertyIdOrContext : undefined;
+  const raw = typeof propertyIdOrContext === "string" ? propertyIdOrContext.trim() : undefined;
+  const propertyId = raw && raw !== "all" ? raw : undefined;
   let query = supabase
     .from("bookings" as any).select("*").order("created_at", { ascending: false });
   if (propertyId) query = query.eq("property_id", propertyId);

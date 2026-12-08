@@ -1,8 +1,15 @@
+import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
 import { compressUploadImage } from "@/lib/compress-upload-image";
+import {
+  getRawActivePropertyIdSnapshot,
+  resolveConcretePropertyId,
+  scopedPropertyFilter,
+} from "@/context/property-context";
 
 export interface InventoryItemRow {
   id: string;
+  property_id?: string | null;
   name: string;
   photo_path: string | null;
   category_value: string | null;
@@ -25,13 +32,19 @@ export interface InventoryItemInput {
   minimum_stock?: number;
   auto_consume_catalog_key?: string | null;
   active?: boolean;
+  property_id?: string | null;
 }
 
 const BUCKET = "inventory-photos";
 
-export async function listInventoryItems(opts?: { activeOnly?: boolean }): Promise<InventoryItemRow[]> {
-  let q = supabase.from("inventory_items" as any).select("*").order("name");
+export async function listInventoryItems(
+  opts?: { activeOnly?: boolean; propertyId?: string | null },
+  client: Db = supabase,
+): Promise<InventoryItemRow[]> {
+  let q = client.from("inventory_items" as any).select("*").order("name");
   if (opts?.activeOnly) q = q.eq("active", true);
+  const scoped = scopedPropertyFilter(opts?.propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []) as any;
@@ -47,6 +60,7 @@ export async function createInventoryItem(input: InventoryItemInput): Promise<In
   const name = input.name?.trim();
   if (!name) throw new Error("Item name is required");
   const { data: u } = await supabase.auth.getUser();
+  const property_id = resolveConcretePropertyId(input.property_id ?? getRawActivePropertyIdSnapshot());
   const row = {
     name,
     category_value: input.category_value || null,
@@ -55,6 +69,7 @@ export async function createInventoryItem(input: InventoryItemInput): Promise<In
     minimum_stock: Number(input.minimum_stock ?? 0),
     auto_consume_catalog_key: input.auto_consume_catalog_key || null,
     active: input.active ?? true,
+    property_id,
     user_id: u?.user?.id ?? null,
   };
   const { data, error } = await supabase.from("inventory_items" as any).insert(row).select().single();

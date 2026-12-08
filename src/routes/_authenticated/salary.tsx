@@ -17,6 +17,8 @@ import {
 import { useUserRole } from "@/hooks/use-role";
 import { PermissionGate } from "@/components/permission-gate";
 import { usePropertyBranding } from "@/hooks/use-property-branding";
+import { useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 
 export const Route = createFileRoute("/_authenticated/salary")({
   component: () => <PermissionGate permission="staff.salary"><SalaryPage /></PermissionGate>,
@@ -93,18 +95,29 @@ function BasisSwitcher({ disabled }: { disabled: boolean }) {
 }
 
 function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
-  const branding = usePropertyBranding();
+  const { activePropertyId, isAllPropertiesMode } = useProperty();
+  const branding = usePropertyBranding(isAllPropertiesMode ? undefined : activePropertyId);
   const qc = useQueryClient();
   const range = monthRange(month);
-  const { data: staff = [] } = useQuery({ queryKey: ["staff-hr-active"], queryFn: () => listStaffHr(true) });
-  const { data: attendance = [] } = useQuery({
-    queryKey: ["attendance", range.from, range.to],
-    queryFn: () => listAttendance({ from: range.from, to: range.to }),
+  const { data: staff = [] } = useQuery({
+    queryKey: ["staff-hr-active", activePropertyId],
+    queryFn: () => listStaffHr(true, activePropertyId),
   });
-  const { data: advances = [] } = useQuery({ queryKey: ["advances", "unrecovered"], queryFn: () => listAdvances({ unrecovered: true }) });
-  const { data: payments = [] } = useQuery({ queryKey: ["salary-payments", month], queryFn: () => listSalaryPayments({ month }) });
+  const { data: attendance = [] } = useQuery({
+    queryKey: ["attendance", activePropertyId, range.from, range.to],
+    queryFn: () => listAttendance({ from: range.from, to: range.to, propertyId: activePropertyId }),
+  });
+  const { data: advances = [] } = useQuery({
+    queryKey: ["advances", "unrecovered", activePropertyId],
+    queryFn: () => listAdvances({ unrecovered: true, propertyId: activePropertyId }),
+  });
+  const { data: payments = [] } = useQuery({
+    queryKey: ["salary-payments", activePropertyId, month],
+    queryFn: () => listSalaryPayments({ month, propertyId: activePropertyId }),
+  });
   const { data: basisData } = useQuery({ queryKey: ["salary-basis"], queryFn: getSalaryBasis });
   const basis = basisData?.basis ?? "30";
+  const staffPropertyMap = useMemo(() => new Map(staff.map((s) => [s.id, s.property_id ?? null])), [staff]);
 
   const rows: ComputedSalary[] = useMemo(() => {
     return staff.map((s) => {
@@ -113,11 +126,21 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
       return computeSalary({ staff: s, month, basis, attendance, unrecoveredAdvanceTotal: unrec, existing });
     });
   }, [staff, attendance, advances, payments, month, basis]);
+  const totalGroupNet = useMemo(() => rows.reduce((s, r) => s + Number(r.net || 0), 0), [rows]);
+  const totalGroupPaid = useMemo(() => rows.reduce((s, r) => s + Number(r.payment?.paid_amount || 0), 0), [rows]);
 
   const [editing, setEditing] = useState<ComputedSalary | null>(null);
 
   return (
     <div className="space-y-3">
+      {isAllPropertiesMode && (
+        <div className="rounded-md border border-gold/30 bg-gold-soft/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-gold">Consolidated Group Payroll ({rows.length} employees)</span>
+          <span className="tabular-nums">
+            Total Net: <b className="text-foreground">{inr(totalGroupNet)}</b> · Paid: <b className="text-emerald-500">{inr(totalGroupPaid)}</b>
+          </span>
+        </div>
+      )}
       <div className="rounded-md border border-border overflow-x-auto bg-card">
         <Table>
           <TableHeader>
@@ -140,7 +163,16 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
             )}
             {rows.map((r) => (
               <TableRow key={r.staff_id}>
-                <TableCell className="font-medium">{r.name}</TableCell>
+                <TableCell className="font-medium">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>{r.name}</span>
+                    {isAllPropertiesMode && staffPropertyMap.get(r.staff_id) && (
+                      <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                        {getPropertyDisplayName(staffPropertyMap.get(r.staff_id))}
+                      </span>
+                    )}
+                  </div>
+                </TableCell>
                 <TableCell className="text-right">{inr(r.monthly_salary)}</TableCell>
                 <TableCell className="text-center text-xs font-mono">
                   {r.present_days}/{r.absent_days}/{r.halfday_count}/{r.leave_days}
@@ -184,8 +216,8 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
           month={month}
           onClose={() => setEditing(null)}
           onSaved={() => {
-            qc.invalidateQueries({ queryKey: ["salary-payments", month] });
-            qc.invalidateQueries({ queryKey: ["advances", "unrecovered"] });
+            qc.invalidateQueries({ queryKey: ["salary-payments"] });
+            qc.invalidateQueries({ queryKey: ["advances"] });
             setEditing(null);
           }}
         />
@@ -371,9 +403,16 @@ function printSlip(r: ComputedSalary, month: string, hotelName = "Hotel Excella"
 
 // ---------- Advances tab ----------
 function AdvancesTab({ month, canEdit }: { month: string; canEdit: boolean }) {
+  const { activePropertyId } = useProperty();
   const qc = useQueryClient();
-  const { data: staff = [] } = useQuery({ queryKey: ["staff-hr-active"], queryFn: () => listStaffHr(true) });
-  const { data: advances = [] } = useQuery({ queryKey: ["advances", "all"], queryFn: () => listAdvances() });
+  const { data: staff = [] } = useQuery({
+    queryKey: ["staff-hr-active", activePropertyId],
+    queryFn: () => listStaffHr(true, activePropertyId),
+  });
+  const { data: advances = [] } = useQuery({
+    queryKey: ["advances", "all", activePropertyId],
+    queryFn: () => listAdvances({ propertyId: activePropertyId }),
+  });
 
   const [open, setOpen] = useState(false);
   const [staffId, setStaffId] = useState("");
@@ -484,21 +523,36 @@ function AdvancesTab({ month, canEdit }: { month: string; canEdit: boolean }) {
 
 // ---------- Reports tab ----------
 function ReportsTab({ month }: { month: string }) {
+  const { activePropertyId, isAllPropertiesMode } = useProperty();
   const range = monthRange(month);
-  const { data: staff = [] } = useQuery({ queryKey: ["staff-hr"], queryFn: () => listStaffHr() });
-  const { data: attendance = [] } = useQuery({
-    queryKey: ["attendance", range.from, range.to],
-    queryFn: () => listAttendance({ from: range.from, to: range.to }),
+  const { data: staff = [] } = useQuery({
+    queryKey: ["staff-hr", activePropertyId],
+    queryFn: () => listStaffHr(false, activePropertyId),
   });
-  const { data: advances = [] } = useQuery({ queryKey: ["advances", "all"], queryFn: () => listAdvances() });
-  const { data: payments = [] } = useQuery({ queryKey: ["salary-payments", month], queryFn: () => listSalaryPayments({ month }) });
+  const { data: attendance = [] } = useQuery({
+    queryKey: ["attendance", activePropertyId, range.from, range.to],
+    queryFn: () => listAttendance({ from: range.from, to: range.to, propertyId: activePropertyId }),
+  });
+  const { data: advances = [] } = useQuery({
+    queryKey: ["advances", "all", activePropertyId],
+    queryFn: () => listAdvances({ propertyId: activePropertyId }),
+  });
+  const { data: payments = [] } = useQuery({
+    queryKey: ["salary-payments", activePropertyId, month],
+    queryFn: () => listSalaryPayments({ month, propertyId: activePropertyId }),
+  });
 
   const nameById = new Map(staff.map((s) => [s.id, s.name]));
+  const staffPropertyMap = useMemo(
+    () => new Map(staff.map((s) => [s.id, s.property_id ?? null])),
+    [staff],
+  );
 
   // Attendance Summary
   const attRows = useMemo(() => staff.filter((s) => s.active).map((s) => {
     const rows = attendance.filter((a) => a.staff_id === s.id);
     return {
+      staff_id: s.id,
       name: s.name,
       present: rows.filter((r) => r.status === "Present").length,
       absent: rows.filter((r) => r.status === "Absent").length,
@@ -509,6 +563,7 @@ function ReportsTab({ month }: { month: string }) {
 
   // Salary Summary
   const salRows = useMemo(() => payments.map((p) => ({
+    staff_id: p.staff_id,
     name: nameById.get(p.staff_id) ?? "—",
     gross: Number(p.gross),
     deductions: Number(p.absent_deduction) + Number(p.halfday_deduction) + Number(p.advance_recovery) + Number(p.other_deductions),
@@ -524,7 +579,7 @@ function ReportsTab({ month }: { month: string }) {
       if (!byStaff.has(a.staff_id)) byStaff.set(a.staff_id, [] as any);
       (byStaff.get(a.staff_id) as any).push(a);
     }
-    const out: Array<{ date: string; name: string; amount: number; status: string; balance: number }> = [];
+    const out: Array<{ staff_id: string; date: string; name: string; amount: number; status: string; balance: number }> = [];
     for (const [sid, list] of byStaff) {
       const sorted = [...list].sort((a, b) => a.advance_date.localeCompare(b.advance_date));
       let bal = 0;
@@ -532,6 +587,7 @@ function ReportsTab({ month }: { month: string }) {
         const recovered = !!a.recovered_in_month;
         bal += recovered ? 0 : Number(a.amount);
         out.push({
+          staff_id: sid,
           date: a.advance_date,
           name: nameById.get(sid) ?? "—",
           amount: Number(a.amount),
@@ -558,7 +614,16 @@ function ReportsTab({ month }: { month: string }) {
             {attRows.length === 0 && <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-4">No data</TableCell></TableRow>}
             {attRows.map((r) => (
               <TableRow key={r.name}>
-                <TableCell className="font-medium">{r.name}</TableCell>
+                <TableCell className="font-medium">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>{r.name}</span>
+                    {isAllPropertiesMode && staffPropertyMap.get(r.staff_id) && (
+                      <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                        {getPropertyDisplayName(staffPropertyMap.get(r.staff_id))}
+                      </span>
+                    )}
+                  </div>
+                </TableCell>
                 <TableCell className="text-center text-emerald-400">{r.present}</TableCell>
                 <TableCell className="text-center text-red-400">{r.absent}</TableCell>
                 <TableCell className="text-center text-amber-400">{r.half}</TableCell>
@@ -583,7 +648,16 @@ function ReportsTab({ month }: { month: string }) {
             {salRows.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-4">No salaries processed for this month</TableCell></TableRow>}
             {salRows.map((r) => (
               <TableRow key={r.name}>
-                <TableCell className="font-medium">{r.name}</TableCell>
+                <TableCell className="font-medium">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>{r.name}</span>
+                    {isAllPropertiesMode && staffPropertyMap.get(r.staff_id) && (
+                      <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                        {getPropertyDisplayName(staffPropertyMap.get(r.staff_id))}
+                      </span>
+                    )}
+                  </div>
+                </TableCell>
                 <TableCell className="text-right">{inr(r.gross)}</TableCell>
                 <TableCell className="text-right text-red-400">{inr(r.deductions)}</TableCell>
                 <TableCell className="text-right font-semibold text-gold">{inr(r.net)}</TableCell>
@@ -609,7 +683,16 @@ function ReportsTab({ month }: { month: string }) {
             {advRows.map((r, i) => (
               <TableRow key={i}>
                 <TableCell className="text-xs">{r.date}</TableCell>
-                <TableCell className="font-medium">{r.name}</TableCell>
+                <TableCell className="font-medium">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>{r.name}</span>
+                    {isAllPropertiesMode && staffPropertyMap.get(r.staff_id) && (
+                      <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                        {getPropertyDisplayName(staffPropertyMap.get(r.staff_id))}
+                      </span>
+                    )}
+                  </div>
+                </TableCell>
                 <TableCell className="text-right">{inr(r.amount)}</TableCell>
                 <TableCell className="text-xs">{r.status}</TableCell>
                 <TableCell className="text-right tabular-nums">{inr(r.balance)}</TableCell>

@@ -24,7 +24,8 @@ import {
 } from "@/lib/laundry-batches-api";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { useUserRole } from "@/hooks/use-role";
-import { useActivePropertyId } from "@/context/property-context";
+import { useActivePropertyId, useProperty, resolveConcretePropertyId } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { PhotoPicker } from "@/components/photo-picker";
 import { ImageLightbox } from "@/components/image-lightbox";
 import { cn } from "@/lib/utils";
@@ -64,7 +65,12 @@ function LaundryPage() {
     if (search.batch) navigate({ to: "/laundry", search: {} as any, replace: true });
   };
 
-  const { data: businessDate } = useQuery({ queryKey: ["business-date"], queryFn: () => getBusinessDate(), staleTime: 30_000 });
+  const activePropertyId = useActivePropertyId();
+  const { data: businessDate } = useQuery({
+    queryKey: ["business-date", activePropertyId],
+    queryFn: () => getBusinessDate(undefined, activePropertyId),
+    staleTime: 30_000,
+  });
 
   if (pickupOpen && businessDate) {
     return (
@@ -123,7 +129,8 @@ function LaundryPage() {
 /* ─────────────────────────────  Queue Tab  ───────────────────────────── */
 
 function QueueTab({ businessDate }: { businessDate: string }) {
-  const propertyId = useActivePropertyId();
+  const rawPropertyId = useActivePropertyId();
+  const propertyId = resolveConcretePropertyId(rawPropertyId);
   const { data, isLoading } = useQuery({
     queryKey: ["laundry-preview", businessDate, propertyId],
     queryFn: () => previewPickup(businessDate, propertyId),
@@ -192,6 +199,7 @@ function QueueTab({ businessDate }: { businessDate: string }) {
 /* ─────────────────────────────  Batches Tab  ───────────────────────── */
 
 function BatchesTab({ onOpen }: { onOpen: (id: string) => void }) {
+  const { activePropertyId, isAllPropertiesMode } = useProperty();
   const [vendorId, setVendorId] = useState<string>("");
   const [state, setState] = useState<"" | "sent" | "returned" | "cancelled">("");
 
@@ -202,8 +210,8 @@ function BatchesTab({ onOpen }: { onOpen: (id: string) => void }) {
   });
 
   const { data: batches = [], isLoading } = useQuery({
-    queryKey: ["laundry-batches", vendorId, state],
-    queryFn: () => listBatches({ vendorId: vendorId || undefined, state: state || undefined, limit: 100 }),
+    queryKey: ["laundry-batches", activePropertyId, vendorId, state],
+    queryFn: () => listBatches({ vendorId: vendorId || undefined, state: state || undefined, propertyId: activePropertyId, limit: 100 }),
     staleTime: 15_000,
   });
 
@@ -239,19 +247,26 @@ function BatchesTab({ onOpen }: { onOpen: (id: string) => void }) {
         </div>
       ) : (
         <div className="luxe-card rounded-lg divide-y divide-border/60">
-          {batches.map((b) => <BatchRow key={b.id} batch={b} onOpen={() => onOpen(b.id)} />)}
+          {batches.map((b) => <BatchRow key={b.id} batch={b} showPropertyBadge={isAllPropertiesMode} onOpen={() => onOpen(b.id)} />)}
         </div>
       )}
     </div>
   );
 }
 
-function BatchRow({ batch, onOpen }: { batch: LaundryBatchRow; onOpen: () => void }) {
+function BatchRow({ batch, showPropertyBadge, onOpen }: { batch: LaundryBatchRow; showPropertyBadge?: boolean; onOpen: () => void }) {
   const stateColor = batch.state === "sent" ? "text-amber-500" : batch.state === "returned" ? "text-emerald-500" : "text-muted-foreground";
   return (
     <button onClick={onOpen} className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-muted/20">
       <div>
-        <div className="text-sm font-medium">{batch.batch_number}</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div className="text-sm font-medium">{batch.batch_number}</div>
+          {showPropertyBadge && batch.property_id && (
+            <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+              {getPropertyDisplayName(batch.property_id)}
+            </span>
+          )}
+        </div>
         <div className="text-[11px] text-muted-foreground">
           {batch.vendor_name_at_time} · {new Date(batch.sent_at).toLocaleDateString()}
           {batch.vendor_slip_number && <> · slip #{batch.vendor_slip_number}</>}
@@ -273,7 +288,8 @@ function PickupScreen({ businessDate, onClose, me }: {
   me: { id: string; name: string };
 }) {
   const qc = useQueryClient();
-  const propertyId = useActivePropertyId();
+  const rawPropertyId = useActivePropertyId();
+  const propertyId = resolveConcretePropertyId(rawPropertyId);
   const { data: preview, isLoading } = useQuery({
     queryKey: ["laundry-preview", businessDate, propertyId],
     queryFn: () => previewPickup(businessDate, propertyId),
