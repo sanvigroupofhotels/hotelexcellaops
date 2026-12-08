@@ -43,7 +43,12 @@ const nav: NavItem[] = [
   { to: "/master-data", label: "Master Data", icon: Database, anyOf: ["master.rooms", "master.rates", "master.others"] },
 ];
 
-const endOfDayChildren = [
+export const roomsRatesChildren = [
+  { to: "/rooms", label: "Room Master", icon: BedDouble, adminOnly: true, anyOf: ["master.rooms"] },
+  { to: "/rates", label: "Rates & Pricing", icon: IndianRupee, adminOnly: true, anyOf: ["master.rates"] },
+] as const;
+
+export const endOfDayChildren = [
   { to: "/night-audit",                   label: "Dashboard",        icon: Home,        permission: "house_view.view" },
   { to: "/night-audit/critical-tasks",    label: "Critical Tasks",   icon: AlertTriangle, permission: "house_view.view" },
   { to: "/night-audit/eod-report",        label: "End of Day Report",icon: FileBarChart, permission: "house_view.view" },
@@ -129,10 +134,47 @@ function BrandHeader() {
   );
 }
 
+export type SidebarGroupChild = {
+  to: string;
+  label: string;
+  icon: any;
+  adminOnly?: boolean;
+  permission?: string;
+  anyOf?: readonly string[];
+};
+
+export function getVisibleGroupItems<T extends SidebarGroupChild>(
+  children: ReadonlyArray<T>,
+  ctx: {
+    isAdmin: boolean;
+    isLoading: boolean;
+    has: (permission: string) => boolean;
+    hasAny: (permissions: string[]) => boolean;
+  },
+): T[] {
+  return children.filter((c) => {
+    if (ctx.isLoading) return false;
+    if (c.adminOnly && !ctx.isAdmin) return false;
+    if (c.permission && !ctx.has(c.permission)) return false;
+    if (c.anyOf && !ctx.hasAny([...c.anyOf])) return false;
+    return true;
+  });
+}
+
+export function isGroupSectionActive(
+  pathname: string,
+  prefix: string,
+  children: ReadonlyArray<{ to: string }>,
+): boolean {
+  return (
+    (prefix ? pathname.startsWith(prefix) : false) ||
+    children.some((c) => pathname === c.to || pathname.startsWith(c.to + "/"))
+  );
+}
+
 /**
- * Generic expandable group used for Reporting and Settings.
- * Both subsections follow the same pattern: clicking opens an inline list of
- * child routes; the parent has no page of its own.
+ * Generic expandable group used for Rooms & Rates, Reporting, Settings, etc.
+ * Supports both prefix matching and exact/nested child route matching.
  */
 function ExpandableGroup({
   label, icon: Icon, prefix, children, onNavigate, pathname, badge,
@@ -140,24 +182,18 @@ function ExpandableGroup({
   label: string;
   icon: any;
   prefix: string;
-  children: ReadonlyArray<{ to: string; label: string; icon: any; adminOnly?: boolean; permission?: string; anyOf?: string[] }>;
+  children: ReadonlyArray<SidebarGroupChild>;
   onNavigate?: () => void;
   pathname: string;
   badge?: number;
 }) {
   const { isAdmin } = useUserRole();
   const { has, hasAny, isLoading } = usePermissions();
-  const sectionActive = pathname.startsWith(prefix);
+  const sectionActive = isGroupSectionActive(pathname, prefix, children);
   const [open, setOpen] = useState(sectionActive);
   useEffect(() => { if (sectionActive) setOpen(true); }, [sectionActive]);
 
-  const visible = children.filter((c) => {
-    if (isLoading) return false;
-    if (c.adminOnly && !isAdmin) return false;
-    if (c.permission && !has(c.permission)) return false;
-    if (c.anyOf && !hasAny(c.anyOf)) return false;
-    return true;
-  });
+  const visible = getVisibleGroupItems(children, { isAdmin, isLoading, has, hasAny });
 
   if (visible.length === 0) return null;
 
@@ -295,6 +331,12 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
                 )}
               </Link>
             </motion.div>
+            {item.to === "/calendar" && (
+              <ExpandableGroup
+                label="Rooms & Rates" icon={BedDouble} prefix=""
+                children={roomsRatesChildren} onNavigate={onNavigate} pathname={pathname}
+              />
+            )}
             {(item.to === "/bookings"
               || (item.to === "/house-view" && !visible.some((v) => v.to === "/bookings"))) && (
               <ExpandableGroup
