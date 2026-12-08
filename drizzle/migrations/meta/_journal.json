@@ -239,6 +239,13 @@
       "when": 1796616650627,
       "tag": "0033_add_booking_security_deposit",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1796702000000,
+      "tag": "0034_strict_notification_property_segregation",
+      "breakpoints": true
     }
   ]
 }

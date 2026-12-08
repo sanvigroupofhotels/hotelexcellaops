@@ -1,5 +1,10 @@
 # Roadmap
 
+## Current request — Strict Multi-Property Data & Notification Segregation
+- [x] Stamped non-null `property_id` across `src/lib/notification-engine.ts` and all booking, payment, cancellation, complaint, OTA poll, test push, and portal review emitters, plus `notify_lead_abandoned()` and `process_ota_cancellation()` in `drizzle/migrations/0034_strict_notification_property_segregation.sql`.
+- [x] Tightened `public.notifications` RLS in migration `0034` to enforce `public.is_admin() OR property_id = public.current_assigned_property_id()` across `FOR ALL` without `property_id IS NULL` leaks, and scoped `src/lib/notifications-api.ts`, `<NotificationBell />`, and `/notifications` strictly to `activePropertyId`.
+- [x] Added `<BookingPropertyGuard />` (`src/components/booking-property-guard.tsx`) and `useActivePropertyId` mismatch/access isolation to `/bookings/:id` and `/bookings/:id/edit` (preventing folio leakage and showing `Property Mismatch` with manual switch for Admin/Owner or `Access Denied` for staff), verified by `tests/property-segregation.test.ts`.
+
 ## Current request — Invoice Multi-Room Clarity & Header Logo Auto-Adjustment
 - [x] Added `stay.totalRooms` to canonical `InvoiceDocModel` (`src/lib/invoice-document.ts`), prefixed multi-room accommodation lines (`3 × Oak Room`), and replaced blank/dash unassigned `Room(s)` cells with `"3 Rooms"` / `"1 Room"` across `InvoiceDialog` (`src/components/invoice-dialog.tsx`) and `renderInvoicePdf()` (`src/lib/invoice-pdf.ts`).
 - [x] Replaced rigid square `object-cover` header logo containers with proportional auto-width `object-contain` containment across `<BrandHeader />` (`src/components/app-sidebar.tsx`), `<BookingCard />` (`src/routes/_authenticated/bookings_.$id.tsx`), `<InvoiceDialog />`, and widened PDF logo bounding box (`84 × 52`) in `src/lib/invoice-pdf.ts`, verified by `tests/invoice-document.test.ts`.

@@ -113,24 +113,27 @@ export const setNotificationEmailRecipients = createServerFn({ method: "POST" })
 
 export const sendTestPush = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .inputValidator((d?: { propertyId?: string | null }) => d ?? {})
+  .handler(async ({ data, context }) => {
     await assertAdmin(context);
+    const propertyId = data?.propertyId?.trim() || "hotel-excella";
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data, error } = await supabaseAdmin
+    const { data: inserted, error } = await supabaseAdmin
       .from("notifications" as any)
       .insert({
         type: "test",
-        title: "Push test — Hotel Excella",
+        title: "Push test",
         body: "If you can read this on your device, push delivery is working end-to-end.",
         user_id: context.userId,
+        property_id: propertyId,
         priority: "low",
         status: "unread",
-        metadata: { source: "admin_test", origin: "settings_general" },
+        metadata: { source: "admin_test", origin: "settings_general", property_id: propertyId },
       })
       .select("id")
       .single();
     if (error) throw error;
-    return { ok: true, notification_id: (data as any).id };
+    return { ok: true, notification_id: (inserted as any).id };
   });
 
 export const sendTestInAppNotification = sendTestPush; // alias for the operational shipment

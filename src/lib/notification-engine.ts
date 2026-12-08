@@ -37,7 +37,19 @@ export interface NotificationEvent {
   priority?: NotificationPriority;
   audience_role?: string | null;
   user_id?: string | null;
+  propertyId?: string | null;
   metadata?: Record<string, any> | null;
+}
+
+function resolveNotificationPropertyId(
+  propertyId?: string | null,
+  metadata?: Record<string, any> | null,
+): string {
+  const direct = typeof propertyId === "string" ? propertyId.trim() : "";
+  if (direct) return direct;
+  const fromMeta = typeof metadata?.property_id === "string" ? metadata.property_id.trim() : "";
+  if (fromMeta) return fromMeta;
+  return "hotel-excella";
 }
 
 /**
@@ -49,6 +61,7 @@ export interface NotificationEvent {
  */
 export async function emitNotification(event: NotificationEvent): Promise<void> {
   try {
+    const property_id = resolveNotificationPropertyId(event.propertyId, event.metadata);
     const row = {
       type: event.type,
       title: event.title,
@@ -59,6 +72,7 @@ export async function emitNotification(event: NotificationEvent): Promise<void> 
       priority: event.priority ?? "normal",
       audience_role: event.audience_role ?? "operations",
       user_id: event.user_id ?? null,
+      property_id,
       status: "unread",
       metadata: event.metadata ?? {},
     };
@@ -81,7 +95,9 @@ export function emitBookingCreated(b: {
   rooms?: number | null;
   estimated_total?: number | null;
   source?: string | null;
+  property_id?: string | null;
 }) {
+  const property_id = resolveNotificationPropertyId(b.property_id);
   const body = [
     `Guest: ${b.guest_name ?? "—"}`,
     `Phone: ${b.phone ?? "—"}`,
@@ -99,7 +115,8 @@ export function emitBookingCreated(b: {
     entity_id: b.id,
     entity_reference: b.booking_reference ?? null,
     priority: "normal",
-    metadata: { booking_id: b.id, source: b.source ?? null },
+    propertyId: property_id,
+    metadata: { booking_id: b.id, property_id, source: b.source ?? null },
   });
 }
 
@@ -108,7 +125,9 @@ export function emitBookingCancelled(b: {
   booking_reference?: string | null;
   guest_name?: string | null;
   reason?: string | null;
+  property_id?: string | null;
 }) {
+  const property_id = resolveNotificationPropertyId(b.property_id);
   return emitNotification({
     type: "booking_cancelled",
     title: "Booking Cancelled",
@@ -117,7 +136,8 @@ export function emitBookingCancelled(b: {
     entity_id: b.id,
     entity_reference: b.booking_reference ?? null,
     priority: "high",
-    metadata: { booking_id: b.id, reason: b.reason ?? null },
+    propertyId: property_id,
+    metadata: { booking_id: b.id, property_id, reason: b.reason ?? null },
   });
 }
 
@@ -129,8 +149,10 @@ export function emitPaymentReceived(p: {
   payment_mode: string;
   collected_by: string;
   is_refund?: boolean;
+  property_id?: string | null;
 }) {
   const verb = p.is_refund ? "Refund" : "Payment";
+  const property_id = resolveNotificationPropertyId(p.property_id);
   return emitNotification({
     type: "payment_received",
     title: `${verb} Recorded`,
@@ -139,9 +161,11 @@ export function emitPaymentReceived(p: {
     entity_id: p.booking_id,
     entity_reference: p.booking_reference ?? null,
     priority: "normal",
+    propertyId: property_id,
     metadata: {
       booking_id: p.booking_id,
       payment_id: p.payment_id,
+      property_id,
       amount: p.amount,
       payment_mode: p.payment_mode,
       is_refund: !!p.is_refund,
@@ -156,7 +180,9 @@ export function emitComplaintCreated(c: {
   description: string;
   room_number?: string | null;
   category?: string | null;
+  property_id?: string | null;
 }) {
+  const property_id = resolveNotificationPropertyId(c.property_id);
   return emitNotification({
     type: "complaint_created",
     title: `New Complaint (${c.priority})`,
@@ -170,7 +196,8 @@ export function emitComplaintCreated(c: {
     entity_id: c.id,
     entity_reference: c.complaint_number ?? null,
     priority: c.priority === "Critical" ? "urgent" : c.priority === "High" ? "high" : "normal",
-    metadata: { complaint_id: c.id },
+    propertyId: property_id,
+    metadata: { complaint_id: c.id, property_id },
   });
 }
 
@@ -180,7 +207,9 @@ export function emitReviewReceived(r: {
   guest_name?: string | null;
   comment?: string | null;
   routed_to_external?: boolean;
+  property_id?: string | null;
 }) {
+  const property_id = resolveNotificationPropertyId(r.property_id);
   return emitNotification({
     type: "review_received",
     title: `New Guest Review · ${"★".repeat(Math.max(1, Math.min(5, r.rating)))}`,
@@ -194,6 +223,7 @@ export function emitReviewReceived(r: {
     entity_id: null,
     entity_reference: String(r.rating),
     priority: r.rating <= 2 ? "high" : "normal",
-    metadata: { booking_id: r.booking_id, rating: r.rating },
+    propertyId: property_id,
+    metadata: { booking_id: r.booking_id, property_id, rating: r.rating },
   });
 }

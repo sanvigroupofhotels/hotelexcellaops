@@ -23,6 +23,8 @@ import {
 } from "@/components/shared/stay-form-sections";
 
 import { useUserRole } from "@/hooks/use-role";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { BookingPropertyGuard, resolveBookingPropertyAccess } from "@/components/booking-property-guard";
 import { ArrowLeft, Loader2, Save } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -48,9 +50,12 @@ function EditBooking() {
   const navigate = useNavigate();
   const qc = useQueryClient();
 
+  const activePropertyId = useActivePropertyId();
+  const { properties, setActivePropertyId, isLoading: propertyLoading } = useProperty();
   const { data: b, isLoading } = useQuery({ queryKey: ["booking", id], queryFn: () => getBooking(id) });
+  const propertyMismatch = Boolean(b?.property_id && b.property_id !== activePropertyId);
   const { data: existingItems = [] } = useQuery({
-    queryKey: ["booking-items", id], queryFn: () => listBookingItems(id), enabled: !!b,
+    queryKey: ["booking-items", id], queryFn: () => listBookingItems(id), enabled: !!b && !propertyMismatch,
   });
 
   const [stay, setStay] = useState<SharedStayValue>(() => emptyStayValue());
@@ -79,7 +84,7 @@ function EditBooking() {
     allow_full_payment: true, allow_part_payment: true, allow_pay_at_hotel: true, part_payment_value: 25,
   });
   const [loaded, setLoaded] = useState(false);
-  const { canManage } = useUserRole();
+  const { isAdmin, canManage, isLoading: roleLoading } = useUserRole();
 
 
   useEffect(() => {
@@ -262,7 +267,37 @@ function EditBooking() {
     onError: (e: any) => toast.error(e.message),
   });
 
-  if (isLoading || !b) return <div className="p-20 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>;
+  if (isLoading || roleLoading || propertyLoading) {
+    return <div className="p-20 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>;
+  }
+
+  const propertyAccess = resolveBookingPropertyAccess({
+    booking: b,
+    activePropertyId,
+    isAdminOrOwner: isAdmin || canManage,
+  });
+  if (!propertyAccess.allowed || !b) {
+    const propertyNamesById = Object.fromEntries(properties.map((p) => [p.id, p.name]));
+    return (
+      <>
+        <Topbar title="Edit Booking" subtitle={propertyAccess.allowed ? b?.booking_reference : undefined} />
+        <BookingPropertyGuard
+          access={propertyAccess.allowed ? { allowed: false, reason: "not_found" } : propertyAccess}
+          activePropertyId={activePropertyId}
+          propertyNamesById={propertyNamesById}
+          onSwitchProperty={(nextPropertyId) => {
+            setActivePropertyId(nextPropertyId);
+            void qc.invalidateQueries({ queryKey: ["booking", id] });
+          }}
+          backLink={
+            <Link to="/bookings" className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm hover:border-gold/40">
+              <ArrowLeft className="h-4 w-4" /> All bookings
+            </Link>
+          }
+        />
+      </>
+    );
+  }
 
   return (
     <>

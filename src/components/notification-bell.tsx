@@ -11,6 +11,7 @@ import {
   notificationHref, type NotificationRow,
 } from "@/lib/notifications-api";
 import { supabase } from "@/integrations/supabase/client";
+import { useProperty } from "@/context/property-context";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -40,20 +41,21 @@ export function NotificationBell({
   variant = "desktop",
 }: { className?: string; variant?: "desktop" | "mobile" }) {
   const isMobile = useIsMobile();
+  const { activePropertyId } = useProperty();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
 
   const active = variant === "mobile" ? isMobile : !isMobile;
 
   const { data: count = 0 } = useQuery({
-    queryKey: ["notifications", "unread-count"],
-    queryFn: unreadNotificationCount,
+    queryKey: ["notifications", "unread-count", activePropertyId],
+    queryFn: () => unreadNotificationCount(activePropertyId),
     enabled: active,
   });
 
   const { data: items = [], isLoading } = useQuery({
-    queryKey: ["notifications", "list"],
-    queryFn: () => listNotifications(50),
+    queryKey: ["notifications", "list", activePropertyId],
+    queryFn: () => listNotifications(50, activePropertyId),
     enabled: active && open,
     // Re-poll while open as a safety net so an open Notification Center
     // updates even when Realtime is unreachable.
@@ -112,7 +114,7 @@ export function NotificationBell({
     onError: (e: any) => toast.error(e?.message ?? "Failed"),
   });
   const dismissAll = useMutation({
-    mutationFn: dismissAllVisibleNotifications,
+    mutationFn: () => dismissAllVisibleNotifications(activePropertyId),
     onSuccess: () => { afterMutate(); toast.success("All notifications dismissed"); },
     onError: (e: any) => toast.error(e?.message ?? "Failed"),
   });

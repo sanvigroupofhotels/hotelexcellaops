@@ -112,6 +112,7 @@ export async function transitionBookingStatus(
         booking_reference: (current as any).booking_reference ?? null,
         guest_name: (current as any).guest_name ?? null,
         reason: input.reason ?? (kind === "no_show" ? "No-Show" : null),
+        property_id: (current as any).property_id ?? null,
       }),
     );
   }

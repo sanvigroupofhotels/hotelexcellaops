@@ -34,7 +34,9 @@ import { bookingStatusStyles, type BookingStatus } from "@/lib/mock-data";
 import { useCheckInController } from "@/lib/check-in-flow";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { useUserRole } from "@/hooks/use-role";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyBranding } from "@/hooks/use-property-branding";
+import { BookingPropertyGuard, resolveBookingPropertyAccess } from "@/components/booking-property-guard";
 import {
   confirmationMessage, checkInWelcomeMessage,
   checkOutThankYouMessage, bookingWhatsAppLink,
@@ -105,7 +107,9 @@ function BookingDetail() {
   const { id } = Route.useParams();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { isAdmin, canManage } = useUserRole();
+  const { isAdmin, canManage, isLoading: roleLoading } = useUserRole();
+  const activePropertyId = useActivePropertyId();
+  const { properties, setActivePropertyId, isLoading: propertyLoading } = useProperty();
   const currentStaff = useCurrentStaff();
   // UAT-028: Payment Mode dropdowns everywhere read from the same shared
   // hook (Master Data → Finance → Payment Modes).
@@ -113,17 +117,18 @@ function BookingDetail() {
   useRealtimeInvalidate(["bookings"], [["booking", id], "bookings"], `booking-${id}`);
 
   const { data: b, isLoading } = useQuery({ queryKey: ["booking", id], queryFn: () => getBooking(id) });
+  const propertyMismatch = Boolean(b?.property_id && b.property_id !== activePropertyId);
   const bookingBranding = usePropertyBranding(b?.property_id);
   const { data: items = [] } = useQuery({
-    queryKey: ["booking-items", id], queryFn: () => listBookingItems(id), enabled: !!b,
+    queryKey: ["booking-items", id], queryFn: () => listBookingItems(id), enabled: !!b && !propertyMismatch,
   });
   const { data: c } = useQuery({
-    queryKey: ["customer", b?.customer_id], queryFn: () => getCustomer(b!.customer_id), enabled: !!b?.customer_id,
+    queryKey: ["customer", b?.customer_id], queryFn: () => getCustomer(b!.customer_id), enabled: !!b?.customer_id && !propertyMismatch,
   });
   const { data: rooms = [] } = useQuery({
     queryKey: ["rooms", "active", b?.property_id ?? "all"],
     queryFn: () => listRooms(true, b?.property_id),
-    enabled: !!b,
+    enabled: !!b && !propertyMismatch,
   });
   const { data: businessDate } = useQuery({
     queryKey: ["business-date"],
@@ -389,12 +394,12 @@ function BookingDetail() {
   const { data: assignments = [], refetch: refetchAssignments } = useQuery({
     queryKey: ["booking-room-assignments", id],
     queryFn: () => listAssignments(id),
-    enabled: !!id,
+    enabled: !!b && !propertyMismatch,
   });
   const { data: itemActivities = [] } = useQuery({
     queryKey: ["booking-item-activities", id],
     queryFn: () => listBookingItemActivities(id),
-    enabled: !!id,
+    enabled: !!b && !propertyMismatch,
   });
 
   const unassignRoom = useMutation({
@@ -450,22 +455,22 @@ function BookingDetail() {
   const { data: payments = [] } = useQuery({
     queryKey: ["booking-payments", id],
     queryFn: () => listBookingPayments(id),
-    enabled: !!b,
+    enabled: !!b && !propertyMismatch,
   });
   const { data: bookingActivities = [] } = useQuery({
     queryKey: ["booking-activities", id],
     queryFn: () => listBookingActivities(id),
-    enabled: !!b,
+    enabled: !!b && !propertyMismatch,
   });
   const { data: charges = [] } = useQuery({
     queryKey: ["booking-charges", id],
     queryFn: () => listBookingCharges(id),
-    enabled: !!b,
+    enabled: !!b && !propertyMismatch,
   });
   const { data: guestDocs = [] } = useQuery({
     queryKey: ["guest-documents", id],
     queryFn: () => listGuestDocuments(id),
-    enabled: !!b,
+    enabled: !!b && !propertyMismatch,
   });
 
   // IMPORTANT: every hook must be called BEFORE any early return.
@@ -474,7 +479,37 @@ function BookingDetail() {
   // when `b` flipped from undefined → defined after create/save.
   const issueToken = useServerFn(issueBookingToken);
 
-  if (isLoading || !b) return <div className="p-20 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>;
+  if (isLoading || roleLoading || propertyLoading) {
+    return <div className="p-20 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>;
+  }
+
+  const propertyAccess = resolveBookingPropertyAccess({
+    booking: b,
+    activePropertyId,
+    isAdminOrOwner: isAdmin || canManage,
+  });
+  if (!propertyAccess.allowed || !b) {
+    const propertyNamesById = Object.fromEntries(properties.map((p) => [p.id, p.name]));
+    return (
+      <>
+        <Topbar title="Booking" subtitle={propertyAccess.allowed ? b?.booking_reference : undefined} />
+        <BookingPropertyGuard
+          access={propertyAccess.allowed ? { allowed: false, reason: "not_found" } : propertyAccess}
+          activePropertyId={activePropertyId}
+          propertyNamesById={propertyNamesById}
+          onSwitchProperty={(nextPropertyId) => {
+            setActivePropertyId(nextPropertyId);
+            void qc.invalidateQueries({ queryKey: ["booking", id] });
+          }}
+          backLink={
+            <Link to="/bookings" className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm hover:border-gold/40">
+              <ArrowLeft className="h-4 w-4" /> All bookings
+            </Link>
+          }
+        />
+      </>
+    );
+  }
 
   const chargesTotal = sumCharges(charges);
   const heldDeposit = (b as any).security_deposit_status === "held"

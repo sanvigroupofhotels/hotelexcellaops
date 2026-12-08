@@ -2,6 +2,7 @@ import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
 import { toLocalYMD } from "@/lib/utils";
 import { DEFAULT_PROPERTY_ID } from "@/lib/property-domain";
+import { getActivePropertyIdSnapshot } from "@/context/property-context";
 
 export const COMPLAINT_TYPES = ["Room", "General"] as const;
 export const COMPLAINT_PRIORITIES = ["Low", "Medium", "High", "Critical"] as const;
@@ -45,6 +46,7 @@ export interface ComplaintRow {
   resolved_at: string | null;
   resolved_by_staff_id: string | null;
   resolved_by_name: string | null;
+  property_id?: string | null;
   created_at: string; updated_at: string;
 }
 export interface ComplaintActivityRow {
@@ -66,6 +68,7 @@ export interface ComplaintInput {
   issue_type?: string | null;
   guest_impacted?: boolean;
   resolution_notes?: string | null;
+  property_id?: string | null;
 }
 
 // ---------- Categories ----------
@@ -159,11 +162,16 @@ export async function createComplaint(input: ComplaintInput) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
   validate(input);
+  const propertyId =
+    input.property_id?.trim() ||
+    (typeof window !== "undefined" ? getActivePropertyIdSnapshot() : DEFAULT_PROPERTY_ID);
   const row: any = {
     user_id: user.id,
     status: input.status ?? "Open",
+    property_id: propertyId,
     ...input,
   };
+  if (!row.property_id) row.property_id = propertyId;
   const { data, error } = await supabase.from("complaints" as any).insert(row).select().single();
   if (error) throw error;
   const created = data as unknown as ComplaintRow;
@@ -175,6 +183,7 @@ export async function createComplaint(input: ComplaintInput) {
       description: (created as any).description ?? "",
       room_number: (created as any).room_number ?? null,
       category: (created as any).category ?? null,
+      property_id: (created as any).property_id ?? propertyId,
     }),
   );
   return created;
