@@ -27,7 +27,7 @@
   place-items: center;
   background: var(--background);
   pointer-events: none;
-  animation: startup-splash-exit 2.2s ease forwards;
+  animation: startup-splash-exit 2.5s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 .startup-splash-content {
   display: flex;
@@ -38,6 +38,9 @@
   position: relative;
   width: min(32rem, 84vw);
   aspect-ratio: 960 / 620;
+  animation: startup-crest-reveal 0.85s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+.startup-badge-mark {
   animation: startup-crest-reveal 0.85s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
 .startup-crown {
@@ -91,12 +94,12 @@
 @keyframes startup-rule { to { transform: scaleX(1); } }
 @keyframes startup-tagline { to { opacity: 0.85; transform: none; } }
 @keyframes startup-splash-exit {
-  0%, 76% { opacity: 1; visibility: visible; }
+  0%, 72% { opacity: 1; visibility: visible; }
   100% { opacity: 0; visibility: hidden; }
 }
 @media (prefers-reduced-motion: reduce) {
   .startup-splash { display: none; }
-  .startup-splash-mark, .startup-crown-sheen, .startup-rule, .startup-tagline { animation: none; }
+  .startup-splash-mark, .startup-badge-mark, .startup-crown-sheen, .startup-rule, .startup-tagline { animation: none; }
 }
 @media print { .startup-splash { display: none; } }
 

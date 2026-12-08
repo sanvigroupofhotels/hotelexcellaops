@@ -97,7 +97,9 @@ function Consent() {
       <div className="w-full max-w-md luxe-card rounded-2xl p-8">
         <div className="flex items-center gap-3 mb-6">
           <div className="h-10 w-10 rounded-md gold-gradient flex items-center justify-center">
-            <span className="font-display text-lg text-charcoal">H</span>
+            <svg viewBox="0 0 24 24" className="h-5 w-5 text-charcoal fill-current" aria-hidden="true">
+              <path d="M3 18h18l-1.5-8.5-4.2 3L12 6l-3.3 6.5-4.2-3L3 18zm1 2h16v1.5H4V20z" />
+            </svg>
           </div>
           <div>
             <div className="font-display text-base">HEOS</div>

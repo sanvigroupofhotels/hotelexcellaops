@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
@@ -78,5 +78,37 @@ describe("Dynamic Property Launch Splash Screen", () => {
     const portalSrc = readFileSync(resolve(process.cwd(), "src/routes/portal.$token.tsx"), "utf8");
     expect(portalSrc).toContain("PropertyStartupSplash");
     expect(portalSrc).toContain("bookingPropertyId");
+    expect(portalSrc).toContain("setBrowserTabBranding");
+  });
+
+  it("synchronizes 2.5s CSS reveal and component unmount timers and eliminates legacy H monogram assets", () => {
+    const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
+    expect(css).toContain("startup-splash-exit 2.5s");
+    expect(css).toContain("0%, 72%");
+
+    const splashSrc = readFileSync(resolve(process.cwd(), "src/components/startup-splash.tsx"), "utf8");
+    expect(splashSrc).toContain("2500");
+    expect(splashSrc).not.toContain("2200");
+
+    const tsiHtml = renderToStaticMarkup(
+      createElement(StartupSplashContent, {
+        propertyId: "hotel-the-sunrise-inn",
+        property: { name: "Hotel The Sunrise Inn", logoUrl: "" },
+      }),
+    );
+    expect(tsiHtml).not.toContain(">H<");
+
+    for (const rel of [
+      "public/favicon-tsi.svg",
+      "public/favicon-excella.svg",
+      "public/icon-tsi-192.png",
+      "public/icon-192.png",
+      "public/icon-512.png",
+    ]) {
+      expect(existsSync(resolve(process.cwd(), rel))).toBe(true);
+    }
+
+    const consentSrc = readFileSync(resolve(process.cwd(), "src/routes/[.]lovable.oauth.consent.tsx"), "utf8");
+    expect(consentSrc).not.toContain(">H<");
   });
 });

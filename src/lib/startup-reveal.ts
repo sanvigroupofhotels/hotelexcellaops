@@ -28,7 +28,7 @@ export function entranceDelaySeconds() {
   try {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const pending = !window.sessionStorage.getItem(STARTUP_REVEAL_KEY);
-    return pending && !reduced ? 1.65 : 0;
+    return pending && !reduced ? 1.8 : 0;
   } catch {
     return 0;
   }
