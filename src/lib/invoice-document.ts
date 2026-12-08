@@ -102,6 +102,7 @@ export interface InvoiceDocModel {
     checkIn: string;
     checkOut: string;
     nights: number;
+    totalRooms: number;
     adults: number;
     children: number;
     checkInTime?: string;
@@ -332,12 +333,24 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
   const chargeLines = buildChargeLines(charges, items, roomLabels);
   const netFactor = booking.taxes_included ? 1 / (1 + taxRate) : 1;
   const netDiscount = roundMoney(effectiveDiscount * netFactor);
-  const tableLines: InvoiceTableLine[] = roomLines.map((r) => ({
-    description: `${r.label}${r.detail ? ` · ${r.detail}` : ""}`,
-    sac: ACCOMMODATION_SAC, checkIn: r.checkIn, checkOut: r.checkOut,
-    rooms: [...new Set(r.roomNumbers)].join(", "), qty: r.qty * r.nights, unit: "Room-days",
-    rate: roundMoney(r.rate * netFactor), amount: roundMoney(r.amount * netFactor),
-  }));
+  const tableLines: InvoiceTableLine[] = roomLines.map((r) => {
+    const baseDescription = r.qty > 1 ? `${r.qty} × ${r.label}` : r.label;
+    const assignedRooms = [...new Set(r.roomNumbers)].filter(Boolean);
+    const roomsDisplay = assignedRooms.length > 0
+      ? assignedRooms.join(", ")
+      : `${r.qty} ${r.qty === 1 ? "Room" : "Rooms"}`;
+    return {
+      description: `${baseDescription}${r.detail ? ` · ${r.detail}` : ""}`,
+      sac: ACCOMMODATION_SAC,
+      checkIn: r.checkIn,
+      checkOut: r.checkOut,
+      rooms: roomsDisplay,
+      qty: r.qty * r.nights,
+      unit: "Room-days",
+      rate: roundMoney(r.rate * netFactor),
+      amount: roundMoney(r.amount * netFactor),
+    };
+  });
   tableLines.push(...extraLines.map((e) => ({
     description: e.label, sac: ACCOMMODATION_SAC, checkIn: "", checkOut: "", rooms: "",
     qty: e.quantity, unit: e.unit, rate: roundMoney(e.value * netFactor / e.quantity), amount: roundMoney(e.value * netFactor),
@@ -362,6 +375,17 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
     });
   }
 
+  const activeRoomItems = items.filter((i) => i.item_status !== "Removed" && i.item_status !== "Cancelled");
+  const parsedFallbackRooms = (() => {
+    const details = String(booking.room_details ?? "");
+    const counts = [...details.matchAll(/(?:[×x]\s*(\d+)|\b(\d+)\s*[×x](?!\d))/gi)]
+      .map((m) => Math.max(1, Number(m[1] ?? m[2]) || 1));
+    return counts.length > 0 ? counts.reduce((s, c) => s + c, 0) : 1;
+  })();
+  const totalRooms = activeRoomItems.length > 0
+    ? activeRoomItems.reduce((sum, it) => sum + Math.max(1, num(it.rooms) || 1), 0)
+    : parsedFallbackRooms;
+
   return {
     kind: isFinal ? "TAX INVOICE" : "PROFORMA INVOICE",
     isFinal,
@@ -377,6 +401,7 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
       checkIn: booking.check_in,
       checkOut: booking.check_out,
       nights: num(booking.nights),
+      totalRooms,
       adults: aggregateGuests(items, booking as any).adults,
       children: aggregateGuests(items, booking as any).children,
       checkInTime: input.checkInTime,

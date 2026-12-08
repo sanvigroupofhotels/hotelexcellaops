@@ -1,5 +1,9 @@
 # Roadmap
 
+## Current request — Invoice Multi-Room Clarity & Header Logo Auto-Adjustment
+- [x] Added `stay.totalRooms` to canonical `InvoiceDocModel` (`src/lib/invoice-document.ts`), prefixed multi-room accommodation lines (`3 × Oak Room`), and replaced blank/dash unassigned `Room(s)` cells with `"3 Rooms"` / `"1 Room"` across `InvoiceDialog` (`src/components/invoice-dialog.tsx`) and `renderInvoicePdf()` (`src/lib/invoice-pdf.ts`).
+- [x] Replaced rigid square `object-cover` header logo containers with proportional auto-width `object-contain` containment across `<BrandHeader />` (`src/components/app-sidebar.tsx`), `<BookingCard />` (`src/routes/_authenticated/bookings_.$id.tsx`), `<InvoiceDialog />`, and widened PDF logo bounding box (`84 × 52`) in `src/lib/invoice-pdf.ts`, verified by `tests/invoice-document.test.ts`.
+
 ## Current request — Dedicated "Rooms & Rates" Sidebar Section & Fully Dynamic Categories
 - [x] Added Admin/Owner-only **Rooms & Rates** expandable navigation section (`src/components/app-sidebar.tsx`) with **Room Master** (`/rooms`) and **Rates & Pricing** (`/rates`) using `isGroupSectionActive()` child-route highlighting.
 - [x] Removed `ORIGINAL_PROPERTY_ID` bypass in `usePropertyRoomTypes()` (`src/hooks/use-property-room-types.ts`) so Hotel Excella, Hotel The Sunrise Inn, and any future hotel load sellable categories directly from `room_rates`.
