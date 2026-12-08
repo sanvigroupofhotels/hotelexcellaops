@@ -1,3 +1,4 @@
+import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
 import { resolveNotificationRoute } from "@/lib/notification-routing";
 
@@ -16,28 +17,40 @@ export interface NotificationRow {
   status: NotificationStatus;
   audience_role: string | null;
   user_id: string | null;
+  property_id: string | null;
   metadata: Record<string, any>;
   read_at: string | null;
   created_at: string;
   updated_at: string;
 }
 
-export async function listNotifications(limit = 50): Promise<NotificationRow[]> {
-  const { data, error } = await supabase
+export async function listNotifications(
+  limit = 50,
+  propertyId?: string | null,
+  client: Db = supabase,
+): Promise<NotificationRow[]> {
+  let q = client
     .from("notifications" as any)
     .select("*")
-    .neq("status", "dismissed")
+    .neq("status", "dismissed");
+  if (propertyId?.trim()) q = q.eq("property_id", propertyId.trim());
+  const { data, error } = await q
     .order("created_at", { ascending: false })
     .limit(limit);
   if (error) throw error;
   return (data ?? []) as any;
 }
 
-export async function unreadNotificationCount(): Promise<number> {
-  const { count, error } = await supabase
+export async function unreadNotificationCount(
+  propertyId?: string | null,
+  client: Db = supabase,
+): Promise<number> {
+  let q = client
     .from("notifications" as any)
     .select("id", { count: "exact", head: true })
     .eq("status", "unread");
+  if (propertyId?.trim()) q = q.eq("property_id", propertyId.trim());
+  const { count, error } = await q;
   if (error) throw error;
   return count ?? 0;
 }
@@ -50,11 +63,16 @@ export async function markNotificationRead(id: string): Promise<void> {
   if (error) throw error;
 }
 
-export async function markAllNotificationsRead(): Promise<void> {
-  const { error } = await supabase
+export async function markAllNotificationsRead(
+  propertyId?: string | null,
+  client: Db = supabase,
+): Promise<void> {
+  let q = client
     .from("notifications" as any)
     .update({ status: "read", read_at: new Date().toISOString() })
     .eq("status", "unread");
+  if (propertyId?.trim()) q = q.eq("property_id", propertyId.trim());
+  const { error } = await q;
   if (error) throw error;
 }
 
@@ -68,16 +86,19 @@ export async function deleteNotification(id: string): Promise<void> {
 }
 
 /**
- * Bulk dismiss every non-dismissed notification the caller can see.
- * Used by the Notification Center "Dismiss All" action; when filters are
- * applied on the Notifications workspace, the caller should pass a list of
- * filtered IDs to `dismissNotifications` instead.
+ * Bulk dismiss every non-dismissed notification the caller can see for the
+ * active property. Used by the Notification Center "Dismiss All" action.
  */
-export async function dismissAllVisibleNotifications(): Promise<void> {
-  const { error } = await supabase
+export async function dismissAllVisibleNotifications(
+  propertyId?: string | null,
+  client: Db = supabase,
+): Promise<void> {
+  let q = client
     .from("notifications" as any)
     .update({ status: "dismissed" })
     .neq("status", "dismissed");
+  if (propertyId?.trim()) q = q.eq("property_id", propertyId.trim());
+  const { error } = await q;
   if (error) throw error;
 }
 
@@ -103,9 +124,11 @@ export async function listAllNotifications(opts: {
   status?: "unread" | "read" | "dismissed" | "active";
   type?: string;
   search?: string;
+  propertyId?: string | null;
   limit?: number;
-} = {}): Promise<NotificationRow[]> {
-  let q = supabase.from("notifications" as any).select("*").order("created_at", { ascending: false });
+} = {}, client: Db = supabase): Promise<NotificationRow[]> {
+  let q = client.from("notifications" as any).select("*").order("created_at", { ascending: false });
+  if (opts.propertyId?.trim()) q = q.eq("property_id", opts.propertyId.trim());
   if (opts.status === "active") q = q.neq("status", "dismissed");
   else if (opts.status) q = q.eq("status", opts.status);
   if (opts.type) q = q.eq("type", opts.type);

@@ -202,6 +202,7 @@ export async function createBooking(input: BookingInput, opts: { skipCreatedActi
         rooms: (created as any).rooms ?? null,
         estimated_total: (created as any).estimated_total ?? null,
         source: (created as any).source ?? null,
+        property_id: (created as any).property_id ?? null,
       }),
     );
   }

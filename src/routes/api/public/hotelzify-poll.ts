@@ -418,7 +418,7 @@ async function processIntegration(
 
         const { data: existing, error: existingError } = await supabaseAdmin
           .from("bookings")
-          .select("id, phone, email, customer_id, advance_paid, status")
+          .select("id, phone, email, customer_id, advance_paid, status, property_id")
           .eq("external_ref", parsed.external_ref)
           .eq("integration_id", intg.id)
           .order("created_at", { ascending: true })
@@ -530,9 +530,15 @@ async function processIntegration(
         const effectiveTaxRate = plan.pricing.taxRate;
         const discountAmount = 0; // Email total is authoritative, already after OTA discounts.
 
+        const otaPropertyId =
+          (typeof cfg.property_id === "string" && cfg.property_id.trim()) ||
+          (typeof (intg as any).property_id === "string" && (intg as any).property_id.trim()) ||
+          "hotel-excella";
+
         const bookingPayload = {
           user_id: systemUserId,
           customer_id: customerId,
+          property_id: otaPropertyId,
           guest_name: parsed.guest_name,
           phone: parsed.phone,
           email: parsed.email,
@@ -679,8 +685,8 @@ async function processIntegration(
                 `Check-In: ${(bookingPayload as any).check_in ?? "—"}`, `Check-Out: ${(bookingPayload as any).check_out ?? "—"}`,
                 (bookingPayload as any).amount ? `Value: ₹${(bookingPayload as any).amount}` : null, `Source: ${leadSource}`].filter(Boolean).join("\n"),
               entity_type: "booking", entity_id: insertedBooking.id, entity_reference: parsed.external_ref,
-              priority: "normal", audience_role: "operations", status: "unread",
-              metadata: { booking_id: insertedBooking.id, source: leadSource, integration_id: intg.id },
+              priority: "normal", audience_role: "operations", property_id: otaPropertyId, status: "unread",
+              metadata: { booking_id: insertedBooking.id, property_id: otaPropertyId, source: leadSource, integration_id: intg.id },
             } as any).then(({ error }: any) => { if (error) console.warn("[ota notify]", error.message); });
             // Insert synthetic line item so the Pricing Summary shows Room Charges,
             // Subtotal, Discount, Taxable Amount, and Tax derived from one consistent base.
@@ -721,13 +727,14 @@ async function processIntegration(
             } as any);
             const adv = (contactRepairPayload as any).advance_paid;
             if (adv != null) {
+              const paymentPropId = (existing as any).property_id || otaPropertyId;
               await supabaseAdmin.from("notifications").insert({
                 type: "payment_received",
                 title: `Payment Updated · ${leadSource} (#${parsed.external_ref})`,
                 body: `Advance paid updated to ₹${adv} via ${leadSource} follow-up email.`,
                 entity_type: "booking", entity_id: bookingIdForExternal, entity_reference: parsed.external_ref,
-                priority: "normal", audience_role: "operations", status: "unread",
-                metadata: { booking_id: bookingIdForExternal, source: leadSource, advance_paid: adv },
+                priority: "normal", audience_role: "operations", property_id: paymentPropId, status: "unread",
+                metadata: { booking_id: bookingIdForExternal, property_id: paymentPropId, source: leadSource, advance_paid: adv },
               } as any).then(({ error }: any) => { if (error) console.warn("[ota notify]", error.message); });
             }
           }

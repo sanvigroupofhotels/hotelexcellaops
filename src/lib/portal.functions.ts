@@ -1077,8 +1077,9 @@ export const submitPortalReview = createServerFn({ method: "POST" })
         priority: data.rating <= 2 ? "high" : "normal",
         audience_role: "operations",
         user_id: null,
+        property_id: propertyId,
         status: "unread",
-        metadata: { booking_id: booking.id, rating: data.rating },
+        metadata: { booking_id: booking.id, property_id: propertyId, rating: data.rating },
       });
     } catch (e) { console.warn("[portal] review notification emit failed", e); }
     return { ok: true, route, externalReviewUrl: route === "external" ? externalUrl : null };

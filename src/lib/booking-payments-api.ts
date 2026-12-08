@@ -32,6 +32,7 @@ export interface BookingPaymentRow {
 export interface BookingPaymentInput {
   booking_id: string;
   customer_id?: string | null;
+  property_id?: string | null;
   amount: number;
   payment_mode: PaymentMode;
   collected_by: string;
@@ -102,17 +103,32 @@ export async function createBookingPayment(input: BookingPaymentInput) {
       metadata: { payment_id: created.id, amount: created.amount, payment_mode: created.payment_mode, utr: created.utr ?? null },
     }),
   ).catch(() => {});
-  void import("@/lib/notification-engine").then(({ emitPaymentReceived }) =>
-    emitPaymentReceived({
-      payment_id: created.id,
-      booking_id: created.booking_id,
-      booking_reference: null,
-      amount: created.amount,
-      payment_mode: String(created.payment_mode),
-      collected_by: created.collected_by,
-      is_refund: !!created.is_refund,
-    }),
-  );
+  void (async () => {
+    try {
+      let propertyId: string | null = input.property_id ?? null;
+      let bookingReference: string | null = null;
+      const { data: bookingMeta } = await supabase
+        .from("bookings" as any)
+        .select("property_id, booking_reference")
+        .eq("id", created.booking_id)
+        .maybeSingle();
+      if (bookingMeta) {
+        propertyId = propertyId ?? (bookingMeta as any).property_id ?? null;
+        bookingReference = (bookingMeta as any).booking_reference ?? null;
+      }
+      const { emitPaymentReceived } = await import("@/lib/notification-engine");
+      await emitPaymentReceived({
+        payment_id: created.id,
+        booking_id: created.booking_id,
+        booking_reference: bookingReference,
+        amount: created.amount,
+        payment_mode: String(created.payment_mode),
+        collected_by: created.collected_by,
+        is_refund: !!created.is_refund,
+        property_id: propertyId,
+      });
+    } catch { /* non-blocking */ }
+  })();
   return created;
 }
 

@@ -12,6 +12,7 @@ import {
   type NotificationRow as NotificationRowType,
 } from "@/lib/notifications-api";
 import { Bell, Search, Check, CheckCheck, Trash2, Loader2, X, Filter } from "lucide-react";
+import { useProperty } from "@/context/property-context";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -28,14 +29,21 @@ export const Route = createFileRoute("/_authenticated/notifications")({
  */
 function NotificationCenter() {
   const qc = useQueryClient();
+  const { activePropertyId, activeProperty } = useProperty();
   const [status, setStatus] = useState<"active" | "unread" | "read" | "dismissed">("active");
   const [type, setType] = useState<string>("");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
   const { data: items = [], isLoading } = useQuery({
-    queryKey: ["notifications", "center", status, type, search],
-    queryFn: () => listAllNotifications({ status, type: type || undefined, search: search || undefined, limit: 500 }),
+    queryKey: ["notifications", "center", activePropertyId, status, type, search],
+    queryFn: () => listAllNotifications({
+      status,
+      type: type || undefined,
+      search: search || undefined,
+      propertyId: activePropertyId,
+      limit: 500,
+    }),
     staleTime: 30_000,
   });
 
@@ -64,7 +72,7 @@ function NotificationCenter() {
     onError: (e: any) => toast.error(e?.message ?? "Failed"),
   });
   const markAll = useMutation({
-    mutationFn: markAllNotificationsRead,
+    mutationFn: () => markAllNotificationsRead(activePropertyId),
     onSuccess: () => { invalidate(); toast.success("All marked read"); },
     onError: (e: any) => toast.error(e?.message ?? "Failed"),
   });
@@ -85,7 +93,10 @@ function NotificationCenter() {
 
   return (
     <>
-      <Topbar title="Notifications" subtitle="Complete history — search, filter, bulk actions" />
+      <Topbar
+        title="Notifications"
+        subtitle={activeProperty ? `${activeProperty.name} — search, filter, bulk actions` : "Complete history — search, filter, bulk actions"}
+      />
       <div className="px-4 md:px-8 py-6 md:py-8 max-w-[1100px] space-y-4">
         {/* Filters */}
         <div className="luxe-card rounded-xl p-3 space-y-3">
