@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { useUserRole } from "@/hooks/use-role";
+import { registerDynamicProperties } from "@/lib/property-domain";
 
 const STORAGE_KEY = "heos_active_property_id";
 const DEFAULT_PROPERTY_ID = "hotel-excella";
@@ -15,6 +16,10 @@ export interface Property {
   invoice_prefix: string;
   phone?: string | null;
   address?: string | null;
+  legal_name?: string | null;
+  email?: string | null;
+  gstin?: string | null;
+  logo_url?: string | null;
   active: boolean;
 }
 
@@ -77,6 +82,9 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
     staleTime: 5 * 60_000,
   });
   const properties = propertiesQuery.data ?? [];
+  useEffect(() => {
+    if (properties.length > 0) registerDynamicProperties(properties);
+  }, [properties]);
   const canSwitchProperty = isAdmin || isOwner;
   const lockedPropertyId = !canSwitchProperty
     ? (assignedPropertyQuery.data || DEFAULT_PROPERTY_ID)

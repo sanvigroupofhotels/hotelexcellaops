@@ -34,6 +34,7 @@ import { bookingStatusStyles, type BookingStatus } from "@/lib/mock-data";
 import { useCheckInController } from "@/lib/check-in-flow";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { useUserRole } from "@/hooks/use-role";
+import { usePropertyBranding } from "@/hooks/use-property-branding";
 import {
   confirmationMessage, checkInWelcomeMessage,
   checkOutThankYouMessage, bookingWhatsAppLink,
@@ -112,6 +113,7 @@ function BookingDetail() {
   useRealtimeInvalidate(["bookings"], [["booking", id], "bookings"], `booking-${id}`);
 
   const { data: b, isLoading } = useQuery({ queryKey: ["booking", id], queryFn: () => getBooking(id) });
+  const bookingBranding = usePropertyBranding(b?.property_id);
   const { data: items = [] } = useQuery({
     queryKey: ["booking-items", id], queryFn: () => listBookingItems(id), enabled: !!b,
   });
@@ -537,7 +539,7 @@ function BookingDetail() {
             <ArrowLeft className="h-4 w-4" /> All bookings
           </Link>
           <div className="flex flex-wrap gap-2">
-            <button onClick={() => cardRef.current && shareQuoteImage(cardRef.current, b as any)}
+            <button onClick={() => cardRef.current && shareQuoteImage(cardRef.current, b as any, bookingBranding.name)}
               className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2.5 text-sm hover:border-gold/40">
               <Share2 className="h-4 w-4 text-gold" /> Share Image
             </button>
@@ -1995,6 +1997,8 @@ function CheckoutOverrideForm({ balance, onCancel, onAddPayment, onProceed }: {
 
 
 function BookingCard({ b, items = [], balance, chargesTotal = 0, charges = [] }: { b: any; items?: any[]; balance: number; chargesTotal?: number; charges?: any[] }) {
+  const branding = usePropertyBranding(b.property_id);
+  const [logoFailed, setLogoFailed] = useState(false);
   const multi = items.length > 1;
   const party = aggregateGuests(items, b);
   const checkTimes = useOpsTimeLabels();
@@ -2008,12 +2012,23 @@ function BookingCard({ b, items = [], balance, chargesTotal = 0, charges = [] }:
 
       <div className="relative flex flex-col md:flex-row md:items-center md:justify-between gap-2 pb-3 border-b border-border">
         <div className="flex items-center gap-3">
-          <div className="h-11 w-11 rounded-md gold-gradient flex items-center justify-center">
-            <span className="font-display text-xl font-semibold text-charcoal">H</span>
+          <div className="h-11 w-11 shrink-0 rounded-md gold-gradient flex items-center justify-center overflow-hidden">
+            {branding.logo_url && !logoFailed ? (
+              <img
+                src={branding.logo_url}
+                alt={branding.name}
+                className="h-full w-full object-cover"
+                onError={() => setLogoFailed(true)}
+              />
+            ) : (
+              <span className="font-display text-lg font-semibold text-charcoal">{branding.monogram}</span>
+            )}
           </div>
           <div>
-            <div className="font-display text-lg leading-tight">HOTEL EXCELLA</div>
-            <div className="text-[9px] tracking-[0.3em] text-gold/80 uppercase">Boutique · Luxury · Stay</div>
+            <div className="font-display text-lg leading-tight uppercase">{branding.name}</div>
+            <div className="text-[9px] tracking-[0.25em] text-gold/80 uppercase">
+              {branding.legal_name || "Boutique · Luxury · Stay"}
+            </div>
           </div>
         </div>
         <div className="text-left md:text-right text-sm leading-tight">
@@ -2156,7 +2171,9 @@ function BookingCard({ b, items = [], balance, chargesTotal = 0, charges = [] }:
       )}
 
       <div className="relative pt-3 text-center">
-        <p className="font-display italic text-base text-gold/90">Thank you for booking with Hotel Excella</p>
+        <p className="font-display italic text-base text-gold/90">
+          {branding.invoice_footer || `Thank you for booking with ${branding.name}`}
+        </p>
         <div className="flex justify-center gap-1 mt-1">
           {Array.from({ length: 5 }).map((_, i) => <Star key={i} className="h-3.5 w-3.5 fill-gold text-gold" />)}
         </div>

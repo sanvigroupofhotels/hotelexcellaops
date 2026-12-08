@@ -15,6 +15,7 @@ import { bookingTimingLabels } from "@/lib/whatsapp-booking-timing";
 import { upsertLeadFromBookingEngine } from "@/lib/leads.functions";
 import { canCaptureWhatsAppLead, canShowWhatsAppPrice } from "@/lib/whatsapp-lead-capture";
 import { normalizeOrThrow } from "@/lib/phone";
+import { formatHotelTime } from "@/lib/time-format";
 import {
   DEFAULT_PROPERTY_ID,
   DEFAULT_RECEPTION_PHONE,
@@ -24,6 +25,7 @@ import {
   getPublicBookingUrl,
   resolvePropertyRequest,
 } from "@/lib/property-domain";
+import { derivePropertyMonogram } from "@/lib/branding";
 
 export const Route = createFileRoute("/whatsapp-booking")({
   validateSearch: (search: Record<string, unknown>) => ({
@@ -157,16 +159,20 @@ function WhatsAppBooking() {
     name: string;
     address: string;
     phone: string;
+    check_in_time: string;
+    check_out_time: string;
   }>({
     id: propertyId,
     name: getPropertyDisplayName(propertyId),
     address: "",
     phone: fallbackDomainCfg.defaultPhone,
+    check_in_time: "13:00",
+    check_out_time: "11:00",
   });
   const hotelName = propertyInfo.name || getPropertyDisplayName(propertyId);
-  const hotelInitial = isDefaultProperty
-    ? "E"
-    : hotelName.replace(/^hotel\s+(the\s+)?/i, "").trim().charAt(0).toUpperCase() || "S";
+  const hotelInitial = derivePropertyMonogram(hotelName, fallbackDomainCfg.code);
+  const checkInLabel = formatHotelTime(propertyInfo.check_in_time || "13:00");
+  const checkOutLabel = formatHotelTime(propertyInfo.check_out_time || "11:00");
   const phoneFallback = isDefaultProperty ? DEFAULT_RECEPTION_PHONE : "";
   const receptionWa = formatPhoneForWa(propertyInfo.phone, phoneFallback);
 
@@ -226,6 +232,8 @@ function WhatsAppBooking() {
       name: getPropertyDisplayName(propertyId),
       address: "",
       phone: getPropertyDomainConfig(propertyId).defaultPhone,
+      check_in_time: "13:00",
+      check_out_time: "11:00",
     });
   }, [propertyId]);
 
@@ -269,6 +277,8 @@ function WhatsAppBooking() {
             name: r.property.name || getPropertyDisplayName(propertyId),
             address: r.property.address || "",
             phone: r.property.phone || getPropertyDomainConfig(propertyId).defaultPhone,
+            check_in_time: (r.property as any).check_in_time || "13:00",
+            check_out_time: (r.property as any).check_out_time || "11:00",
           });
         }
       })
@@ -496,7 +506,7 @@ function WhatsAppBooking() {
           </details>
           <details className="group rounded-lg border border-primary/20 p-3 transition-colors open:bg-primary/5">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium [&::-webkit-details-marker]:hidden"><span>What are the check-in and check-out timings at {hotelName}?</span><ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-primary transition-transform duration-200 group-open:rotate-180" /></summary>
-            <p className="mt-2 text-sm text-muted-foreground">Standard check-in is at 1:00 PM and check-out is at 11:00 AM. Early check-in or late check-out can be requested when submitting your WhatsApp booking details.</p>
+            <p className="mt-2 text-sm text-muted-foreground">Standard check-in is at {checkInLabel} and check-out is at {checkOutLabel}. Early check-in or late check-out can be requested when submitting your WhatsApp booking details.</p>
           </details>
           <details className="group rounded-lg border border-primary/20 p-3 transition-colors open:bg-primary/5">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-sm font-medium [&::-webkit-details-marker]:hidden"><span>Are couple-friendly and family bookings accepted?</span><ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0 text-primary transition-transform duration-200 group-open:rotate-180" /></summary>

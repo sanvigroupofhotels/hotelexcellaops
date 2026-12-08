@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { ShieldCheck, RotateCcw, AlertTriangle, Loader2 } from "lucide-react";
+import { ShieldAlert, ShieldCheck, RotateCcw, AlertTriangle, Loader2 } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   claimSecurityDepositIncidentals,
+  collectSecurityDeposit,
   refundSecurityDeposit,
   type BookingRow,
 } from "@/lib/bookings-api";
@@ -13,12 +15,120 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
 const REFUND_MODES = ["Cash", "UPI", "Bank Transfer"] as const;
+const COLLECT_MODES = ["Cash", "PhonePe / UPI", "Card", "Bank Transfer"] as const;
+
+export function CollectDepositDialog({
+  booking,
+  open,
+  onClose,
+  onCollected,
+}: {
+  booking: Pick<BookingRow, "id" | "guest_name" | "security_deposit_amount" | "security_deposit_status">;
+  open: boolean;
+  onClose: () => void;
+  onCollected?: () => Promise<void> | void;
+}) {
+  const qc = useQueryClient();
+  const [collectAmount, setCollectAmount] = useState("5000");
+  const [collectMode, setCollectMode] = useState<string>("PhonePe / UPI");
+  const [collectNotes, setCollectNotes] = useState("Refundable deposit for room amenities & food");
+  const [recordInLedger, setRecordInLedger] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const handleSubmit = async () => {
+    const parsed = Number(collectAmount);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      toast.error("Enter a valid deposit amount greater than ₹0.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await collectSecurityDeposit({
+        bookingId: booking.id,
+        amount: parsed,
+        paymentMode: collectMode,
+        notes: collectNotes.trim() || null,
+        recordInLedger,
+      });
+      await qc.invalidateQueries({ queryKey: ["booking", booking.id] });
+      await qc.invalidateQueries({ queryKey: ["bookings"] });
+      await onCollected?.();
+      toast.success(`Security deposit of ₹${parsed.toLocaleString("en-IN")} held.`);
+      onClose();
+    } catch (e: any) {
+      toast.error(e?.message ?? "Could not hold security deposit");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle className="font-display">Collect / Hold Security Deposit</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3 text-sm">
+          <div className="space-y-1">
+            <Label htmlFor="collect-deposit-amount">Amount (₹)</Label>
+            <Input
+              id="collect-deposit-amount"
+              type="number"
+              min={1}
+              value={collectAmount}
+              onChange={(e) => setCollectAmount(e.target.value)}
+              placeholder="e.g. 5000"
+            />
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="collect-deposit-mode">Payment Mode</Label>
+            <select
+              id="collect-deposit-mode"
+              value={collectMode}
+              onChange={(e) => setCollectMode(e.target.value)}
+              className="w-full h-9 rounded-md border border-border bg-background px-3 text-sm"
+            >
+              {COLLECT_MODES.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="collect-deposit-notes">Notes</Label>
+            <Input
+              id="collect-deposit-notes"
+              value={collectNotes}
+              onChange={(e) => setCollectNotes(e.target.value)}
+              placeholder="Refundable deposit for room amenities & food"
+            />
+          </div>
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            <input
+              type="checkbox"
+              checked={recordInLedger}
+              onChange={(e) => setRecordInLedger(e.target.checked)}
+              className="accent-gold"
+            />
+            <span>Also log received cash/UPI transaction in payments ledger</span>
+          </label>
+        </div>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button onClick={handleSubmit} disabled={busy} className="gold-gradient text-charcoal hover:opacity-90">
+            {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />} Hold Deposit
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export function SecurityDepositCard({
   booking,
@@ -31,6 +141,7 @@ export function SecurityDepositCard({
   const status = booking.security_deposit_status ?? (amount > 0 ? "held" : "none");
   const notes = booking.security_deposit_notes ?? null;
 
+  const [collectOpen, setCollectOpen] = useState(false);
   const [refundOpen, setRefundOpen] = useState(false);
   const [refundMode, setRefundMode] = useState<string>("Cash");
   const [refundNotes, setRefundNotes] = useState("");
@@ -41,7 +152,41 @@ export function SecurityDepositCard({
   const [claimRefundMode, setClaimRefundMode] = useState<string>("Cash");
   const [busy, setBusy] = useState(false);
 
-  if (amount <= 0 && status === "none") return null;
+  if (amount <= 0 || status === "none") {
+    return (
+      <div className="luxe-card rounded-xl p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="h-4 w-4 text-gold" />
+            <h4 className="font-display text-lg">Security Deposit</h4>
+          </div>
+          <Badge variant="outline" className="text-muted-foreground border-border">
+            None Held
+          </Badge>
+        </div>
+
+        <p className="text-xs text-muted-foreground">
+          No refundable security deposit held for this booking.
+        </p>
+
+        <Button
+          type="button"
+          size="sm"
+          onClick={() => setCollectOpen(true)}
+          className="w-full gold-gradient text-charcoal hover:opacity-90 text-xs font-medium"
+        >
+          <ShieldAlert className="h-4 w-4 mr-1.5 text-charcoal" /> + Collect / Hold Deposit
+        </Button>
+
+        <CollectDepositDialog
+          booking={booking}
+          open={collectOpen}
+          onClose={() => setCollectOpen(false)}
+          onCollected={onMutated}
+        />
+      </div>
+    );
+  }
 
   const badgeClass =
     status === "held"

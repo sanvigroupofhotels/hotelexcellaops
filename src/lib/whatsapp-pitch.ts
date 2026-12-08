@@ -20,21 +20,22 @@ export function pitchGreeting(
 
 export function buildPitch(
   emailOrUsername: string | null | undefined,
-  opts?: { propertyId?: string | null; propertyName?: string | null },
+  opts?: { propertyId?: string | null; propertyName?: string | null; phone?: string | null },
 ): string {
   const propertyId = opts?.propertyId || DEFAULT_PROPERTY_ID;
   const propertyName = opts?.propertyName?.trim() || getPropertyDisplayName(propertyId);
   const bookingUrl = getPublicBookingUrl(propertyId);
+  const phoneLine = opts?.phone?.trim() ? `\n*Front Desk:* ${opts.phone.trim()}` : "";
 
   if (propertyId !== DEFAULT_PROPERTY_ID) {
     return `${pitchGreeting(emailOrUsername, propertyName)}
 
 *Book directly (best price):*
-${bookingUrl}
+${bookingUrl}${phoneLine}
 
 *Benefits:*
 - Best Direct Rate Guaranteed (zero OTA commission)
-- Comfortable Deluxe Single & Deluxe Double AC Rooms
+- Comfortable AC Rooms & Modern Amenities
 - Free High Speed Wifi
 - 24*7 Front office Support
 - Daily Housekeeping`;

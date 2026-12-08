@@ -29,9 +29,9 @@ export function WhatsAppPitchDialog() {
   }, []);
   useEffect(() => {
     if (open) {
-      setText(buildPitch(staff.email, { propertyId: activePropertyId, propertyName: activeProperty?.name }));
+      setText(buildPitch(staff.email, { propertyId: activePropertyId, propertyName: activeProperty?.name, phone: activeProperty?.phone }));
     }
-  }, [open, staff.email, activePropertyId, activeProperty?.name]);
+  }, [open, staff.email, activePropertyId, activeProperty?.name, activeProperty?.phone]);
 
   const digits = phone.replace(/\D/g, "");
   const validPhone = digits.length >= 10;

@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { normalizePhoneNumber, validatePhoneNumber, phoneToWaDigits } from "@/lib/phone";
 import { getOpsTimeLabels } from "@/lib/check-times";
 import { formatGuestParty } from "@/lib/pricing";
+import { DEFAULT_PROPERTY_ID, getPropertyDisplayName } from "@/lib/property-domain";
 import {
   EARLY_CHECK_IN_SLOTS,
   LATE_CHECK_OUT_SLOTS,
@@ -438,8 +439,16 @@ export async function getUserNamesByIds(ids: string[]): Promise<Record<string, s
   return map;
 }
 
-/** WhatsApp deep-link with branded operational message (Hotel Excella format). */
-export function buildWhatsAppLink(q: QuoteRow, items?: any[]) {
+/** WhatsApp deep-link with dynamically parameterized hotel branding. */
+export function buildWhatsAppLink(
+  q: QuoteRow,
+  items?: any[],
+  propertyBranding?: { name?: string | null; phone?: string | null },
+) {
+  const propertyId = (q as any).property_id as string | undefined;
+  const brandName = (propertyBranding?.name ?? "").trim() || getPropertyDisplayName(propertyId);
+  const brandPhone = (propertyBranding?.phone ?? "").trim();
+  const isDefault = !propertyId || propertyId === DEFAULT_PROPERTY_ID;
   const t = getOpsTimeLabels();
   const fmtDate = (d: string) =>
     new Date(d).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
@@ -490,10 +499,30 @@ export function buildWhatsAppLink(q: QuoteRow, items?: any[]) {
     ``,
   ];
 
+  const highlights = isDefault
+    ? [
+        `✔ Free High-Speed Wi-Fi`,
+        `✔ Walkable Distance to Beach`,
+        `✔ Close to Major Sightseeing Attractions`,
+        `✔ Comfortable AC Rooms`,
+        `✔ Smart TV Entertainment`,
+        `✔ 24/7 Reception Assistance`,
+        `✔ Daily Housekeeping Service`,
+        ``,
+        `📍 Convenient location with easy access to the city, beaches, and tourist spots.`,
+      ]
+    : [
+        `✔ Free High-Speed Wi-Fi`,
+        `✔ Comfortable AC Rooms`,
+        `✔ Smart TV Entertainment`,
+        `✔ 24/7 Reception Assistance`,
+        `✔ Daily Housekeeping Service`,
+      ];
+
   const lines = [
-    `Greetings from Hotel Excella ✨`,
+    `Greetings from ${brandName} ✨`,
     `Dear ${q.guest_name},`,
-    `Thank you for considering Hotel Excella for your stay. Please find your quotation details below:`,
+    `Thank you for considering ${brandName} for your stay. Please find your quotation details below:`,
     `📌 Quotation Ref: ${q.reference_code}`,
     ``,
     ...(multi ? [`🏨 Stay Details (${items!.length} Rooms / Segments)`, ``] : []),
@@ -503,22 +532,14 @@ export function buildWhatsAppLink(q: QuoteRow, items?: any[]) {
     `✅ Total Amount Payable: ${inr(q.total)}`,
     `(Inclusive of all applicable taxes)`,
     ``,
-    `🌟 Why Stay with Hotel Excella?`,
-    `✔ Free High-Speed Wi-Fi`,
-    `✔ Walkable Distance to Beach`,
-    `✔ Close to Major Sightseeing Attractions`,
-    `✔ Comfortable AC Rooms`,
-    `✔ Smart TV Entertainment`,
-    `✔ 24/7 Reception Assistance`,
-    `✔ Daily Housekeeping Service`,
-    ``,
-    `📍 Convenient location with easy access to the city, beaches, and tourist spots.`,
+    `🌟 Why Stay with ${brandName}?`,
+    ...highlights,
     `⏳ This quotation is valid for 7 days.`,
     ``,
     `We would be delighted to host you and make your stay comfortable and memorable.`,
     ``,
     `Warm Regards,`,
-    `Hotel Excella Reservations Team`,
+    `${brandName} Reservations Team${brandPhone ? ` · ${brandPhone}` : ""}`,
   ];
 
   const text = encodeURIComponent(lines.join("\n"));

@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { NotificationBell } from "@/components/notification-bell";
 import { WhatsAppPitchButton } from "@/components/whatsapp-pitch";
+import { usePropertyBranding } from "@/hooks/use-property-branding";
 
 export function Topbar({
   title,
@@ -20,6 +21,7 @@ export function Topbar({
   toolbar?: React.ReactNode;
 }) {
   const compact = !!toolbar;
+  const branding = usePropertyBranding();
   return (
     <motion.header
       initial={{ opacity: 0, y: -8 }}
@@ -46,8 +48,11 @@ export function Topbar({
         <ThemeToggle />
         <WhatsAppPitchButton />
         <NotificationBell variant="desktop" />
-        <div className="h-9 w-9 rounded-full gold-gradient flex items-center justify-center text-charcoal font-semibold text-sm shadow-[0_0_18px_oklch(0.82_0.13_82/0.2)]">
-          HE
+        <div
+          title={branding.name}
+          className="h-9 w-9 rounded-full gold-gradient flex items-center justify-center text-charcoal font-semibold text-xs shadow-[0_0_18px_oklch(0.82_0.13_82/0.2)]"
+        >
+          {branding.monogram}
         </div>
         {action}
       </div>
