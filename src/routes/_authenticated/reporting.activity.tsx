@@ -4,6 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { supabase } from "@/integrations/supabase/client";
 import { useUserRole } from "@/hooks/use-role";
+import { scopedPropertyFilter, useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
@@ -30,6 +32,7 @@ type Row = {
   summary: string | null;
   source: string;
   correlation_id: string | null;
+  property_id?: string | null;
   before_state: any;
   after_state: any;
   metadata: any;
@@ -50,6 +53,7 @@ const ACTION_OPTIONS = [
 
 function ActivityTracking() {
   const { canManage } = useUserRole();
+  const { activePropertyId, isAllPropertiesMode } = useProperty();
   const [from, setFrom] = useState<string>(() => {
     const d = new Date(); d.setDate(d.getDate() - 7);
     return d.toISOString().slice(0, 10);
@@ -76,7 +80,7 @@ function ActivityTracking() {
   });
 
   const { data = [], isLoading, refetch, isFetching } = useQuery({
-    queryKey: ["activity-log", { from, to, source, action, page, actor, canManage }],
+    queryKey: ["activity-log", { from, to, source, action, page, actor, canManage, activePropertyId }],
     queryFn: async () => {
       let q = supabase
         .from("activity_log" as any)
@@ -85,6 +89,8 @@ function ActivityTracking() {
         .lte("occurred_at", `${to}T23:59:59`)
         .order("occurred_at", { ascending: false })
         .limit(500);
+      const scoped = scopedPropertyFilter(activePropertyId);
+      if (scoped) q = q.eq("property_id", scoped);
       if (source !== "all") q = q.eq("source", source);
       if (action.trim()) q = q.ilike("action", `%${action.trim()}%`);
       if (page.trim()) q = q.ilike("page", `%${page.trim()}%`);
@@ -183,6 +189,7 @@ function ActivityTracking() {
               <thead className="text-xs uppercase tracking-wider text-muted-foreground border-b border-border/60">
                 <tr>
                   <th className="text-left p-3">Time</th>
+                  {isAllPropertiesMode && <th className="text-left p-3">Property</th>}
                   {canManage && <th className="text-left p-3">User</th>}
                   {canManage && <th className="text-left p-3">Role</th>}
                   <th className="text-left p-3">Page</th>
@@ -198,6 +205,15 @@ function ActivityTracking() {
                   <tr key={r.id} className="border-b border-border/30 hover:bg-muted/30 cursor-pointer"
                       onClick={() => setSelected(r)}>
                     <td className="p-3 whitespace-nowrap">{new Date(r.occurred_at).toLocaleString()}</td>
+                    {isAllPropertiesMode && (
+                      <td className="p-3 whitespace-nowrap">
+                        {r.property_id ? (
+                          <Badge variant="outline" className="border-gold/30 text-gold">
+                            {getPropertyDisplayName(r.property_id)}
+                          </Badge>
+                        ) : "—"}
+                      </td>
+                    )}
                     {canManage && <td className="p-3">{r.actor_name ?? "—"}</td>}
                     {canManage && <td className="p-3"><Badge variant="outline">{r.actor_role ?? "—"}</Badge></td>}
                     <td className="p-3">{r.page ?? "—"}</td>

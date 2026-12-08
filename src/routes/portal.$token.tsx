@@ -33,6 +33,7 @@ import {
 import { PortalPaymentOptions, type PortalPaymentChoice } from "@/components/portal/payment-options";
 import { GuestDocumentsDialog } from "@/components/guest-documents-dialog";
 import { InvoiceDialog } from "@/components/invoice-dialog";
+import { PropertyStartupSplash } from "@/components/startup-splash";
 import { formatGuestParty } from "@/lib/pricing";
 import {
   DEFAULT_PROPERTY_ID,
@@ -172,6 +173,15 @@ function GuestPortal() {
   }
   if (q.error) throw q.error instanceof Error ? q.error : new Error(errMsg(q.error, "Booking link not found"));
   if (!q.data) throw new Error("Booking link not found");
+  const splashBanner = (
+    <PropertyStartupSplash
+      propertyId={bookingPropertyId}
+      property={{
+        name: propertyName,
+        logoUrl: b.property?.logoUrl ?? null,
+      }}
+    />
+  );
 
   const onChoose = async (choice: PortalPaymentChoice) => {
     setBusy(true);
@@ -261,7 +271,9 @@ function GuestPortal() {
   const isCancelled = b.status === "Cancelled";
 
   return (
-    <div className="min-h-screen bg-background py-8 px-4 animate-in fade-in slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
+    <>
+      {splashBanner}
+      <div className="min-h-screen bg-background py-8 px-4 animate-in fade-in slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
       <div className="max-w-xl mx-auto space-y-4">
         <header className="flex items-center justify-between gap-3 px-1">
           <div className="min-w-0">
@@ -423,6 +435,7 @@ function GuestPortal() {
 
       </div>
     </div>
+    </>
   );
 }
 

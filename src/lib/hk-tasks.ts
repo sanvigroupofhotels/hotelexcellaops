@@ -329,11 +329,23 @@ export async function completeTask(taskId: string, payload: CompleteTaskPayload)
     throw new Error(`Already completed by ${task.performed_by_name ?? "another user"}.`);
   }
 
-  // ── 2. Inventory: one recordMovement per consumable line.
+  // ── 2. Inventory: one recordMovement per consumable line (scoped to the room's property).
+  let roomPropertyId: string | null = null;
+  if (task.room_id && consumablesSnapshot.length > 0) {
+    try {
+      const { data: roomRow } = await db()
+        .from("rooms" as any)
+        .select("property_id")
+        .eq("id", task.room_id)
+        .maybeSingle();
+      roomPropertyId = (roomRow as any)?.property_id ?? null;
+    } catch { /* non-blocking */ }
+  }
   for (const c of consumablesSnapshot) {
     try {
       await recordMovement({
         item_id: c.inventory_item_id,
+        property_id: roomPropertyId,
         delta: -Math.abs(c.qty),
         reason: "auto_housekeeping",
         source_type: "hk_task",

@@ -406,9 +406,9 @@ function TaskScreen({ task, room, onClose, workingAs, candidates, onSelectPerfor
 }) {
   const qc = useQueryClient();
   const { data: consumables = [] } = useQuery({
-    queryKey: ["hk-consumables"],
+    queryKey: ["hk-consumables", room?.property_id ?? null],
     queryFn: async () => {
-      const items = await listInventoryItems();
+      const items = await listInventoryItems({ propertyId: room?.property_id ?? null });
       return items.filter((i: any) => i.show_in_housekeeping && i.active !== false);
     },
     staleTime: 60_000,

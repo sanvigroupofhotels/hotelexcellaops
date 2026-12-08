@@ -1,4 +1,5 @@
 import { db, type Db } from "@/lib/db";
+import { resolveConcretePropertyId } from "@/context/property-context";
 import { toLocalYMD } from "@/lib/utils";
 
 /**
@@ -31,20 +32,37 @@ export interface PendingBooking {
   room_number?: string | null;
 }
 
-export async function getBusinessDate(client: Db = db()): Promise<string> {
+export function businessDateSettingKey(propertyId?: string | null): string {
+  const concrete = resolveConcretePropertyId(propertyId);
+  return concrete === "hotel-excella" ? "business_date" : `business_date:${concrete}`;
+}
+
+export async function getBusinessDate(client: Db = db(), propertyId?: string | null): Promise<string> {
+  const key = businessDateSettingKey(propertyId);
   const { data } = await client
     .from("app_settings" as any)
     .select("value")
-    .eq("key", "business_date")
+    .eq("key", key)
     .maybeSingle();
   const v = (data as any)?.value?.date as string | undefined;
-  return v || toLocalYMD();
+  if (v) return v;
+  if (key !== "business_date") {
+    const { data: fallbackData } = await client
+      .from("app_settings" as any)
+      .select("value")
+      .eq("key", "business_date")
+      .maybeSingle();
+    const fv = (fallbackData as any)?.value?.date as string | undefined;
+    if (fv) return fv;
+  }
+  return toLocalYMD();
 }
 
-export async function setBusinessDate(date: string): Promise<void> {
+export async function setBusinessDate(date: string, propertyId?: string | null): Promise<void> {
+  const key = businessDateSettingKey(propertyId);
   const { error } = await db()
     .from("app_settings" as any)
-    .upsert({ key: "business_date", value: { date }, updated_at: new Date().toISOString() } as any);
+    .upsert({ key, value: { date }, updated_at: new Date().toISOString() } as any);
   if (error) throw error;
 }
 
@@ -76,7 +94,8 @@ export async function getPendingForAudit(
   pendingCheckIns: PendingBooking[];
   pendingCheckOuts: PendingBooking[];
 }> {
-  const bd = businessDate ?? (await getBusinessDate(client));
+  const concreteProp = propertyId && propertyId !== "all" ? propertyId : undefined;
+  const bd = businessDate ?? (await getBusinessDate(client, concreteProp));
   const SELECT = "id,booking_reference,guest_name,phone,check_in,check_out,status,room_id,customer_id,property_id";
 
   let ciQuery = client.from("bookings" as any).select(SELECT)
@@ -87,10 +106,10 @@ export async function getPendingForAudit(
     .not("status", "in", "(Checked-Out,Cancelled,Stay Completed,No-Show,Draft)");
   let roomsQuery = client.from("rooms" as any).select("id,room_number");
 
-  if (propertyId) {
-    ciQuery = ciQuery.eq("property_id", propertyId);
-    coQuery = coQuery.eq("property_id", propertyId);
-    roomsQuery = roomsQuery.eq("property_id", propertyId);
+  if (concreteProp) {
+    ciQuery = ciQuery.eq("property_id", concreteProp);
+    coQuery = coQuery.eq("property_id", concreteProp);
+    roomsQuery = roomsQuery.eq("property_id", concreteProp);
   }
 
   const [{ data: ci }, { data: co }, { data: rooms }] = await Promise.all([

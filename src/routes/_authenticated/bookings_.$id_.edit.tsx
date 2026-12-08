@@ -53,7 +53,7 @@ function EditBooking() {
   const activePropertyId = useActivePropertyId();
   const { properties, setActivePropertyId, isLoading: propertyLoading } = useProperty();
   const { data: b, isLoading } = useQuery({ queryKey: ["booking", id], queryFn: () => getBooking(id) });
-  const propertyMismatch = Boolean(b?.property_id && b.property_id !== activePropertyId);
+  const propertyMismatch = Boolean(b?.property_id && activePropertyId !== "all" && b.property_id !== activePropertyId);
   const { data: existingItems = [] } = useQuery({
     queryKey: ["booking-items", id], queryFn: () => listBookingItems(id), enabled: !!b && !propertyMismatch,
   });

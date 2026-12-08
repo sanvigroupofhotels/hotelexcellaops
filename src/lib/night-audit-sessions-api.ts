@@ -11,6 +11,7 @@
  */
 
 import { db } from "@/lib/db";
+import { resolveConcretePropertyId } from "@/context/property-context";
 import { getBusinessDate, setBusinessDate, getPendingForAudit } from "@/lib/night-audit-api";
 import { logActivity } from "@/lib/activity-log";
 
@@ -45,6 +46,7 @@ export type NightAuditSessionStatus = "open" | "closed" | "reopened";
 
 export interface NightAuditSession {
   id: string;
+  property_id?: string | null;
   business_date: string;
   status: NightAuditSessionStatus;
   opened_at: string;
@@ -75,14 +77,17 @@ export interface NightAuditDecision {
   created_at: string;
 }
 
-/** Get the currently open session for the given business date, if any. */
+/** Get the currently open session for the given business date & property, if any. */
 export async function getOpenSession(
   businessDate?: string,
+  propertyId?: string | null,
 ): Promise<NightAuditSession | null> {
-  const bd = businessDate ?? (await getBusinessDate());
+  const concreteProp = resolveConcretePropertyId(propertyId);
+  const bd = businessDate ?? (await getBusinessDate(db(), concreteProp));
   const { data, error } = await db()
     .from("night_audit_sessions" as any)
     .select("*")
+    .eq("property_id", concreteProp)
     .eq("business_date", bd)
     .eq("status", "open")
     .maybeSingle();
@@ -90,12 +95,14 @@ export async function getOpenSession(
   return (data as any) ?? null;
 }
 
-/** Open (or resume) a session for the current business date. */
+/** Open (or resume) a session for the current business date & property. */
 export async function openOrResumeSession(
   actorName?: string | null,
+  propertyId?: string | null,
 ): Promise<NightAuditSession> {
-  const bd = await getBusinessDate();
-  const existing = await getOpenSession(bd);
+  const concreteProp = resolveConcretePropertyId(propertyId);
+  const bd = await getBusinessDate(db(), concreteProp);
+  const existing = await getOpenSession(bd, concreteProp);
   if (existing) return existing;
 
   const { data: userRes } = await db().auth.getUser();
@@ -104,6 +111,7 @@ export async function openOrResumeSession(
   const { data, error } = await db()
     .from("night_audit_sessions" as any)
     .insert({
+      property_id: concreteProp,
       business_date: bd,
       status: "open",
       opened_by_id: uid,
@@ -112,12 +120,12 @@ export async function openOrResumeSession(
     .select("*")
     .single();
 
-  // Concurrency: a partial unique index on (business_date) WHERE status='open'
-  // guarantees only one open session per BD. If another user beat us to it,
+  // Concurrency: a partial unique index on (property_id, business_date) WHERE status='open'
+  // guarantees only one open session per property + BD. If another user beat us to it,
   // resume that session instead of surfacing the unique violation.
   if (error) {
     if ((error as any).code === "23505") {
-      const resumed = await getOpenSession(bd);
+      const resumed = await getOpenSession(bd, concreteProp);
       if (resumed) return resumed;
     }
     throw error;
@@ -150,7 +158,7 @@ export async function closeSession(opts: {
 
   const { data: session, error: sErr } = await db()
     .from("night_audit_sessions" as any)
-    .select("business_date,status")
+    .select("business_date,status,property_id")
     .eq("id", opts.sessionId)
     .maybeSingle();
   if (sErr) throw sErr;
@@ -158,6 +166,7 @@ export async function closeSession(opts: {
   if ((session as any).status !== "open")
     throw new Error("Session is not open");
 
+  const resolvedPropertyId = resolveConcretePropertyId((session as any).property_id ?? opts.propertyId);
   const bd = (session as any).business_date as string;
   const next = addDays(bd, 1);
 
@@ -183,7 +192,7 @@ export async function closeSession(opts: {
   // one-click, stepper Review, or public API), Business Date can only
   // advance after every pending check-in / check-out is resolved. This is
   // the authoritative enforcement — callers no longer need to pre-validate.
-  const pending = await getPendingForAudit(bd, undefined, opts.propertyId);
+  const pending = await getPendingForAudit(bd, undefined, resolvedPropertyId);
   if (pending.pendingCheckIns.length > 0 || pending.pendingCheckOuts.length > 0) {
     throw new NightAuditPendingError({
       businessDate: bd,
@@ -230,7 +239,7 @@ export async function closeSession(opts: {
     payload: { totals: opts.totals ?? {} },
   });
 
-  await setBusinessDate(next);
+  await setBusinessDate(next, resolvedPropertyId);
   void logActivity({
     page: "Night Audit",
     action: "night_audit_completed",
@@ -240,7 +249,8 @@ export async function closeSession(opts: {
     summary: `Night audit completed · BD advanced ${bd} → ${next}`,
     before: { business_date: bd, status: "open" },
     after: { business_date: next, status: "closed" },
-    metadata: { totals: opts.totals ?? {}, override_reason: opts.overrideReason ?? null },
+    metadata: { property_id: resolvedPropertyId, totals: opts.totals ?? {}, override_reason: opts.overrideReason ?? null },
+    property_id: resolvedPropertyId,
     source: "night_audit",
   });
 

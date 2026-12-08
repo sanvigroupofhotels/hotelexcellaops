@@ -1,6 +1,7 @@
 import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
 import { resolveNotificationRoute } from "@/lib/notification-routing";
+import { scopedPropertyFilter } from "@/context/property-context";
 
 export type NotificationStatus = "unread" | "read" | "dismissed";
 export type NotificationPriority = "low" | "normal" | "high" | "urgent";
@@ -33,7 +34,8 @@ export async function listNotifications(
     .from("notifications" as any)
     .select("*")
     .neq("status", "dismissed");
-  if (propertyId?.trim()) q = q.eq("property_id", propertyId.trim());
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
   const { data, error } = await q
     .order("created_at", { ascending: false })
     .limit(limit);
@@ -49,7 +51,8 @@ export async function unreadNotificationCount(
     .from("notifications" as any)
     .select("id", { count: "exact", head: true })
     .eq("status", "unread");
-  if (propertyId?.trim()) q = q.eq("property_id", propertyId.trim());
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
   const { count, error } = await q;
   if (error) throw error;
   return count ?? 0;
@@ -71,7 +74,8 @@ export async function markAllNotificationsRead(
     .from("notifications" as any)
     .update({ status: "read", read_at: new Date().toISOString() })
     .eq("status", "unread");
-  if (propertyId?.trim()) q = q.eq("property_id", propertyId.trim());
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
   const { error } = await q;
   if (error) throw error;
 }
@@ -97,7 +101,8 @@ export async function dismissAllVisibleNotifications(
     .from("notifications" as any)
     .update({ status: "dismissed" })
     .neq("status", "dismissed");
-  if (propertyId?.trim()) q = q.eq("property_id", propertyId.trim());
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
   const { error } = await q;
   if (error) throw error;
 }
@@ -128,7 +133,8 @@ export async function listAllNotifications(opts: {
   limit?: number;
 } = {}, client: Db = supabase): Promise<NotificationRow[]> {
   let q = client.from("notifications" as any).select("*").order("created_at", { ascending: false });
-  if (opts.propertyId?.trim()) q = q.eq("property_id", opts.propertyId.trim());
+  const scoped = scopedPropertyFilter(opts.propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
   if (opts.status === "active") q = q.neq("status", "dismissed");
   else if (opts.status) q = q.eq("status", opts.status);
   if (opts.type) q = q.eq("type", opts.type);

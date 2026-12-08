@@ -44,6 +44,9 @@ export function resolveBookingPropertyAccess(input: {
     if (!isAdminOrOwner) {
       return { allowed: false, reason: "access_denied" };
     }
+    if (activePropertyId === "all") {
+      return { allowed: true };
+    }
     return {
       allowed: false,
       reason: "property_mismatch",

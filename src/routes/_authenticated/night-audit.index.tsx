@@ -12,11 +12,14 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { getPendingForAudit } from "@/lib/night-audit-api";
+import { getPendingForAudit, getBusinessDate } from "@/lib/night-audit-api";
 import { listBookings } from "@/lib/bookings-api";
 import { listAllChargeTotals } from "@/lib/booking-charges-api";
 import { performNightAuditNow } from "@/lib/perform-night-audit";
+import { supabase } from "@/integrations/supabase/client";
 import { useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
+import { Building2 } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/night-audit/")({
   component: NightAuditDashboard,
@@ -42,7 +45,7 @@ const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
 function NightAuditDashboard() {
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const { activePropertyId } = useProperty();
+  const { activePropertyId, isAllPropertiesMode, properties, setActivePropertyId } = useProperty();
   const [busy, setBusy] = useState(false);
   const [notes, setNotes] = useState("");
   const [pendingDialog, setPendingDialog] = useState<{ ci: number; co: number } | null>(null);
@@ -50,13 +53,106 @@ function NightAuditDashboard() {
 
   const pending = useQuery({
     queryKey: ["night-audit-pending", activePropertyId],
+    enabled: !isAllPropertiesMode,
     queryFn: () => getPendingForAudit(undefined, undefined, activePropertyId),
   });
   const bookings = useQuery({
     queryKey: ["bookings", activePropertyId],
+    enabled: !isAllPropertiesMode,
     queryFn: () => listBookings(activePropertyId),
   });
   const charges = useQuery({ queryKey: ["all-charge-totals"], queryFn: listAllChargeTotals });
+  const groupAuditQ = useQuery({
+    queryKey: ["night-audit-group-console", properties.map((p) => p.id)],
+    enabled: isAllPropertiesMode && properties.length > 0,
+    queryFn: async () => {
+      const results = await Promise.all(
+        properties.map(async (prop) => {
+          const bd = await getBusinessDate(undefined, prop.id);
+          const [p, propBookings, closedRes] = await Promise.all([
+            getPendingForAudit(bd, undefined, prop.id),
+            listBookings(prop.id),
+            supabase
+              .from("night_audit_sessions" as any)
+              .select("id,status,totals,closed_at")
+              .eq("property_id", prop.id)
+              .eq("business_date", bd)
+              .order("created_at", { ascending: false })
+              .limit(1)
+              .maybeSingle(),
+          ]);
+          const eodRevenue = propBookings
+            .filter((b) => b.check_in <= bd && b.check_out > bd && !["Cancelled", "No-Show", "Draft"].includes(String(b.status)))
+            .reduce((sum, b) => sum + Number(b.amount ?? 0), 0);
+          return {
+            propertyId: prop.id,
+            propertyName: prop.name || getPropertyDisplayName(prop.id),
+            businessDate: bd,
+            auditStatus: (closedRes.data as any)?.status === "closed" ? "Closed" : "Open",
+            pendingCheckIns: p.pendingCheckIns.length,
+            pendingCheckOuts: p.pendingCheckOuts.length,
+            eodRevenue,
+          };
+        }),
+      );
+      return results;
+    },
+  });
+
+  if (isAllPropertiesMode) {
+    return (
+      <EodShell title="Executive Group Night Audit Console">
+        <div className="rounded-lg border border-gold/30 bg-gold-soft/15 px-4 py-3 text-xs text-muted-foreground">
+          Independent business dates and audit closures are maintained per hotel. Select a property card below to inspect or advance its Night Audit.
+        </div>
+        {groupAuditQ.isLoading ? (
+          <div className="py-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {(groupAuditQ.data ?? []).map((card) => (
+              <div key={card.propertyId} className="luxe-card rounded-xl border border-border p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-display text-base">
+                    <Building2 className="h-4 w-4 text-gold" />
+                    <span>{card.propertyName}</span>
+                  </div>
+                  <span className={`text-[10px] px-2 py-0.5 rounded border font-medium ${card.auditStatus === "Closed" ? "border-emerald-500/40 text-emerald-500 bg-emerald-500/10" : "border-amber-500/40 text-amber-500 bg-amber-500/10"}`}>
+                    {card.auditStatus}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-md bg-muted/30 p-2.5">
+                    <div className="text-[10px] uppercase text-muted-foreground">Business Date</div>
+                    <div className="font-medium mt-0.5">{fmtDate(card.businessDate)}</div>
+                  </div>
+                  <div className="rounded-md bg-muted/30 p-2.5">
+                    <div className="text-[10px] uppercase text-muted-foreground">EOD Revenue</div>
+                    <div className="font-medium text-gold mt-0.5">{inr(card.eodRevenue)}</div>
+                  </div>
+                  <div className="rounded-md bg-muted/30 p-2.5">
+                    <div className="text-[10px] uppercase text-muted-foreground">Pending Check-Ins</div>
+                    <div className="font-semibold mt-0.5">{card.pendingCheckIns}</div>
+                  </div>
+                  <div className="rounded-md bg-muted/30 p-2.5">
+                    <div className="text-[10px] uppercase text-muted-foreground">Pending Check-Outs</div>
+                    <div className="font-semibold mt-0.5">{card.pendingCheckOuts}</div>
+                  </div>
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="w-full"
+                  onClick={() => setActivePropertyId(card.propertyId)}
+                >
+                  Open {card.propertyName} Night Audit <ArrowRight className="h-3.5 w-3.5 ml-1" />
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </EodShell>
+    );
+  }
 
   const businessDate = pending.data?.businessDate;
   const ciCount = pending.data?.pendingCheckIns.length ?? 0;

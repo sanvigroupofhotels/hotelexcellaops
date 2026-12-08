@@ -4,6 +4,8 @@ import { Loader2, ShieldCheck, CheckCircle2, FileText, StickyNote } from "lucide
 import { Topbar } from "@/components/topbar";
 import { PermissionGate } from "@/components/permission-gate";
 import { supabase } from "@/integrations/supabase/client";
+import { scopedPropertyFilter, useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 
 /**
  * Audit History — sourced from night_audit_sessions (closed + reopened).
@@ -21,6 +23,7 @@ export const Route = createFileRoute("/_authenticated/night-audit/history")({
 
 interface ClosedRow {
   id: string;
+  property_id?: string | null;
   business_date: string;
   status: string;
   closed_at: string | null;
@@ -28,11 +31,14 @@ interface ClosedRow {
   totals: Record<string, any> | null;
 }
 
-async function listClosedSessions(): Promise<ClosedRow[]> {
-  const { data, error } = await supabase
+async function listClosedSessions(propertyId?: string | null): Promise<ClosedRow[]> {
+  let q = supabase
     .from("night_audit_sessions" as any)
-    .select("id,business_date,status,closed_at,closed_by_name,totals")
-    .in("status", ["closed", "reopened"])
+    .select("id,property_id,business_date,status,closed_at,closed_by_name,totals")
+    .in("status", ["closed", "reopened"]);
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
+  const { data, error } = await q
     .order("business_date", { ascending: false })
     .limit(200);
   if (error) throw error;
@@ -42,9 +48,10 @@ async function listClosedSessions(): Promise<ClosedRow[]> {
 const inr = (n: number) => `₹${Math.round(Number(n || 0)).toLocaleString("en-IN")}`;
 
 function AuditHistory() {
+  const { activePropertyId, isAllPropertiesMode } = useProperty();
   const { data: rows = [], isLoading } = useQuery({
-    queryKey: ["night-audit-history-sessions"],
-    queryFn: listClosedSessions,
+    queryKey: ["night-audit-history-sessions", activePropertyId],
+    queryFn: () => listClosedSessions(activePropertyId),
   });
 
   return (
@@ -85,7 +92,14 @@ function AuditHistory() {
                     const note = (t.notes as string | undefined) ?? "";
                     return (
                       <tr key={r.id} className="border-b border-border/40 hover:bg-secondary/20 align-top">
-                        <td className="py-2 px-2 tabular-nums whitespace-nowrap">{r.business_date}</td>
+                        <td className="py-2 px-2 tabular-nums whitespace-nowrap">
+                          <div>{r.business_date}</div>
+                          {isAllPropertiesMode && r.property_id && (
+                            <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold mt-0.5">
+                              {getPropertyDisplayName(r.property_id)}
+                            </span>
+                          )}
+                        </td>
                         <td className="py-2 px-2 text-xs text-muted-foreground whitespace-nowrap">
                           {r.closed_at ? new Date(r.closed_at).toLocaleString("en-IN") : "—"}
                         </td>

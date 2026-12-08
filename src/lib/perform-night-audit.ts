@@ -26,7 +26,8 @@ export interface PerformResult {
 }
 
 export async function performNightAuditNow(opts: { notes?: string; propertyId?: string } = {}): Promise<PerformResult> {
-  const pending = await getPendingForAudit(undefined, undefined, opts.propertyId);
+  const concretePropertyId = opts.propertyId && opts.propertyId !== "all" ? opts.propertyId : "hotel-excella";
+  const pending = await getPendingForAudit(undefined, undefined, concretePropertyId);
   if (pending.pendingCheckIns.length > 0 || pending.pendingCheckOuts.length > 0) {
     return {
       ok: false,
@@ -36,17 +37,17 @@ export async function performNightAuditNow(opts: { notes?: string; propertyId?: 
     };
   }
   const bd = pending.businessDate;
-  const totals = await snapshotEodTotals(bd, opts.propertyId);
+  const totals = await snapshotEodTotals(bd, concretePropertyId);
   // Optional operational notes (generator down, room under maintenance, etc.)
   // Persisted into session.totals so they surface in Audit History + EOD Report.
   const notes = (opts.notes ?? "").trim();
   if (notes) (totals as any).notes = notes;
-  if (opts.propertyId) (totals as any).property_id = opts.propertyId;
-  const session = await openOrResumeSession();
+  (totals as any).property_id = concretePropertyId;
+  const session = await openOrResumeSession(undefined, concretePropertyId);
   const { newBusinessDate } = await closeSession({
     sessionId: session.id,
     totals,
-    propertyId: opts.propertyId,
+    propertyId: concretePropertyId,
   });
   return { ok: true, previousBusinessDate: bd, newBusinessDate };
 }

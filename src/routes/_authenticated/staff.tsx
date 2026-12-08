@@ -13,6 +13,8 @@ import {
   listStaffHr, createStaffHr, updateStaffHr, type StaffHrRow,
 } from "@/lib/staff-hr-api";
 import { useUserRole } from "@/hooks/use-role";
+import { useProperty, resolveConcretePropertyId } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { PermissionGate } from "@/components/permission-gate";
 
 export const Route = createFileRoute("/_authenticated/staff")({
@@ -32,13 +34,17 @@ const empty: FormState = {
 function StaffPage() {
   const qc = useQueryClient();
   const { isAdmin } = useUserRole();
+  const { activePropertyId, isAllPropertiesMode, properties } = useProperty();
   const [search, setSearch] = useState("");
   const [showInactive, setShowInactive] = useState(false);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<StaffHrRow | null>(null);
   const [form, setForm] = useState<FormState>(empty);
 
-  const { data: staff = [] } = useQuery({ queryKey: ["staff-hr"], queryFn: () => listStaffHr(false) });
+  const { data: staff = [] } = useQuery({
+    queryKey: ["staff-hr", activePropertyId],
+    queryFn: () => listStaffHr(false, activePropertyId),
+  });
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -55,7 +61,11 @@ function StaffPage() {
     });
   }, [staff, search, showInactive]);
 
-  function openCreate() { setEditing(null); setForm(empty); setOpen(true); }
+  function openCreate() {
+    setEditing(null);
+    setForm({ ...empty, property_id: resolveConcretePropertyId(activePropertyId) });
+    setOpen(true);
+  }
   function openEdit(s: StaffHrRow) {
     setEditing(s);
     setForm({ ...s });
@@ -77,6 +87,7 @@ function StaffPage() {
         food_provided: !!form.food_provided,
         accommodation_provided: !!form.accommodation_provided,
         active: form.active ?? true,
+        property_id: resolveConcretePropertyId(form.property_id ?? activePropertyId),
       };
       if (editing) await updateStaffHr(editing.id, payload);
       else await createStaffHr(payload);
@@ -137,7 +148,16 @@ function StaffPage() {
               {filtered.map((s) => (
                 <TableRow key={s.id}>
                   <TableCell className="font-mono text-xs">{s.employee_code ?? "—"}</TableCell>
-                  <TableCell className="font-medium">{s.name}</TableCell>
+                  <TableCell className="font-medium">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>{s.name}</span>
+                      {isAllPropertiesMode && s.property_id && (
+                        <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                          {getPropertyDisplayName(s.property_id)}
+                        </span>
+                      )}
+                    </div>
+                  </TableCell>
                   <TableCell>{s.designation ?? "—"}</TableCell>
                   <TableCell>{s.department ?? "—"}</TableCell>
                   <TableCell>{s.mobile ?? "—"}</TableCell>
@@ -176,6 +196,19 @@ function StaffPage() {
             <Field label="Employee Code">
               <input className={inputCls} value={form.employee_code ?? ""} onChange={(e) => setForm({ ...form, employee_code: e.target.value })} />
             </Field>
+            {(isAllPropertiesMode || !!editing) && properties.length > 0 && (
+              <Field label="Property *">
+                <select
+                  className={inputCls}
+                  value={resolveConcretePropertyId(form.property_id ?? activePropertyId)}
+                  onChange={(e) => setForm({ ...form, property_id: e.target.value })}
+                >
+                  {properties.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+              </Field>
+            )}
             <Field label="Full Name *">
               <input className={inputCls} value={form.name ?? ""} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </Field>

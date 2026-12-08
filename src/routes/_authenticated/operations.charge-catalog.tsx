@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Plus, X, Loader2, Trash2, Boxes } from "lucide-react";
 import { AdminOnly } from "@/components/admin-only";
+import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import {
   listChargeCatalog, createChargeCatalog, updateChargeCatalog, deleteChargeCatalog,
   type ChargeCatalogRow,
@@ -24,9 +26,13 @@ function ChargeCatalogPage() {
 
 function Inner() {
   const qc = useQueryClient();
+  const { activePropertyId, isAllPropertiesMode } = useProperty();
   const [editing, setEditing] = useState<ChargeCatalogRow | null>(null);
   const [creating, setCreating] = useState(false);
-  const { data: rows = [], isLoading } = useQuery({ queryKey: ["charge-catalog"], queryFn: () => listChargeCatalog() });
+  const { data: rows = [], isLoading } = useQuery({
+    queryKey: ["charge-catalog", activePropertyId],
+    queryFn: () => listChargeCatalog({ propertyId: activePropertyId }),
+  });
 
   const toggle = useMutation({
     mutationFn: (r: ChargeCatalogRow) => updateChargeCatalog(r.id, { active: !r.active }),
@@ -57,6 +63,11 @@ function Inner() {
                 <div className="text-sm font-medium flex items-center gap-1.5">
                   {r.label}
                   {r.inventory_item_id && <Boxes className="h-3 w-3 text-gold" aria-label="Auto-consume linked" />}
+                  {isAllPropertiesMode && r.property_id && (
+                    <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                      {getPropertyDisplayName(r.property_id)}
+                    </span>
+                  )}
                   {!r.active && <span className="text-[10px] text-muted-foreground ml-1">(inactive)</span>}
                 </div>
                 <div className="text-[11px] text-muted-foreground">
@@ -94,9 +105,13 @@ function CatalogDialog({ row, onClose }: { row?: ChargeCatalogRow; onClose: () =
   const [taxable, setTaxable] = useState(row?.taxable ?? false);
   const [active, setActive] = useState(row?.active ?? true);
   const [mode, setMode] = useState<"per_room" | "per_booking">(row?.application_mode ?? "per_booking");
+  const { activePropertyId } = useProperty();
   const [invItemId, setInvItemId] = useState<string>(row?.inventory_item_id ?? "");
   const [autoQty, setAutoQty] = useState(String(row?.auto_consume_qty ?? 1));
-  const { data: items = [] } = useQuery({ queryKey: ["inventory-items", "active"], queryFn: () => listInventoryItems({ activeOnly: true }) });
+  const { data: items = [] } = useQuery({
+    queryKey: ["inventory-items", "active", activePropertyId],
+    queryFn: () => listInventoryItems({ activeOnly: true, propertyId: resolveConcretePropertyId(row?.property_id ?? activePropertyId) }),
+  });
 
   const save = useMutation({
     mutationFn: async () => {
@@ -107,6 +122,7 @@ function CatalogDialog({ row, onClose }: { row?: ChargeCatalogRow; onClose: () =
         application_mode: mode,
         inventory_item_id: invItemId || null,
         auto_consume_qty: invItemId ? Math.max(Number(autoQty) || 1, 0.0001) : 1,
+        property_id: resolveConcretePropertyId(row?.property_id ?? activePropertyId),
       };
       if (row) await updateChargeCatalog(row.id, payload);
       else await createChargeCatalog(payload);

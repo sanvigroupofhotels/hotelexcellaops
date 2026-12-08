@@ -1,6 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
+export type CopilotPetSize = "none" | "medium" | "large";
+
 export type CopilotDraftLeg = {
   check_in: string;
   check_out: string;
@@ -11,6 +13,13 @@ export type CopilotDraftLeg = {
   children?: number | null;
   agreed_rate?: number | null;
   gst_included?: boolean | null;
+  pet_size?: CopilotPetSize | null;
+  extra_adults?: number | null;
+  extra_bed?: number | null;
+  early_check_in?: boolean | null;
+  early_check_in_slot?: string | null;
+  late_check_out?: boolean | null;
+  late_check_out_slot?: string | null;
 };
 
 export type CopilotDraft = {
@@ -24,10 +33,22 @@ export type CopilotDraft = {
   children?: number | null;
   room_type?: string | null;
   rooms?: number | null;
-  /** Per-night rate agreed with the guest (per room). */
+  /** Per-night rate agreed with the guest (per room, excluding extras & deposit). */
   agreed_rate?: number | null;
   /** Whether agreed_rate already includes GST. */
   gst_included?: boolean | null;
+  /** Pet size for surcharge (medium = ₹750/night, large = ₹1,000/night). */
+  pet_size?: CopilotPetSize | null;
+  /** Additional extra adults per room (when explicitly specified). */
+  extra_adults?: number | null;
+  /** Number of extra beds per room. */
+  extra_bed?: number | null;
+  /** Early check-in flag & slot key. */
+  early_check_in?: boolean | null;
+  early_check_in_slot?: string | null;
+  /** Late check-out flag & slot key. */
+  late_check_out?: boolean | null;
+  late_check_out_slot?: string | null;
   /** Staggered / multi-leg itinerary rows for group or split-date bookings. */
   legs?: CopilotDraftLeg[] | null;
   /** Refundable security deposit amount (₹, 0% GST). */
@@ -37,6 +58,17 @@ export type CopilotDraft = {
   /** Advance payment mode ("Cash" | "UPI" | "Card" | "Bank Transfer"). */
   advance_mode?: string | null;
 };
+
+export function normalizeCopilotPetSize(raw?: unknown): CopilotPetSize {
+  if (raw == null) return "none";
+  const s = String(raw).trim().toLowerCase();
+  if (!s || s === "none" || s === "no" || s === "0" || s === "false") return "none";
+  if (s.includes("large") || s.includes("1000") || s === "lg") return "large";
+  if (s.includes("medium") || s.includes("750") || s.includes("pet") || s === "yes" || s === "1" || s === "true") {
+    return "medium";
+  }
+  return "none";
+}
 
 export function normalizeCopilotRoomType(raw?: string | null, availableCategories?: string[]): string {
   const s = String(raw ?? "").trim().toLowerCase();
@@ -147,14 +179,26 @@ Decide intent:
 
 For create:
 Required: guest_name, phone (10-digit Indian mobile, digits only), check_in, check_out (YYYY-MM-DD, check_out on or after check_in; resolve "tomorrow", "Nov 5", "2 nights"). Staff may book same-day Day-Use / Transit: today 9 AM to 1 PM means both dates are today, expected_arrival_time "09:00", expected_departure_time "13:00". Never turn a same-day request into an overnight stay. Default day-use expected_departure_time to "18:00" unless staff specify another time.
-Also required: agreed_rate (per-night, per-room price agreed, number) and gst_included (true if tax-inclusive, false if extra). If agreed_rate is missing on a single-room booking, ask "What rate did you agree per night with the guest, and does it include GST?". For multi-leg group bookings where staff didn't mention a negotiated rate or say "rack rate"/"standard rate", set agreed_rate to 0 and gst_included true.
-Multi-leg & group bookings: If staff describe multiple dates or mixed categories, populate draft.legs as an array of {check_in, check_out, room_type, rooms, adults_per_room, extra_adults_per_room, children, agreed_rate, gst_included} using ONLY this property's room categories (${categories.join(", ")}), set draft.check_in = min check_in, draft.check_out = max check_out, draft.security_deposit, draft.advance_paid, and draft.advance_mode (normalize PhonePe/GPay/Paytm to "UPI").
+Also required: agreed_rate (pure per-night, per-room room tariff agreed — do NOT add pet charges or security deposit into agreed_rate) and gst_included (true if tax-inclusive, false if extra). If agreed_rate is missing on a single-room booking, ask "What rate did you agree per night with the guest, and does it include GST?". For multi-leg group bookings where staff didn't mention a negotiated rate or say "rack rate"/"standard rate", set agreed_rate to 0 and gst_included true.
+Universal Extras, Pets, Times & Financial Separation (applies across ALL properties):
+- Pet extraction:
+  * If guest mentions a pet with Extra Pet Charge ₹1,000 / 1000/- or a large dog/pet -> set draft.pet_size = "large".
+  * If guest mentions a pet with Extra Pet Charge ₹750 / 750/- or # of Pets: 1 without specifying ₹1,000 -> set draft.pet_size = "medium".
+  * Otherwise -> "none".
+- Early Check-In / Late Check-Out / Extra Bed / Extra Adults:
+  * Set draft.early_check_in (boolean), draft.early_check_in_slot ("6am_8am" | "8am_10am" | "10am_12pm" | null), draft.late_check_out (boolean), draft.late_check_out_slot ("11am_2pm" | "2pm_5pm" | "after_5pm" | null), draft.extra_bed (integer), draft.extra_adults (integer).
+- Arrival / Departure time phrases: extract HH:MM 24h strings (e.g. "1 pm or later" -> expected_arrival_time: "13:00", "9:30 am" -> "09:30").
+- Room Tariff vs Security Deposit vs Advance:
+  * "Room Tarriff : 2500/-" (or "Tariff 2500") -> agreed_rate: 2500 (pure room rate; extras add on top automatically).
+  * "Security deposit: 1000/- (refundable after check-out)" -> security_deposit: 1000 (0% GST refundable folio deposit, separate from accommodation revenue).
+  * "Adv paid : 2500/-" -> advance_paid: 2500, advance_mode (normalize PhonePe/GPay/Paytm to "UPI").
+Multi-leg & group bookings: If staff describe multiple dates or mixed categories, populate draft.legs as an array of {check_in, check_out, room_type, rooms, adults_per_room, extra_adults_per_room, children, agreed_rate, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot} using ONLY this property's room categories (${categories.join(", ")}), set draft.check_in = min check_in, draft.check_out = max check_out, draft.security_deposit, draft.advance_paid, and draft.advance_mode.
 Always reply in the same language the staff used (Telugu script for Telugu, Devanagari for Hindi).
-Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}"), rooms (1), security_deposit (0), advance_paid (0).
+Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}"), rooms (1), pet_size ("none"), extra_adults (0), extra_bed (0), early_check_in (false), late_check_out (false), security_deposit (0), advance_paid (0).
 Current draft so far: ${JSON.stringify(data.draft ?? {})}. Merge new info into it; later messages override earlier values.
 If all required fields are present, reply with a one-line summary and say "Tap Confirm to create."
 For any state-modifying operation, reply briefly explaining what the preview card is ready for.
-Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, gst_included, legs, security_deposit, advance_paid, advance_mode}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
+Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, legs, security_deposit, advance_paid, advance_mode}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
 }
 
 /**
@@ -233,6 +277,13 @@ export const copilotParse = createServerFn({ method: "POST" })
             children: l.children != null ? Math.max(0, Math.floor(Number(l.children))) : 0,
             agreed_rate: l.agreed_rate != null && Number(l.agreed_rate) >= 0 ? Math.round(Number(l.agreed_rate)) : null,
             gst_included: l.gst_included == null ? null : (l.gst_included === true || String(l.gst_included) === "true"),
+            pet_size: l.pet_size != null ? normalizeCopilotPetSize(l.pet_size) : null,
+            extra_adults: l.extra_adults != null ? Math.max(0, Math.floor(Number(l.extra_adults) || 0)) : null,
+            extra_bed: l.extra_bed != null ? Math.max(0, Math.floor(Number(l.extra_bed) || 0)) : null,
+            early_check_in: l.early_check_in == null ? null : Boolean(l.early_check_in),
+            early_check_in_slot: l.early_check_in_slot ? String(l.early_check_in_slot).slice(0, 32) : null,
+            late_check_out: l.late_check_out == null ? null : Boolean(l.late_check_out),
+            late_check_out_slot: l.late_check_out_slot ? String(l.late_check_out_slot).slice(0, 32) : null,
           }));
         if (d.legs.length > 0) {
           d.check_in = d.legs.reduce((min, l) => (l.check_in < min ? l.check_in : min), d.legs[0].check_in);
@@ -241,6 +292,11 @@ export const copilotParse = createServerFn({ method: "POST" })
           d.adults = d.legs.reduce((s, l) => s + l.rooms * (l.adults_per_room ?? 2), 0);
         }
       }
+      d.pet_size = normalizeCopilotPetSize(d.pet_size);
+      if (d.extra_adults != null) d.extra_adults = Math.max(0, Math.floor(Number(d.extra_adults) || 0));
+      if (d.extra_bed != null) d.extra_bed = Math.max(0, Math.floor(Number(d.extra_bed) || 0));
+      if (d.early_check_in != null) d.early_check_in = Boolean(d.early_check_in);
+      if (d.late_check_out != null) d.late_check_out = Boolean(d.late_check_out);
       if (d.security_deposit != null) d.security_deposit = Math.max(0, Math.round(Number(d.security_deposit) || 0));
       if (d.advance_paid != null) d.advance_paid = Math.max(0, Math.round(Number(d.advance_paid) || 0));
       if (d.advance_mode) {

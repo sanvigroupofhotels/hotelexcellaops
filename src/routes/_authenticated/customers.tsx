@@ -18,6 +18,7 @@ import {
 import { cn, toLocalYMD } from "@/lib/utils";
 import { toast } from "sonner";
 import { useUserRole } from "@/hooks/use-role";
+import { scopedPropertyFilter, useProperty } from "@/context/property-context";
 import { CustomerEditDialog } from "@/components/customer-edit-dialog";
 import { phoneToWaDigits } from "@/lib/phone";
 import {
@@ -36,11 +37,18 @@ type Tab = "all" | "leads" | "customers" | "repeat" | "lost";
 function CustomersPage() {
   const qc = useQueryClient();
   const { isAdmin } = useUserRole();
+  const { activePropertyId } = useProperty();
   useRealtimeInvalidate(["customers", "quotes", "leads"], ["customers", "quotes", "leads"], "customers");
   const { data: customers = [], isLoading } = useQuery({ queryKey: ["customers"], queryFn: listCustomers });
-  const { data: quotes = [] } = useQuery({ queryKey: ["quotes"], queryFn: listQuotes });
+  const { data: quotes = [] } = useQuery({
+    queryKey: ["quotes", activePropertyId],
+    queryFn: () => listQuotes(),
+  });
   const fetchLeads = useServerFn(listLeads);
-  const { data: leads = [] } = useQuery({ queryKey: ["leads"], queryFn: () => fetchLeads() });
+  const { data: leads = [] } = useQuery({
+    queryKey: ["leads", activePropertyId],
+    queryFn: () => fetchLeads({ data: { property_id: scopedPropertyFilter(activePropertyId) } }),
+  });
   const markLost = useServerFn(markLeadLost);
   const reopen = useServerFn(reopenLead);
   const [q, setQ] = useState("");
