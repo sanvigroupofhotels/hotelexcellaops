@@ -91,7 +91,7 @@ export function StartupSplashContent({
   return (
     <div className="startup-splash" aria-hidden="true" data-startup-splash data-property-id={resolvedId}>
       <div className="startup-splash-content">
-        <div className="flex h-24 w-24 items-center justify-center rounded-2xl border border-gold/40 bg-card/90 shadow-2xl shadow-gold/20 backdrop-blur-md">
+        <div className="startup-badge-mark flex h-24 w-24 items-center justify-center rounded-2xl border border-gold/40 bg-card/90 shadow-2xl shadow-gold/20 backdrop-blur-md">
           <span className="font-serif text-3xl font-bold tracking-widest text-gold">{monogram}</span>
         </div>
         <span className="startup-rule" />
@@ -122,7 +122,7 @@ export function PropertyStartupSplash({
     const key = startupRevealKeyForProperty(propertyId);
     if (reduced || !claimStartupReveal(window.sessionStorage, key)) return;
     setVisible(true);
-    const timer = window.setTimeout(() => setVisible(false), 2200);
+    const timer = window.setTimeout(() => setVisible(false), 2500);
     return () => window.clearTimeout(timer);
   }, [propertyId]);
 
@@ -162,7 +162,7 @@ export function StartupSplash() {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (reduced || !claimStartupReveal(window.sessionStorage, startupRevealKeyForProperty(pid))) return;
     setVisible(true);
-    const timer = window.setTimeout(() => setVisible(false), 2200);
+    const timer = window.setTimeout(() => setVisible(false), 2500);
     return () => window.clearTimeout(timer);
     // Root stays mounted across navigation; redirects must not restart the reveal.
   }, []);

@@ -34,6 +34,7 @@ import { PortalPaymentOptions, type PortalPaymentChoice } from "@/components/por
 import { GuestDocumentsDialog } from "@/components/guest-documents-dialog";
 import { InvoiceDialog } from "@/components/invoice-dialog";
 import { PropertyStartupSplash } from "@/components/startup-splash";
+import { setBrowserTabBranding } from "@/lib/dynamic-favicon";
 import { formatGuestParty } from "@/lib/pricing";
 import {
   DEFAULT_PROPERTY_ID,
@@ -140,11 +141,11 @@ function GuestPortal() {
 
   useEffect(() => {
     if (typeof document === "undefined" || !q.data) return;
-    document.title = `${propertyName} — Guest Portal`;
+    setBrowserTabBranding(bookingPropertyId, propertyName, b.property?.logoUrl);
     const desc = `${propertyName} guest booking, payments, documents and tax invoices.`;
     const metaDesc = document.querySelector('meta[name="description"]');
     if (metaDesc) metaDesc.setAttribute("content", desc);
-  }, [propertyName, q.data]);
+  }, [bookingPropertyId, propertyName, b.property?.logoUrl, q.data]);
 
   const docs = (docsQ.data ?? []) as any[];
   const hasVerifiedDoc = docs.some((d) => !!d.verified_at);
@@ -178,6 +179,7 @@ function GuestPortal() {
       propertyId={bookingPropertyId}
       property={{
         name: propertyName,
+        code: b.property?.code ?? getPropertyDomainConfig(bookingPropertyId).code,
         logoUrl: b.property?.logoUrl ?? null,
       }}
     />
