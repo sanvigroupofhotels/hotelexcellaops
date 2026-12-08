@@ -8,7 +8,7 @@ import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { resolveRate, isWeekend } from "@/lib/rates";
-import { ChevronLeft, ChevronRight, Loader2, Settings2, Calendar as CalendarIcon, X, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, Settings2, Calendar as CalendarIcon, X, Trash2, Plus } from "lucide-react";
 import { cn, toLocalYMD } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -42,6 +42,7 @@ function RatesContent() {
   const activeRoomTypes = usePropertyRoomTypes();
   const [cursor, setCursor] = useState(() => { const d = new Date(); d.setDate(1); return d; });
   const [defaultsFor, setDefaultsFor] = useState<string | null>(null);
+  const [addCatOpen, setAddCatOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [editCell, setEditCell] = useState<{ room_type: string; date: string } | null>(null);
 
@@ -79,6 +80,12 @@ function RatesContent() {
           <button onClick={() => { const d = new Date(); d.setDate(1); setCursor(d); }} className="px-3 py-1.5 rounded-md border border-border text-xs hover:border-gold/40">Today</button>
         </div>
         <div className="flex items-center gap-2">
+          <button
+            onClick={() => setAddCatOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md gold-gradient text-charcoal px-3 py-1.5 text-xs font-medium hover:opacity-90"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Category / Rate
+          </button>
           <button onClick={() => setBulkOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-gold/40 bg-gold-soft text-gold px-3 py-1.5 text-xs hover:bg-gold/20">
             <CalendarIcon className="h-3.5 w-3.5" /> Bulk Apply
           </button>
@@ -161,10 +168,100 @@ function RatesContent() {
         <div className="flex items-center gap-1.5"><span className="inline-block w-4 h-4 rounded bg-muted/50 border border-border" /> Weekend (Fri / Sat)</div>
       </div>
 
-      {defaultsFor && <DefaultsDialog propertyId={propertyId} roomTypes={activeRoomTypes} room_type={defaultsFor} existing={rateByRoom[defaultsFor]} onClose={() => { setDefaultsFor(null); qc.invalidateQueries({ queryKey: ["room-rates"] }); }} />}
+      {addCatOpen && (
+        <AddCategoryRateDialog
+          propertyId={propertyId}
+          onClose={() => {
+            setAddCatOpen(false);
+            qc.invalidateQueries({ queryKey: ["room-rates", propertyId] });
+            qc.invalidateQueries({ queryKey: ["room-rates"] });
+          }}
+        />
+      )}
+      {defaultsFor && <DefaultsDialog propertyId={propertyId} roomTypes={activeRoomTypes} room_type={defaultsFor} existing={rateByRoom[defaultsFor]} onClose={() => { setDefaultsFor(null); qc.invalidateQueries({ queryKey: ["room-rates", propertyId] }); qc.invalidateQueries({ queryKey: ["room-rates"] }); }} />}
       {bulkOpen && <BulkDialog roomTypes={activeRoomTypes} onClose={() => { setBulkOpen(false); qc.invalidateQueries({ queryKey: ["rate-overrides"] }); }} />}
       {editCell && <CellDialog cell={editCell} existing={overrides.find((o) => o.room_type === editCell.room_type && o.date === editCell.date)} onClose={() => { setEditCell(null); qc.invalidateQueries({ queryKey: ["rate-overrides"] }); }} />}
     </div>
+  );
+}
+
+function AddCategoryRateDialog({ propertyId, onClose }: { propertyId: string; onClose: () => void }) {
+  const [name, setName] = useState("");
+  const [def, setDef] = useState("");
+  const [wk, setWk] = useState("");
+  const [we, setWe] = useState("");
+  const save = useMutation({
+    mutationFn: () => {
+      const cleanName = name.trim();
+      const baseRate = Number(def);
+      if (!cleanName) throw new Error("Category name is required");
+      if (!Number.isFinite(baseRate) || baseRate <= 0) throw new Error("Enter a valid default base rate greater than ₹0");
+      return upsertRoomRate({
+        room_type: cleanName,
+        default_rate: Math.round(baseRate),
+        weekday_rate: wk.trim() === "" ? null : Math.round(Number(wk) || 0),
+        weekend_rate: we.trim() === "" ? null : Math.round(Number(we) || 0),
+      }, propertyId);
+    },
+    onSuccess: () => {
+      toast.success("Category rate added");
+      onClose();
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not save category rate"),
+  });
+
+  return (
+    <Dialog onClose={onClose} title="Add Room Category / Rate">
+      <Field label="Category Name">
+        <input
+          className={inputCls}
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="e.g. Executive Suite, Deluxe Triple"
+        />
+      </Field>
+      <Field label="Default Base Rate (₹/night)">
+        <input
+          className={inputCls}
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          value={def}
+          onChange={(e) => setDef(e.target.value)}
+          placeholder="e.g. 3200"
+        />
+      </Field>
+      <Field label="Weekday Rate (₹, optional)">
+        <input
+          className={inputCls}
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          value={wk}
+          placeholder="Falls back to default"
+          onChange={(e) => setWk(e.target.value)}
+        />
+      </Field>
+      <Field label="Weekend Rate (₹, optional)">
+        <input
+          className={inputCls}
+          type="text"
+          inputMode="numeric"
+          pattern="[0-9]*"
+          value={we}
+          placeholder="Falls back to default"
+          onChange={(e) => setWe(e.target.value)}
+        />
+      </Field>
+      <button
+        onClick={() => save.mutate()}
+        disabled={save.isPending || !name.trim() || !def.trim()}
+        className="w-full gold-gradient text-charcoal rounded-md px-3 py-2 text-xs font-medium disabled:opacity-60"
+      >
+        {save.isPending ? "Saving…" : "Save Category Rate"}
+      </button>
+    </Dialog>
   );
 }
 

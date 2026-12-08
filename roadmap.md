@@ -1,5 +1,10 @@
 # Roadmap
 
+## Current request — Dedicated "Rooms & Rates" Sidebar Section & Fully Dynamic Categories
+- [x] Added Admin/Owner-only **Rooms & Rates** expandable navigation section (`src/components/app-sidebar.tsx`) with **Room Master** (`/rooms`) and **Rates & Pricing** (`/rates`) using `isGroupSectionActive()` child-route highlighting.
+- [x] Removed `ORIGINAL_PROPERTY_ID` bypass in `usePropertyRoomTypes()` (`src/hooks/use-property-room-types.ts`) so Hotel Excella, Hotel The Sunrise Inn, and any future hotel load sellable categories directly from `room_rates`.
+- [x] Added **Add Category / Rate** + `AddCategoryRateDialog` (`src/routes/_authenticated/rates.tsx`) and `+ Custom Category` creation in Room Master (`src/routes/_authenticated/rooms.tsx`) replacing legacy `["Oak", "Mapple"]` fallbacks, covered by `tests/rooms-and-rates-sidebar.test.ts`.
+
 ## Current request — Universal Property & Brand Parameterization + One-Click Security Deposit Action
 - [x] Parameterized property domain/link resolution (`buildPropertyDomainConfig()`, `registerDynamicProperties()` in `src/lib/property-domain.ts`), branding monogram/identity resolution (`derivePropertyMonogram()`, `resolvePropertyBranding()` in `src/lib/branding.ts`), and added `usePropertyBranding()` (`src/hooks/use-property-branding.ts`) so newly added `properties` table rows work zero-code without Excella cross-leakage.
 - [x] Replaced hardcoded `"Hotel Excella"` / `"HE"` / `"H"` branding in `<BrandHeader />` (`app-sidebar.tsx`), `Topbar`, `BookingCard` (`bookings_.$id.tsx`), `quotes-api.ts`, `share-quote.ts`, `whatsapp-pitch.ts`, `whatsapp-booking.tsx`, `night-audit-stepper.tsx`, `salary.tsx`, and `portal.$token.tsx` (Order Food now adapts to `websiteUrl` or WhatsApp room service for any property).

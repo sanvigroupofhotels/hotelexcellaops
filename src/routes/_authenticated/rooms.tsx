@@ -136,6 +136,8 @@ function Stat({ label, value }: { label: string; value: number }) {
   );
 }
 
+const CUSTOM_CATEGORY_VALUE = "__custom__";
+
 function RoomForm({ initial, roomTypeOptions, onCancel, onSave, onDelete, pending }: {
   initial?: RoomRow;
   roomTypeOptions: string[];
@@ -144,11 +146,15 @@ function RoomForm({ initial, roomTypeOptions, onCancel, onSave, onDelete, pendin
   onDelete?: () => void;
   pending?: boolean;
 }) {
-  const options = Array.from(new Set([...(roomTypeOptions.length ? roomTypeOptions : ["Oak", "Mapple"]), ...(initial?.room_type ? [initial.room_type] : [])]));
+  const options = Array.from(new Set([...roomTypeOptions, ...(initial?.room_type ? [initial.room_type] : [])])).filter(Boolean);
   const [number, setNumber] = useState(initial?.room_number ?? "");
   const [floor, setFloor] = useState(initial?.floor ?? 1);
-  const [type, setType] = useState(initial?.room_type ?? options[0] ?? "Oak");
+  const [type, setType] = useState(initial?.room_type ?? options[0] ?? "");
+  const [customMode, setCustomMode] = useState(options.length === 0);
+  const [customType, setCustomType] = useState(options.length === 0 ? (initial?.room_type ?? "") : "");
   const [active, setActive] = useState(initial?.active ?? true);
+  const resolvedType = (customMode ? customType : type).trim();
+
   return (
     <div className="luxe-card rounded-xl p-4 space-y-3 col-span-full">
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -160,10 +166,44 @@ function RoomForm({ initial, roomTypeOptions, onCancel, onSave, onDelete, pendin
             onChange={(e) => { const raw = e.target.value.replace(/[^0-9]/g, ""); setFloor(raw === "" ? 0 : Number(raw)); }}
             onBlur={() => { if (!floor) setFloor(1); }} />
         </label>
-        <label className="block"><span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Type</span>
-          <select className={inputCls} value={type} onChange={(e) => setType(e.target.value)}>
-            {options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
-          </select>
+        <label className="block"><span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Category</span>
+          {!customMode ? (
+            <select
+              className={inputCls}
+              value={type}
+              onChange={(e) => {
+                if (e.target.value === CUSTOM_CATEGORY_VALUE) {
+                  setCustomMode(true);
+                  setCustomType("");
+                } else {
+                  setType(e.target.value);
+                }
+              }}
+            >
+              {options.map((opt) => <option key={opt} value={opt}>{opt}</option>)}
+              <option value={CUSTOM_CATEGORY_VALUE}>+ Custom Category…</option>
+            </select>
+          ) : (
+            <div className="flex gap-1.5">
+              <input
+                className={inputCls}
+                value={customType}
+                onChange={(e) => setCustomType(e.target.value)}
+                placeholder="e.g. Executive Suite"
+                autoFocus
+              />
+              {options.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCustomMode(false)}
+                  className="px-2 rounded-md border border-border text-xs text-muted-foreground hover:text-foreground shrink-0"
+                  title="Pick existing category"
+                >
+                  List
+                </button>
+              )}
+            </div>
+          )}
         </label>
         <label className="flex items-center gap-2 pt-5">
           <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
@@ -171,8 +211,8 @@ function RoomForm({ initial, roomTypeOptions, onCancel, onSave, onDelete, pendin
         </label>
       </div>
       <div className="flex gap-2">
-        <button onClick={() => onSave({ room_number: number.trim(), floor, room_type: type, active })}
-          disabled={!number.trim() || pending}
+        <button onClick={() => onSave({ room_number: number.trim(), floor, room_type: resolvedType, active })}
+          disabled={!number.trim() || !resolvedType || pending}
           className="inline-flex items-center gap-1 rounded-md gold-gradient px-3 py-1.5 text-xs font-medium text-charcoal disabled:opacity-60">
           {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />} Save
         </button>
