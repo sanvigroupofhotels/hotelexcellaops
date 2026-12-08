@@ -32,6 +32,7 @@ export type Database = {
           occurred_at: string
           page: string
           property_id: string | null
+          property_key: string | null
           source: string
           summary: string | null
         }
@@ -53,6 +54,7 @@ export type Database = {
           occurred_at?: string
           page: string
           property_id?: string | null
+          property_key?: string | null
           source?: string
           summary?: string | null
         }
@@ -73,10 +75,19 @@ export type Database = {
           occurred_at?: string
           page?: string
           property_id?: string | null
+          property_key?: string | null
           source?: string
           summary?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "activity_log_property_key_fkey"
+            columns: ["property_key"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       app_settings: {
         Row: {
@@ -1208,6 +1219,7 @@ export type Database = {
           inventory_item_id: string | null
           key: string
           label: string
+          property_id: string
           sort_order: number
           taxable: boolean
           updated_at: string
@@ -1224,6 +1236,7 @@ export type Database = {
           inventory_item_id?: string | null
           key: string
           label: string
+          property_id?: string
           sort_order?: number
           taxable?: boolean
           updated_at?: string
@@ -1239,6 +1252,7 @@ export type Database = {
           inventory_item_id?: string | null
           key?: string
           label?: string
+          property_id?: string
           sort_order?: number
           taxable?: boolean
           updated_at?: string
@@ -1250,6 +1264,13 @@ export type Database = {
             columns: ["inventory_item_id"]
             isOneToOne: false
             referencedRelation: "inventory_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "charge_catalog_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
             referencedColumns: ["id"]
           },
         ]
@@ -2270,6 +2291,7 @@ export type Database = {
           name: string
           photo_path: string | null
           preferred_vendor_id: string | null
+          property_id: string
           show_in_housekeeping: boolean
           unit: string
           updated_at: string
@@ -2289,6 +2311,7 @@ export type Database = {
           name: string
           photo_path?: string | null
           preferred_vendor_id?: string | null
+          property_id?: string
           show_in_housekeeping?: boolean
           unit?: string
           updated_at?: string
@@ -2307,6 +2330,7 @@ export type Database = {
           name?: string
           photo_path?: string | null
           preferred_vendor_id?: string | null
+          property_id?: string
           show_in_housekeeping?: boolean
           unit?: string
           updated_at?: string
@@ -2314,17 +2338,24 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "inventory_items_auto_consume_catalog_key_fkey"
-            columns: ["auto_consume_catalog_key"]
-            isOneToOne: false
-            referencedRelation: "charge_catalog"
-            referencedColumns: ["key"]
-          },
-          {
             foreignKeyName: "inventory_items_preferred_vendor_id_fkey"
             columns: ["preferred_vendor_id"]
             isOneToOne: false
             referencedRelation: "vendors"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inventory_items_property_catalog_key_fkey"
+            columns: ["property_id", "auto_consume_catalog_key"]
+            isOneToOne: false
+            referencedRelation: "charge_catalog"
+            referencedColumns: ["property_id", "key"]
+          },
+          {
+            foreignKeyName: "inventory_items_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
             referencedColumns: ["id"]
           },
         ]
@@ -2342,6 +2373,7 @@ export type Database = {
           item_id: string
           notes: string | null
           occurred_at: string
+          property_id: string
           reason: Database["public"]["Enums"]["inventory_movement_reason"]
           source_id: string | null
           source_type: string | null
@@ -2362,6 +2394,7 @@ export type Database = {
           item_id: string
           notes?: string | null
           occurred_at?: string
+          property_id?: string
           reason: Database["public"]["Enums"]["inventory_movement_reason"]
           source_id?: string | null
           source_type?: string | null
@@ -2381,6 +2414,7 @@ export type Database = {
           item_id?: string
           notes?: string | null
           occurred_at?: string
+          property_id?: string
           reason?: Database["public"]["Enums"]["inventory_movement_reason"]
           source_id?: string | null
           source_type?: string | null
@@ -2394,6 +2428,13 @@ export type Database = {
             columns: ["item_id"]
             isOneToOne: false
             referencedRelation: "inventory_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inventory_movements_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
             referencedColumns: ["id"]
           },
           {
@@ -2963,6 +3004,7 @@ export type Database = {
           pending_check_ins_resolved: number
           pending_check_outs_resolved: number
           previous_business_date: string | null
+          property_id: string
           user_id: string | null
         }
         ComputedFields: never
@@ -2976,6 +3018,7 @@ export type Database = {
           pending_check_ins_resolved?: number
           pending_check_outs_resolved?: number
           previous_business_date?: string | null
+          property_id?: string
           user_id?: string | null
         }
         Update: {
@@ -2988,9 +3031,18 @@ export type Database = {
           pending_check_ins_resolved?: number
           pending_check_outs_resolved?: number
           previous_business_date?: string | null
+          property_id?: string
           user_id?: string | null
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "night_audit_runs_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       night_audit_sessions: {
         Row: {
@@ -3004,6 +3056,7 @@ export type Database = {
           opened_at: string
           opened_by_id: string | null
           opened_by_name: string | null
+          property_id: string
           reopen_reason: string | null
           status: string
           totals: NonNullable<Json>
@@ -3021,6 +3074,7 @@ export type Database = {
           opened_at?: string
           opened_by_id?: string | null
           opened_by_name?: string | null
+          property_id?: string
           reopen_reason?: string | null
           status?: string
           totals?: NonNullable<Json>
@@ -3037,12 +3091,21 @@ export type Database = {
           opened_at?: string
           opened_by_id?: string | null
           opened_by_name?: string | null
+          property_id?: string
           reopen_reason?: string | null
           status?: string
           totals?: NonNullable<Json>
           updated_at?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "night_audit_sessions_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       notifications: {
         Row: {
@@ -3055,7 +3118,7 @@ export type Database = {
           id: string
           metadata: NonNullable<Json>
           priority: string
-          property_id: string | null
+          property_id: string
           read_at: string | null
           status: string
           title: string
@@ -3074,7 +3137,7 @@ export type Database = {
           id?: string
           metadata?: NonNullable<Json>
           priority?: string
-          property_id?: string | null
+          property_id?: string
           read_at?: string | null
           status?: string
           title: string
@@ -3092,7 +3155,7 @@ export type Database = {
           id?: string
           metadata?: NonNullable<Json>
           priority?: string
-          property_id?: string | null
+          property_id?: string
           read_at?: string | null
           status?: string
           title?: string
@@ -4204,6 +4267,7 @@ export type Database = {
           mobile: string | null
           monthly_salary: number | null
           name: string
+          property_id: string
           updated_at: string
           user_id: string
         }
@@ -4225,6 +4289,7 @@ export type Database = {
           mobile?: string | null
           monthly_salary?: number | null
           name: string
+          property_id?: string
           updated_at?: string
           user_id: string
         }
@@ -4245,10 +4310,19 @@ export type Database = {
           mobile?: string | null
           monthly_salary?: number | null
           name?: string
+          property_id?: string
           updated_at?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "staff_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       staff_attendance: {
         Row: {
@@ -4364,6 +4438,7 @@ export type Database = {
           id: string
           notes: string | null
           priority: string
+          property_id: string
           quote_id: string | null
           status: string
           title: string
@@ -4380,6 +4455,7 @@ export type Database = {
           id?: string
           notes?: string | null
           priority?: string
+          property_id?: string
           quote_id?: string | null
           status?: string
           title: string
@@ -4395,6 +4471,7 @@ export type Database = {
           id?: string
           notes?: string | null
           priority?: string
+          property_id?: string
           quote_id?: string | null
           status?: string
           title?: string
@@ -4408,6 +4485,13 @@ export type Database = {
             columns: ["customer_id"]
             isOneToOne: false
             referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "tasks_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
             referencedColumns: ["id"]
           },
           {

@@ -1,5 +1,5 @@
 import { db, type Db } from "@/lib/db";
-import { resolveConcretePropertyId } from "@/context/property-context";
+import { getRawActivePropertyIdSnapshot, resolveConcretePropertyId, scopedPropertyFilter } from "@/context/property-context";
 import { toLocalYMD } from "@/lib/utils";
 
 /**
@@ -217,6 +217,7 @@ export async function bulkSetStatus(
 
 export interface NightAuditRun {
   id: string;
+  property_id: string;
   actor_name: string | null;
   mode: string;
   previous_business_date: string | null;
@@ -227,12 +228,15 @@ export interface NightAuditRun {
   created_at: string;
 }
 
-export async function listNightAuditRuns(limit = 200): Promise<NightAuditRun[]> {
-  const { data, error } = await db()
+export async function listNightAuditRuns(limit = 200, propertyId: string = getRawActivePropertyIdSnapshot(), client: Db = db()): Promise<NightAuditRun[]> {
+  let query = client
     .from("night_audit_runs" as any)
     .select("*")
     .order("created_at", { ascending: false })
     .limit(limit);
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) query = query.eq("property_id", scoped);
+  const { data, error } = await query;
   if (error) throw error;
   return (data ?? []) as any;
 }

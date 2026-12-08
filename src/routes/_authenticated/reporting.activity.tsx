@@ -15,6 +15,14 @@ import { downloadCSV } from "@/lib/csv";
 import { Download, Loader2 } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/reporting/activity")({
+  head: () => ({ meta: [
+    { title: "Activity Tracking | HEOS" },
+    { name: "description", content: "Review hotel-scoped staff actions and operational history in HEOS." },
+    { property: "og:title", content: "Activity Tracking | HEOS" },
+    { property: "og:description", content: "Review hotel-scoped staff actions and operational history in HEOS." },
+    { property: "og:type", content: "website" },
+    { name: "twitter:card", content: "summary" },
+  ] }),
   component: ActivityTracking,
 });
 
@@ -32,7 +40,7 @@ type Row = {
   summary: string | null;
   source: string;
   correlation_id: string | null;
-  property_id?: string | null;
+  property_key?: string | null;
   before_state: any;
   after_state: any;
   metadata: any;
@@ -90,7 +98,7 @@ function ActivityTracking() {
         .order("occurred_at", { ascending: false })
         .limit(500);
       const scoped = scopedPropertyFilter(activePropertyId);
-      if (scoped) q = q.eq("property_id", scoped);
+      if (scoped) q = q.eq("property_key", scoped);
       if (source !== "all") q = q.eq("source", source);
       if (action.trim()) q = q.ilike("action", `%${action.trim()}%`);
       if (page.trim()) q = q.ilike("page", `%${page.trim()}%`);
@@ -207,9 +215,9 @@ function ActivityTracking() {
                     <td className="p-3 whitespace-nowrap">{new Date(r.occurred_at).toLocaleString()}</td>
                     {isAllPropertiesMode && (
                       <td className="p-3 whitespace-nowrap">
-                        {r.property_id ? (
+                        {r.property_key ? (
                           <Badge variant="outline" className="border-gold/30 text-gold">
-                            {getPropertyDisplayName(r.property_id)}
+                            {getPropertyDisplayName(r.property_key)}
                           </Badge>
                         ) : "—"}
                       </td>

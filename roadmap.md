@@ -199,3 +199,7 @@
 - [x] Daily purge of integration sync logs older than 24h; old schedule logs cleared; FabHotels/Booking.com lead sources confirmed present
 - [ ] WhatsApp booking form fixes (garbled characters, share image, FAQ/sticky polish)
 - [ ] Housekeeping role scope; GST calculator, UPI QR, stay quote (later, with multi-property/SaaS)
+
+## Post-merge live activation
+- [x] Activated pending notification and operational property isolation; replaced incompatible legacy activity setup safely.
+- [x] Verified live Sunrise staff isolation, admin All Properties screens, activity read-back and TSIB-BC05D9 TSI splash using a temporary test account; 390 tests passed (one existing skipped).

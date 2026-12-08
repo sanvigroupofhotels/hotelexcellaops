@@ -253,6 +253,27 @@
       "when": 1796708000000,
       "tag": "0035_comprehensive_multi_property_isolation",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796737117552,
+      "tag": "0036_activate_property_operations_compatible_activity",
+      "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796737229532,
+      "tag": "0037_complete_related_property_guards",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796737308586,
+      "tag": "0038_scope_legacy_night_audit_runs",
+      "breakpoints": true
     }
   ]
 }

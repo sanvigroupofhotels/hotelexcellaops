@@ -90,9 +90,11 @@ export async function logActivity(input: LogActivityInput): Promise<void> {
       p_summary: input.summary ?? null,
       p_before: (input.before ?? null) as any,
       p_after: (input.after ?? null) as any,
-      p_metadata: (input.metadata ?? null) as any,
+      p_metadata: { ...input.metadata, property_id: resolvedPropertyId },
       p_source: input.source ?? "manual",
-      p_property_id: resolvedPropertyId,
+      // The legacy RPC accepts a UUID here. Hotel text keys are resolved by
+      // the activity trigger from metadata into activity_log.property_key.
+      p_property_id: null,
       p_correlation_id: input.correlation_id ?? null,
     } as any);
   } catch {

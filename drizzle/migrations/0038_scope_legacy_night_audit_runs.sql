@@ -1,0 +1,3 @@
+ALTER TABLE public.night_audit_runs ADD COLUMN IF NOT EXISTS property_id text NOT NULL DEFAULT 'hotel-excella' REFERENCES public.properties(id);
+CREATE INDEX IF NOT EXISTS night_audit_runs_property_created_idx ON public.night_audit_runs(property_id,created_at DESC);
+CREATE POLICY "Restrict night_audit_runs to assigned property" ON public.night_audit_runs AS RESTRICTIVE FOR ALL TO authenticated USING(public.has_property_access(property_id)) WITH CHECK(public.has_property_access(property_id));

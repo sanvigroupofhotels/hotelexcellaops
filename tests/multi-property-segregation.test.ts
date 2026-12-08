@@ -54,7 +54,7 @@ import { listMovements as realListMovements } from "@/lib/inventory-movements";
 import { listChargeCatalog } from "@/lib/charge-catalog-api";
 import { listBatches } from "@/lib/laundry-batches-api";
 import { listTasks } from "@/lib/tasks-api";
-import { businessDateSettingKey } from "@/lib/night-audit-api";
+import { businessDateSettingKey, listNightAuditRuns } from "@/lib/night-audit-api";
 import { BookingPropertyGuard, resolveBookingPropertyAccess } from "@/components/booking-property-guard";
 
 describe("Comprehensive Multi-Property Isolation & Group Administration", () => {
@@ -164,6 +164,15 @@ describe("Comprehensive Multi-Property Isolation & Group Administration", () => 
         isAdminOrOwner: false,
       }),
     ).toEqual({ allowed: false, reason: "access_denied" });
+  });
+
+  it("keeps legacy night audit history hotel-specific with an explicit admin group view", async () => {
+    mockDb.setDataset("night_audit_runs", [
+      { id: "audit-excella", property_id: "hotel-excella" },
+      { id: "audit-sunrise", property_id: "hotel-the-sunrise-inn" },
+    ]);
+    expect((await listNightAuditRuns(200, "hotel-the-sunrise-inn", mockDb.client as any)).map(r => r.id)).toEqual(["audit-sunrise"]);
+    expect((await listNightAuditRuns(200, "all", mockDb.client as any)).map(r => r.id)).toEqual(["audit-excella", "audit-sunrise"]);
   });
 
   it("enforces All Properties switcher gating for non-admin staff and validates SQL 0035 table isolation", () => {
