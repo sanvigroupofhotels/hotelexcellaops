@@ -40,6 +40,7 @@ import {
   formatPhoneForTel,
   formatPhoneForWa,
   getPropertyDisplayName,
+  getPropertyDomainConfig,
 } from "@/lib/property-domain";
 
 export const Route = createFileRoute("/portal/$token")({
@@ -375,13 +376,16 @@ function GuestPortal() {
         )}
 
         {/* Post-payment sequence — UAT-041 */}
-        {/* 1. Order Food (Hotel Excella room dining) */}
-        {!isCancelled && (!b.propertyId || b.propertyId === "hotel-excella") && (
+        {/* 1. Order Food (Website dining link when configured, otherwise WhatsApp room dining request) */}
+        {!isCancelled && (
           <OrderFoodCard
             bookingReference={b.reference}
             guestName={b.guestName}
             roomNumber={b.roomNumber}
             phone={b.phone}
+            propertyId={b.propertyId}
+            propertyName={b.propertyName}
+            propertyPhone={b.propertyPhone}
           />
         )}
 
@@ -713,26 +717,50 @@ function DocumentsCard({ token, count, verified, onChanged }: { token: string; c
   );
 }
 
-function OrderFoodCard({ bookingReference, guestName, roomNumber, phone }: {
-  bookingReference?: string; guestName?: string; roomNumber?: string; phone?: string;
+function OrderFoodCard({
+  bookingReference,
+  guestName,
+  roomNumber,
+  phone,
+  propertyId,
+  propertyName,
+  propertyPhone,
+}: {
+  bookingReference?: string;
+  guestName?: string;
+  roomNumber?: string;
+  phone?: string;
+  propertyId?: string | null;
+  propertyName?: string | null;
+  propertyPhone?: string | null;
 }) {
+  const cfg = getPropertyDomainConfig(propertyId);
+  const hotelLabel = propertyName || cfg.name;
   const params = new URLSearchParams();
   if (bookingReference) params.set("ref", bookingReference);
   if (guestName) params.set("name", guestName);
   if (roomNumber) params.set("room", roomNumber);
   if (phone) params.set("mobile", phone);
   const qs = params.toString();
-  const href = `https://hotelexcella.in/orderfood${qs ? `?${qs}` : ""}`;
+
+  const waDigits = formatPhoneForWa(propertyPhone, cfg.defaultPhone);
+  const orderMsg = `Hi ${hotelLabel}, I would like to place a room food order.${roomNumber ? ` Room: ${roomNumber}.` : ""}${bookingReference ? ` Ref: ${bookingReference}.` : ""}${guestName ? ` Guest: ${guestName}.` : ""}`;
+  const href = cfg.websiteUrl
+    ? `${cfg.websiteUrl.replace(/\/$/, "")}/orderfood${qs ? `?${qs}` : ""}`
+    : `https://wa.me/${waDigits}?text=${encodeURIComponent(orderMsg)}`;
+
   return (
     <div className="luxe-card rounded-xl p-5 space-y-3">
       <h3 className="font-display text-base flex items-center gap-2">
         <UtensilsCrossed className="h-4 w-4 text-gold" /> Order Food
       </h3>
       <p className="text-xs text-muted-foreground">
-        Order delicious food directly to your room.
+        Order food directly to your room at {hotelLabel}.
       </p>
       <a
         href={href}
+        target={cfg.websiteUrl ? undefined : "_blank"}
+        rel={cfg.websiteUrl ? undefined : "noopener noreferrer"}
         className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal"
       >
         Order Now <ExternalLink className="h-3.5 w-3.5" />
@@ -1023,7 +1051,7 @@ function CancelBookingCard({ token, bookingReference, checkIn, advancePaid, prop
 
   if (!eligible) {
     const refTxt = bookingReference ? ` ${bookingReference}` : "";
-    const hotelLabel = propertyName || "Hotel Excella";
+    const hotelLabel = propertyName || getPropertyDisplayName(null);
     const phoneDisplay = propertyPhone || DEFAULT_RECEPTION_PHONE;
     const phoneTel = formatPhoneForTel(phoneDisplay);
     const phoneWa = formatPhoneForWa(phoneDisplay);

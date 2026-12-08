@@ -20,6 +20,7 @@ import { UserMenu } from "@/components/user-menu";
 import { NotificationBell as MobileNotificationBell } from "@/components/notification-bell";
 import { WhatsAppPitchButton } from "@/components/whatsapp-pitch";
 import { PropertySwitcher } from "@/components/property-switcher";
+import { usePropertyBranding } from "@/hooks/use-property-branding";
 
 type NavItem = { to: string; label: string; icon: any; adminOnly?: boolean; managerOnly?: boolean; permission?: string; anyOf?: string[] };
 
@@ -98,14 +99,31 @@ const settingsChildren = [
   { to: "/settings/integrations",     label: "Integrations",        icon: Plug, permission: "settings.integrations" },
 ] as const;
 
-function Logo() {
+function BrandHeader() {
+  const branding = usePropertyBranding();
+  const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => { setImgFailed(false); }, [branding.logo_url, branding.id]);
+
   return (
-    <Link to="/" className="flex items-center gap-3 px-2 py-1 group">
-      <div className="h-10 w-10 rounded-md gold-gradient flex items-center justify-center shadow-[0_0_24px_oklch(0.82_0.13_82/0.25)]">
-        <span className="font-display text-xl font-semibold text-charcoal">H</span>
+    <Link to="/" className="flex items-center gap-3 px-2 py-1 group min-w-0">
+      <div className="h-10 w-10 shrink-0 rounded-md gold-gradient flex items-center justify-center shadow-[0_0_24px_oklch(0.82_0.13_82/0.25)] overflow-hidden">
+        {branding.logo_url && !imgFailed ? (
+          <img
+            src={branding.logo_url}
+            alt={branding.name}
+            className="h-full w-full object-cover"
+            onError={() => setImgFailed(true)}
+          />
+        ) : (
+          <span className="font-display text-base font-semibold text-charcoal tracking-tight">
+            {branding.monogram}
+          </span>
+        )}
       </div>
-      <div className="leading-tight">
-        <div className="font-display text-base tracking-wide text-foreground">HOTEL EXCELLA</div>
+      <div className="leading-tight min-w-0">
+        <div className="font-display text-sm md:text-base tracking-wide text-foreground uppercase truncate">
+          {branding.name}
+        </div>
       </div>
     </Link>
   );
@@ -343,8 +361,8 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col">
-      <div className="px-4 py-6 flex items-center justify-between">
-        <Logo />
+      <div className="px-4 py-6 flex items-center justify-between gap-2">
+        <BrandHeader />
         <div className="md:hidden">
           <UserMenu />
         </div>
@@ -367,7 +385,7 @@ export function AppSidebar() {
   return (
     <>
       <div className="md:hidden sticky top-0 z-40 flex items-center justify-between gap-2 px-4 py-3 bg-background/80 backdrop-blur-lg border-b border-border print:hidden">
-        <div className="flex min-w-0 items-center gap-2"><Logo /></div>
+        <div className="flex min-w-0 items-center gap-2"><BrandHeader /></div>
         <div className="flex items-center gap-2">
           <WhatsAppPitchButton />
           <MobileNotificationBell variant="mobile" />

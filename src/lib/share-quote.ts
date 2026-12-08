@@ -1,6 +1,7 @@
 import { toBlob } from "html-to-image";
 import { toast } from "sonner";
 import type { QuoteRow } from "@/lib/quotes-api";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 
 
 export async function nodeToBlob(node: HTMLElement): Promise<Blob | null> {
@@ -20,9 +21,9 @@ export function downloadDataUrl(dataUrl: string, filename: string) {
   a.remove();
 }
 
-function whatsappCaption(q: QuoteRow) {
+function whatsappCaption(q: QuoteRow, brandName: string) {
   return [
-    `Hotel Excella — Quotation ${q.reference_code}`,
+    `${brandName} — Quotation ${q.reference_code}`,
     `Dear ${q.guest_name},`,
     `${q.nights} Night${q.nights > 1 ? "s" : ""} · ${q.room_type} × ${q.rooms}`,
     `Total: ₹${Number(q.total).toLocaleString("en-IN")} (incl. taxes)`,
@@ -35,8 +36,9 @@ function whatsappCaption(q: QuoteRow) {
  * this opens the native share sheet (WhatsApp, Gmail, Telegram, SMS, ...).
  * Falls back to a direct PNG download when Web Share with files isn't supported.
  */
-export async function shareQuoteImage(node: HTMLElement, q: QuoteRow) {
+export async function shareQuoteImage(node: HTMLElement, q: QuoteRow, propertyName?: string | null) {
   const filename = `${q.reference_code}.png`;
+  const brandName = (propertyName ?? "").trim() || getPropertyDisplayName((q as any).property_id);
   try {
     const blob = await nodeToBlob(node);
     if (!blob) throw new Error("Could not render image");
@@ -52,8 +54,8 @@ export async function shareQuoteImage(node: HTMLElement, q: QuoteRow) {
       try {
         await navAny.share({
           files: [file],
-          title: `Hotel Excella · ${q.reference_code}`,
-          text: whatsappCaption(q),
+          title: `${brandName} · ${q.reference_code}`,
+          text: whatsappCaption(q, brandName),
         });
         return;
       } catch (e: any) {

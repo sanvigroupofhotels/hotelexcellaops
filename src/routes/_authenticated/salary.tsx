@@ -16,6 +16,7 @@ import {
 } from "@/lib/staff-hr-api";
 import { useUserRole } from "@/hooks/use-role";
 import { PermissionGate } from "@/components/permission-gate";
+import { usePropertyBranding } from "@/hooks/use-property-branding";
 
 export const Route = createFileRoute("/_authenticated/salary")({
   component: () => <PermissionGate permission="staff.salary"><SalaryPage /></PermissionGate>,
@@ -92,6 +93,7 @@ function BasisSwitcher({ disabled }: { disabled: boolean }) {
 }
 
 function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
+  const branding = usePropertyBranding();
   const qc = useQueryClient();
   const range = monthRange(month);
   const { data: staff = [] } = useQuery({ queryKey: ["staff-hr-active"], queryFn: () => listStaffHr(true) });
@@ -164,7 +166,7 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
                       </Button>
                     )}
                     {r.payment && (
-                      <Button size="sm" variant="ghost" onClick={() => printSlip(r, month)}>
+                      <Button size="sm" variant="ghost" onClick={() => printSlip(r, month, branding.name)}>
                         <Printer className="h-3.5 w-3.5" />
                       </Button>
                     )}
@@ -330,9 +332,9 @@ function Line({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function printSlip(r: ComputedSalary, month: string) {
+function printSlip(r: ComputedSalary, month: string, hotelName = "Hotel Excella") {
   const range = monthRange(month);
-  const html = `<!doctype html><html><head><title>Salary Slip — ${r.name} ${month}</title>
+  const html = `<!doctype html><html><head><title>${hotelName} · Salary Slip — ${r.name} ${month}</title>
   <style>
     body{font-family:system-ui,sans-serif;padding:32px;color:#222;max-width:640px;margin:0 auto;}
     h1{margin:0 0 4px;font-size:22px;}
@@ -344,7 +346,7 @@ function printSlip(r: ComputedSalary, month: string) {
     .head{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:16px;border-bottom:2px solid #b48a3a;padding-bottom:8px;}
   </style></head><body>
   <div class="head">
-    <div><h1>Hotel Excella</h1><div class="muted">Salary Slip</div></div>
+    <div><h1>${hotelName}</h1><div class="muted">Salary Slip</div></div>
     <div class="muted">Period: ${range.from} → ${range.to}</div>
   </div>
   <div><strong>${r.name}</strong></div>

@@ -31,6 +31,7 @@ import { logBookingActivity } from "@/lib/booking-activities-api";
 import { getOpenSession, logDecision, saveSessionDraft } from "@/lib/night-audit-sessions-api";
 import { useUserRole } from "@/hooks/use-role";
 import { BOOKING_CANCELLATION_DENIED } from "@/lib/booking-cancellation-access";
+import { usePropertyBranding } from "@/hooks/use-property-branding";
 import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -1345,10 +1346,12 @@ function EodStep({
   exceptions: string[];
   overrideReason: string;
 }) {
+  const branding = usePropertyBranding();
+  const propertyName = branding.name;
   const onPrint = () => window.print();
   const onDownload = () => {
     const html = document.getElementById("eod-report-html")?.innerHTML ?? "";
-    const blob = new Blob([`<!doctype html><meta charset="utf-8"><title>EOD ${businessDate}</title>
+    const blob = new Blob([`<!doctype html><meta charset="utf-8"><title>${propertyName} · EOD ${businessDate}</title>
 <style>body{font-family:system-ui,sans-serif;padding:24px;color:#111} h1{font-size:22px;margin:0 0 4px}
 table{width:100%;border-collapse:collapse;margin:8px 0} th,td{border:1px solid #ddd;padding:6px 10px;text-align:left;font-size:13px}
 th{background:#f5f5f5} .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:8px 0}
@@ -1383,7 +1386,7 @@ th{background:#f5f5f5} .grid{display:grid;grid-template-columns:repeat(4,1fr);ga
       </div>
 
       <div id="eod-report-html" className="rounded-md border border-border bg-background p-5 text-foreground print:border-0 print:p-0">
-        <h1 className="text-xl font-display tracking-wide">Hotel Excella · End of Day Report</h1>
+        <h1 className="text-xl font-display tracking-wide">{propertyName} · End of Day Report</h1>
         <div className="muted text-xs text-muted-foreground mb-3">
           Business Date: <b className="text-foreground">{businessDate}</b> · Generated {new Date().toLocaleString()}
         </div>

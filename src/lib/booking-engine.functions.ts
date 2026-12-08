@@ -313,6 +313,7 @@ export const getAvailability = createServerFn({ method: "POST" })
       };
     }).sort((a, b) => a.subtotal - b.subtotal);
 
+    const opsSettings = taxSettingsMap[scopedSettingKey("ops", propertyId)] ?? {};
     return {
       nights,
       results,
@@ -324,6 +325,8 @@ export const getAvailability = createServerFn({ method: "POST" })
         gstin: (propertyRow?.gstin || scopedBranding.gstin || "").trim(),
         booking_prefix: propertyRow?.booking_prefix ?? null,
         invoice_prefix: propertyRow?.invoice_prefix ?? null,
+        check_in_time: String(opsSettings.check_in_time || "13:00"),
+        check_out_time: String(opsSettings.check_out_time || "11:00"),
       },
     };
   });

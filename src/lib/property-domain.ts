@@ -9,10 +9,21 @@ export const DEFAULT_PROPERTY_ID = "hotel-excella";
 export const SUNRISE_INN_PROPERTY_ID = "hotel-the-sunrise-inn";
 export const DEFAULT_RECEPTION_PHONE = "+91 9985908131";
 
+export interface PropertyRecordLike {
+  id: string;
+  name?: string | null;
+  code?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  booking_prefix?: string | null;
+  invoice_prefix?: string | null;
+}
+
 export interface PropertyDomainConfig {
   id: string;
   name: string;
   shortName: string;
+  code?: string;
   bookingDomain: string;
   opsDomain: string;
   guestDomain: string;
@@ -33,6 +44,7 @@ export const PROPERTY_DOMAINS: Record<string, PropertyDomainConfig> = {
     id: DEFAULT_PROPERTY_ID,
     name: "Hotel Excella",
     shortName: "Hotel Excella",
+    code: "HEX",
     bookingDomain: "book.hotelexcella.in",
     opsDomain: "ops.hotelexcella.in",
     guestDomain: "guest.hotelexcella.in",
@@ -47,6 +59,7 @@ export const PROPERTY_DOMAINS: Record<string, PropertyDomainConfig> = {
     id: SUNRISE_INN_PROPERTY_ID,
     name: "Hotel The Sunrise Inn",
     shortName: "The Sunrise Inn",
+    code: "TSI",
     bookingDomain: "book.thesunriseinn.in",
     opsDomain: "ops.thesunriseinn.in",
     guestDomain: "guest.thesunriseinn.in",
@@ -59,7 +72,8 @@ export const PROPERTY_DOMAINS: Record<string, PropertyDomainConfig> = {
   },
 };
 
-const KNOWN_PROPERTY_IDS = new Set([DEFAULT_PROPERTY_ID, SUNRISE_INN_PROPERTY_ID]);
+const BUILTIN_PROPERTY_IDS = new Set([DEFAULT_PROPERTY_ID, SUNRISE_INN_PROPERTY_ID]);
+const DYNAMIC_PROPERTY_DOMAINS = new Map<string, PropertyDomainConfig>();
 
 type HostKind = "booking" | "ops" | "guest";
 const EXACT_HOST_ALLOWLIST = new Map<string, { propertyId: string; kind: HostKind; active: boolean }>();
@@ -69,14 +83,76 @@ for (const cfg of Object.values(PROPERTY_DOMAINS)) {
   EXACT_HOST_ALLOWLIST.set(cfg.guestDomain.toLowerCase(), { propertyId: cfg.id, kind: "guest", active: cfg.customDomainActive });
 }
 
-export function isKnownPropertyId(propertyId?: string | null): boolean {
-  return !!propertyId && KNOWN_PROPERTY_IDS.has(propertyId.trim());
+export function humanizePropertySlug(propertyId: string): string {
+  return (propertyId || "")
+    .trim()
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(" ") || "Hotel";
+}
+
+/**
+ * Dynamically build domain/link configuration for any property row from the `properties` table,
+ * allowing zero-code launch of new properties while keeping verified live domains intact.
+ */
+export function buildPropertyDomainConfig(property: PropertyRecordLike): PropertyDomainConfig {
+  const id = (property.id || "").trim() || DEFAULT_PROPERTY_ID;
+  const base = PROPERTY_DOMAINS[id];
+  if (base) {
+    const name = property.name?.trim() || base.name;
+    return {
+      ...base,
+      name,
+      shortName: id === DEFAULT_PROPERTY_ID ? name : (name.replace(/^hotel\s+(the\s+)?/i, "").trim() || base.shortName),
+      code: property.code?.trim() || base.code,
+      defaultPhone: property.phone?.trim() || base.defaultPhone,
+    };
+  }
+
+  const name = property.name?.trim() || humanizePropertySlug(id);
+  const shortName = name.replace(/^hotel\s+(the\s+)?/i, "").trim() || name;
+  const domainSlug = id.replace(/[^a-z0-9]/gi, "").toLowerCase() || "property";
+  return {
+    id,
+    name,
+    shortName,
+    code: property.code?.trim() || undefined,
+    bookingDomain: `book.${domainSlug}.in`,
+    opsDomain: `ops.${domainSlug}.in`,
+    guestDomain: `guest.${domainSlug}.in`,
+    customDomainActive: false,
+    websiteUrl: "",
+    defaultPhone: property.phone?.trim() || "",
+    publicBookingUrl: `https://book.hotelexcella.in/whatsapp-booking?property=${encodeURIComponent(id)}`,
+    customBookingUrl: `https://book.${domainSlug}.in/whatsapp-booking`,
+    guestPortalOrigin: "https://guest.hotelexcella.in",
+  };
+}
+
+/** Sync active `properties` table records into runtime config so newly added hotels work zero-code. */
+export function registerDynamicProperties(properties: PropertyRecordLike[]): void {
+  DYNAMIC_PROPERTY_DOMAINS.clear();
+  for (const prop of properties) {
+    const id = (prop?.id ?? "").trim();
+    if (!id) continue;
+    DYNAMIC_PROPERTY_DOMAINS.set(id, buildPropertyDomainConfig(prop));
+  }
+}
+
+export function isKnownPropertyId(propertyId?: string | null, loadedProperties?: PropertyRecordLike[]): boolean {
+  const id = (propertyId ?? "").trim();
+  if (!id) return false;
+  if (BUILTIN_PROPERTY_IDS.has(id) || DYNAMIC_PROPERTY_DOMAINS.has(id)) return true;
+  if (loadedProperties?.some((p) => p.id === id)) return true;
+  return false;
 }
 
 export function normalizePropertyId(propertyId?: string | null): string {
   const trimmed = (propertyId ?? "").trim();
-  if (KNOWN_PROPERTY_IDS.has(trimmed)) return trimmed;
-  return trimmed || DEFAULT_PROPERTY_ID;
+  if (!trimmed) return DEFAULT_PROPERTY_ID;
+  if (BUILTIN_PROPERTY_IDS.has(trimmed) || DYNAMIC_PROPERTY_DOMAINS.has(trimmed)) return trimmed;
+  return trimmed;
 }
 
 /** Per-property key in `app_settings`: legacy unprefixed key for default Excella, namespaced for secondary properties. */
@@ -85,13 +161,29 @@ export function scopedSettingKey(baseKey: string, propertyId?: string | null): s
   return id === DEFAULT_PROPERTY_ID ? baseKey : `${baseKey}:${id}`;
 }
 
-export function getPropertyDomainConfig(propertyId?: string | null): PropertyDomainConfig {
+export function getPropertyDomainConfig(
+  propertyId?: string | null,
+  propertyRecord?: PropertyRecordLike | null,
+): PropertyDomainConfig {
   const id = normalizePropertyId(propertyId);
-  return PROPERTY_DOMAINS[id] ?? PROPERTY_DOMAINS[DEFAULT_PROPERTY_ID];
+  if (propertyRecord && propertyRecord.id === id) {
+    return buildPropertyDomainConfig(propertyRecord);
+  }
+  const dynamic = DYNAMIC_PROPERTY_DOMAINS.get(id);
+  if (dynamic) return dynamic;
+  const builtin = PROPERTY_DOMAINS[id];
+  if (builtin) return builtin;
+  if (id !== DEFAULT_PROPERTY_ID) {
+    return buildPropertyDomainConfig({ id, name: propertyRecord?.name });
+  }
+  return PROPERTY_DOMAINS[DEFAULT_PROPERTY_ID];
 }
 
-export function getPropertyDisplayName(propertyId?: string | null): string {
-  return getPropertyDomainConfig(propertyId).name;
+export function getPropertyDisplayName(
+  propertyId?: string | null,
+  propertyRecord?: PropertyRecordLike | null,
+): string {
+  return getPropertyDomainConfig(propertyId, propertyRecord).name;
 }
 
 function cleanHostname(raw: string): string {
@@ -122,12 +214,13 @@ export interface PropertyRequestResolution {
 export function resolvePropertyRequest(
   hostname: string,
   searchParam?: string | null,
+  loadedProperties?: PropertyRecordLike[],
 ): PropertyRequestResolution {
   const host = cleanHostname(hostname);
   const hostEntry = EXACT_HOST_ALLOWLIST.get(host) ?? null;
   const trimmedSearch = typeof searchParam === "string" ? searchParam.trim() : "";
 
-  if (trimmedSearch && !KNOWN_PROPERTY_IDS.has(trimmedSearch)) {
+  if (trimmedSearch && !isKnownPropertyId(trimmedSearch, loadedProperties)) {
     return {
       propertyId: null,
       hostPropertyId: hostEntry?.propertyId ?? null,

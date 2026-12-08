@@ -300,6 +300,78 @@ export async function deleteBooking(id: string) {
   if (error) throw error;
 }
 
+/** Collect / hold a refundable security deposit (0% GST) on an existing booking. */
+export async function collectSecurityDeposit(input: {
+  bookingId: string;
+  amount: number;
+  paymentMode?: string | null;
+  notes?: string | null;
+  recordInLedger?: boolean;
+}) {
+  const depositAmt = Math.round(Math.max(0, Number(input.amount) || 0) * 100) / 100;
+  if (!(depositAmt > 0)) {
+    throw new Error("Deposit amount must be greater than ₹0.");
+  }
+
+  const { data: booking, error: readErr } = await supabase
+    .from("bookings" as any)
+    .select("id, customer_id, security_deposit_amount, security_deposit_status, security_deposit_notes")
+    .eq("id", input.bookingId)
+    .maybeSingle();
+  if (readErr) throw readErr;
+  if (!booking) throw new Error("Booking not found");
+  const b = booking as any;
+
+  const mode = (input.paymentMode ?? "").trim() || "Cash";
+  const prevStatus = String(b.security_deposit_status ?? "none");
+  const prevAmt = Math.max(0, Number(b.security_deposit_amount ?? 0) || 0);
+  const nextTotal = prevStatus === "held" ? prevAmt + depositAmt : depositAmt;
+  const noteText =
+    input.notes?.trim() ||
+    b.security_deposit_notes ||
+    `Refundable security deposit held (${mode})`;
+
+  const { error } = await supabase
+    .from("bookings" as any)
+    .update({
+      security_deposit_amount: nextTotal,
+      security_deposit_status: "held",
+      security_deposit_notes: noteText,
+      security_deposit_refunded_at: null,
+      security_deposit_refund_mode: null,
+    } as any)
+    .eq("id", input.bookingId);
+  if (error) throw error;
+
+  if (input.recordInLedger) {
+    const { createBookingPayment } = await import("@/lib/booking-payments-api");
+    const { data: { user } } = await supabase.auth.getUser();
+    const collectedBy = (user?.user_metadata as any)?.display_name || user?.email || "Front Desk";
+    const normalizedMode = /upi|phonepe|gpay|paytm/i.test(mode) ? "UPI" : mode;
+    await createBookingPayment({
+      booking_id: input.bookingId,
+      customer_id: b.customer_id ?? null,
+      amount: depositAmt,
+      payment_mode: normalizedMode,
+      collected_by: collectedBy,
+      notes: `Security deposit held (${noteText})`,
+    });
+  }
+
+  try {
+    const { logBookingActivity } = await import("@/lib/booking-activities-api");
+    await logBookingActivity({
+      booking_id: input.bookingId,
+      action: "security_deposit_held" as any,
+      from_status: prevStatus,
+      to_status: "held",
+      notes: `Held security deposit ₹${depositAmt.toLocaleString("en-IN")} via ${mode}${input.notes?.trim() ? ` · ${input.notes.trim()}` : ""}`,
+    });
+  } catch { /* non-blocking */ }
+
+  return { amount: nextTotal, status: "held" as SecurityDepositStatus };
+}
+
 /** Refund a held security deposit, timestamping & logging an audit entry. */
 export async function refundSecurityDeposit(input: {
   bookingId: string;
