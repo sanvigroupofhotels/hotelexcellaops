@@ -2012,12 +2012,12 @@ function BookingCard({ b, items = [], balance, chargesTotal = 0, charges = [] }:
 
       <div className="relative flex flex-col md:flex-row md:items-center md:justify-between gap-2 pb-3 border-b border-border">
         <div className="flex items-center gap-3">
-          <div className="h-11 w-11 shrink-0 rounded-md gold-gradient flex items-center justify-center overflow-hidden">
+          <div className="h-11 min-w-11 max-w-[130px] px-1 shrink-0 rounded-md gold-gradient flex items-center justify-center overflow-hidden">
             {branding.logo_url && !logoFailed ? (
               <img
                 src={branding.logo_url}
                 alt={branding.name}
-                className="h-full w-full object-cover"
+                className="h-full w-auto max-w-full object-contain p-0.5"
                 onError={() => setLogoFailed(true)}
               />
             ) : (

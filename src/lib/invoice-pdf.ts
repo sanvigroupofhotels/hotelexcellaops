@@ -51,8 +51,8 @@ export function renderInvoicePdf(m: InvoiceDocModel): jsPDF {
       doc.addImage(url, props.fileType, x + (w - props.width * factor) / 2, y + (h - props.height * factor) / 2, props.width * factor, props.height * factor);
     } catch { /* Keep the authorized-signatory line if an image is unreadable. */ }
   };
-  image(m.hotel.logo_url, M, 32, 72, 52);
-  const hx = m.hotel.logo_url ? M + 84 : M;
+  image(m.hotel.logo_url, M, 32, 84, 52);
+  const hx = m.hotel.logo_url ? M + 96 : M;
   const entityWidth = W - M - hx;
   const entity = wrapped(m.hotel.legal_name || m.hotel.name, entityWidth, 15);
   let y = 45;
@@ -74,7 +74,7 @@ export function renderInvoicePdf(m: InvoiceDocModel): jsPDF {
   for (let i = 0; i < billLines.length; i++) text(billLines[i] ?? "", M, y + i * 12, 9, i === 0);
   text(`Check In: ${fmtDate(m.stay.checkIn)}`, 340, y, 9);
   text(`Check Out: ${fmtDate(m.stay.checkOut)}`, 340, y + 13, 9);
-  text(`${m.stay.nights} night(s) · ${formatGuestParty(m.stay)}`, 340, y + 26, 8);
+  text(`${m.stay.totalRooms} ${m.stay.totalRooms === 1 ? "Room" : "Rooms"} · ${m.stay.nights} night(s) · ${formatGuestParty(m.stay)}`, 340, y + 26, 8);
   text(`In ${m.stay.checkInTime ?? ""} | Out ${m.stay.checkOutTime ?? ""}`, 340, y + 39, 8);
   y += Math.max(56, billLines.length * 12 + 10);
 

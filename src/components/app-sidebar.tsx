@@ -111,12 +111,12 @@ function BrandHeader() {
 
   return (
     <Link to="/" className="flex items-center gap-3 px-2 py-1 group min-w-0">
-      <div className="h-10 w-10 shrink-0 rounded-md gold-gradient flex items-center justify-center shadow-[0_0_24px_oklch(0.82_0.13_82/0.25)] overflow-hidden">
+      <div className="h-10 min-w-10 max-w-[120px] px-1 shrink-0 rounded-md gold-gradient flex items-center justify-center shadow-[0_0_24px_oklch(0.82_0.13_82/0.25)] overflow-hidden">
         {branding.logo_url && !imgFailed ? (
           <img
             src={branding.logo_url}
             alt={branding.name}
-            className="h-full w-full object-cover"
+            className="h-full w-auto max-w-full object-contain"
             onError={() => setImgFailed(true)}
           />
         ) : (

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import {
   buildInvoiceDocument, buildRoomLines, buildChargeLines,
@@ -291,5 +293,90 @@ describe("invoice discount transparency (UAT — shared pricing source)", () => 
     expect(renderInvoicePdf(m).getNumberOfPages()).toBe(1);
     expect(invoiceFileName(m)).toBe("INV-HEXB-ABC123.pdf");
     expect(renderInvoicePdf(m).output("blob").type).toBe("application/pdf");
+  });
+});
+
+describe("invoice multi-room clarity & logo proportionality", () => {
+  it("shows room count in stay totalRooms, description prefix, and unassigned proforma Room(s) column", () => {
+    const m = buildInvoiceDocument({
+      booking: booking({ status: "Confirmed", amount: 31500, taxes: 1500 }),
+      items: [
+        item({ id: "r1", room_type: "Oak Room", rooms: 1, rate: 5000, nights: 2, subtotal: 10000 }),
+        item({ id: "r2", room_type: "Oak Room", rooms: 1, rate: 5000, nights: 2, subtotal: 10000 }),
+        item({ id: "r3", room_type: "Oak Room", rooms: 1, rate: 5000, nights: 2, subtotal: 10000 }),
+      ],
+    });
+    expect(m.kind).toBe("PROFORMA INVOICE");
+    expect(m.stay.totalRooms).toBe(3);
+    expect(m.tableLines).toHaveLength(1);
+    expect(m.tableLines[0].description).toBe("3 × Oak Room");
+    expect(m.tableLines[0].rooms).toBe("3 Rooms");
+    expect(renderInvoicePdf(m).output("blob").type).toBe("application/pdf");
+  });
+
+  it("preserves detail notes with quantity prefix and keeps single-room unprefixed", () => {
+    const mMulti = buildInvoiceDocument({
+      booking: booking({ status: "Confirmed", amount: 21000, taxes: 1000 }),
+      items: [
+        item({ id: "r1", room_type: "Oak Room", rooms: 2, primary_occupant_name: "Priya", rate: 5000, nights: 2, subtotal: 20000 }),
+      ],
+    });
+    expect(mMulti.stay.totalRooms).toBe(2);
+    expect(mMulti.tableLines[0].description).toBe("2 × Oak Room · Priya");
+    expect(mMulti.tableLines[0].rooms).toBe("2 Rooms");
+
+    const mSingle = buildInvoiceDocument({
+      booking: booking({ status: "Confirmed", amount: 10500, taxes: 500 }),
+      items: [item({ id: "s1", room_type: "Oak Room", rooms: 1, rate: 5000, nights: 2, subtotal: 10000 })],
+    });
+    expect(mSingle.stay.totalRooms).toBe(1);
+    expect(mSingle.tableLines[0].description).toBe("Oak Room");
+    expect(mSingle.tableLines[0].rooms).toBe("1 Room");
+  });
+
+  it("uses comma-joined assigned room numbers when assigned instead of generic room count", () => {
+    const m = buildInvoiceDocument({
+      booking: booking({ status: "Checked-In", amount: 31500, taxes: 1500 }),
+      items: [
+        item({ id: "r1", room_type: "Oak Room", rooms: 1, rate: 5000, nights: 2, subtotal: 10000 }),
+        item({ id: "r2", room_type: "Oak Room", rooms: 1, rate: 5000, nights: 2, subtotal: 10000 }),
+        item({ id: "r3", room_type: "Oak Room", rooms: 1, rate: 5000, nights: 2, subtotal: 10000 }),
+      ],
+      roomLabels: { r1: "101", r2: "102", r3: "103" },
+    });
+    expect(m.stay.totalRooms).toBe(3);
+    expect(m.tableLines[0].description).toBe("3 × Oak Room · 101, 102, 103");
+    expect(m.tableLines[0].rooms).toBe("101, 102, 103");
+  });
+
+  it("derives totalRooms from booking.room_details fallback when no item rows exist", () => {
+    const mPrefix = buildInvoiceDocument({
+      booking: booking({ room_details: "2x Oak, 1x Maple" }),
+      items: [],
+    });
+    expect(mPrefix.stay.totalRooms).toBe(3);
+
+    const mSuffix = buildInvoiceDocument({
+      booking: booking({ room_details: "Oak × 2, Maple × 1" }),
+      items: [],
+    });
+    expect(mSuffix.stay.totalRooms).toBe(3);
+  });
+
+  it("renders header, folio, and invoice logos proportionally with object-contain instead of square object-cover cropping", () => {
+    const sidebarSrc = readFileSync(resolve(process.cwd(), "src/components/app-sidebar.tsx"), "utf8");
+    const invoiceDialogSrc = readFileSync(resolve(process.cwd(), "src/components/invoice-dialog.tsx"), "utf8");
+    const bookingDetailSrc = readFileSync(resolve(process.cwd(), "src/routes/_authenticated/bookings_.$id.tsx"), "utf8");
+
+    expect(sidebarSrc).toContain("max-w-[120px]");
+    expect(sidebarSrc).toContain("object-contain");
+    expect(sidebarSrc).not.toContain('h-10 w-10 rounded-lg overflow-hidden');
+
+    expect(invoiceDialogSrc).toContain("max-w-[140px]");
+    expect(invoiceDialogSrc).toContain("object-contain");
+    expect(invoiceDialogSrc).toContain("model.stay.totalRooms");
+
+    expect(bookingDetailSrc).toContain("max-w-[130px]");
+    expect(bookingDetailSrc).toContain("object-contain");
   });
 });
