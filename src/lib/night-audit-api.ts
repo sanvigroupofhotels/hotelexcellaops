@@ -96,7 +96,7 @@ export async function getPendingForAudit(
 }> {
   const concreteProp = propertyId && propertyId !== "all" ? propertyId : undefined;
   const bd = businessDate ?? (await getBusinessDate(client, concreteProp));
-  const SELECT = "id,booking_reference,guest_name,phone,check_in,check_out,status,room_id,customer_id,property_id";
+  const SELECT = "id,booking_reference,guest_name,phone,check_in,check_out,status,room_id,customer_id,property_id,deleted_at";
 
   let ciQuery = client.from("bookings" as any).select(SELECT)
     .lte("check_in", bd)
@@ -112,7 +112,7 @@ export async function getPendingForAudit(
     roomsQuery = roomsQuery.eq("property_id", concreteProp);
   }
 
-  const [{ data: ci }, { data: co }, { data: rooms }] = await Promise.all([
+  const [{ data: ciRaw }, { data: coRaw }, { data: rooms }] = await Promise.all([
     // Candidate arrivals — parent arrival on/before the business date and not
     // in a terminal state. Item-level filtering happens below.
     ciQuery.order("check_in", { ascending: true }),
@@ -121,6 +121,9 @@ export async function getPendingForAudit(
     coQuery.order("check_out", { ascending: true }),
     roomsQuery,
   ]);
+
+  const ci = ((ciRaw ?? []) as any[]).filter((r) => !r.deleted_at);
+  const co = ((coRaw ?? []) as any[]).filter((r) => !r.deleted_at);
 
   const candidateIds = Array.from(new Set([
     ...((ci ?? []) as any[]).map((r) => r.id as string),

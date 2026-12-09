@@ -98,6 +98,7 @@ import { Route as AuthenticatedSettingsGeneralRouteImport } from './routes/_auth
 import { Route as AuthenticatedSettingsIntegrationsRouteImport } from './routes/_authenticated/settings.integrations'
 import { Route as AuthenticatedSettingsOperationsRouteImport } from './routes/_authenticated/settings.operations'
 import { Route as AuthenticatedSettingsPaymentSettingsRouteImport } from './routes/_authenticated/settings.payment-settings'
+import { Route as AuthenticatedSettingsRecycleBinRouteImport } from './routes/_authenticated/settings.recycle-bin'
 import { Route as AuthenticatedStaffManagementAttendanceRouteImport } from './routes/_authenticated/staff-management.attendance'
 import { Route as AuthenticatedStaffManagementMasterRouteImport } from './routes/_authenticated/staff-management.master'
 import { Route as AuthenticatedStaffManagementSalaryRouteImport } from './routes/_authenticated/staff-management.salary'
@@ -109,6 +110,7 @@ import { Route as AuthenticatedUtilitiesCounterUpiRouteImport } from './routes/_
 import { Route as AuthenticatedUtilitiesGstCalculatorRouteImport } from './routes/_authenticated/utilities.gst-calculator'
 import { Route as AuthenticatedUtilitiesPaymentLinksRouteImport } from './routes/_authenticated/utilities.payment-links'
 import { Route as AuthenticatedUtilitiesQuoteEstimatorRouteImport } from './routes/_authenticated/utilities.quote-estimator'
+import { Route as ApiPublicCleanupDeletedBookingsRouteImport } from './routes/api/public/cleanup-deleted-bookings'
 import { Route as ApiPublicCleanupGuestDocumentsRouteImport } from './routes/api/public/cleanup-guest-documents'
 import { Route as ApiPublicHotelzifyPollRouteImport } from './routes/api/public/hotelzify-poll'
 import { Route as ApiPublicNightAuditRouteImport } from './routes/api/public/night-audit'
@@ -612,6 +614,12 @@ const AuthenticatedSettingsPaymentSettingsRoute =
     path: '/payment-settings',
     getParentRoute: () => AuthenticatedSettingsRoute,
   } as any)
+const AuthenticatedSettingsRecycleBinRoute =
+  AuthenticatedSettingsRecycleBinRouteImport.update({
+    id: '/recycle-bin',
+    path: '/recycle-bin',
+    getParentRoute: () => AuthenticatedSettingsRoute,
+  } as any)
 const AuthenticatedStaffManagementAttendanceRoute =
   AuthenticatedStaffManagementAttendanceRouteImport.update({
     id: '/attendance',
@@ -676,6 +684,12 @@ const AuthenticatedUtilitiesQuoteEstimatorRoute =
     id: '/utilities/quote-estimator',
     path: '/utilities/quote-estimator',
     getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const ApiPublicCleanupDeletedBookingsRoute =
+  ApiPublicCleanupDeletedBookingsRouteImport.update({
+    id: '/api/public/cleanup-deleted-bookings',
+    path: '/api/public/cleanup-deleted-bookings',
+    getParentRoute: () => rootRouteImport,
   } as any)
 const ApiPublicCleanupGuestDocumentsRoute =
   ApiPublicCleanupGuestDocumentsRouteImport.update({
@@ -846,6 +860,7 @@ export interface FileRoutesByFullPath {
   '/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
   '/settings/operations': typeof AuthenticatedSettingsOperationsRoute
   '/settings/payment-settings': typeof AuthenticatedSettingsPaymentSettingsRoute
+  '/settings/recycle-bin': typeof AuthenticatedSettingsRecycleBinRoute
   '/staff-management/attendance': typeof AuthenticatedStaffManagementAttendanceRoute
   '/staff-management/master': typeof AuthenticatedStaffManagementMasterRoute
   '/staff-management/salary': typeof AuthenticatedStaffManagementSalaryRoute
@@ -856,6 +871,7 @@ export interface FileRoutesByFullPath {
   '/utilities/gst-calculator': typeof AuthenticatedUtilitiesGstCalculatorRoute
   '/utilities/payment-links': typeof AuthenticatedUtilitiesPaymentLinksRoute
   '/utilities/quote-estimator': typeof AuthenticatedUtilitiesQuoteEstimatorRoute
+  '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
   '/api/public/hotelzify-poll': typeof ApiPublicHotelzifyPollRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
@@ -956,6 +972,7 @@ export interface FileRoutesByTo {
   '/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
   '/settings/operations': typeof AuthenticatedSettingsOperationsRoute
   '/settings/payment-settings': typeof AuthenticatedSettingsPaymentSettingsRoute
+  '/settings/recycle-bin': typeof AuthenticatedSettingsRecycleBinRoute
   '/staff-management/attendance': typeof AuthenticatedStaffManagementAttendanceRoute
   '/staff-management/master': typeof AuthenticatedStaffManagementMasterRoute
   '/staff-management/salary': typeof AuthenticatedStaffManagementSalaryRoute
@@ -966,6 +983,7 @@ export interface FileRoutesByTo {
   '/utilities/gst-calculator': typeof AuthenticatedUtilitiesGstCalculatorRoute
   '/utilities/payment-links': typeof AuthenticatedUtilitiesPaymentLinksRoute
   '/utilities/quote-estimator': typeof AuthenticatedUtilitiesQuoteEstimatorRoute
+  '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
   '/api/public/hotelzify-poll': typeof ApiPublicHotelzifyPollRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
@@ -1073,6 +1091,7 @@ export interface FileRoutesById {
   '/_authenticated/settings/integrations': typeof AuthenticatedSettingsIntegrationsRoute
   '/_authenticated/settings/operations': typeof AuthenticatedSettingsOperationsRoute
   '/_authenticated/settings/payment-settings': typeof AuthenticatedSettingsPaymentSettingsRoute
+  '/_authenticated/settings/recycle-bin': typeof AuthenticatedSettingsRecycleBinRoute
   '/_authenticated/staff-management/attendance': typeof AuthenticatedStaffManagementAttendanceRoute
   '/_authenticated/staff-management/master': typeof AuthenticatedStaffManagementMasterRoute
   '/_authenticated/staff-management/salary': typeof AuthenticatedStaffManagementSalaryRoute
@@ -1083,6 +1102,7 @@ export interface FileRoutesById {
   '/_authenticated/utilities/gst-calculator': typeof AuthenticatedUtilitiesGstCalculatorRoute
   '/_authenticated/utilities/payment-links': typeof AuthenticatedUtilitiesPaymentLinksRoute
   '/_authenticated/utilities/quote-estimator': typeof AuthenticatedUtilitiesQuoteEstimatorRoute
+  '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
   '/api/public/hotelzify-poll': typeof ApiPublicHotelzifyPollRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
@@ -1190,6 +1210,7 @@ export interface FileRouteTypes {
     | '/settings/integrations'
     | '/settings/operations'
     | '/settings/payment-settings'
+    | '/settings/recycle-bin'
     | '/staff-management/attendance'
     | '/staff-management/master'
     | '/staff-management/salary'
@@ -1200,6 +1221,7 @@ export interface FileRouteTypes {
     | '/utilities/gst-calculator'
     | '/utilities/payment-links'
     | '/utilities/quote-estimator'
+    | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
     | '/api/public/hotelzify-poll'
     | '/api/public/night-audit'
@@ -1300,6 +1322,7 @@ export interface FileRouteTypes {
     | '/settings/integrations'
     | '/settings/operations'
     | '/settings/payment-settings'
+    | '/settings/recycle-bin'
     | '/staff-management/attendance'
     | '/staff-management/master'
     | '/staff-management/salary'
@@ -1310,6 +1333,7 @@ export interface FileRouteTypes {
     | '/utilities/gst-calculator'
     | '/utilities/payment-links'
     | '/utilities/quote-estimator'
+    | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
     | '/api/public/hotelzify-poll'
     | '/api/public/night-audit'
@@ -1416,6 +1440,7 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/integrations'
     | '/_authenticated/settings/operations'
     | '/_authenticated/settings/payment-settings'
+    | '/_authenticated/settings/recycle-bin'
     | '/_authenticated/staff-management/attendance'
     | '/_authenticated/staff-management/master'
     | '/_authenticated/staff-management/salary'
@@ -1426,6 +1451,7 @@ export interface FileRouteTypes {
     | '/_authenticated/utilities/gst-calculator'
     | '/_authenticated/utilities/payment-links'
     | '/_authenticated/utilities/quote-estimator'
+    | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
     | '/api/public/hotelzify-poll'
     | '/api/public/night-audit'
@@ -1461,6 +1487,7 @@ export interface RootRouteChildren {
   DotlovableOauthConsentRoute: typeof DotlovableOauthConsentRoute
   Char91DotmcpChar93InvokeToolToolRoute: typeof Char91DotmcpChar93InvokeToolToolRoute
   Char91DotwellKnownChar93OauthAuthorizationServerMulesoftRoute: typeof Char91DotwellKnownChar93OauthAuthorizationServerMulesoftRoute
+  ApiPublicCleanupDeletedBookingsRoute: typeof ApiPublicCleanupDeletedBookingsRoute
   ApiPublicCleanupGuestDocumentsRoute: typeof ApiPublicCleanupGuestDocumentsRoute
   ApiPublicHotelzifyPollRoute: typeof ApiPublicHotelzifyPollRoute
   ApiPublicNightAuditRoute: typeof ApiPublicNightAuditRoute
@@ -2097,6 +2124,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSettingsPaymentSettingsRouteImport
       parentRoute: typeof AuthenticatedSettingsRoute
     }
+    '/_authenticated/settings/recycle-bin': {
+      id: '/_authenticated/settings/recycle-bin'
+      path: '/recycle-bin'
+      fullPath: '/settings/recycle-bin'
+      preLoaderRoute: typeof AuthenticatedSettingsRecycleBinRouteImport
+      parentRoute: typeof AuthenticatedSettingsRoute
+    }
     '/_authenticated/staff-management/attendance': {
       id: '/_authenticated/staff-management/attendance'
       path: '/attendance'
@@ -2173,6 +2207,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/utilities/quote-estimator'
       preLoaderRoute: typeof AuthenticatedUtilitiesQuoteEstimatorRouteImport
       parentRoute: typeof AuthenticatedRoute
+    }
+    '/api/public/cleanup-deleted-bookings': {
+      id: '/api/public/cleanup-deleted-bookings'
+      path: '/api/public/cleanup-deleted-bookings'
+      fullPath: '/api/public/cleanup-deleted-bookings'
+      preLoaderRoute: typeof ApiPublicCleanupDeletedBookingsRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/api/public/cleanup-guest-documents': {
       id: '/api/public/cleanup-guest-documents'
@@ -2367,6 +2408,7 @@ interface AuthenticatedSettingsRouteChildren {
   AuthenticatedSettingsIntegrationsRoute: typeof AuthenticatedSettingsIntegrationsRoute
   AuthenticatedSettingsOperationsRoute: typeof AuthenticatedSettingsOperationsRoute
   AuthenticatedSettingsPaymentSettingsRoute: typeof AuthenticatedSettingsPaymentSettingsRoute
+  AuthenticatedSettingsRecycleBinRoute: typeof AuthenticatedSettingsRecycleBinRoute
   AuthenticatedSettingsIndexRoute: typeof AuthenticatedSettingsIndexRoute
 }
 
@@ -2380,6 +2422,7 @@ const AuthenticatedSettingsRouteChildren: AuthenticatedSettingsRouteChildren = {
   AuthenticatedSettingsOperationsRoute: AuthenticatedSettingsOperationsRoute,
   AuthenticatedSettingsPaymentSettingsRoute:
     AuthenticatedSettingsPaymentSettingsRoute,
+  AuthenticatedSettingsRecycleBinRoute: AuthenticatedSettingsRecycleBinRoute,
   AuthenticatedSettingsIndexRoute: AuthenticatedSettingsIndexRoute,
 }
 
@@ -2605,6 +2648,7 @@ const rootRouteChildren: RootRouteChildren = {
   Char91DotmcpChar93InvokeToolToolRoute: Char91DotmcpChar93InvokeToolToolRoute,
   Char91DotwellKnownChar93OauthAuthorizationServerMulesoftRoute:
     Char91DotwellKnownChar93OauthAuthorizationServerMulesoftRoute,
+  ApiPublicCleanupDeletedBookingsRoute: ApiPublicCleanupDeletedBookingsRoute,
   ApiPublicCleanupGuestDocumentsRoute: ApiPublicCleanupGuestDocumentsRoute,
   ApiPublicHotelzifyPollRoute: ApiPublicHotelzifyPollRoute,
   ApiPublicNightAuditRoute: ApiPublicNightAuditRoute,
@@ -2620,13 +2664,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

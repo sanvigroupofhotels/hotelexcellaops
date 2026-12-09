@@ -6,7 +6,7 @@ import {
   Home, FileBarChart, UserCog, Settings as SettingsIcon, ChevronDown,
   Cog, Palette, ShieldCheck, Plug, Building2 as Building2Alt,
   BarChart3, IndianRupee, Receipt, UsersRound, CreditCard, KeyRound, Moon, AlertTriangle, TrendingUp, CalendarDays,
-  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers,
+  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2,
 } from "lucide-react";
 import { useNightAuditStatus } from "@/hooks/use-night-audit-status";
 
@@ -102,6 +102,7 @@ const settingsChildren = [
   { to: "/settings/documents",        label: "Documents Retention", icon: ShieldCheck, permission: "settings.documents" },
   { to: "/settings/payment-settings", label: "Payment Settings",    icon: CreditCard, permission: "settings.payment_settings" },
   { to: "/settings/integrations",     label: "Integrations",        icon: Plug, permission: "settings.integrations" },
+  { to: "/settings/recycle-bin",      label: "Recycle Bin",         icon: Trash2, permission: "settings.general" },
 ] as const;
 
 function BrandHeader() {

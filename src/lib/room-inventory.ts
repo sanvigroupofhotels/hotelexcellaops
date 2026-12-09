@@ -100,9 +100,10 @@ export async function getRoomTypeAvailability(
   let roomsQ = client.from("rooms").select("id, room_type, active").eq("active", true);
   let itemsQ = client
     .from("booking_items" as any)
-    .select("booking_id, room_type, rooms, check_in, check_out, item_status, bookings!inner(id, status, draft_expires_at, property_id)")
+    .select("booking_id, room_type, rooms, check_in, check_out, item_status, bookings!inner(id, status, draft_expires_at, property_id, deleted_at)")
     .lt("check_in", demandEnd)
     .gte("check_out", check_in)
+    .is("bookings.deleted_at", null)
     .not("bookings.status", "in", closedIn);
   if (property_id) {
     roomsQ = roomsQ.eq("property_id", property_id);

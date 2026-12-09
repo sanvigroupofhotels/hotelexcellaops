@@ -49,6 +49,7 @@ export async function checkBookingDuplicates(input: DuplicateCheckInput): Promis
   let q = supabase
     .from("bookings" as any)
     .select("id, booking_reference, guest_name, phone, check_in, check_out, status, booking_room_assignments ( rooms ( room_number ) )")
+    .is("deleted_at", null)
     .or(ors.join(","))
     .lt("check_in", input.checkIn === input.checkOut ? addLocalDay(input.checkIn) : input.checkOut)
     .gte("check_out", input.checkIn)

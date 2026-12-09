@@ -55,6 +55,46 @@ export interface BookingRow {
   taxes_included?: boolean;
   created_at: string;
   updated_at: string;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
+  deletion_reason?: string | null;
+}
+
+export const SOFT_DELETE_RETENTION_DAYS = 45;
+
+export const SOFT_DELETE_REASONS = [
+  "Duplicate Entry",
+  "Test / Demo Booking",
+  "Guest Cancelled Outside PMS",
+  "Staff Data Entry Error",
+  "Other",
+] as const;
+
+export type SoftDeleteReason = (typeof SOFT_DELETE_REASONS)[number];
+
+/** Compute whole days remaining before a soft-deleted booking hits the 45-day purge window. */
+export function getDaysRemainingBeforePurge(
+  deletedAt?: string | null,
+  nowMs: number = Date.now(),
+  retentionDays: number = SOFT_DELETE_RETENTION_DAYS,
+): number {
+  if (!deletedAt) return retentionDays;
+  const deletedMs = Date.parse(deletedAt);
+  if (!Number.isFinite(deletedMs)) return retentionDays;
+  const elapsedDays = Math.max(0, Math.floor((nowMs - deletedMs) / 86_400_000));
+  return Math.max(0, retentionDays - elapsedDays);
+}
+
+/** True when `deletedAt` is strictly older than `retentionDays` * 24h from `nowMs`. */
+export function isEligibleForPermanentPurge(
+  deletedAt?: string | null,
+  nowMs: number = Date.now(),
+  retentionDays: number = SOFT_DELETE_RETENTION_DAYS,
+): boolean {
+  if (!deletedAt) return false;
+  const deletedMs = Date.parse(deletedAt);
+  if (!Number.isFinite(deletedMs)) return false;
+  return deletedMs < nowMs - retentionDays * 86_400_000;
 }
 
 export interface BookingInput {
@@ -115,12 +155,24 @@ export function validateBookingInput(b: BookingInput) {
   if ((b.advance_paid ?? 0) > maxCollectible) throw new Error("Advance paid cannot exceed total payable amount");
 }
 
-export async function listBookings(propertyIdOrContext?: string | unknown) {
+export async function listBookings(
+  propertyIdOrContext?: string | unknown,
+  opts: { includeDeleted?: boolean; onlyDeleted?: boolean } = {},
+) {
   const raw = typeof propertyIdOrContext === "string" ? propertyIdOrContext.trim() : undefined;
   const propertyId = raw && raw !== "all" ? raw : undefined;
   let query = supabase
-    .from("bookings" as any).select("*").order("created_at", { ascending: false });
+    .from("bookings" as any)
+    .select("*")
+    .order(opts.onlyDeleted ? "deleted_at" : "created_at", { ascending: false });
   if (propertyId) query = query.eq("property_id", propertyId);
+
+  if (opts.onlyDeleted) {
+    query = query.not("deleted_at", "is", null);
+  } else if (!opts.includeDeleted) {
+    query = query.is("deleted_at", null);
+  }
+
   const { data, error } = await query;
   if (error) throw error;
   return (data ?? []) as unknown as BookingRow[];
@@ -128,7 +180,10 @@ export async function listBookings(propertyIdOrContext?: string | unknown) {
 
 export async function listCustomerBookings(customer_id: string) {
   const { data, error } = await supabase
-    .from("bookings" as any).select("*").eq("customer_id", customer_id)
+    .from("bookings" as any)
+    .select("*")
+    .eq("customer_id", customer_id)
+    .is("deleted_at", null)
     .order("check_in", { ascending: false });
   if (error) throw error;
   return (data ?? []) as unknown as BookingRow[];
@@ -297,9 +352,114 @@ export async function setAdvancePaid(id: string, advance_paid: number) {
   if (error) throw error;
 }
 
-export async function deleteBooking(id: string) {
-  const { error } = await supabase.from("bookings" as any).delete().eq("id", id);
+export async function softDeleteBooking(params: {
+  id: string;
+  reason: string;
+  notes?: string | null;
+}) {
+  const trimmedReason = params.reason?.trim();
+  if (!trimmedReason) {
+    throw new Error("A deletion reason is required to delete a booking.");
+  }
+
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not signed in");
+
+  const fullReason = params.notes?.trim()
+    ? `${trimmedReason}: ${params.notes.trim()}`
+    : trimmedReason;
+
+  // 1. Fetch booking summary for audit trail
+  const { data: b } = await supabase
+    .from("bookings" as any)
+    .select("booking_reference, guest_name, property_id")
+    .eq("id", params.id)
+    .maybeSingle();
+  const summaryRow = b as { booking_reference?: string | null; guest_name?: string | null; property_id?: string | null } | null;
+
+  // 2. Mark soft-deleted (DB trigger also clears room_id and releases active room holds)
+  const { error } = await supabase
+    .from("bookings" as any)
+    .update({
+      deleted_at: new Date().toISOString(),
+      deleted_by: user.id,
+      deletion_reason: fullReason,
+      room_id: null,
+    } as any)
+    .eq("id", params.id);
   if (error) throw error;
+
+  // 3. Log immutable entry to activity_log
+  try {
+    const { logActivity } = await import("@/lib/activity-log");
+    await logActivity({
+      page: "Booking Detail",
+      action: "booking_soft_deleted",
+      entity_type: "booking",
+      entity_id: params.id,
+      entity_reference: summaryRow?.booking_reference ?? null,
+      summary: `Booking ${summaryRow?.booking_reference || params.id} for ${summaryRow?.guest_name || "Guest"} moved to Recycle Bin (${fullReason})`,
+      property_id: summaryRow?.property_id ?? null,
+      metadata: {
+        booking_reference: summaryRow?.booking_reference ?? null,
+        guest_name: summaryRow?.guest_name ?? null,
+        reason: fullReason,
+        deleted_by: user.id,
+        property_id: summaryRow?.property_id ?? null,
+      },
+    });
+  } catch (err) {
+    console.error("Failed to log activity for soft delete:", err);
+  }
+}
+
+export async function restoreBooking(id: string) {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not signed in");
+
+  const { data: b } = await supabase
+    .from("bookings" as any)
+    .select("booking_reference, guest_name, property_id, deletion_reason")
+    .eq("id", id)
+    .maybeSingle();
+  const summaryRow = b as { booking_reference?: string | null; guest_name?: string | null; property_id?: string | null; deletion_reason?: string | null } | null;
+
+  const { error } = await supabase
+    .from("bookings" as any)
+    .update({
+      deleted_at: null,
+      deleted_by: null,
+      deletion_reason: null,
+    } as any)
+    .eq("id", id);
+  if (error) throw error;
+
+  try {
+    const { logActivity } = await import("@/lib/activity-log");
+    await logActivity({
+      page: "Recycle Bin",
+      action: "booking_restored",
+      entity_type: "booking",
+      entity_id: id,
+      entity_reference: summaryRow?.booking_reference ?? null,
+      summary: `Booking ${summaryRow?.booking_reference || id} for ${summaryRow?.guest_name || "Guest"} restored from Recycle Bin`,
+      property_id: summaryRow?.property_id ?? null,
+      metadata: {
+        booking_reference: summaryRow?.booking_reference ?? null,
+        guest_name: summaryRow?.guest_name ?? null,
+        previous_reason: summaryRow?.deletion_reason ?? null,
+        restored_by: user.id,
+        property_id: summaryRow?.property_id ?? null,
+      },
+    });
+  } catch (err) {
+    console.error("Failed to log activity for restore:", err);
+  }
+}
+
+/** @deprecated Hard deletion is replaced by 45-day soft-delete via `softDeleteBooking`. */
+export async function deleteBooking(id: string) {
+  return softDeleteBooking({ id, reason: "Other", notes: "Legacy delete fallback" });
 }
 
 /** Collect / hold a refundable security deposit (0% GST) on an existing booking. */

@@ -58,7 +58,12 @@ export async function loadOperationalWindow(start: string, end: string, property
       read("bookings", "id"), read("booking_items", "booking_id"),
       read("booking_room_assignments", "booking_id"), read("booking_charges", "booking_id"),
     ]);
-    bookings.push(...b); allItems.push(...it); allAssignments.push(...a); allCharges.push(...c);
+    const activeBookings = b.filter((row: any) => !row.deleted_at);
+    const activeIds = new Set(activeBookings.map((row: any) => String(row.id)));
+    bookings.push(...activeBookings);
+    allItems.push(...it.filter((row: any) => activeIds.has(String(row.booking_id))));
+    allAssignments.push(...a.filter((row: any) => activeIds.has(String(row.booking_id))));
+    allCharges.push(...c.filter((row: any) => activeIds.has(String(row.booking_id))));
   }
   return { bookings, allItems, allAssignments, allCharges };
 }

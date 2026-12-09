@@ -1,6 +1,11 @@
 # Roadmap
 
-## Current request — Manual OTA Booking Import by ID & Admin On-Demand Tool
+## Current request — Booking Soft-Delete, Activity Audit Trail & 45-Day Retention Recycle Bin
+- [x] Added migration `0040_booking_soft_delete_retention.sql` (`deleted_at`, `deleted_by`, `deletion_reason` columns/indexes on `public.bookings` plus `trg_booking_soft_delete` trigger releasing active `booking_room_assignments` / `booking_items.assigned_room_id` and clearing `room_id`).
+- [x] Replaced hard-delete workflow in `src/lib/bookings-api.ts` with mandatory-reason `softDeleteBooking()`, `restoreBooking()`, active-only `listBookings()` default filter (`{ includeDeleted, onlyDeleted }`), and immutable `activity_log` events (`booking_soft_deleted`, `booking_restored`), plus `deleted_at IS NULL` guards across House View (`operational-window.ts`), availability (`room-inventory.ts`, `occupancy-source.ts`), `in-house.ts`, `booking-search.ts`, `night-audit-api.ts`, `copilot-update.ts`, and `booking-duplicates-api.ts`.
+- [x] Built mandatory deletion reason chip modal on Booking Detail (`bookings_.$id.tsx`), dual Recycle Bin recovery consoles on `/bookings` (`Recycle Bin` filter chip + 1-click Restore) and **Settings → Recycle Bin** (`settings.recycle-bin.tsx` + sidebar link), and automated 45-day purge endpoint `/api/public/cleanup-deleted-bookings`, verified by `tests/booking-soft-delete.test.ts`.
+
+## Previous — Manual OTA Booking Import by ID & Admin On-Demand Tool
 - [x] Added `buildOtaGmailQuery()` and `applyManualOtaPhoneOverride()` in `src/lib/ota-import-rules.ts` and updated `src/routes/api/public/hotelzify-poll.ts` to accept `booking_id`, `phone`, and `force_resync=1` (bypassing lookback window & processed-message skips for targeted vouchers, preserving dry-run previews, and returning `target_booking_pms_id` + `already_in_pms` metadata).
 - [x] Added **Manual Booking Import (On-Demand)** card in `src/routes/_authenticated/settings_.integrations.$id.tsx` with OTA Booking ID input, optional Guest Mobile Number override, `Allow re-sync` checkbox, **Preview (Dry-Run)** and **Import Booking (Live)** controls, parsed voucher summary, and direct PMS booking link.
 - [x] Added automated tests in `tests/manual-ota-import.test.ts`.
