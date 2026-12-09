@@ -711,6 +711,9 @@ export type Database = {
           children: number
           created_at: string
           customer_id: string
+          deleted_at: string | null
+          deleted_by: string | null
+          deletion_reason: string | null
           discount: number
           draft_expires_at: string | null
           email: string | null
@@ -777,6 +780,9 @@ export type Database = {
           children?: number
           created_at?: string
           customer_id: string
+          deleted_at?: string | null
+          deleted_by?: string | null
+          deletion_reason?: string | null
           discount?: number
           draft_expires_at?: string | null
           email?: string | null
@@ -842,6 +848,9 @@ export type Database = {
           children?: number
           created_at?: string
           customer_id?: string
+          deleted_at?: string | null
+          deleted_by?: string | null
+          deletion_reason?: string | null
           discount?: number
           draft_expires_at?: string | null
           email?: string | null

@@ -288,6 +288,13 @@
       "when": 1796830000000,
       "tag": "0040_booking_soft_delete_retention",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796830000001,
+      "tag": "0041_booking_soft_delete_retention_apply",
+      "breakpoints": true
     }
   ]
 }
