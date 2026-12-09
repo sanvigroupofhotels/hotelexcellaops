@@ -42,6 +42,7 @@ export async function listInHouseItems(propertyId?: string, client: Db = supabas
   let bookingsQuery = client
     .from("bookings")
     .select("id, guest_name, phone, status, check_in, check_out, amount, advance_paid, customer_id")
+    .is("deleted_at", null)
     .in("status", ["Checked-In"] as const);
   if (propertyId) bookingsQuery = bookingsQuery.eq("property_id", propertyId);
   const { data: bookings, error: bErr } = await bookingsQuery;

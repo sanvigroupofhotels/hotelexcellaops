@@ -179,6 +179,7 @@ export async function searchBookings(
   let rowsQ = client
     .from("bookings" as any)
     .select("id,property_id,booking_reference,guest_name,phone,email,check_in,check_out,status,customer_id")
+    .is("deleted_at", null)
     .in("id", Array.from(ids));
   if (opts.propertyId) rowsQ = rowsQ.eq("property_id", opts.propertyId);
   const { data: rows } = await rowsQ

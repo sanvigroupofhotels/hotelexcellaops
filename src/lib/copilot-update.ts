@@ -115,6 +115,7 @@ export async function listRecentBookings(propertyId?: string): Promise<CopilotRe
     .from("bookings")
     .select("id, booking_reference, guest_name, phone, check_in, check_out, status, amount, room_details")
     .eq("property_id", effectivePropertyId)
+    .is("deleted_at", null)
     .order("created_at", { ascending: false })
     .limit(10);
   if (error) throw error;

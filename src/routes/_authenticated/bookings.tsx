@@ -1,9 +1,9 @@
 import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { useState, useMemo, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Topbar } from "@/components/topbar";
-import { listBookings } from "@/lib/bookings-api";
+import { listBookings, restoreBooking, getDaysRemainingBeforePurge } from "@/lib/bookings-api";
 import { listAllChargeTotals } from "@/lib/booking-charges-api";
 import { listCustomers } from "@/lib/customers-api";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
@@ -13,7 +13,7 @@ import { BOOKING_STATUSES, bookingStatusStyles } from "@/lib/mock-data";
 import { downloadCSV } from "@/lib/csv";
 import {
   Search, Loader2, Plus, ChevronRight, BedDouble, Phone, MessageCircle, Download,
-  Hotel, Sunrise, CalendarRange, History as HistoryIcon, Repeat, LayoutGrid,
+  Hotel, Sunrise, CalendarRange, History as HistoryIcon, Repeat, LayoutGrid, Trash2, RotateCcw,
 } from "lucide-react";
 import { cn, toLocalYMD, smartArrival } from "@/lib/utils";
 import { toast } from "sonner";
@@ -51,23 +51,44 @@ function GatedBookingsPage() {
 }
 
 const STATUS_FILTERS = ["All", "Pending", "Advance Paid", "Full Paid", "Checked-In", "Checked-Out", "Cancelled", "No-Show"] as const;
-type StatusFilter = (typeof STATUS_FILTERS)[number];
+type StatusFilter = (typeof STATUS_FILTERS)[number] | "Recycle Bin";
 
 function BookingsPage() {
-  useRealtimeInvalidate(["bookings", "customers", "booking_charges"], ["bookings", "customers", "all-charge-totals"], "bookings-list");
-  const { canManage } = useUserRole();
+  useRealtimeInvalidate(["bookings", "customers", "booking_charges"], ["bookings", "bookings-recycle-bin", "customers", "all-charge-totals"], "bookings-list");
+  const qc = useQueryClient();
+  const { canManage, isAdmin, isOwner } = useUserRole();
+  const canViewRecycleBin = isAdmin || isOwner;
   const activePropertyId = useActivePropertyId();
   const { data: bookings = [], isLoading } = useQuery({
     queryKey: ["bookings", activePropertyId],
     queryFn: () => listBookings(activePropertyId),
   });
-  const { data: customers = [] } = useQuery({ queryKey: ["customers"], queryFn: listCustomers });
-  const { data: chargeTotals = {} } = useQuery({ queryKey: ["all-charge-totals"], queryFn: listAllChargeTotals });
-  const customerById = useMemo(() => Object.fromEntries(customers.map((c) => [c.id, c])), [customers]);
-
   const [q, setQ] = useState("");
   const [status, setStatus] = useState<StatusFilter>("All");
   const [exportOpen, setExportOpen] = useState(false);
+
+  const isRecycleBin = status === "Recycle Bin" && canViewRecycleBin;
+  const { data: deletedBookings = [], isLoading: deletedLoading } = useQuery({
+    queryKey: ["bookings-recycle-bin", activePropertyId],
+    queryFn: () => listBookings(activePropertyId, { onlyDeleted: true }),
+    enabled: isRecycleBin,
+  });
+
+  const restoreMut = useMutation({
+    mutationFn: (bookingId: string) => restoreBooking(bookingId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["bookings"] });
+      qc.invalidateQueries({ queryKey: ["bookings-recycle-bin"] });
+      qc.invalidateQueries({ queryKey: ["room-type-availability"] });
+      qc.invalidateQueries({ queryKey: ["operational-window"] });
+      toast.success("Booking restored from Recycle Bin");
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Restore failed"),
+  });
+
+  const { data: customers = [] } = useQuery({ queryKey: ["customers"], queryFn: listCustomers });
+  const { data: chargeTotals = {} } = useQuery({ queryKey: ["all-charge-totals"], queryFn: listAllChargeTotals });
+  const customerById = useMemo(() => Object.fromEntries(customers.map((c) => [c.id, c])), [customers]);
 
   // Section refs for chip-driven scrolling
   const inHouseRef = useRef<HTMLDivElement>(null);
@@ -183,9 +204,80 @@ function BookingsPage() {
               {s}
             </button>
           ))}
+          {canViewRecycleBin && (
+            <button
+              onClick={() => setStatus("Recycle Bin")}
+              className={cn(
+                "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] border transition",
+                status === "Recycle Bin"
+                  ? "border-destructive/60 bg-destructive/15 text-destructive font-medium"
+                  : "border-border bg-card text-muted-foreground hover:border-destructive/40 hover:text-foreground",
+              )}
+            >
+              <Trash2 className="h-3 w-3" /> Recycle Bin
+            </button>
+          )}
         </div>
 
-        {isLoading ? (
+        {isRecycleBin ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-gold/30 bg-gold-soft/20 px-4 py-3 text-xs text-foreground flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-2">
+                <Trash2 className="h-4 w-4 text-gold shrink-0" />
+                <span>Recycle Bin: Soft-deleted stays are retained for 45 days before permanent database deletion.</span>
+              </div>
+              <Link to="/settings/recycle-bin" className="text-gold hover:underline font-medium">
+                Open Settings Console →
+              </Link>
+            </div>
+
+            {deletedLoading ? (
+              <div className="p-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>
+            ) : (
+              <div className="luxe-card rounded-xl overflow-hidden">
+                {deletedBookings.filter(matchesSearch).length === 0 ? (
+                  <div className="py-12 text-center text-xs text-muted-foreground">
+                    No soft-deleted bookings match the current search.
+                  </div>
+                ) : (
+                  deletedBookings.filter(matchesSearch).map((b) => {
+                    const daysLeft = getDaysRemainingBeforePurge(b.deleted_at);
+                    return (
+                      <div key={b.id} className="px-4 md:px-6 py-4 border-b border-border/60 last:border-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Link to="/bookings/$id" params={{ id: b.id }} className="font-medium text-sm text-gold hover:underline">
+                              {b.booking_reference}
+                            </Link>
+                            <span className="text-sm font-medium truncate">{b.guest_name}</span>
+                            <span className="inline-flex items-center rounded-full border border-destructive/40 bg-destructive/10 px-2 py-0.5 text-[10px] text-destructive">
+                              {b.deletion_reason || "No reason"}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground flex flex-wrap items-center gap-2">
+                            <span>
+                              {new Date(b.check_in).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} – {new Date(b.check_out).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}
+                            </span>
+                            <span>·</span>
+                            <span className="text-amber-400 font-medium">{daysLeft} day{daysLeft === 1 ? "" : "s"} left until purge</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => restoreMut.mutate(b.id)}
+                          disabled={restoreMut.isPending}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-gold/40 bg-gold-soft/30 px-3 py-1.5 text-xs font-medium text-gold hover:bg-gold-soft/50 disabled:opacity-60 shrink-0"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> Restore
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+        ) : isLoading ? (
           <div className="p-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>
         ) : (
           <div className="space-y-6">

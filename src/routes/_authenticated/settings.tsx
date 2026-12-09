@@ -13,7 +13,7 @@ export const Route = createFileRoute("/_authenticated/settings")({ component: Se
 function SettingsLayout() {
   return (
     <AdminOnly>
-      <Topbar title="Settings" subtitle="Configure your hotel, operations, branding, retention and integrations" />
+      <Topbar title="Settings" subtitle="Configure your hotel, operations, branding, retention, integrations and recycle bin" />
       <div className="px-4 md:px-6 py-5 md:py-8 max-w-[1100px]">
         <Outlet />
       </div>

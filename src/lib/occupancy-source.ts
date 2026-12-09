@@ -94,16 +94,18 @@ export async function listOccupancySegments(
   const { data, error } = await client
     .from("booking_room_assignments" as any)
     .select(
-      "room_id,booking_id,start_date,end_date,ended_reason,bookings:bookings!inner(id,status,booking_reference,guest_name,check_in,check_out)",
+      "room_id,booking_id,start_date,end_date,ended_reason,bookings:bookings!inner(id,status,booking_reference,guest_name,check_in,check_out,deleted_at)",
     )
     .lt("start_date", effectiveEnd(check_in, check_out))
     .gte("end_date", check_in)
+    .is("bookings.deleted_at", null)
     .not("bookings.status", "in", pgStatusList(CLOSED_OCCUPANCY_STATUSES));
   if (error) throw error;
   const out: OccupancySegment[] = [];
   for (const a of ((data ?? []) as any[])) {
     const b = a.bookings;
-    if (!b) continue;
+    if (!b || b.deleted_at) continue;
+    if (a.ended_reason === "booking_deleted") continue;
     if (exclude_booking_id && b.id === exclude_booking_id) continue;
     // Zero-night CLOSED segment (arrive + depart same day): an empty
     // [start, end) range. It is occupancy history, never live occupancy, so it

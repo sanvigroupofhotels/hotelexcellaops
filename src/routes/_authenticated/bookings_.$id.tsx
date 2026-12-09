@@ -6,7 +6,14 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Fragment, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
-import { getBooking, setBookingStatus, deleteBooking } from "@/lib/bookings-api";
+import {
+  getBooking,
+  setBookingStatus,
+  softDeleteBooking,
+  restoreBooking,
+  SOFT_DELETE_REASONS,
+  getDaysRemainingBeforePurge,
+} from "@/lib/bookings-api";
 import { listBookingPayments, deleteBookingPayment, signedAttachmentUrl, type BookingPaymentRow } from "@/lib/booking-payments-api";
 import { listBookingPaymentActivities } from "@/lib/booking-payment-activities-api";
 import { listBookingActivities, logBookingActivity } from "@/lib/booking-activities-api";
@@ -322,9 +329,35 @@ function BookingDetail() {
     onError: (e: any) => toast.error(e.message),
   });
 
+  const [deleteReason, setDeleteReason] = useState<string>("");
+  const [deleteNotes, setDeleteNotes] = useState<string>("");
+
   const del = useMutation({
-    mutationFn: () => deleteBooking(id),
-    onSuccess: () => { toast.success("Deleted"); navigate({ to: "/bookings" }); },
+    mutationFn: () => softDeleteBooking({ id, reason: deleteReason, notes: deleteNotes }),
+    onSuccess: () => {
+      invalidateAll();
+      qc.invalidateQueries({ queryKey: ["bookings-recycle-bin"] });
+      qc.invalidateQueries({ queryKey: ["room-type-availability"] });
+      qc.invalidateQueries({ queryKey: ["operational-window"] });
+      setDeleteOpen(false);
+      setDeleteReason("");
+      setDeleteNotes("");
+      toast.success("Booking moved to Recycle Bin (retained for 45 days)");
+      navigate({ to: "/bookings" });
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not move booking to Recycle Bin"),
+  });
+
+  const restoreMut = useMutation({
+    mutationFn: () => restoreBooking(id),
+    onSuccess: () => {
+      invalidateAll();
+      qc.invalidateQueries({ queryKey: ["bookings-recycle-bin"] });
+      qc.invalidateQueries({ queryKey: ["room-type-availability"] });
+      qc.invalidateQueries({ queryKey: ["operational-window"] });
+      toast.success("Booking restored from Recycle Bin");
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Restore failed"),
   });
 
   const cardRef = useRef<HTMLDivElement>(null);
@@ -525,7 +558,9 @@ function BookingDetail() {
   const overpaid = (b.status === "Cancelled" || b.status === "No-Show") ? 0 : Math.max(0, advance - payable);
   const isCheckedOut = b.status === "Checked-Out";
   const operationalStart = b.status === "Checked-In" && businessDate && businessDate > b.check_in ? businessDate : b.check_in;
-  const activeAssignments = assignments.filter((a) => a.start_date < b.check_out && operationalStart < a.end_date);
+  const activeAssignments = assignments.filter(
+    (a) => a.ended_reason !== "booking_deleted" && a.start_date < b.check_out && operationalStart < a.end_date,
+  );
 
   const sendWa = (template: WhatsAppTemplate) => {
     if (!b.phone) { toast.error("Customer has no phone number"); return; }
@@ -569,6 +604,32 @@ function BookingDetail() {
         </button>
       </div>
       <div className="px-3 md:px-8 py-4 md:py-8 max-w-[1400px] space-y-4 md:space-y-6 overflow-x-hidden print:p-0">
+        {b.deleted_at && (
+          <div className="luxe-card rounded-xl border border-destructive/40 bg-destructive/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
+            <div className="space-y-1 text-xs">
+              <div className="font-medium text-destructive flex items-center gap-1.5">
+                <Trash2 className="h-4 w-4" />
+                This booking is in the Recycle Bin ({getDaysRemainingBeforePurge(b.deleted_at)} days until permanent purge)
+              </div>
+              {b.deletion_reason && (
+                <div className="text-muted-foreground">
+                  Deletion reason: <span className="text-foreground font-medium">{b.deletion_reason}</span>
+                </div>
+              )}
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => restoreMut.mutate()}
+                disabled={restoreMut.isPending}
+                className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-3.5 py-2 text-xs font-medium text-charcoal disabled:opacity-60 shrink-0"
+              >
+                {restoreMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RotateCcw className="h-3.5 w-3.5" />}
+                Restore Booking
+              </button>
+            )}
+          </div>
+        )}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 print:hidden">
           <Link to="/bookings" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
             <ArrowLeft className="h-4 w-4" /> All bookings
@@ -909,11 +970,18 @@ function BookingDetail() {
           )}
         </div>
 
-        {isAdmin && (
+        {isAdmin && !b.deleted_at && (
           <div className="print:hidden mt-12 pt-6 border-t border-destructive/20">
             <h4 className="text-[10px] uppercase tracking-[0.25em] text-destructive/70 mb-2">Danger Zone</h4>
-            <p className="text-xs text-muted-foreground mb-3">Permanently delete this booking. This cannot be undone and will affect related payment and cashbook records.</p>
-            <button onClick={() => setDeleteOpen(true)}
+            <p className="text-xs text-muted-foreground mb-3">
+              Move this booking to the Recycle Bin. Soft-deleted bookings are retained for 45 days before permanent purge and immediately release any active room holds.
+            </p>
+            <button
+              onClick={() => {
+                setDeleteReason("");
+                setDeleteNotes("");
+                setDeleteOpen(true);
+              }}
               className="inline-flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 text-destructive px-4 py-2.5 text-sm hover:bg-destructive/20">
               <Trash2 className="h-4 w-4" /> Delete Booking
             </button>
@@ -932,19 +1000,78 @@ function BookingDetail() {
         />
       )}
 
-      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+      <AlertDialog
+        open={deleteOpen}
+        onOpenChange={(next) => {
+          setDeleteOpen(next);
+          if (!next) {
+            setDeleteReason("");
+            setDeleteNotes("");
+          }
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete this booking?</AlertDialogTitle>
+            <AlertDialogTitle>Move booking to Recycle Bin?</AlertDialogTitle>
             <AlertDialogDescription>
-              You're about to permanently delete <span className="font-medium text-foreground">{b.booking_reference}</span> for {b.guest_name}.
-              This will remove all linked payments and cannot be undone.
+              This booking (<span className="font-medium text-foreground">{b.booking_reference}</span> for {b.guest_name}) will be moved to the Recycle Bin and can be restored anytime within 45 days. Active room holds are immediately released.
             </AlertDialogDescription>
           </AlertDialogHeader>
+
+          <div className="space-y-3 py-1">
+            <div className="space-y-1.5">
+              <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                Deletion Reason <span className="text-destructive">*</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {SOFT_DELETE_REASONS.map((reason) => {
+                  const selected = deleteReason === reason;
+                  return (
+                    <button
+                      key={reason}
+                      type="button"
+                      onClick={() => setDeleteReason(reason)}
+                      className={cn(
+                        "px-3 py-1.5 rounded-full text-xs border transition",
+                        selected
+                          ? "border-destructive bg-destructive/15 text-destructive font-medium"
+                          : "border-border bg-card text-muted-foreground hover:border-destructive/40 hover:text-foreground",
+                      )}
+                    >
+                      {reason}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] uppercase tracking-wider text-muted-foreground block">
+                Additional Details <span className="font-normal">(Optional)</span>
+              </label>
+              <textarea
+                rows={2}
+                value={deleteNotes}
+                onChange={(e) => setDeleteNotes(e.target.value)}
+                placeholder="Optional details for the audit log…"
+                className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-gold/40"
+              />
+            </div>
+          </div>
+
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={() => del.mutate()} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              Delete Booking
+            <AlertDialogCancel disabled={del.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={!deleteReason || del.isPending}
+              onClick={(e) => {
+                e.preventDefault();
+                if (!deleteReason || del.isPending) return;
+                del.mutate();
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50"
+            >
+              {del.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
+              Move to Recycle Bin
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
