@@ -13,7 +13,13 @@
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { isOtaSystemEmail, normalizeExternalRef } from "@/lib/ota-domains";
-import { buildOtaImport, otaCategoryMapSchema, sanitizeOtaItemForDb } from "@/lib/ota-import-rules";
+import {
+  applyManualOtaPhoneOverride,
+  buildOtaGmailQuery,
+  buildOtaImport,
+  otaCategoryMapSchema,
+  sanitizeOtaItemForDb,
+} from "@/lib/ota-import-rules";
 import { authenticateCronRequest } from "@/integrations/supabase/cron-auth";
 import { createClient } from "@supabase/supabase-js";
 
@@ -27,7 +33,11 @@ type ImportTrace = {
   external_ref: string;
   gmail_message_id: string;
   subject: string;
-  action: "create" | "update" | "skip" | "repair_existing_contact";
+  action: "create" | "update" | "skip" | "repair_existing_contact" | "would_create" | "would_update";
+  already_in_pms?: boolean;
+  existing_booking_id?: string | null;
+  mapped_room_type?: string;
+  mapped_rooms?: number;
   parsed_payload: Record<string, unknown>;
   database_payload: Record<string, unknown>;
   customer_payload: Record<string, unknown> | null;
@@ -198,6 +208,12 @@ async function runDiagnosticSearch(query: string, gatewayKey: string, connection
 
 // ---------- Per-integration runner ----------
 
+export type ProcessIntegrationOptions = {
+  targetBookingId?: string;
+  overridePhone?: string;
+  forceResync?: boolean;
+};
+
 type RunResult = {
   integration_id: string;
   provider: string;
@@ -215,6 +231,9 @@ type RunResult = {
   diagnostic_searches?: DiagnosticSearch[];
   gmail_access_mode?: "full" | "metadata_only";
   traces?: ImportTrace[];
+  target_booking_id?: string | null;
+  target_booking_pms_id?: string | null;
+  last_booking_id?: string | null;
   fatal?: string;
 };
 
@@ -225,6 +244,7 @@ async function processIntegration(
   connectionKey: string,
   debug: boolean,
   dryRun: boolean = false,
+  opts: ProcessIntegrationOptions = {},
 ): Promise<RunResult> {
   const provider: string = intg.provider;
   const parser = PARSERS[provider] ?? ((text, subject, fl, opts) => parseGeneric(text, subject, HOTELZIFY_DEFAULTS, fl, { statusFromSubject: true, ...opts }));
@@ -236,9 +256,13 @@ async function processIntegration(
   const customQuery: string | undefined = cfg.search_query;
   const leadSource: string = cfg.lead_source ?? (provider === "hotelzify" ? "Hotelzify" : provider === "fabhotels" ? "FabHotels" : provider);
   const blockedEmails: string[] = [cfg.inbox_email, cfg.hotel_email, cfg.property_email].filter((v): v is string => typeof v === "string" && !!v.trim());
+  const targetBookingId = opts.targetBookingId?.trim() || undefined;
+  const overridePhone = opts.overridePhone?.trim() || undefined;
+  const forceResync = opts.forceResync === true;
   // When false (default), bookings that already exist (by external_ref) are skipped — never patched.
-  // When true, only safe fields (amount, status, special_requests) are patched; guest identity is never overwritten.
+  // When true (or force_resync=1 on a manual lookup), only safe fields are patched; guest identity is protected.
   const allowUpdates: boolean = cfg.allow_updates === true;
+  const effectiveAllowUpdates = allowUpdates || forceResync;
   // Configurable tax rate (decimal, e.g. 0.05 for 5%). Default 5% — Hotelzify
   // line items historically show "Tax (5%)" but the value itself is often
   // missing or polluted. Used as fallback and as a sanity clamp.
@@ -262,29 +286,33 @@ async function processIntegration(
     return out;
   })();
 
+  const initialQuery = buildOtaGmailQuery({ sender, days, customQuery, targetBookingId });
   const result: RunResult = {
     integration_id: intg.id,
     provider,
     ok: false,
     gmail_account: null,
-    query: customQuery ?? (sender ? `from:${sender} newer_than:${days}d` : ""),
+    query: initialQuery,
     scanned: 0, matched: 0, parsed: 0, created: 0, updated: 0,
     errors: [], parser_errors: [], first_5_email_subjects_seen: [],
     gmail_access_mode: "full",
     traces: debug ? [] : undefined,
+    target_booking_id: targetBookingId ?? null,
+    target_booking_pms_id: null,
+    last_booking_id: null,
   };
 
   if (!parser) {
     result.fatal = `No parser registered for provider "${provider}"`;
     return result;
   }
-  if (!sender && !customQuery) {
+  if (!sender && !customQuery && !targetBookingId) {
     result.fatal = "sender_email is required (configure it in the integration UI)";
     return result;
   }
 
   const runStart = new Date().toISOString();
-  const gmailQuery = customQuery ?? `from:${sender} newer_than:${days}d`;
+  const gmailQuery = initialQuery;
   result.query = gmailQuery;
 
   try {
@@ -334,34 +362,40 @@ async function processIntegration(
       return result;
     }
     const messages: { id: string }[] = list.messages ?? [];
-    // Recover upcoming orphan imports even if their emails are outside the lookback.
-    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-    const { data: orphans, error: orphanError } = await supabaseAdmin.from("external_bookings")
-      .select("raw_payload,parsed,booking_id").eq("integration_id", intg.id);
-    if (orphanError) throw orphanError;
     const recoveryIds = new Set<string>();
-    for (const orphan of orphans ?? []) {
-      const saved = orphan.parsed as any;
-      const id = (orphan.raw_payload as any)?.gmail_message_id;
-      if (typeof id !== "string" || !saved?.check_out || saved.check_out < today || /cancel|no.show/i.test(saved.booking_status ?? "")) continue;
-      // Apply corrected inclusive-total semantics once to active old imports.
-      if (orphan.booking_id && (orphan.raw_payload as any)?.import_rules_version === 2) continue;
-      recoveryIds.add(id);
-      if (!messages.some((message) => message.id === id)) messages.push({ id });
+    if (!targetBookingId) {
+      // Recover upcoming orphan imports even if their emails are outside the lookback.
+      const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+      const { data: orphans, error: orphanError } = await supabaseAdmin.from("external_bookings")
+        .select("raw_payload,parsed,booking_id").eq("integration_id", intg.id);
+      if (orphanError) throw orphanError;
+      for (const orphan of orphans ?? []) {
+        const saved = orphan.parsed as any;
+        const id = (orphan.raw_payload as any)?.gmail_message_id;
+        if (typeof id !== "string" || !saved?.check_out || saved.check_out < today || /cancel|no.show/i.test(saved.booking_status ?? "")) continue;
+        // Apply corrected inclusive-total semantics once to active old imports.
+        if (orphan.booking_id && (orphan.raw_payload as any)?.import_rules_version === 2) continue;
+        recoveryIds.add(id);
+        if (!messages.some((message) => message.id === id)) messages.push({ id });
+      }
     }
     result.scanned = messages.length;
 
-    if (messages.length === 0 && debug && sender) {
+    if (messages.length === 0 && debug && (sender || targetBookingId)) {
       result.diagnostic_searches = [];
-      for (const q of [
-        gmailQuery,
-        `in:anywhere from:${sender} newer_than:${days}d`,
-        `in:anywhere ${sender} newer_than:365d`,
-      ]) result.diagnostic_searches.push(await runDiagnosticSearch(q, gatewayKey, connectionKey));
+      const diagQueries = targetBookingId
+        ? [gmailQuery, `in:anywhere "${targetBookingId}"`]
+        : [
+            gmailQuery,
+            `in:anywhere from:${sender} newer_than:${days}d`,
+            `in:anywhere ${sender} newer_than:365d`,
+          ];
+      for (const q of diagQueries) result.diagnostic_searches.push(await runDiagnosticSearch(q, gatewayKey, connectionKey));
     }
 
-    // Idempotency ledger: Gmail message IDs already processed are skipped instantly.
-    const forceReprocess = cfg.force_reprocess === true;
+    // Idempotency ledger: Gmail message IDs already processed are skipped instantly
+    // unless running a forced/targeted manual lookup.
+    const forceReprocess = cfg.force_reprocess === true || Boolean(targetBookingId) || forceResync;
     let processedIds = new Set<string>();
     if (!forceReprocess && messages.length > 0) {
       const { data: done } = await supabaseAdmin
@@ -411,9 +445,16 @@ async function processIntegration(
           await markProcessed(m.id, "unparsed");
           continue;
         }
-        const parsed = parseRes.booking;
+        let parsed = parseRes.booking;
         parsed.external_ref = normalizeExternalRef(parsed.external_ref) || parsed.external_ref;
+        const normalizedTargetId = targetBookingId
+          ? (normalizeExternalRef(targetBookingId) || targetBookingId.toUpperCase())
+          : null;
+        if (normalizedTargetId && parsed.external_ref.toUpperCase() !== normalizedTargetId.toUpperCase()) {
+          continue;
+        }
         if (parsed.email && isOtaSystemEmail(parsed.email)) parsed.email = null as any;
+        parsed = applyManualOtaPhoneOverride(parsed, overridePhone, isReceptionPhone);
         result.parsed++;
 
         const { data: existing, error: existingError } = await supabaseAdmin
@@ -562,12 +603,22 @@ async function processIntegration(
           special_requests: parsed.special_requests,
           notes: `Imported from ${leadSource} · Booking #${parsed.external_ref}${parsed.payment_mode ? ` · ${parsed.payment_mode}` : ""}`,
         };
+        if (existing) {
+          result.last_booking_id = existing.id;
+          if (targetBookingId) result.target_booking_pms_id = existing.id;
+        }
         const syntheticItems = plan.items;
         const trace: ImportTrace = {
           external_ref: parsed.external_ref,
           gmail_message_id: m.id,
           subject,
-          action: existing ? (allowUpdates ? "update" : "skip") : "create",
+          action: dryRun
+            ? (existing ? "would_update" : "would_create")
+            : (existing ? (effectiveAllowUpdates ? "update" : "skip") : "create"),
+          already_in_pms: Boolean(existing),
+          existing_booking_id: existing?.id ?? null,
+          mapped_room_type: plan.room.room_type,
+          mapped_rooms: plan.room.rooms,
           parsed_payload: maskedParsedPayload(parsed),
           database_payload: maskedDatabasePayload({ ...bookingPayload, _booking_items: syntheticItems }),
           customer_payload: customerPayload ? maskedDatabasePayload(customerPayload) : (Object.keys(customerContactPatch).length > 0 ? maskedDatabasePayload(customerContactPatch) : null),
@@ -577,7 +628,7 @@ async function processIntegration(
         let contactRepairPayload: Record<string, string> = {};
 
         if (existing) {
-          if (!allowUpdates) {
+          if (!effectiveAllowUpdates) {
             // Dedupe-skip: existing booking, updates disabled in integration config.
             // Exception: safely fill contact fields that are currently empty, because
             // staff cannot use imported bookings when mobile/email were lost in an older run.
@@ -587,13 +638,15 @@ async function processIntegration(
             const incomingAdv = Number(bookingPayload.advance_paid ?? 0);
             const currentAdv = Number((existing as any).advance_paid ?? 0);
             if (incomingAdv > currentAdv) (contactRepairPayload as any).advance_paid = incomingAdv;
-            if (Object.keys(contactRepairPayload).length > 0 && !dryRun) {
-              const { error: repairErr } = await supabaseAdmin
-                .from("bookings")
-                .update(contactRepairPayload as any)
-                .eq("id", existing.id);
-              if (repairErr) throw repairErr;
-              trace.action = "repair_existing_contact";
+            if (Object.keys(contactRepairPayload).length > 0) {
+              if (!dryRun) {
+                const { error: repairErr } = await supabaseAdmin
+                  .from("bookings")
+                  .update(contactRepairPayload as any)
+                  .eq("id", existing.id);
+                if (repairErr) throw repairErr;
+                trace.action = "repair_existing_contact";
+              }
               trace.contact_repair_payload = maskedDatabasePayload(contactRepairPayload);
               result.updated++;
             } else {
@@ -670,6 +723,8 @@ async function processIntegration(
               .single();
             if (insertBookingErr) throw insertBookingErr;
             bookingIdForExternal = insertedBooking.id;
+            result.last_booking_id = insertedBooking.id;
+            if (targetBookingId) result.target_booking_pms_id = insertedBooking.id;
             await supabaseAdmin.from("booking_activities").insert({
               booking_id: insertedBooking.id,
               actor_name: `System (${leadSource} Sync)`,
@@ -863,6 +918,9 @@ export const Route = createFileRoute("/api/public/hotelzify-poll")({
         // Returns the same counts so the UI can render a "Would create/update"
         // preview before staff hit Import. Used by the "Run Preview" button.
         const dryRun = url.searchParams.get("dryRun") === "1";
+        const targetBookingId = url.searchParams.get("booking_id")?.trim() || undefined;
+        const overridePhone = url.searchParams.get("phone")?.trim() || undefined;
+        const forceResync = url.searchParams.get("force_resync") === "1";
 
         let query = supabaseAdmin
           .from("integrations")
@@ -881,7 +939,13 @@ export const Route = createFileRoute("/api/public/hotelzify-poll")({
 
         const results: RunResult[] = [];
         for (const intg of rows) {
-          results.push(await processIntegration(intg, supabaseAdmin, gatewayKey, connectionKey, debug, dryRun));
+          results.push(
+            await processIntegration(intg, supabaseAdmin, gatewayKey, connectionKey, debug, dryRun, {
+              targetBookingId,
+              overridePhone,
+              forceResync,
+            }),
+          );
         }
 
         // When called for a specific integration, flatten to the legacy single-result shape
@@ -902,6 +966,9 @@ export const Route = createFileRoute("/api/public/hotelzify-poll")({
             first_5_email_subjects_seen: r.first_5_email_subjects_seen,
             diagnostic_searches: r.diagnostic_searches,
             traces: r.traces,
+            target_booking_id: r.target_booking_id ?? null,
+            target_booking_pms_id: r.target_booking_pms_id ?? null,
+            last_booking_id: r.last_booking_id ?? null,
             error: r.fatal,
           });
         }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { applyTaxes } from "@/lib/pricing";
 import { expandLineToRooms } from "@/lib/guest-allocation";
+import { normalizePhoneNumber } from "@/lib/phone";
 
 export const OTA_ROOM_LABELS = ["Number of Rooms", "Rooms", "No of Rooms", "Total Rooms", "Room Count"];
 export const OTA_PAYMENT_LABELS = ["Payment Mode", "Payment Type", "Mode of Payment", "Payment Method"];
@@ -24,6 +25,39 @@ export function resolveOtaRooms(details: string, explicit: string | number | nul
 export function otaPaymentAmount(mode: string | null, total: number) {
   // Part Pay emails do not reliably state the split. Never guess a credit.
   return /^pre[\s-]?paid$/i.test((mode ?? "").trim()) ? Math.max(0, total) : 0;
+}
+
+export function buildOtaGmailQuery(opts: {
+  sender?: string | null;
+  days?: number;
+  customQuery?: string | null;
+  targetBookingId?: string | null;
+}): string {
+  const target = (opts.targetBookingId ?? "").trim();
+  const sender = (opts.sender ?? "").trim();
+  if (target) {
+    return sender ? `from:${sender} "${target}"` : `"${target}"`;
+  }
+  if (opts.customQuery && opts.customQuery.trim()) {
+    return opts.customQuery.trim();
+  }
+  const lookback = opts.days ?? 30;
+  return sender ? `from:${sender} newer_than:${lookback}d` : "";
+}
+
+export function applyManualOtaPhoneOverride<T extends { phone?: string | null }>(
+  parsed: T,
+  overridePhone?: string | null,
+  isReceptionPhoneFn?: (phone: string) => boolean,
+): T {
+  const raw = (overridePhone ?? "").trim();
+  if (!raw) return parsed;
+  const current = (parsed.phone ?? "").trim();
+  if (!current || (isReceptionPhoneFn && isReceptionPhoneFn(current))) {
+    const normalized = normalizePhoneNumber(raw) || raw;
+    return { ...parsed, phone: normalized };
+  }
+  return parsed;
 }
 
 export function sanitizeOtaItemForDb<T extends Record<string, any>>(
