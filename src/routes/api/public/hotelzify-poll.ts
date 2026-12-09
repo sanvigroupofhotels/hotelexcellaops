@@ -13,7 +13,7 @@
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { isOtaSystemEmail, normalizeExternalRef } from "@/lib/ota-domains";
-import { buildOtaImport, otaCategoryMapSchema } from "@/lib/ota-import-rules";
+import { buildOtaImport, otaCategoryMapSchema, sanitizeOtaItemForDb } from "@/lib/ota-import-rules";
 import { authenticateCronRequest } from "@/integrations/supabase/cron-auth";
 import { createClient } from "@supabase/supabase-js";
 
@@ -653,7 +653,8 @@ async function processIntegration(
               // Only refresh the synthetic line item when staff haven't customized it.
               if (!staffEdited) {
                 const { error: itemErr } = await supabaseAdmin.rpc("refresh_unassigned_ota_items", {
-                  p_booking_id: existing.id, p_items: syntheticItems as any,
+                  p_booking_id: existing.id,
+                  p_items: syntheticItems.map(sanitizeOtaItemForDb) as any,
                 });
                 if (itemErr) throw itemErr;
               }
@@ -692,7 +693,13 @@ async function processIntegration(
             // Subtotal, Discount, Taxable Amount, and Tax derived from one consistent base.
             const { error: itemErr } = await supabaseAdmin
               .from("booking_items")
-              .insert(syntheticItems.map((item) => ({ booking_id: insertedBooking.id, ...item })) as any);
+              .insert(
+                syntheticItems.map((item) => ({
+                  booking_id: insertedBooking.id,
+                  property_id: otaPropertyId,
+                  ...sanitizeOtaItemForDb(item),
+                })) as any,
+              );
             if (itemErr) {
               throw itemErr;
             }

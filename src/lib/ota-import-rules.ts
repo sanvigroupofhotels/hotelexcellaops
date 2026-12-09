@@ -26,6 +26,13 @@ export function otaPaymentAmount(mode: string | null, total: number) {
   return /^pre[\s-]?paid$/i.test((mode ?? "").trim()) ? Math.max(0, total) : 0;
 }
 
+export function sanitizeOtaItemForDb<T extends Record<string, any>>(
+  item: T,
+): Omit<T, "adults_per_room" | "extra_adults_per_room"> {
+  const { adults_per_room: _apr, extra_adults_per_room: _eapr, ...persisted } = item;
+  return persisted;
+}
+
 export function buildOtaImport(input: {
   room_details: string; rooms?: string | number | null; guests: number;
   check_in: string; check_out: string; total_amount: number; payment_mode: string | null;
