@@ -3,7 +3,13 @@ import { useState, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Topbar } from "@/components/topbar";
-import { listBookings, restoreBooking, getDaysRemainingBeforePurge } from "@/lib/bookings-api";
+import {
+  listBookings,
+  restoreBooking,
+  getDaysRemainingBeforePurge,
+  SOFT_DELETE_RETENTION_DAYS,
+} from "@/lib/bookings-api";
+import { getRecycleBinRetention } from "@/lib/app-settings-api";
 import { listAllChargeTotals } from "@/lib/booking-charges-api";
 import { listCustomers } from "@/lib/customers-api";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
@@ -68,6 +74,12 @@ function BookingsPage() {
   const [exportOpen, setExportOpen] = useState(false);
 
   const isRecycleBin = status === "Recycle Bin" && canViewRecycleBin;
+  const { data: retentionSetting } = useQuery({
+    queryKey: ["app-settings", "recycle-bin-retention"],
+    queryFn: getRecycleBinRetention,
+    enabled: isRecycleBin,
+  });
+  const retentionDays = Math.max(1, Math.round(Number(retentionSetting?.retention_days) || SOFT_DELETE_RETENTION_DAYS));
   const { data: deletedBookings = [], isLoading: deletedLoading } = useQuery({
     queryKey: ["bookings-recycle-bin", activePropertyId],
     queryFn: () => listBookings(activePropertyId, { onlyDeleted: true }),
@@ -224,7 +236,7 @@ function BookingsPage() {
             <div className="rounded-xl border border-gold/30 bg-gold-soft/20 px-4 py-3 text-xs text-foreground flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2">
                 <Trash2 className="h-4 w-4 text-gold shrink-0" />
-                <span>Recycle Bin: Soft-deleted stays are retained for 45 days before permanent database deletion.</span>
+                <span>Recycle Bin: Soft-deleted stays are retained for {retentionDays} days before permanent database deletion.</span>
               </div>
               <Link to="/settings/recycle-bin" className="text-gold hover:underline font-medium">
                 Open Settings Console →
@@ -241,7 +253,7 @@ function BookingsPage() {
                   </div>
                 ) : (
                   deletedBookings.filter(matchesSearch).map((b) => {
-                    const daysLeft = getDaysRemainingBeforePurge(b.deleted_at);
+                    const daysLeft = getDaysRemainingBeforePurge(b.deleted_at, Date.now(), retentionDays);
                     return (
                       <div key={b.id} className="px-4 md:px-6 py-4 border-b border-border/60 last:border-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="space-y-1 min-w-0">

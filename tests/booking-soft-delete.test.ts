@@ -16,6 +16,7 @@ const dbMocks = vi.hoisted(() => {
   };
 
   let rows: Row[] = [];
+  let appSettings: Record<string, any> = {};
   const logActivityMock = vi.fn().mockResolvedValue(undefined);
   const authGetUserMock = vi.fn().mockResolvedValue({
     data: { user: { id: "user-admin-1" } },
@@ -26,10 +27,15 @@ const dbMocks = vi.hoisted(() => {
     let pendingUpdate: Record<string, any> | null = null;
     let pendingDelete = false;
     let singleMode = false;
+    let keyFilter: string | null = null;
 
     const applyFilters = () => rows.filter((r) => filters.every((fn) => fn(r)));
 
     const execute = () => {
+      if (table === "app_settings") {
+        const val = keyFilter ? appSettings[keyFilter] : undefined;
+        return { data: val ? { value: val } : null, error: null };
+      }
       if (table !== "bookings") return { data: [], error: null };
       const matched = applyFilters();
 
@@ -62,6 +68,7 @@ const dbMocks = vi.hoisted(() => {
       },
       order: () => builder,
       eq: (col: string, val: any) => {
+        if (table === "app_settings" && col === "key") keyFilter = val;
         filters.push((r) => r[col] === val);
         return builder;
       },
@@ -97,8 +104,9 @@ const dbMocks = vi.hoisted(() => {
   }
 
   return {
-    reset: (initial: Row[]) => {
+    reset: (initial: Row[], settings: Record<string, any> = {}) => {
       rows = initial.map((r) => ({ ...r }));
+      appSettings = { ...settings };
       logActivityMock.mockClear();
     },
     getRows: () => rows,
@@ -286,5 +294,69 @@ describe("Booking Soft-Delete, Audit Trail & 45-Day Retention", () => {
     );
     expect(mig).toContain("handle_booking_soft_delete");
     expect(mig).toContain("booking_deleted");
+  });
+
+  it("supports custom configurable retention windows (30d / 90d) and falls back to 45d when unconfigured", async () => {
+    const nowMs = Date.parse("2026-12-09T12:00:00Z");
+    const dayMs = 86_400_000;
+    const thirtyFiveDaysAgo = new Date(nowMs - 35 * dayMs).toISOString();
+    const twentyFiveDaysAgo = new Date(nowMs - 25 * dayMs).toISOString();
+
+    expect(getDaysRemainingBeforePurge(twentyFiveDaysAgo, nowMs, 30)).toBe(5);
+    expect(getDaysRemainingBeforePurge(twentyFiveDaysAgo, nowMs, 90)).toBe(65);
+    expect(isEligibleForPermanentPurge(thirtyFiveDaysAgo, nowMs, 30)).toBe(true);
+    expect(isEligibleForPermanentPurge(thirtyFiveDaysAgo, nowMs, 90)).toBe(false);
+
+    // Reads configured 30-day setting from app_settings when retentionDays arg omitted
+    dbMocks.reset(
+      [
+        {
+          id: "bk-old-35",
+          booking_reference: "HEXB-35",
+          guest_name: "Aged 35 Days",
+          property_id: "hotel-excella",
+          deleted_at: thirtyFiveDaysAgo,
+          deleted_by: "user-admin-1",
+          deletion_reason: "Duplicate Entry",
+          created_at: "2026-10-01T10:00:00Z",
+        },
+        {
+          id: "bk-fresh-25",
+          booking_reference: "HEXB-25",
+          guest_name: "Aged 25 Days",
+          property_id: "hotel-excella",
+          deleted_at: twentyFiveDaysAgo,
+          deleted_by: "user-admin-1",
+          deletion_reason: "Duplicate Entry",
+          created_at: "2026-10-01T10:00:00Z",
+        },
+      ],
+      { recycle_bin_retention: { retention_days: 30 } },
+    );
+
+    const customRes = await purgeExpiredDeletedBookings(dbMocks.supabase, nowMs);
+    expect(customRes.retention_days).toBe(30);
+    expect(customRes.purged_ids).toEqual(["bk-old-35"]);
+    expect(dbMocks.getRows().map((r) => r.id)).toEqual(["bk-fresh-25"]);
+
+    // Falls back to 45 days when app_settings lacks recycle_bin_retention
+    dbMocks.reset(
+      [
+        {
+          id: "bk-35-kept",
+          booking_reference: "HEXB-35K",
+          guest_name: "Kept Under 45d",
+          property_id: "hotel-excella",
+          deleted_at: thirtyFiveDaysAgo,
+          deleted_by: "user-admin-1",
+          deletion_reason: "Duplicate Entry",
+          created_at: "2026-10-01T10:00:00Z",
+        },
+      ],
+      {},
+    );
+    const fallbackRes = await purgeExpiredDeletedBookings(dbMocks.supabase, nowMs);
+    expect(fallbackRes.retention_days).toBe(45);
+    expect(fallbackRes.purged_bookings).toBe(0);
   });
 });

@@ -12,8 +12,10 @@ import {
   softDeleteBooking,
   restoreBooking,
   SOFT_DELETE_REASONS,
+  SOFT_DELETE_RETENTION_DAYS,
   getDaysRemainingBeforePurge,
 } from "@/lib/bookings-api";
+import { getRecycleBinRetention } from "@/lib/app-settings-api";
 import { listBookingPayments, deleteBookingPayment, signedAttachmentUrl, type BookingPaymentRow } from "@/lib/booking-payments-api";
 import { listBookingPaymentActivities } from "@/lib/booking-payment-activities-api";
 import { listBookingActivities, logBookingActivity } from "@/lib/booking-activities-api";
@@ -329,6 +331,13 @@ function BookingDetail() {
     onError: (e: any) => toast.error(e.message),
   });
 
+  const { data: retentionSetting } = useQuery({
+    queryKey: ["app-settings", "recycle-bin-retention"],
+    queryFn: getRecycleBinRetention,
+    enabled: Boolean((b as any)?.deleted_at),
+  });
+  const retentionDays = Math.max(1, Math.round(Number(retentionSetting?.retention_days) || SOFT_DELETE_RETENTION_DAYS));
+
   const [deleteReason, setDeleteReason] = useState<string>("");
   const [deleteNotes, setDeleteNotes] = useState<string>("");
 
@@ -609,7 +618,7 @@ function BookingDetail() {
             <div className="space-y-1 text-xs">
               <div className="font-medium text-destructive flex items-center gap-1.5">
                 <Trash2 className="h-4 w-4" />
-                This booking is in the Recycle Bin ({getDaysRemainingBeforePurge(b.deleted_at)} days until permanent purge)
+                This is in the Recycle Bin ({getDaysRemainingBeforePurge(b.deleted_at, Date.now(), retentionDays)} days until permanent purge)
               </div>
               {b.deletion_reason && (
                 <div className="text-muted-foreground">

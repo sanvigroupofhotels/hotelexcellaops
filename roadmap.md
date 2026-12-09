@@ -1,6 +1,10 @@
 # Roadmap
 
-## Current request — Booking Soft-Delete, Activity Audit Trail & 45-Day Retention Recycle Bin
+## Current request — Copilot Oak Room Default & Configurable Recycle Bin Retention
+- [x] Prioritized Oak categories in `pickDefaultCopilotCategory()` / `normalizeCopilotRoomType()` / `buildCopilotSystemPrompt()` (`src/lib/copilot.functions.ts`) and `parseBookingText()` (`src/lib/copilot-booking.ts`) while falling back to the primary category on properties without Oak (e.g. `Deluxe Double` on Hotel The Sunrise Inn), verified in `src/lib/copilot.functions.test.ts`.
+- [x] Added `getRecycleBinRetention()` / `setRecycleBinRetention()` (`app_settings` key `"recycle_bin_retention"`, clamped `1–365`, default `45` days) in `src/lib/app-settings-api.ts`, inline Admin configuration UI on `/settings/recycle-bin`, synced copy/countdown badges across `/bookings` Recycle Bin and Booking Detail, and dynamic `app_settings` lookup in `/api/public/cleanup-deleted-bookings` (`tests/booking-soft-delete.test.ts`).
+
+## Previous — Booking Soft-Delete, Activity Audit Trail & 45-Day Retention Recycle Bin
 - [x] Added migration `0040_booking_soft_delete_retention.sql` (`deleted_at`, `deleted_by`, `deletion_reason` columns/indexes on `public.bookings` plus `trg_booking_soft_delete` trigger releasing active `booking_room_assignments` / `booking_items.assigned_room_id` and clearing `room_id`).
 - [x] Replaced hard-delete workflow in `src/lib/bookings-api.ts` with mandatory-reason `softDeleteBooking()`, `restoreBooking()`, active-only `listBookings()` default filter (`{ includeDeleted, onlyDeleted }`), and immutable `activity_log` events (`booking_soft_deleted`, `booking_restored`), plus `deleted_at IS NULL` guards across House View (`operational-window.ts`), availability (`room-inventory.ts`, `occupancy-source.ts`), `in-house.ts`, `booking-search.ts`, `night-audit-api.ts`, `copilot-update.ts`, and `booking-duplicates-api.ts`.
 - [x] Built mandatory deletion reason chip modal on Booking Detail (`bookings_.$id.tsx`), dual Recycle Bin recovery consoles on `/bookings` (`Recycle Bin` filter chip + 1-click Restore) and **Settings → Recycle Bin** (`settings.recycle-bin.tsx` + sidebar link), and automated 45-day purge endpoint `/api/public/cleanup-deleted-bookings`, verified by `tests/booking-soft-delete.test.ts`.

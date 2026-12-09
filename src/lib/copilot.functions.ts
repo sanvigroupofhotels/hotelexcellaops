@@ -70,12 +70,18 @@ export function normalizeCopilotPetSize(raw?: unknown): CopilotPetSize {
   return "none";
 }
 
+export function pickDefaultCopilotCategory(availableCategories: string[]): string {
+  const cats = availableCategories.filter(Boolean);
+  return cats.find((c) => /oak/i.test(c)) ?? cats[0] ?? "Oak Room";
+}
+
 export function normalizeCopilotRoomType(raw?: string | null, availableCategories?: string[]): string {
   const s = String(raw ?? "").trim().toLowerCase();
   const cats = (availableCategories ?? []).filter(Boolean);
 
   if (cats.length > 0) {
-    if (!s) return cats[0];
+    const fallbackCat = pickDefaultCopilotCategory(cats);
+    if (!s) return fallbackCat;
     const normKey = (v: string) => v.trim().toLowerCase().replace(/\s+room$/i, "");
     const targetKey = normKey(s);
     const exact = cats.find((c) => normKey(c) === targetKey || c.toLowerCase() === s);
@@ -96,7 +102,7 @@ export function normalizeCopilotRoomType(raw?: string | null, availableCategorie
       const m = cats.find((c) => /oak|deluxe/i.test(c));
       if (m) return m;
     }
-    return cats[0];
+    return fallbackCat;
   }
 
   if (!s) return "Oak Room";
@@ -144,7 +150,7 @@ export interface CopilotPropertyPromptContext {
 
 export function buildCopilotSystemPrompt(data: CopilotPropertyPromptContext): string {
   const categories = data.room_categories.length > 0 ? data.room_categories : ["Oak Room", "Mapple Room"];
-  const defaultCategory = categories[0];
+  const defaultCategory = pickDefaultCopilotCategory(categories);
   return `You are HEOS, the front-desk operations assistant for ${data.property_name} (Vizag, property_id: ${data.property_id}). Today is ${data.today} (Asia/Kolkata).
 Room categories at this property: ${categories.join(", ")}.
 Booking reference prefix: ${data.booking_prefix}.

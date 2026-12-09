@@ -159,3 +159,19 @@ export const getDocumentsRetention = () =>
   readSetting("documents_retention", DEFAULT_DOCUMENTS_RETENTION);
 export const setDocumentsRetention = (v: DocumentsRetentionSettings) =>
   writeSetting("documents_retention", v);
+
+export interface RecycleBinRetentionSettings {
+  retention_days: number;
+}
+export const DEFAULT_RECYCLE_BIN_RETENTION: RecycleBinRetentionSettings = {
+  retention_days: 45,
+};
+
+export const getRecycleBinRetention = async (): Promise<RecycleBinRetentionSettings> => {
+  return readSetting("recycle_bin_retention", DEFAULT_RECYCLE_BIN_RETENTION);
+};
+
+export const setRecycleBinRetention = async (v: RecycleBinRetentionSettings): Promise<void> => {
+  const days = Math.max(1, Math.min(365, Math.round(Number(v.retention_days) || 45)));
+  return writeSetting("recycle_bin_retention", { retention_days: days });
+};
