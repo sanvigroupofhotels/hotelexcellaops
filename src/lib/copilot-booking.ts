@@ -6,6 +6,7 @@
 import {
   normalizeCopilotPetSize,
   normalizeCopilotRoomType,
+  pickDefaultCopilotCategory,
   type CopilotDraft,
   type CopilotDraftLeg,
 } from "@/lib/copilot.functions";
@@ -251,8 +252,9 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
   }
 
   const kvRoomMatch = text.match(/room\s*(?:type|category)?\s*[:=-]\s*([^\n]+)/i);
+  const defaultCategory = opts.roomCategories?.length ? pickDefaultCopilotCategory(opts.roomCategories) : "Oak Room";
   const room_type = legs[0]?.room_type
-    ?? (kvRoomMatch ? normalizeCopilotRoomType(kvRoomMatch[1], opts.roomCategories) : opts.roomCategories?.[0] ?? "Oak Room");
+    ?? (kvRoomMatch ? normalizeCopilotRoomType(kvRoomMatch[1], opts.roomCategories) : defaultCategory);
 
   const adultsLine = text.match(/(?:#\s*of\s*)?(?:adults?|guests?|pax)\s*[:=-]\s*(\d+)/i);
   const check_in = legs.length ? legs.reduce((min, l) => (l.check_in < min ? l.check_in : min), legs[0].check_in) : isoCheckIn;

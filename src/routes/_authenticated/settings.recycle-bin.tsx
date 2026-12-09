@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, RotateCcw, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -10,12 +10,13 @@ import {
   restoreBooking,
   SOFT_DELETE_RETENTION_DAYS,
 } from "@/lib/bookings-api";
+import { getRecycleBinRetention, setRecycleBinRetention } from "@/lib/app-settings-api";
 
 export const Route = createFileRoute("/_authenticated/settings/recycle-bin")({
   head: () => ({
     meta: [
       { title: "Recycle Bin — HEOS Settings" },
-      { name: "description", content: "Restore soft-deleted bookings within the 45-day retention window." },
+      { name: "description", content: "Restore soft-deleted bookings within the configured retention window." },
     ],
   }),
   component: SettingsRecycleBinPage,
@@ -26,6 +27,30 @@ function SettingsRecycleBinPage() {
   const activePropertyId = useActivePropertyId();
   const { properties } = useProperty();
   const [search, setSearch] = useState("");
+  const [customDays, setCustomDays] = useState<number | "">("");
+
+  const { data: retentionSetting } = useQuery({
+    queryKey: ["app-settings", "recycle-bin-retention"],
+    queryFn: getRecycleBinRetention,
+  });
+  const retentionDays = Math.max(1, Math.round(Number(retentionSetting?.retention_days) || SOFT_DELETE_RETENTION_DAYS));
+
+  useEffect(() => {
+    if (retentionSetting?.retention_days != null) {
+      setCustomDays(retentionSetting.retention_days);
+    } else {
+      setCustomDays(SOFT_DELETE_RETENTION_DAYS);
+    }
+  }, [retentionSetting?.retention_days]);
+
+  const saveRetentionMut = useMutation({
+    mutationFn: (days: number) => setRecycleBinRetention({ retention_days: days }),
+    onSuccess: (_data, days) => {
+      qc.invalidateQueries({ queryKey: ["app-settings", "recycle-bin-retention"] });
+      toast.success(`Recycle Bin retention updated to ${Math.max(1, Math.min(365, Math.round(days)))} days`);
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not save retention period"),
+  });
 
   const { data: deleted = [], isLoading } = useQuery({
     queryKey: ["bookings-recycle-bin", activePropertyId],
@@ -64,24 +89,49 @@ function SettingsRecycleBinPage() {
   return (
     <div className="space-y-4">
       <div className="luxe-card rounded-xl p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-start gap-3">
             <Trash2 className="h-5 w-5 text-gold mt-0.5 shrink-0" />
             <div>
               <h3 className="font-display text-lg md:text-xl">Recycle Bin</h3>
               <p className="text-xs text-muted-foreground mt-1">
-                Soft-deleted bookings are retained for {SOFT_DELETE_RETENTION_DAYS} days before permanent database purge. Restoring returns the booking to active lists so staff can reassign a room.
+                Soft-deleted bookings are retained for {retentionDays} days before permanent database purge. Restoring returns the booking to active lists so staff can reassign a room.
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-input/60 border border-border w-full sm:w-64">
-            <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-            <input
-              placeholder="Search ref, guest, reason…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="bg-transparent text-xs outline-none flex-1 placeholder:text-muted-foreground/60"
-            />
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-3 py-1.5">
+              <span className="text-xs text-muted-foreground whitespace-nowrap">Retention Period:</span>
+              <input
+                type="number"
+                min={1}
+                max={365}
+                aria-label="Retention Period (days)"
+                value={customDays}
+                onChange={(e) => setCustomDays(e.target.value === "" ? "" : Number(e.target.value))}
+                className="w-20 rounded-md border border-border bg-input/60 px-2 py-1 text-xs text-foreground outline-none focus:border-gold"
+              />
+              <span className="text-xs text-muted-foreground">days</span>
+              <button
+                type="button"
+                onClick={() => saveRetentionMut.mutate(Number(customDays) || SOFT_DELETE_RETENTION_DAYS)}
+                disabled={saveRetentionMut.isPending || customDays === "" || customDays === retentionDays}
+                className="rounded-md border border-gold/40 bg-gold-soft/30 px-3 py-1 text-xs font-medium text-gold hover:bg-gold-soft/50 disabled:opacity-50"
+              >
+                {saveRetentionMut.isPending ? "Saving…" : "Save"}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 px-3 py-2 rounded-md bg-input/60 border border-border w-full sm:w-64">
+              <Search className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+              <input
+                placeholder="Search ref, guest, reason…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="bg-transparent text-xs outline-none flex-1 placeholder:text-muted-foreground/60"
+              />
+            </div>
           </div>
         </div>
 
@@ -108,7 +158,7 @@ function SettingsRecycleBinPage() {
               </thead>
               <tbody>
                 {filtered.map((b) => {
-                  const daysLeft = getDaysRemainingBeforePurge(b.deleted_at);
+                  const daysLeft = getDaysRemainingBeforePurge(b.deleted_at, Date.now(), retentionDays);
                   const propLabel = propertyNames.get(b.property_id) ?? b.property_id;
                   return (
                     <tr key={b.id} className="border-b border-border/60 last:border-0 align-top">

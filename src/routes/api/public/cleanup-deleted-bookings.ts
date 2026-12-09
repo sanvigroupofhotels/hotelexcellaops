@@ -7,9 +7,24 @@ import { authenticateCronRequest } from "@/integrations/supabase/cron-auth";
 export async function purgeExpiredDeletedBookings(
   supabaseAdmin: any,
   nowMs: number = Date.now(),
-  retentionDays: number = SOFT_DELETE_RETENTION_DAYS,
+  retentionDays?: number,
 ) {
-  const cutoffIso = new Date(nowMs - retentionDays * 86_400_000).toISOString();
+  let effectiveRetention = retentionDays;
+  if (effectiveRetention == null) {
+    const { data: settingRow } = await supabaseAdmin
+      .from("app_settings")
+      .select("value")
+      .eq("key", "recycle_bin_retention")
+      .maybeSingle();
+    const configured = Number((settingRow as any)?.value?.retention_days);
+    effectiveRetention = Number.isFinite(configured) && configured >= 1
+      ? Math.min(365, Math.round(configured))
+      : SOFT_DELETE_RETENTION_DAYS;
+  } else {
+    effectiveRetention = Math.max(1, Math.min(365, Math.round(effectiveRetention)));
+  }
+
+  const cutoffIso = new Date(nowMs - effectiveRetention * 86_400_000).toISOString();
 
   const { data: expiredBookings, error: listErr } = await supabaseAdmin
     .from("bookings")
@@ -29,7 +44,7 @@ export async function purgeExpiredDeletedBookings(
   }
 
   return {
-    retention_days: retentionDays,
+    retention_days: effectiveRetention,
     cutoff_iso: cutoffIso,
     purged_bookings: ids.length,
     purged_ids: ids,
