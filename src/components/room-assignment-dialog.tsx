@@ -16,6 +16,47 @@ import {
   requiredRoomCount, rebalanceBookingItemTypes, normalizeRoomType,
 } from "@/lib/booking-room-assignments-api";
 import { logBookingActivity } from "@/lib/booking-activities-api";
+import { resolveOtaRooms } from "@/lib/ota-import-rules";
+
+/**
+ * Derive required room counts per canonical category label from `booking_items`,
+ * falling back to `booking.room_details` (e.g. `"1 Deluxe Room"`) when `items` is empty.
+ */
+export function deriveRequiredMix({
+  items,
+  roomDetails,
+  canonicalize,
+  mappings,
+}: {
+  items: Array<{ room_type?: string | null; rooms?: number | null }>;
+  roomDetails?: string | null;
+  canonicalize: (raw?: string | null) => string;
+  mappings?: Record<string, string>;
+}): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (items.length > 0) {
+    for (const it of items) {
+      const k = canonicalize(it.room_type);
+      if (!k) continue;
+      out[k] = (out[k] ?? 0) + Math.max(1, Number(it.rooms ?? 1));
+    }
+    return out;
+  }
+
+  if (roomDetails) {
+    try {
+      const resolved = resolveOtaRooms(String(roomDetails), null, mappings);
+      const k = canonicalize(resolved.room_type);
+      if (k) {
+        out[k] = Math.max(1, resolved.rooms || 1);
+        return out;
+      }
+    } catch {
+      // Fall back to first category if room_details is unparseable
+    }
+  }
+  return out;
+}
 
 type Mode = "assign-one" | "change" | "checkin-flow";
 
@@ -119,18 +160,17 @@ export function RoomAssignmentDialog({
     };
   }, [categories]);
 
-  const required = requiredRoomCount(items as any);
-
   // requiredMix keyed by canonical category labels.
-  const requiredMix = useMemo(() => {
-    const out: Record<string, number> = {};
-    for (const it of items as any[]) {
-      const k = canon(it.room_type);
-      if (!k) continue;
-      out[k] = (out[k] ?? 0) + Math.max(1, Number(it.rooms ?? 1));
-    }
-    return out;
-  }, [items, canon]);
+  const requiredMix = useMemo(
+    () => deriveRequiredMix({ items: items as any[], roomDetails: booking?.room_details, canonicalize: canon }),
+    [items, canon, booking?.room_details],
+  );
+
+  const required = useMemo(() => {
+    if ((items as any[]).length > 0) return requiredRoomCount(items as any);
+    const derived = Object.values(requiredMix).reduce((a, b) => a + b, 0);
+    return Math.max(1, derived);
+  }, [items, requiredMix]);
 
   // Assigned-by-category, derived from current assignments + rooms.
   const assignedMix = useMemo(() => {
@@ -230,8 +270,40 @@ export function RoomAssignmentDialog({
       if (!pickedRoomId) throw new Error("Pick a room");
       const newRoom = (rooms as any[]).find((r) => r.id === pickedRoomId);
 
+      // If booking had no line items (e.g. legacy or failed import), insert the backing item now.
+      let fallbackCreatedItemId: string | null = null;
+      if (items.length === 0 && booking) {
+        const nights = Math.max(
+          1,
+          Math.round((new Date(booking.check_out).getTime() - new Date(booking.check_in).getTime()) / 86400000),
+        );
+        const rate = Math.round((booking.subtotal ?? booking.amount ?? 0) / nights) || 0;
+        const rawType = (newRoom?.room_type ?? "").trim();
+        const itemRoomType = rawType ? (/room$/i.test(rawType) ? rawType : `${rawType} Room`) : "Oak Room";
+        const { data: createdItem, error: createItemErr } = await supabase
+          .from("booking_items" as any)
+          .insert({
+            booking_id: bookingId,
+            position: 0,
+            room_type: itemRoomType,
+            rooms: 1,
+            adults: booking.adults ?? 2,
+            children: booking.children ?? 0,
+            check_in: booking.check_in,
+            check_out: booking.check_out,
+            rate,
+            subtotal: rate * nights,
+            property_id: bookingPropertyId ?? "hotel-excella",
+            notes: "Auto-created on room assignment",
+          } as any)
+          .select("id")
+          .single();
+        if (createItemErr) throw createItemErr;
+        fallbackCreatedItemId = (createdItem as any)?.id ?? null;
+      }
+
       // Build the post-change mix (what booking_items should look like) if rebalancing.
-      if (rebalance) {
+      if (rebalance && items.length > 0) {
         const newCat = canon(newRoom.room_type);
         const futureAssignedMix: Record<string, number> = { ...assignedMix };
         if (mode === "change" && changingRoom) {
@@ -293,7 +365,9 @@ export function RoomAssignmentDialog({
           notes: `Room Changed: ${changingRoom?.room_number ?? "?"} → ${newRoom?.room_number ?? "?"} (segment split)`,
         });
       } else {
-        await addAssignment(bookingId, pickedRoomId, { item_id: targetItemId ?? null });
+        await addAssignment(bookingId, pickedRoomId, {
+          item_id: fallbackCreatedItemId ?? targetItemId ?? null,
+        });
         await logBookingActivity({
           booking_id: bookingId,
           action: "room_assigned",

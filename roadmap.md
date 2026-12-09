@@ -1,6 +1,11 @@
 # Roadmap
 
-## Current request — Unified Hotel Logo Animation, Stable Portal View & Elimination of Legacy "H" Icon
+## Current request — Fix OTA Booking Items Sanitization & Check-In Room Assignment Fallback
+- [x] Added migration `0039_repair_missing_ota_booking_items.sql` + journal metadata to backfill missing `'Oak Room'` `booking_items` rows for `HEXB-6C3CBD` and `HEXB-BEC3C5`.
+- [x] Added `sanitizeOtaItemForDb()` in `src/lib/ota-import-rules.ts` and wired it across both `refresh_unassigned_ota_items` RPC and `booking_items` inserts in `src/routes/api/public/hotelzify-poll.ts` so `adults_per_room` and `extra_adults_per_room` are never sent to PostgREST.
+- [x] Added `deriveRequiredMix()` fallback from `booking.room_details` and auto-backing `booking_items` row creation in `RoomAssignmentDialog` (`src/components/room-assignment-dialog.tsx`), verified by `tests/ota-item-persistence.test.ts`.
+
+## Previous — Unified Hotel Logo Animation, Stable Portal View & Elimination of Legacy "H" Icon
 - [x] Replaced template "H" PWA/touch icons (`public/icon-192.png`, `public/icon-512.png`, `src/assets/pwa-icon-512.png`) with Hotel Excella's gold Crown Crest, created dedicated SVG/PNG assets (`public/favicon-excella.svg`, `public/favicon-tsi.svg`, `public/icon-tsi-192.png`), updated `public/manifest.webmanifest` and `__root.tsx`, and removed the remaining `"H"` glyph from `src/routes/[.]lovable.oauth.consent.tsx`.
 - [x] Created `setBrowserTabBranding` (`src/lib/dynamic-favicon.ts`) and wired it in `/portal/:token` (`src/routes/portal.$token.tsx`) so browser tab title, SVG/PNG favicon, and touch icon dynamically switch to each booking's hotel brand without cross-property leakage.
 - [x] Tuned the unified splash animation & unmount timers to `2.5s` (`0%–72%` hold + smooth fade-out in `src/styles.css`, synchronized `2500ms` timers in `src/components/startup-splash.tsx`, and matching `.startup-badge-mark` reveal), verified by `tests/property-splash.test.ts` and `tests/dynamic-favicon.test.ts`.
