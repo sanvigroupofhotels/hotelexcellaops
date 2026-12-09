@@ -1,6 +1,11 @@
 # Roadmap
 
-## Current request — Fix OTA Booking Items Sanitization & Check-In Room Assignment Fallback
+## Current request — Manual OTA Booking Import by ID & Admin On-Demand Tool
+- [x] Added `buildOtaGmailQuery()` and `applyManualOtaPhoneOverride()` in `src/lib/ota-import-rules.ts` and updated `src/routes/api/public/hotelzify-poll.ts` to accept `booking_id`, `phone`, and `force_resync=1` (bypassing lookback window & processed-message skips for targeted vouchers, preserving dry-run previews, and returning `target_booking_pms_id` + `already_in_pms` metadata).
+- [x] Added **Manual Booking Import (On-Demand)** card in `src/routes/_authenticated/settings_.integrations.$id.tsx` with OTA Booking ID input, optional Guest Mobile Number override, `Allow re-sync` checkbox, **Preview (Dry-Run)** and **Import Booking (Live)** controls, parsed voucher summary, and direct PMS booking link.
+- [x] Added automated tests in `tests/manual-ota-import.test.ts`.
+
+## Previous — Fix OTA Booking Items Sanitization & Check-In Room Assignment Fallback
 - [x] Added migration `0039_repair_missing_ota_booking_items.sql` + journal metadata to backfill missing `'Oak Room'` `booking_items` rows for `HEXB-6C3CBD` and `HEXB-BEC3C5`.
 - [x] Added `sanitizeOtaItemForDb()` in `src/lib/ota-import-rules.ts` and wired it across both `refresh_unassigned_ota_items` RPC and `booking_items` inserts in `src/routes/api/public/hotelzify-poll.ts` so `adults_per_room` and `extra_adults_per_room` are never sent to PostgREST.
 - [x] Added `deriveRequiredMix()` fallback from `booking.room_details` and auto-backing `booking_items` row creation in `RoomAssignmentDialog` (`src/components/room-assignment-dialog.tsx`), verified by `tests/ota-item-persistence.test.ts`.
