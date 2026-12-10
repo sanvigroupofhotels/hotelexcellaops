@@ -186,6 +186,8 @@ function WhatsAppBooking() {
   const [guestsPerRoom, setGuestsPerRoom] = useState<Record<string, number>>({});
   const [earlySlot, setEarlySlot] = useState<EarlyCheckInSlot | null>(null);
   const [lateSlot, setLateSlot] = useState<LateCheckOutSlot | null>(null);
+  const [exactArrival, setExactArrival] = useState<string>("04:00");
+  const [exactDeparture, setExactDeparture] = useState<string>("18:00");
   const [types, setTypes] = useState<EngineCategory[]>([]);
   const [loading, setLoading] = useState(true);
   const [availabilityError, setAvailabilityError] = useState("");
@@ -216,10 +218,16 @@ function WhatsAppBooking() {
   const captureQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [capturedPayload, setCapturedPayload] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState("");
+  const timingLabels = bookingTimingLabels(
+    earlySlot,
+    lateSlot,
+    earlySlot === "before-6" ? exactArrival : null,
+    lateSlot === "after-4pm" ? exactDeparture : null,
+  );
   const leadPayload = estimate && canCaptureWhatsAppLead(name, phone, roomsReq, checkIn, checkOut) ? JSON.stringify({
     guest_name: name.trim().length >= 2 ? name.trim() : "WhatsApp enquiry", phone, check_in: checkIn, check_out: checkOut, adults: effectiveAdults, children, rooms: roomsReq,
     room_type_name: estimate.summary, estimated_total: estimate.pricing.total, source_channel: "WhatsApp",
-    notes: `[${hotelName}] Unsubmitted WhatsApp quote request. ${bookingTimingLabels(earlySlot, lateSlot).checkIn}; ${bookingTimingLabels(earlySlot, lateSlot).checkOut}`,
+    notes: `[${hotelName}] Unsubmitted WhatsApp quote request. ${timingLabels.checkIn}; ${timingLabels.checkOut}`,
   }) : null;
   const showPrice = canShowWhatsAppPrice(phone, roomsReq) && !!leadPayload && capturedPayload === leadPayload;
 
@@ -301,7 +309,12 @@ function WhatsAppBooking() {
     setBusy(true);
     try {
       await captureQueue.current.catch(() => undefined);
-      const timing = bookingTimingLabels(earlySlot, lateSlot);
+      const timing = bookingTimingLabels(
+        earlySlot,
+        lateSlot,
+        earlySlot === "before-6" ? exactArrival : null,
+        lateSlot === "after-4pm" ? exactDeparture : null,
+      );
       const draft = pendingDraft ?? await createWhatsAppDraft({
         data: { selections, check_in: checkIn, check_out: checkOut, adults: effectiveAdults, children, early: earlySlot, late: lateSlot, guest_name: name.trim(), phone: intl, property_id: propertyId },
       });
@@ -398,6 +411,20 @@ function WhatsAppBooking() {
                   {EARLY_CHECK_IN_SLOTS.map((slot) => <SelectItem key={slot.value} value={slot.value}>{slot.label.replace(/\s*\(.*\)/, "")}</SelectItem>)}
                 </SelectContent>
               </Select>
+              {earlySlot === "before-6" && (
+                <div className="space-y-1.5 pt-1 pl-2 border-l-2 border-primary/40 animate-in fade-in duration-200">
+                  <Label htmlFor="exact-arrival-time" className="text-xs font-medium">
+                    Expected arrival time (Before 6:00 AM)
+                  </Label>
+                  <Input
+                    id="exact-arrival-time"
+                    type="time"
+                    value={exactArrival}
+                    onChange={(e) => setExactArrival(e.target.value)}
+                    className="h-9 max-w-xs"
+                  />
+                </div>
+              )}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="departure-slot">Expected check-out time</Label>
@@ -408,6 +435,20 @@ function WhatsAppBooking() {
                   {LATE_CHECK_OUT_SLOTS.map((slot) => <SelectItem key={slot.value} value={slot.value}>{slot.label.replace(/\s*\(.*\)/, "")}</SelectItem>)}
                 </SelectContent>
               </Select>
+              {lateSlot === "after-4pm" && (
+                <div className="space-y-1.5 pt-1 pl-2 border-l-2 border-primary/40 animate-in fade-in duration-200">
+                  <Label htmlFor="exact-departure-time" className="text-xs font-medium">
+                    Expected departure time (After 4:00 PM)
+                  </Label>
+                  <Input
+                    id="exact-departure-time"
+                    type="time"
+                    value={exactDeparture}
+                    onChange={(e) => setExactDeparture(e.target.value)}
+                    className="h-9 max-w-xs"
+                  />
+                </div>
+              )}
               <p className="text-xs text-muted-foreground">Early check-in and late check-out charges are per room, subject to availability. Best Price Assured.</p>
             </div>
             <div className="space-y-3">

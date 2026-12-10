@@ -1,4 +1,4 @@
-import { describeEarlySlot, describeLateSlot } from "@/lib/expected-times";
+import { describeEarlySlot, describeLateSlot, to12h } from "@/lib/expected-times";
 import type { EarlyCheckInSlot, LateCheckOutSlot } from "@/lib/mock-data";
 import { expandLineToRooms } from "@/lib/guest-allocation";
 import { lineSubtotal, type LineItem } from "@/components/line-items-editor";
@@ -10,11 +10,32 @@ export function bookingTimingFields(early?: EarlyCheckInSlot | null, late?: Late
   };
 }
 
-export function bookingTimingLabels(early?: EarlyCheckInSlot | null, late?: LateCheckOutSlot | null) {
-  return {
-    checkIn: early ? describeEarlySlot(early).label.replace(/\s*\(.*\)/, "") : "Standard (1:00 PM onwards)",
-    checkOut: late ? describeLateSlot(late).label.replace(/\s*\(.*\)/, "") : "Standard (by 11:00 AM)",
-  };
+export function shouldShowExactTimePicker(
+  kind: "early" | "late",
+  slot: EarlyCheckInSlot | LateCheckOutSlot | null | undefined,
+): boolean {
+  return kind === "early" ? slot === "before-6" : slot === "after-4pm";
+}
+
+export function bookingTimingLabels(
+  early?: EarlyCheckInSlot | null,
+  late?: LateCheckOutSlot | null,
+  exactArrival?: string | null,
+  exactDeparture?: string | null,
+) {
+  let checkIn = early ? describeEarlySlot(early).label.replace(/\s*\(.*\)/, "") : "Standard (1:00 PM onwards)";
+  if (early === "before-6" && exactArrival?.trim()) {
+    const formatted = to12h(exactArrival);
+    if (formatted) checkIn = `Before 6:00 AM (${formatted})`;
+  }
+
+  let checkOut = late ? describeLateSlot(late).label.replace(/\s*\(.*\)/, "") : "Standard (by 11:00 AM)";
+  if (late === "after-4pm" && exactDeparture?.trim()) {
+    const formatted = to12h(exactDeparture);
+    if (formatted) checkOut = `After 4:00 PM (${formatted})`;
+  }
+
+  return { checkIn, checkOut };
 }
 
 /** Slot selections are pricing windows, not fabricated exact arrival timestamps. */

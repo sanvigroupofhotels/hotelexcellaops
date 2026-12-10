@@ -7,7 +7,7 @@ import { getCustomer, type CustomerRow } from "@/lib/customers-api";
 import { useExistingCustomerByContact } from "@/lib/customer-resolution";
 import { getQuote } from "@/lib/quotes-api";
 import { getLead, linkInboxBooking } from "@/lib/leads.functions";
-import { leadRoomLines } from "@/lib/whatsapp-inbox-tools";
+import { leadRoomLines, parseLeadTimingFromNotes } from "@/lib/whatsapp-inbox-tools";
 import { type BookingInput } from "@/lib/bookings-api";
 import { submitNewBooking } from "@/lib/booking-create";
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
@@ -24,6 +24,7 @@ import { summarizeActiveBookingRoomDetails } from "@/lib/booking-pricing-sync";
 import { PricingBreakdownCard, StickyPricingFooter } from "@/components/pricing-breakdown";
 import { lineSubtotal, nightsOf } from "@/components/line-items-editor";
 import { useResolvedRate } from "@/hooks/use-resolved-rate";
+import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { NumField } from "@/components/num-field";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
 import {
@@ -88,6 +89,7 @@ function NewBooking() {
     base.expected_departure_time = departureAfterDateChange(base.check_in, base.check_out, base.expected_departure_time);
     return base;
   });
+  const propertyRoomTypes = usePropertyRoomTypes();
   const [extras, setExtras] = useState<LineItem[]>([]);
 
   // Booking-only fields. Payment status (Pending/Advance Paid/Full Paid) is auto-derived server-side.
@@ -143,11 +145,54 @@ function NewBooking() {
     const first = lines[0];
     if (!first) return;
     setLinkedCustomerId(sourceLead.customer_id);
-    setStay((s) => ({ ...s, ...lineItemToPrimary(first), guest_name: sourceLead.guest_name,
-      phone: sourceLead.phone, email: sourceLead.email ?? "", lead_source: sourceLead.source_channel, guests: first.adults + first.children,
-      special_requests: sourceLead.notes ?? "" }));
-    setExtras(lines.slice(1));
+    const timing = parseLeadTimingFromNotes(sourceLead.notes);
+    const resolvedEarlySlot = first.early_check_in_slot ?? timing.earlySlot;
+    const resolvedLateSlot = first.late_check_out_slot ?? timing.lateSlot;
+    setStay((s) => ({
+      ...s,
+      ...lineItemToPrimary(first),
+      // Keep rate null unless clone/override sets one so useResolvedRate() reads live DB room_rates
+      rate: first.rate != null && Number.isFinite(first.rate) ? first.rate : null,
+      check_in: sourceLead.check_in || s.check_in,
+      check_out: sourceLead.check_out || s.check_out,
+      line1_check_in: sourceLead.check_in || s.check_in,
+      line1_check_out: sourceLead.check_out || s.check_out,
+      guest_name: sourceLead.guest_name,
+      phone: sourceLead.phone,
+      email: sourceLead.email ?? "",
+      lead_source: sourceLead.source_channel ?? "WhatsApp",
+      guests: first.adults + first.children,
+      early_check_in: !!resolvedEarlySlot,
+      early_check_in_slot: resolvedEarlySlot ?? null,
+      late_check_out: !!resolvedLateSlot,
+      late_check_out_slot: resolvedLateSlot ?? null,
+      expected_arrival_time: timing.expectedArrivalTime || s.expected_arrival_time,
+      expected_departure_time: timing.expectedDepartureTime || s.expected_departure_time,
+      special_requests: sourceLead.notes ?? "",
+    }));
+    setExtras(
+      lines.slice(1).map((item) => {
+        if (item.rate != null && Number.isFinite(item.rate)) return item;
+        const matched = propertyRoomTypes.find((r) => r.name === item.room_type);
+        return matched ? { ...item, rate: matched.rate } : item;
+      }),
+    );
   }, [sourceLead, navigate]);
+  // Hydrate any lead-converted extra leg missing a live room_rates tariff once rates load
+  useEffect(() => {
+    if (!propertyRoomTypes.length) return;
+    setExtras((prev) => {
+      let changed = false;
+      const next = prev.map((item) => {
+        if (item.rate != null && Number.isFinite(item.rate)) return item;
+        const matched = propertyRoomTypes.find((r) => r.name === item.room_type);
+        if (!matched) return item;
+        changed = true;
+        return { ...item, rate: matched.rate };
+      });
+      return changed ? next : prev;
+    });
+  }, [propertyRoomTypes]);
   // Prefill per-booking flags from Property Payment Settings once loaded (and reset on property change).
   useEffect(() => {
     if (paymentFlags && paymentFlagsPropertyId === propertyId) return;
