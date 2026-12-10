@@ -115,7 +115,50 @@ export function normalizeCopilotRoomType(raw?: string | null, availableCategorie
   return "Oak Room";
 }
 
-export type CopilotTurn = { role: "user" | "assistant"; text: string };
+export type CopilotTurn = {
+  role: "user" | "assistant";
+  text: string;
+  image?: string | null;
+};
+
+/** Sanitize and bound conversation turns (text <= 4000 chars, valid data:image/* URLs). */
+export function sanitizeCopilotTurns(turns: CopilotTurn[]) {
+  return turns.slice(-20).map((t) => ({
+    role: t.role,
+    text: String(t.text ?? "").slice(0, 4000),
+    image:
+      typeof t.image === "string" && t.image.trim().startsWith("data:image/")
+        ? t.image.trim()
+        : null,
+  }));
+}
+
+/** Build OpenAI-compatible chat/vision gateway messages from sanitized turns. */
+export function buildCopilotGatewayMessages(system: string, turns: CopilotTurn[]) {
+  return [
+    { role: "system", content: system },
+    ...turns.map((t) => {
+      if (t.role === "user" && t.image) {
+        return {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text:
+                t.text.trim() ||
+                "Please analyze this image and extract all relevant booking, guest, GST, or payment information to take the appropriate action.",
+            },
+            {
+              type: "image_url",
+              image_url: { url: t.image },
+            },
+          ],
+        };
+      }
+      return { role: t.role, content: t.text };
+    }),
+  ];
+}
 
 /** Requested changes to an existing booking. All optional. */
 export type CopilotUpdate = {
@@ -211,6 +254,19 @@ Universal Extras, Pets, Times & Financial Separation (applies across ALL propert
   * "Security deposit: 1000/- (refundable after check-out)" -> security_deposit: 1000 (0% GST refundable folio deposit, separate from accommodation revenue).
   * "Adv paid : 2500/-" (or "3000/- paid") -> advance_paid, advance_mode (normalize PhonePe/GPay/Paytm to "UPI").
 Multi-leg & group bookings: If staff describe multiple dates or mixed categories, populate draft.legs as an array of {check_in, check_out, room_type, rooms, adults_per_room, extra_adults_per_room, children, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot} using ONLY this property's room categories (${categories.join(", ")}), set draft.check_in = min check_in, draft.check_out = max check_out, draft.security_deposit, draft.advance_paid, and draft.advance_mode.
+## Vision & Image Inputs
+When the user provides an image (e.g. photo of a screen, WhatsApp chat, handwritten slip, visiting card, GST certificate, or UPI receipt):
+1. Booking Inquiries / Vouchers / WhatsApp Chats:
+   - Read the guest name, mobile number (10 digits), check-in/out dates, room type, number of guests, and agreed tariff or package total.
+   - Output intent: "create" with the populated draft fields.
+2. Visiting Cards / GST Documents:
+   - Extract the 15-character GSTIN, trade/legal business name, and billing address.
+   - If active booking is set, include extracted GST details clearly so staff can attach GST to the folio.
+3. UPI / Bank Payment Screenshots:
+   - Extract amount, transaction reference (UTR), payer name, and payment date/time.
+   - Output intent: "payment" with op: { target, amount, utr, mode: "UPI" }.
+4. If an image is blurry or missing key details, extract what is visible and politely ask for the missing item in your reply.
+
 Always reply in the same language the staff used (Telugu script for Telugu, Devanagari for Hindi).
 Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}"), rooms (1), pet_size ("none"), extra_adults (0), extra_bed (0), early_check_in (false), late_check_out (false), security_deposit (0), advance_paid (0), gst_included (true).
 Current draft so far: ${JSON.stringify(data.draft ?? {})}. Merge new info into it; later messages override earlier values.
@@ -242,7 +298,7 @@ export const copilotParse = createServerFn({ method: "POST" })
       ? d.room_categories.map((c) => String(c).trim()).filter(Boolean).slice(0, 20)
       : ["Oak Room", "Mapple Room"];
     return {
-      turns: d.turns.slice(-20).map((t) => ({ role: t.role, text: String(t.text).slice(0, 2000) })),
+      turns: sanitizeCopilotTurns(d.turns),
       today: String(d.today),
       draft: d.draft ?? null,
       active: a,
@@ -256,6 +312,7 @@ export const copilotParse = createServerFn({ method: "POST" })
     const key = process.env.LOVABLE_API_KEY;
     if (!key) throw new Error("AI not configured");
     const system = buildCopilotSystemPrompt(data);
+    const messages = buildCopilotGatewayMessages(system, data.turns);
     const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
@@ -263,10 +320,7 @@ export const copilotParse = createServerFn({ method: "POST" })
         model: "google/gemini-3.8-flash",
         temperature: 0,
         response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: system },
-          ...data.turns.map((t) => ({ role: t.role, content: t.text })),
-        ],
+        messages,
       }),
     });
     if (!res.ok) {
