@@ -110,6 +110,7 @@ import { Route as AuthenticatedUtilitiesCounterUpiRouteImport } from './routes/_
 import { Route as AuthenticatedUtilitiesGstCalculatorRouteImport } from './routes/_authenticated/utilities.gst-calculator'
 import { Route as AuthenticatedUtilitiesPaymentLinksRouteImport } from './routes/_authenticated/utilities.payment-links'
 import { Route as AuthenticatedUtilitiesQuoteEstimatorRouteImport } from './routes/_authenticated/utilities.quote-estimator'
+import { Route as ApiPublicCleanupAuditLogsRouteImport } from './routes/api/public/cleanup-audit-logs'
 import { Route as ApiPublicCleanupDeletedBookingsRouteImport } from './routes/api/public/cleanup-deleted-bookings'
 import { Route as ApiPublicCleanupGuestDocumentsRouteImport } from './routes/api/public/cleanup-guest-documents'
 import { Route as ApiPublicHotelzifyPollRouteImport } from './routes/api/public/hotelzify-poll'
@@ -685,6 +686,12 @@ const AuthenticatedUtilitiesQuoteEstimatorRoute =
     path: '/utilities/quote-estimator',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
+const ApiPublicCleanupAuditLogsRoute =
+  ApiPublicCleanupAuditLogsRouteImport.update({
+    id: '/api/public/cleanup-audit-logs',
+    path: '/api/public/cleanup-audit-logs',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicCleanupDeletedBookingsRoute =
   ApiPublicCleanupDeletedBookingsRouteImport.update({
     id: '/api/public/cleanup-deleted-bookings',
@@ -871,6 +878,7 @@ export interface FileRoutesByFullPath {
   '/utilities/gst-calculator': typeof AuthenticatedUtilitiesGstCalculatorRoute
   '/utilities/payment-links': typeof AuthenticatedUtilitiesPaymentLinksRoute
   '/utilities/quote-estimator': typeof AuthenticatedUtilitiesQuoteEstimatorRoute
+  '/api/public/cleanup-audit-logs': typeof ApiPublicCleanupAuditLogsRoute
   '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
   '/api/public/hotelzify-poll': typeof ApiPublicHotelzifyPollRoute
@@ -983,6 +991,7 @@ export interface FileRoutesByTo {
   '/utilities/gst-calculator': typeof AuthenticatedUtilitiesGstCalculatorRoute
   '/utilities/payment-links': typeof AuthenticatedUtilitiesPaymentLinksRoute
   '/utilities/quote-estimator': typeof AuthenticatedUtilitiesQuoteEstimatorRoute
+  '/api/public/cleanup-audit-logs': typeof ApiPublicCleanupAuditLogsRoute
   '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
   '/api/public/hotelzify-poll': typeof ApiPublicHotelzifyPollRoute
@@ -1102,6 +1111,7 @@ export interface FileRoutesById {
   '/_authenticated/utilities/gst-calculator': typeof AuthenticatedUtilitiesGstCalculatorRoute
   '/_authenticated/utilities/payment-links': typeof AuthenticatedUtilitiesPaymentLinksRoute
   '/_authenticated/utilities/quote-estimator': typeof AuthenticatedUtilitiesQuoteEstimatorRoute
+  '/api/public/cleanup-audit-logs': typeof ApiPublicCleanupAuditLogsRoute
   '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
   '/api/public/hotelzify-poll': typeof ApiPublicHotelzifyPollRoute
@@ -1221,6 +1231,7 @@ export interface FileRouteTypes {
     | '/utilities/gst-calculator'
     | '/utilities/payment-links'
     | '/utilities/quote-estimator'
+    | '/api/public/cleanup-audit-logs'
     | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
     | '/api/public/hotelzify-poll'
@@ -1333,6 +1344,7 @@ export interface FileRouteTypes {
     | '/utilities/gst-calculator'
     | '/utilities/payment-links'
     | '/utilities/quote-estimator'
+    | '/api/public/cleanup-audit-logs'
     | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
     | '/api/public/hotelzify-poll'
@@ -1451,6 +1463,7 @@ export interface FileRouteTypes {
     | '/_authenticated/utilities/gst-calculator'
     | '/_authenticated/utilities/payment-links'
     | '/_authenticated/utilities/quote-estimator'
+    | '/api/public/cleanup-audit-logs'
     | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
     | '/api/public/hotelzify-poll'
@@ -1487,6 +1500,7 @@ export interface RootRouteChildren {
   DotlovableOauthConsentRoute: typeof DotlovableOauthConsentRoute
   Char91DotmcpChar93InvokeToolToolRoute: typeof Char91DotmcpChar93InvokeToolToolRoute
   Char91DotwellKnownChar93OauthAuthorizationServerMulesoftRoute: typeof Char91DotwellKnownChar93OauthAuthorizationServerMulesoftRoute
+  ApiPublicCleanupAuditLogsRoute: typeof ApiPublicCleanupAuditLogsRoute
   ApiPublicCleanupDeletedBookingsRoute: typeof ApiPublicCleanupDeletedBookingsRoute
   ApiPublicCleanupGuestDocumentsRoute: typeof ApiPublicCleanupGuestDocumentsRoute
   ApiPublicHotelzifyPollRoute: typeof ApiPublicHotelzifyPollRoute
@@ -2208,6 +2222,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUtilitiesQuoteEstimatorRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/api/public/cleanup-audit-logs': {
+      id: '/api/public/cleanup-audit-logs'
+      path: '/api/public/cleanup-audit-logs'
+      fullPath: '/api/public/cleanup-audit-logs'
+      preLoaderRoute: typeof ApiPublicCleanupAuditLogsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/cleanup-deleted-bookings': {
       id: '/api/public/cleanup-deleted-bookings'
       path: '/api/public/cleanup-deleted-bookings'
@@ -2648,6 +2669,7 @@ const rootRouteChildren: RootRouteChildren = {
   Char91DotmcpChar93InvokeToolToolRoute: Char91DotmcpChar93InvokeToolToolRoute,
   Char91DotwellKnownChar93OauthAuthorizationServerMulesoftRoute:
     Char91DotwellKnownChar93OauthAuthorizationServerMulesoftRoute,
+  ApiPublicCleanupAuditLogsRoute: ApiPublicCleanupAuditLogsRoute,
   ApiPublicCleanupDeletedBookingsRoute: ApiPublicCleanupDeletedBookingsRoute,
   ApiPublicCleanupGuestDocumentsRoute: ApiPublicCleanupGuestDocumentsRoute,
   ApiPublicHotelzifyPollRoute: ApiPublicHotelzifyPollRoute,
@@ -2664,13 +2686,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

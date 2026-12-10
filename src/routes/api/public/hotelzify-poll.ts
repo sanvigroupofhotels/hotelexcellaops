@@ -734,6 +734,26 @@ async function processIntegration(
               notes: `Imported via ${leadSource} · Booking #${parsed.external_ref}`,
               metadata: { source: "ota_import", integration_id: intg.id, gmail_message_id: m.id },
             } as any);
+            await supabaseAdmin.from("activity_log").insert({
+              action: "booking_created",
+              page: "OTA Email Sync",
+              source: "ota",
+              entity_type: "booking",
+              entity_id: insertedBooking.id,
+              entity_reference: (bookingPayload as any).booking_reference ?? parsed.external_ref,
+              property_key: otaPropertyId,
+              actor_name: `System (${leadSource} Sync)`,
+              actor_role: "system",
+              summary: `Imported via ${leadSource} · #${parsed.external_ref} (${(bookingPayload as any).guest_name ?? "Guest"})`,
+              metadata: {
+                guest_name: (bookingPayload as any).guest_name ?? null,
+                guest_phone: (bookingPayload as any).phone ?? null,
+                amount: Number((bookingPayload as any).amount ?? 0),
+                channel: leadSource,
+                integration_id: intg.id,
+                gmail_message_id: m.id,
+              },
+            } as any).then(({ error }: any) => { if (error) console.warn("[ota activity_log]", error.message); });
             await supabaseAdmin.from("notifications").insert({
               type: "booking_created",
               title: `New Booking · ${leadSource} (#${parsed.external_ref})`,

@@ -22,13 +22,13 @@ export function claimStartupReveal(
   return true;
 }
 
-/** Delay the login reveal until the once-per-session splash starts fading. */
+/** Delay the login reveal until the once-per-session 3.0s splash finishes resting/fading. */
 export function entranceDelaySeconds() {
   if (typeof window === "undefined") return 0;
   try {
     const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const pending = !window.sessionStorage.getItem(STARTUP_REVEAL_KEY);
-    return pending && !reduced ? 1.8 : 0;
+    return pending && !reduced ? 2.3 : 0;
   } catch {
     return 0;
   }

@@ -11,7 +11,7 @@ import { listBookingItems } from "@/lib/booking-items-api";
 import { supabase } from "@/integrations/supabase/client";
 import { updateBookingStay } from "@/lib/booking-stay";
 import { listAvailableRoomsForStay, type AvailableRoomRow } from "@/lib/room-availability";
-import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble, Moon } from "lucide-react";
 import { NightAuditDialog } from "@/components/night-audit-dialog";
 import { useOpsTimeLabels } from "@/lib/check-times";
 import { cn, toLocalYMD, smartArrival } from "@/lib/utils";
@@ -793,8 +793,8 @@ function HouseView() {
 
         <NightAuditPendingBanner onOpen={() => setAuditOpen(true)} businessDate={businessDate} />
 
-        {/* Mobile controls retain their existing order. */}
-        <div className="md:hidden grid grid-cols-[auto_minmax(0,1fr)] items-stretch gap-2">
+        {/* Mobile controls retain their existing order with always-visible Night Audit trigger. */}
+        <div className="md:hidden grid grid-cols-[auto_auto_minmax(0,1fr)] items-stretch gap-2">
           <Button variant="outline" size="icon"
             onClick={() => setStatsOpen(true)}
             className="shrink-0 h-9 w-9 rounded-md border border-gold/40 bg-gold-soft/30 hover:bg-gold-soft/50 flex items-center justify-center"
@@ -802,6 +802,15 @@ function HouseView() {
             aria-label="House Overview Stats"
           >
             <BarChart3 className="h-4 w-4 text-gold" />
+          </Button>
+          <Button variant="outline"
+            onClick={() => setAuditOpen(true)}
+            className="shrink-0 h-9 px-2.5 rounded-md border border-gold/40 bg-gold-soft/30 hover:bg-gold-soft/50 flex items-center justify-center gap-1.5 text-xs font-medium"
+            title="Perform Night Audit"
+            aria-label="Night Audit"
+          >
+            <Moon className="h-3.5 w-3.5 text-gold" />
+            <span>Night Audit</span>
           </Button>
           <div className="flex-1 min-w-0">{renderSearch("mobile")}</div>
         </div>
@@ -1679,6 +1688,58 @@ function Field({ label, value, icon }: { label: string; value: string; icon?: an
   );
 }
 
+export function NightAuditStatusBanner({
+  ciN,
+  coN,
+  bd,
+  isOverdue,
+  onOpen,
+}: {
+  ciN: number;
+  coN: number;
+  bd?: string | null;
+  isOverdue: boolean;
+  onOpen: () => void;
+}) {
+  if (!isOverdue) return null;
+  const bdLabel = bd
+    ? new Date(bd + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
+    : null;
+  if (ciN + coN === 0) {
+    return (
+      <div className="luxe-card rounded-xl p-3 border-emerald-500/40 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-emerald-500 text-sm">
+          <ShieldCheck className="h-4 w-4 text-gold shrink-0" />
+          <span className="font-medium">✓ No pending conflicts · Ready to Perform Night Audit</span>
+          {bdLabel && <span className="text-xs text-emerald-500/80">· Business Date: {bdLabel}</span>}
+        </div>
+        <button
+          type="button"
+          onClick={onOpen}
+          className="rounded-md gold-gradient px-3 py-1.5 text-xs font-medium text-charcoal shrink-0"
+        >
+          Perform Night Audit
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="luxe-card rounded-xl p-3 border-warning/40 bg-warning/10 flex items-center justify-between gap-3">
+      <div className="flex items-center gap-2 text-warning text-sm">
+        <AlertTriangle className="h-4 w-4" />
+        <span className="font-medium">Night Audit Pending</span>
+        <span className="text-xs text-warning/80">
+          {bdLabel ? `· Business Date: ${bdLabel} ` : ""}· Check-Ins: <b className="tabular-nums">{ciN}</b> · Check-Outs: <b className="tabular-nums">{coN}</b>
+        </span>
+      </div>
+      <button onClick={onOpen}
+        className="rounded-md gold-gradient px-3 py-1.5 text-xs font-medium text-charcoal">
+        Resolve
+      </button>
+    </div>
+  );
+}
+
 function NightAuditPendingBanner({ onOpen, businessDate }: { onOpen: () => void; businessDate?: string }) {
   const { activePropertyId } = useProperty();
   const { data } = useQuery({
@@ -1712,23 +1773,7 @@ function NightAuditPendingBanner({ onOpen, businessDate }: { onOpen: () => void;
     if (todayYMD > nextStr) return true;
     return hour >= 6;
   })();
-  if (!isOverdue || ciN + coN === 0) return null;
-  const bdLabel = bd ? new Date(bd + "T00:00:00").toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" }) : null;
-  return (
-    <div className="luxe-card rounded-xl p-3 border-warning/40 bg-warning/10 flex items-center justify-between gap-3">
-      <div className="flex items-center gap-2 text-warning text-sm">
-        <AlertTriangle className="h-4 w-4" />
-        <span className="font-medium">Night Audit Pending</span>
-        <span className="text-xs text-warning/80">
-          {bdLabel ? `· Business Date: ${bdLabel} ` : ""}· Check-Ins: <b className="tabular-nums">{ciN}</b> · Check-Outs: <b className="tabular-nums">{coN}</b>
-        </span>
-      </div>
-      <button onClick={onOpen}
-        className="rounded-md gold-gradient px-3 py-1.5 text-xs font-medium text-charcoal">
-        Resolve
-      </button>
-    </div>
-  );
+  return <NightAuditStatusBanner ciN={ciN} coN={coN} bd={bd} isOverdue={isOverdue} onOpen={onOpen} />;
 }
 
 interface MoveDialogState {

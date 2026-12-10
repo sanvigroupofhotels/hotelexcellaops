@@ -768,7 +768,7 @@ export const confirmBookingEnginePayment = createServerFn({ method: "POST" })
 
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id,user_id,customer_id,booking_reference,amount,status,source_channel")
+      .select("id,user_id,customer_id,booking_reference,amount,status,source_channel,property_id")
       .eq("id", data.booking_id).maybeSingle();
     if (!b) throw new Error("Booking not found");
 
@@ -806,23 +806,103 @@ export const confirmBookingEnginePayment = createServerFn({ method: "POST" })
     } as any);
 
     const { data: full } = await supabaseAdmin.from("bookings")
-      .select("guest_name,phone,check_in,check_out,amount,special_requests").eq("id", (b as any).id).maybeSingle();
+      .select("guest_name,phone,check_in,check_out,amount,special_requests,property_id").eq("id", (b as any).id).maybeSingle();
     const f: any = full ?? {};
     const isWa = String(f.special_requests ?? "").includes("WhatsApp");
     const src = isWa ? "WhatsApp" : "Booking Engine";
+    const bookingPropId = String(f.property_id ?? (b as any).property_id ?? "").trim() || "hotel-excella";
     const { error: nErr } = await supabaseAdmin.from("notifications").insert({
       type: "booking_created",
       title: `New Booking · ${src} (${(b as any).booking_reference})`,
       body: [`Guest: ${f.guest_name ?? "—"}`, `Phone: ${f.phone ?? "—"}`, `Check-In: ${f.check_in ?? "—"}`,
         `Check-Out: ${f.check_out ?? "—"}`, f.amount ? `Value: ₹${f.amount}` : null, `Payment: Online payment received`, `Source: ${src}`].filter(Boolean).join("\n"),
       entity_type: "booking", entity_id: (b as any).id, entity_reference: (b as any).booking_reference,
-      priority: "normal", audience_role: "operations", status: "unread",
-      metadata: { booking_id: (b as any).id, source: src },
+      priority: "normal", audience_role: "operations", property_id: bookingPropId, status: "unread",
+      metadata: { booking_id: (b as any).id, property_id: bookingPropId, source: src },
     } as any);
     if (nErr) console.warn("[booking payment notify]", nErr.message);
 
+    await logOnlineBookingAudit(supabaseAdmin, {
+      bookingId: (b as any).id,
+      bookingReference: (b as any).booking_reference,
+      propertyId: bookingPropId,
+      guestName: f.guest_name ?? null,
+      guestPhone: f.phone ?? null,
+      amount: Number(f.amount ?? (b as any).amount ?? 0),
+      sourceChannel: (b as any).source_channel ?? SOURCE,
+      isWhatsApp: isWa,
+      payAtHotel: false,
+      fromStatus: (b as any).status ?? "Draft",
+      toStatus: "Pending",
+    });
+
     return { reference: (b as any).booking_reference, token };
   });
+
+async function logOnlineBookingAudit(
+  supabaseAdmin: any,
+  p: {
+    bookingId: string;
+    bookingReference: string;
+    propertyId: string;
+    guestName: string | null;
+    guestPhone: string | null;
+    amount: number;
+    sourceChannel: string;
+    isWhatsApp: boolean;
+    payAtHotel: boolean;
+    fromStatus: string | null;
+    toStatus: string;
+  },
+) {
+  const actorName = p.isWhatsApp ? "Guest (WhatsApp Booking)" : "Guest (Booking Engine)";
+  const channelLabel = p.isWhatsApp ? "WhatsApp" : "Booking Engine";
+  try {
+    const { error: baErr } = await supabaseAdmin.from("booking_activities").insert({
+      booking_id: p.bookingId,
+      actor_name: actorName,
+      actor_role: "guest",
+      action: "booking_created",
+      from_status: p.fromStatus,
+      to_status: p.toStatus,
+      notes: p.isWhatsApp
+        ? "Booking placed via WhatsApp booking form"
+        : "Online booking confirmed via Booking Engine",
+      metadata: {
+        channel: channelLabel,
+        source_channel: p.sourceChannel,
+        pay_at_hotel: p.payAtHotel,
+      },
+    } as any);
+    if (baErr) console.warn("[booking_activities online audit]", baErr.message);
+  } catch (e: any) {
+    console.warn("[booking_activities online audit]", e?.message ?? e);
+  }
+  try {
+    const { error: alErr } = await supabaseAdmin.from("activity_log").insert({
+      action: "booking_created",
+      page: p.isWhatsApp ? "WhatsApp Booking" : "Booking Engine",
+      source: "guest_portal",
+      entity_type: "booking",
+      entity_id: p.bookingId,
+      entity_reference: p.bookingReference,
+      property_key: p.propertyId || "hotel-excella",
+      actor_name: actorName,
+      actor_role: "guest",
+      summary: `New Booking · ${channelLabel} (${p.bookingReference}) · ${p.guestName || "Guest"}`,
+      metadata: {
+        guest_name: p.guestName,
+        guest_phone: p.guestPhone,
+        amount: p.amount,
+        channel: channelLabel,
+        pay_at_hotel: p.payAtHotel,
+      },
+    } as any);
+    if (alErr) console.warn("[activity_log online audit]", alErr.message);
+  } catch (e: any) {
+    console.warn("[activity_log online audit]", e?.message ?? e);
+  }
+}
 
 // ----------------------------------------------------------------------------
 // confirmPayAtHotel — finalize draft without payment
@@ -837,7 +917,7 @@ export const confirmPayAtHotel = createServerFn({ method: "POST" })
 
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id,user_id,customer_id,booking_reference,status,source_channel,draft_expires_at,amount,subtotal,taxes,notes,guest_name,phone,check_in,check_out,adults,children,room_details,special_requests")
+      .select("id,user_id,customer_id,booking_reference,status,source_channel,property_id,draft_expires_at,amount,subtotal,taxes,notes,guest_name,phone,check_in,check_out,adults,children,room_details,special_requests")
       .eq("id", data.booking_id).maybeSingle();
     if (!b) throw new Error("Booking not found");
     if ((b as any).source_channel !== SOURCE) throw new Error("Invalid booking source");
@@ -881,13 +961,28 @@ export const confirmPayAtHotel = createServerFn({ method: "POST" })
     if (promoteError) throw promoteError;
     if (!promoted) throw new Error("This booking has already been confirmed.");
     const src = isWhatsApp ? "WhatsApp" : "Booking Engine";
+    const bookingPropId = String((b as any).property_id ?? "").trim() || "hotel-excella";
     const { error: notificationError } = await supabaseAdmin.from("notifications").insert({
       type: "booking_created", title: `New Booking · ${src} (${b.booking_reference})`,
       body: `Guest: ${b.guest_name}\nStay: ${b.check_in} to ${b.check_out}\nRooms: ${b.room_details ?? ""}\nValue: ₹${update.amount ?? b.amount}\nPayment: Pay at Hotel (unpaid)\nSource: ${src}`,
-      entity_type: "booking", entity_id: b.id, entity_reference: b.booking_reference, priority: "normal", audience_role: "operations", status: "unread",
-      metadata: { booking_id: b.id, source: src },
+      entity_type: "booking", entity_id: b.id, entity_reference: b.booking_reference, priority: "normal", audience_role: "operations", property_id: bookingPropId, status: "unread",
+      metadata: { booking_id: b.id, property_id: bookingPropId, source: src },
     });
     if (notificationError) console.warn("[booking confirmation notification]", notificationError.message);
+
+    await logOnlineBookingAudit(supabaseAdmin, {
+      bookingId: b.id,
+      bookingReference: b.booking_reference,
+      propertyId: bookingPropId,
+      guestName: b.guest_name ?? null,
+      guestPhone: b.phone ?? null,
+      amount: Number(update.amount ?? b.amount ?? 0),
+      sourceChannel: (b as any).source_channel ?? SOURCE,
+      isWhatsApp,
+      payAtHotel: true,
+      fromStatus: "Draft",
+      toStatus: "Confirmed",
+    });
 
     const token = randomToken();
     const expires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();

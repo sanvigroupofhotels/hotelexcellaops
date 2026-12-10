@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { useRouterState } from "@tanstack/react-router";
 import crest from "@/assets/excella-crown-transparent.webp.asset.json";
+import { useAuth } from "@/lib/auth";
 import { derivePropertyMonogram } from "@/lib/branding";
+import { cn } from "@/lib/utils";
 import {
   DEFAULT_PROPERTY_ID,
   getPropertyDisplayName,
@@ -14,6 +16,11 @@ import {
   startupRevealKeyForProperty,
 } from "@/lib/startup-reveal";
 
+export const SPLASH_REVEAL_MS = 3000;
+export const SPLASH_FADEOUT_MS = 600;
+
+export type SplashPhase = "hidden" | "playing" | "resting" | "exiting" | "done";
+
 export interface SplashPropertyInfo {
   name?: string | null;
   code?: string | null;
@@ -22,13 +29,77 @@ export interface SplashPropertyInfo {
   subtitle?: string | null;
 }
 
+/**
+ * Pure state machine for zero-blank splash lifecycle:
+ * - Before 3.0s minimum elapsed -> "playing"
+ * - After 3.0s while underlying page/data is not yet ready -> "resting" (never blanks/unmounts prematurely)
+ * - Once 3.0s elapsed AND isReady is true -> "exiting" (0.6s fade-out) -> "done"
+ */
+export function computeSplashPhase({
+  claimed,
+  minElapsed,
+  isReady,
+  exitCompleted,
+}: {
+  claimed: boolean;
+  minElapsed: boolean;
+  isReady: boolean;
+  exitCompleted: boolean;
+}): SplashPhase {
+  if (!claimed) return "hidden";
+  if (exitCompleted) return "done";
+  if (!minElapsed) return "playing";
+  return isReady ? "exiting" : "resting";
+}
+
+function useSplashLifecycle({
+  revealKey,
+  enabled,
+  isReady,
+}: {
+  revealKey: string;
+  enabled: boolean;
+  isReady: boolean;
+}) {
+  const [claimed, setClaimed] = useState(false);
+  const [minElapsed, setMinElapsed] = useState(false);
+  const [exitCompleted, setExitCompleted] = useState(false);
+
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") return;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reduced || !claimStartupReveal(window.sessionStorage, revealKey)) return;
+    setClaimed(true);
+    setMinElapsed(false);
+    setExitCompleted(false);
+    const minTimer = window.setTimeout(() => setMinElapsed(true), SPLASH_REVEAL_MS);
+    return () => window.clearTimeout(minTimer);
+  }, [enabled, revealKey]);
+
+  const phase = computeSplashPhase({ claimed, minElapsed, isReady, exitCompleted });
+
+  useEffect(() => {
+    if (phase !== "exiting" || typeof window === "undefined") return;
+    const fadeTimer = window.setTimeout(() => setExitCompleted(true), SPLASH_FADEOUT_MS);
+    return () => window.clearTimeout(fadeTimer);
+  }, [phase]);
+
+  return {
+    phase,
+    visible: phase === "playing" || phase === "resting" || phase === "exiting",
+    dismiss: () => setExitCompleted(true),
+  };
+}
+
 export function StartupSplashContent({
   propertyId = DEFAULT_PROPERTY_ID,
   property,
+  phase = "playing",
   onImageError,
 }: {
   propertyId?: string | null;
   property?: SplashPropertyInfo | null;
+  phase?: SplashPhase;
   onImageError?: () => void;
 }) {
   const resolvedId = (propertyId ?? "").trim() || DEFAULT_PROPERTY_ID;
@@ -38,10 +109,15 @@ export function StartupSplashContent({
   const isDefaultExcella = resolvedId === DEFAULT_PROPERTY_ID;
   const propertyCode = (property?.code ?? "").trim() || getPropertyDomainConfig(resolvedId).code;
   const monogram = derivePropertyMonogram(propertyName, propertyCode);
+  const splashCls = cn(
+    "startup-splash",
+    phase === "resting" && "startup-splash-resting",
+    phase === "exiting" && "startup-splash-exiting",
+  );
 
   if (logoUrl) {
     return (
-      <div className="startup-splash" aria-hidden="true" data-startup-splash data-property-id={resolvedId}>
+      <div className={splashCls} aria-hidden="true" data-startup-splash data-splash-phase={phase} data-property-id={resolvedId}>
         <div className="startup-splash-content">
           <div className="startup-splash-mark flex items-center justify-center">
             <img
@@ -67,7 +143,7 @@ export function StartupSplashContent({
 
   if (isDefaultExcella) {
     return (
-      <div className="startup-splash" aria-hidden="true" data-startup-splash data-property-id={resolvedId}>
+      <div className={splashCls} aria-hidden="true" data-startup-splash data-splash-phase={phase} data-property-id={resolvedId}>
         <div className="startup-splash-content">
           <div className="startup-splash-mark">
             <img
@@ -89,7 +165,7 @@ export function StartupSplashContent({
   }
 
   return (
-    <div className="startup-splash" aria-hidden="true" data-startup-splash data-property-id={resolvedId}>
+    <div className={splashCls} aria-hidden="true" data-startup-splash data-splash-phase={phase} data-property-id={resolvedId}>
       <div className="startup-splash-content">
         <div className="startup-badge-mark flex h-24 w-24 items-center justify-center rounded-2xl border border-gold/40 bg-card/90 shadow-2xl shadow-gold/20 backdrop-blur-md">
           <span className="font-serif text-3xl font-bold tracking-widest text-gold">{monogram}</span>
@@ -110,21 +186,17 @@ export function StartupSplashContent({
 export function PropertyStartupSplash({
   propertyId,
   property,
+  isReady = true,
 }: {
   propertyId?: string | null;
   property?: SplashPropertyInfo | null;
+  isReady?: boolean;
 }) {
-  const [visible, setVisible] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const key = startupRevealKeyForProperty(propertyId);
-    if (reduced || !claimStartupReveal(window.sessionStorage, key)) return;
-    setVisible(true);
-    const timer = window.setTimeout(() => setVisible(false), 2500);
-    return () => window.clearTimeout(timer);
-  }, [propertyId]);
+  const { phase, visible, dismiss } = useSplashLifecycle({
+    revealKey: startupRevealKeyForProperty(propertyId),
+    enabled: Boolean((propertyId ?? "").trim()),
+    isReady,
+  });
 
   if (!visible) return null;
 
@@ -132,7 +204,8 @@ export function PropertyStartupSplash({
     <StartupSplashContent
       propertyId={propertyId}
       property={property}
-      onImageError={() => setVisible(false)}
+      phase={phase}
+      onImageError={dismiss}
     />
   );
 }
@@ -149,30 +222,31 @@ function resolveInitialAppSplashPropertyId(): string {
   return DEFAULT_PROPERTY_ID;
 }
 
-/** A visual reveal only: never delays auth, navigation or background loading. */
-export function StartupSplash() {
-  const [visible, setVisible] = useState(false);
-  const [resolvedPropertyId, setResolvedPropertyId] = useState(DEFAULT_PROPERTY_ID);
+/** A zero-blank luxury reveal synchronized with auth initialization. */
+export function StartupSplash({ isReady }: { isReady?: boolean } = {}) {
+  const { loading } = useAuth();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const [resolvedPropertyId, setResolvedPropertyId] = useState<string | null>(null);
+  const allowed = startupRevealAllowed(pathname);
 
   useEffect(() => {
-    if (!startupRevealAllowed(pathname)) return;
-    const pid = resolveInitialAppSplashPropertyId();
-    setResolvedPropertyId(pid);
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (reduced || !claimStartupReveal(window.sessionStorage, startupRevealKeyForProperty(pid))) return;
-    setVisible(true);
-    const timer = window.setTimeout(() => setVisible(false), 2500);
-    return () => window.clearTimeout(timer);
-    // Root stays mounted across navigation; redirects must not restart the reveal.
-  }, []);
+    if (!allowed) return;
+    setResolvedPropertyId(resolveInitialAppSplashPropertyId());
+  }, [allowed]);
 
-  if (!visible || !startupRevealAllowed(pathname)) return null;
+  const { phase, visible, dismiss } = useSplashLifecycle({
+    revealKey: resolvedPropertyId ? startupRevealKeyForProperty(resolvedPropertyId) : "",
+    enabled: allowed && Boolean(resolvedPropertyId),
+    isReady: isReady ?? !loading,
+  });
+
+  if (!visible || !allowed || !resolvedPropertyId) return null;
 
   return (
     <StartupSplashContent
       propertyId={resolvedPropertyId}
-      onImageError={() => setVisible(false)}
+      phase={phase}
+      onImageError={dismiss}
     />
   );
 }
