@@ -25,6 +25,7 @@ import { buildCopilotPreview, createCopilotBooking, parseBookingText, type Copil
 import { toLocalYMD } from "@/lib/utils";
 import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
+import { cleanVoiceTranscript } from "@/lib/copilot-voice-cleanup";
 
 export type WalkInAttachedDoc = {
   docType: string;
@@ -515,34 +516,60 @@ export function useCopilotChat() {
     typeof window !== "undefined" &&
     !!((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition);
 
-  const startListening = useCallback((onFinal: (t: string) => void) => {
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) return false;
-    const rec = new SR();
-    rec.lang = lang;
-    rec.interimResults = true;
-    rec.continuous = false;
-    let finalText = "";
-    rec.onresult = (e: any) => {
-      let inter = "";
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const r = e.results[i];
-        if (r.isFinal) finalText += r[0].transcript;
-        else inter += r[0].transcript;
-      }
-      setInterim(finalText + inter);
-    };
-    rec.onend = () => {
-      setListening(false);
-      setInterim("");
-      if (finalText.trim()) onFinal(finalText.trim());
-    };
-    rec.onerror = () => setListening(false);
-    recRef.current = rec;
-    rec.start();
-    setListening(true);
-    return true;
-  }, [lang]);
+  const startListening = useCallback(
+    (onUpdate: (transcript: string, isFinal: boolean) => void) => {
+      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (!SR) return false;
+      try {
+        if (recRef.current) {
+          recRef.current.abort();
+        }
+      } catch {}
+
+      const rec = new SR();
+      rec.lang = lang;
+      rec.interimResults = true;
+      rec.continuous = false;
+      let accumulatedFinal = "";
+
+      rec.onresult = (e: any) => {
+        let interimText = "";
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const r = e.results[i];
+          const transcript = r[0]?.transcript || "";
+          if (r.isFinal) {
+            accumulatedFinal += (accumulatedFinal ? " " : "") + transcript.trim();
+          } else {
+            interimText += (interimText ? " " : "") + transcript.trim();
+          }
+        }
+        const rawCombined = `${accumulatedFinal} ${interimText}`.trim();
+        const sanitized = cleanVoiceTranscript(rawCombined);
+        setInterim(sanitized);
+        onUpdate(sanitized, false);
+      };
+
+      rec.onend = () => {
+        setListening(false);
+        setInterim("");
+        const sanitizedFinal = cleanVoiceTranscript(accumulatedFinal);
+        if (sanitizedFinal) {
+          onUpdate(sanitizedFinal, true);
+        }
+      };
+
+      rec.onerror = () => {
+        setListening(false);
+        setInterim("");
+      };
+
+      recRef.current = rec;
+      rec.start();
+      setListening(true);
+      return true;
+    },
+    [lang],
+  );
 
   const stopListening = useCallback(() => recRef.current?.stop(), []);
 
