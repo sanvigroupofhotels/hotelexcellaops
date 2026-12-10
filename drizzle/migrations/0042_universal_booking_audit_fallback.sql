@@ -9,7 +9,7 @@ SELECT
   'system',
   'booking_created',
   NULL,
-  COALESCE(NULLIF(b.status, ''), 'Confirmed'),
+  COALESCE(NULLIF(b.status::text, ''), 'Confirmed'),
   'Backfilled initial booking record',
   jsonb_build_object(
     'source', COALESCE(b.source_channel, 'System'),
@@ -18,7 +18,7 @@ SELECT
   ),
   COALESCE(b.created_at, now())
 FROM public.bookings b
-WHERE COALESCE(b.status, '') <> 'Draft'
+WHERE COALESCE(b.status::text, '') <> 'Draft'
   AND (
     b.booking_reference = 'BE-261202-FB8R'
     OR NOT EXISTS (
@@ -54,7 +54,7 @@ SELECT
   ),
   COALESCE(b.created_at, now())
 FROM public.bookings b
-WHERE COALESCE(b.status, '') <> 'Draft'
+WHERE COALESCE(b.status::text, '') <> 'Draft'
   AND (
     b.booking_reference = 'BE-261202-FB8R'
     OR NOT EXISTS (
@@ -78,7 +78,7 @@ DECLARE
   v_prop text;
   v_channel text;
 BEGIN
-  IF COALESCE(NEW.status, '') = 'Draft' THEN
+  IF COALESCE(NEW.status::text, '') = 'Draft' THEN
     RETURN NEW;
   END IF;
 
@@ -97,7 +97,7 @@ BEGIN
       'system',
       'booking_created',
       NULL,
-      COALESCE(NULLIF(NEW.status, ''), 'Confirmed'),
+      COALESCE(NULLIF(NEW.status::text, ''), 'Confirmed'),
       'Initial booking record created',
       jsonb_build_object('source', v_channel, 'reference', NEW.booking_reference)
     );
