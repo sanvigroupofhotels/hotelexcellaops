@@ -74,14 +74,14 @@ export const ROOM_TARIFFS: RoomTariff[] = [
     name: "Oak Room",
     bed: "Queen Bed",
     withBreakfast: 2500,
-    withoutBreakfast: 2250,
+    withoutBreakfast: 2500,
     occupancy: { standardAdults: 2, maxAdults: 3, standardChildren: 2, maxChildren: 2 },
   },
   {
     name: "Mapple Room",
     bed: "King Bed",
     withBreakfast: 3000,
-    withoutBreakfast: 2750,
+    withoutBreakfast: 3000,
     occupancy: { standardAdults: 2, maxAdults: 3, standardChildren: 2, maxChildren: 2 },
   },
 ];

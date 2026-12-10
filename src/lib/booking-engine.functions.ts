@@ -338,16 +338,17 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
     check_in: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), check_out: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     adults: z.number().int().min(1).max(60), children: z.number().int().min(0).max(40),
     guest_name: z.string().trim().min(2).max(120), phone: z.string().trim().min(8).max(20),
-    early: z.enum(["10-13", "8-10", "6-8", "before-6"]).nullable(),
+    early: z.enum(["10-1", "10-13", "8-10", "6-8", "before-6"]).nullable(),
     late: z.enum(["upto-2pm", "2-4pm", "after-4pm"]).nullable(),
     property_id: z.string().optional().default(DEFAULT_PROPERTY_ID),
   }).parse(input))
   .handler(async ({ data }) => {
     const propertyId = data.property_id || DEFAULT_PROPERTY_ID;
+    const normalizedEarly = data.early === "10-1" ? "10-13" : data.early;
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
     if (data.check_in < today || data.check_out <= data.check_in || nightsBetween(data.check_in, data.check_out) > 365) throw new Error("Please choose valid stay dates.");
     const availability = await getAvailability({ data: { check_in: data.check_in, check_out: data.check_out, guests: 2, property_id: propertyId } });
-    const plan = planWhatsAppRooms({ ...data, categories: availability.results });
+    const plan = planWhatsAppRooms({ ...data, early: normalizedEarly, categories: availability.results });
     const phone = normalizeOrThrow(data.phone);
     const userId = await getSystemUserId();
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
