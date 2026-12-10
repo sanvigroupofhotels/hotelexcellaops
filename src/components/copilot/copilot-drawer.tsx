@@ -626,8 +626,19 @@ export function CopilotDrawer() {
   };
 
   const toggleMic = () => {
-    if (c.listening) return c.stopListening();
-    if (!c.startListening((t) => void c.sendMessage(t))) toast.error("Voice input isn't supported in this browser. Try Chrome.");
+    if (c.listening) {
+      c.stopListening();
+      return;
+    }
+    const ok = c.startListening((text) => {
+      if (text) {
+        setDraft(text);
+        adjustHeight();
+      }
+    });
+    if (!ok) {
+      toast.error("Voice input isn't supported in this browser. Try Chrome.");
+    }
   };
 
   return (
@@ -772,35 +783,14 @@ export function CopilotDrawer() {
                 </div>
               ))}
               {c.thinking && <div className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Thinking…</div>}
-              {c.interim && <div className="flex justify-end"><div className="max-w-[85%] rounded-2xl px-3 py-2 text-sm border border-dashed border-border text-muted-foreground">{c.interim}…</div></div>}
+              {c.interim && c.interim !== draft && <div className="flex justify-end"><div className="max-w-[85%] rounded-2xl px-3 py-2 text-sm border border-dashed border-border text-muted-foreground">{c.interim}…</div></div>}
               <div ref={endRef} />
             </div>
           </div>
 
-          <div className="border-t border-border p-3 shrink-0 space-y-2 bg-card/60 backdrop-blur-sm">
-            {attachedImage && (
-              <div className="relative inline-flex items-center gap-2 p-1.5 pr-3 rounded-lg border border-gold/30 bg-muted/60 text-xs">
-                <img
-                  src={attachedImage}
-                  alt="Attached"
-                  className="h-12 w-12 rounded object-cover border border-border"
-                />
-                <div className="flex flex-col">
-                  <span className="font-medium text-foreground">Photo attached</span>
-                  <span className="text-[11px] text-muted-foreground">Will be processed by Copilot</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAttachedImage(null)}
-                  className="ml-2 h-6 w-6 rounded-full bg-background/80 hover:bg-destructive hover:text-destructive-foreground flex items-center justify-center border border-border transition-colors"
-                  aria-label="Remove photo"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-
-            <div className="flex items-end gap-2">
+          <div className="border-t border-border p-3 shrink-0 bg-card/60 backdrop-blur-sm">
+            {/* Unified Lovable-Style Inset Chat Card */}
+            <div className="relative rounded-2xl border border-border/80 bg-background/95 dark:bg-card/90 shadow-sm focus-within:border-gold/60 focus-within:ring-1 focus-within:ring-gold/40 transition-all p-2.5 flex flex-col gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -813,24 +803,39 @@ export function CopilotDrawer() {
                 }}
               />
 
-              <Button
-                type="button"
-                size="icon"
-                variant="outline"
-                className="shrink-0 h-11 w-11 rounded-xl border-border hover:border-gold hover:text-gold transition-colors"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isCompressing || c.thinking}
-                aria-label="Attach photo or document"
-                title="Attach image or take photo"
-              >
-                {isCompressing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-5 w-5" />}
-              </Button>
+              {attachedImage && (
+                <div className="relative inline-flex items-center gap-2 self-start rounded-xl border border-border/80 bg-muted/60 p-1.5 pr-3 text-xs shadow-2xs">
+                  <img
+                    src={attachedImage}
+                    alt="Attached"
+                    className="h-12 w-12 rounded-lg object-cover border border-border/60"
+                  />
+                  <div className="flex flex-col text-left">
+                    <span className="font-medium text-foreground">Attached Photo</span>
+                    <span className="text-[11px] text-muted-foreground">Ready to analyze</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAttachedImage(null)}
+                    className="ml-2 rounded-full p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+                    aria-label="Remove photo"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
 
               <Textarea
                 ref={inputRef}
                 rows={1}
                 value={draft}
-                placeholder={attachedImage ? "Add optional note (or tap Send)..." : "Ask HEOS or paste photo..."}
+                placeholder={
+                  c.listening
+                    ? "Listening... speak now in English, Telugu or Hindi"
+                    : attachedImage
+                      ? "Add optional note (or tap Send)..."
+                      : "Ask HEOS or paste photo..."
+                }
                 onFocus={() => setTimeout(toEnd, 300)}
                 onChange={(e) => {
                   setDraft(e.target.value);
@@ -844,30 +849,62 @@ export function CopilotDrawer() {
                     send();
                   }
                 }}
-                className="min-h-[44px] max-h-[180px] resize-none py-2.5 px-3 rounded-xl border-border text-sm leading-relaxed overflow-y-auto"
+                className="w-full border-0 shadow-none focus-visible:ring-0 focus:outline-none p-1 bg-transparent resize-none text-sm leading-relaxed placeholder:text-muted-foreground/60 min-h-[44px] max-h-[180px] overflow-y-auto"
               />
 
-              <Button
-                type="button"
-                size="icon"
-                variant={c.listening ? "destructive" : "outline"}
-                className="shrink-0 h-11 w-11 rounded-xl"
-                onClick={toggleMic}
-                aria-label={c.listening ? "Stop recording" : "Speak"}
-              >
-                {c.listening ? <MicOff className="h-4 w-4 animate-pulse" /> : <Mic className="h-4 w-4" />}
-              </Button>
+              <div className="flex items-center justify-between pt-1 border-t border-border/40">
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="ghost"
+                    className="h-8 w-8 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isCompressing || c.thinking}
+                    aria-label="Attach photo or document"
+                    title="Attach image or take photo"
+                  >
+                    {isCompressing ? <Loader2 className="h-4 w-4 animate-spin text-gold" /> : <Plus className="h-4 w-4" />}
+                  </Button>
 
-              <Button
-                type="button"
-                size="icon"
-                className="shrink-0 h-11 w-11 rounded-xl bg-gold hover:bg-gold/90 text-primary-foreground shadow-sm"
-                onClick={() => send()}
-                disabled={(!draft.trim() && !attachedImage) || c.thinking || isCompressing}
-                aria-label="Send"
-              >
-                <Send className="h-4 w-4" />
-              </Button>
+                  {c.listening && (
+                    <span className="flex items-center gap-1.5 text-xs text-destructive font-medium animate-pulse px-2 py-0.5 rounded-full bg-destructive/10">
+                      <span className="h-2 w-2 rounded-full bg-destructive animate-ping" />
+                      Listening...
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant={c.listening ? "destructive" : "ghost"}
+                    className={`h-8 w-8 rounded-lg transition-colors ${
+                      c.listening
+                        ? "bg-destructive text-destructive-foreground animate-pulse"
+                        : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                    }`}
+                    onClick={toggleMic}
+                    aria-label={c.listening ? "Stop recording" : "Speak"}
+                    title={c.listening ? "Stop recording" : "Speak"}
+                  >
+                    {c.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                  </Button>
+
+                  <Button
+                    type="button"
+                    size="icon"
+                    className="h-8 w-8 rounded-lg bg-gold hover:bg-gold/90 text-primary-foreground disabled:opacity-40 shadow-2xs transition-all"
+                    onClick={() => send()}
+                    disabled={(!draft.trim() && !attachedImage) || c.thinking || isCompressing}
+                    aria-label="Send message"
+                    title="Send (Enter)"
+                  >
+                    <Send className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
             </div>
           </div>
           </CopilotErrorBoundary>
