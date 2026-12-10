@@ -25,7 +25,7 @@ import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 
 export type CopilotLang = "en-IN" | "te-IN" | "hi-IN";
 export type CopilotMessage = {
-  id: string; role: "user" | "assistant"; text: string; at: number;
+  id: string; role: "user" | "assistant"; text: string; image?: string | null; at: number;
   preview?: CopilotPreview; bookingId?: string; status?: "pending" | "created" | "dismissed" | "applied";
   update?: CopilotUpdatePreview; matches?: CopilotMatch[]; pendingUpdate?: CopilotUpdate;
   stay?: CopilotStayOp; pendingOp?: CopilotOp;
@@ -72,6 +72,7 @@ export function sanitizeCopilotMessage(raw: unknown): CopilotMessage | null {
   return {
     ...(m as CopilotMessage),
     text: typeof m.text === "string" ? m.text : "",
+    image: typeof m.image === "string" && m.image.startsWith("data:image/") ? m.image : undefined,
     at: typeof m.at === "number" ? m.at : Date.now(),
     preview,
   };
@@ -175,11 +176,22 @@ export function useCopilotChat() {
     if (m.role === "assistant" && voiceRef.current) speak(m.text);
   };
 
-  const sendMessage = useCallback(async (text: string) => {
+  const sendMessage = useCallback(async (text: string, image?: string | null) => {
     const t = text.trim();
-    if (!t || thinking) return;
-    const user: CopilotMessage = { id: makeId(), role: "user", text: t, at: Date.now() };
-    const history = [...messages, user].map((m) => ({ role: m.role, text: m.text }));
+    const img = typeof image === "string" && image.trim().startsWith("data:image/") ? image.trim() : null;
+    if ((!t && !img) || thinking) return;
+    const user: CopilotMessage = {
+      id: makeId(),
+      role: "user",
+      text: t || (img ? "Attached photo" : ""),
+      ...(img ? { image: img } : {}),
+      at: Date.now(),
+    };
+    const history = [...messages, user].map((m) => ({
+      role: m.role,
+      text: m.text,
+      image: m.image ?? null,
+    }));
     setMessages((m) => [...m, user]);
     setThinking(true);
     const concretePropertyId = resolveConcretePropertyId(activePropertyId);

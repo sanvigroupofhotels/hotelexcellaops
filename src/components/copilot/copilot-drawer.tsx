@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import { openWhatsAppPitch } from "@/components/whatsapp-pitch";
-import { History, BotMessageSquare, Loader2, Mic, MicOff, RotateCcw, Send, Volume2, VolumeX } from "lucide-react";
+import { History, BotMessageSquare, Loader2, Mic, MicOff, Plus, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -15,6 +15,50 @@ import { Input } from "@/components/ui/input";
 import { formatGuestParty } from "@/lib/pricing";
 import { isDayUse } from "@/lib/day-use";
 import { useProperty } from "@/context/property-context";
+import { compressUploadImage } from "@/lib/compress-upload-image";
+
+const COPILOT_MAX_IMAGE_EDGE = 1280;
+const COPILOT_JPEG_QUALITY = 0.82;
+
+function readBlobAsDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("Failed to read image"));
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function fileToCopilotDataUrl(file: File): Promise<string> {
+  const compressed = await compressUploadImage(file);
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return readBlobAsDataUrl(compressed);
+  }
+  const objectUrl = URL.createObjectURL(compressed);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Could not load image"));
+      el.src = objectUrl;
+    });
+    const maxDim = Math.max(img.width, img.height);
+    if (maxDim <= COPILOT_MAX_IMAGE_EDGE && compressed.size <= 250 * 1024) {
+      return await readBlobAsDataUrl(compressed);
+    }
+    const scale = maxDim > COPILOT_MAX_IMAGE_EDGE ? COPILOT_MAX_IMAGE_EDGE / maxDim : 1;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return await readBlobAsDataUrl(compressed);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const jpegUrl = canvas.toDataURL("image/jpeg", COPILOT_JPEG_QUALITY);
+    return jpegUrl || (await readBlobAsDataUrl(compressed));
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
 
 type StayOpts = {
   collectedBy?: string;
@@ -428,6 +472,9 @@ export function CopilotDrawer() {
   const qc = useQueryClient();
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  const [isCompressing, setIsCompressing] = useState(false);
   const vh = useVisualHeight();
   const [showRecent, setShowRecent] = useState(false);
   const recent = useQuery({
@@ -445,10 +492,60 @@ export function CopilotDrawer() {
     return () => window.removeEventListener("heos-copilot-open", on);
   }, [c.setActiveBooking]);
 
+  const adjustHeight = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 180)}px`;
+  };
+  useEffect(() => { adjustHeight(); }, [draft]);
+
   const toEnd = () => endRef.current?.scrollIntoView({ block: "end" });
   useEffect(() => { toEnd(); }, [c.messages, c.interim, c.thinking, vh]);
 
-  const send = (t = draft) => { void c.sendMessage(t); setDraft(""); };
+  const processImageFile = async (file: File) => {
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please choose a valid image file.");
+      return;
+    }
+    setIsCompressing(true);
+    try {
+      const dataUrl = await fileToCopilotDataUrl(file);
+      if (dataUrl.startsWith("data:image/")) {
+        setAttachedImage(dataUrl);
+      } else {
+        toast.error("Could not prepare that image.");
+      }
+    } catch {
+      toast.error("Could not process image.");
+    } finally {
+      setIsCompressing(false);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.startsWith("image/")) {
+        const file = items[i].getAsFile();
+        if (file) {
+          e.preventDefault();
+          void processImageFile(file);
+          break;
+        }
+      }
+    }
+  };
+
+  const send = (t = draft, img: string | null = attachedImage) => {
+    const cleanText = t.trim();
+    if ((!cleanText && !img) || c.thinking || isCompressing) return;
+    void c.sendMessage(t, img);
+    setDraft("");
+    setAttachedImage(null);
+    if (inputRef.current) inputRef.current.style.height = "auto";
+  };
 
   const toggleMic = () => {
     if (c.listening) return c.stopListening();
@@ -522,7 +619,7 @@ export function CopilotDrawer() {
                   <div className="flex flex-wrap gap-2">
                     <button onClick={() => { setOpen(false); openWhatsAppPitch(); }} className="px-3 py-1.5 rounded-full border border-primary/50 text-primary text-xs hover:bg-muted text-left">Share Welcome Pitch</button>
                     {PILLS.map((p) => (
-                      <button key={p} onClick={() => send(p)} className="px-3 py-1.5 rounded-full border border-border text-xs hover:bg-muted text-left">{p}</button>
+                      <button key={p} onClick={() => send(p, null)} className="px-3 py-1.5 rounded-full border border-border text-xs hover:bg-muted text-left">{p}</button>
                     ))}
                   </div>
                 </div>
@@ -532,7 +629,12 @@ export function CopilotDrawer() {
                   <div className={m.role === "user"
                     ? "max-w-[85%] rounded-2xl rounded-br-sm bg-primary text-primary-foreground px-3 py-2 text-sm"
                     : "max-w-[95%] text-sm text-foreground"}>
-                    {m.text}
+                    {m.image && (
+                      <div className="mb-2 overflow-hidden rounded-lg border border-primary-foreground/20">
+                        <img src={m.image} alt="User attachment" className="max-h-48 max-w-full rounded object-cover" />
+                      </div>
+                    )}
+                    {m.text && <span>{m.text}</span>}
                     {m.role === "assistant" && m.text && (
                       <button aria-label="Listen" onClick={() => c.speak(m.text)} className="ml-1.5 inline-flex items-center gap-1 align-middle text-xs text-muted-foreground hover:text-gold">
                         <Volume2 className="h-3.5 w-3.5" /> Listen
@@ -597,18 +699,98 @@ export function CopilotDrawer() {
             </div>
           </div>
 
-          <div className="border-t border-border p-3 flex items-end gap-2 shrink-0">
-            <Textarea ref={inputRef} rows={1} value={draft} placeholder="Ask HEOS…"
-              onFocus={() => setTimeout(toEnd, 300)}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }}
-              className="min-h-10 max-h-32 resize-none" />
-            <Button size="icon" variant={c.listening ? "destructive" : "outline"} onClick={toggleMic} aria-label={c.listening ? "Stop recording" : "Speak"}>
-              {c.listening ? <MicOff className="h-4 w-4 animate-pulse" /> : <Mic className="h-4 w-4" />}
-            </Button>
-            <Button size="icon" onClick={() => send()} disabled={!draft.trim() || c.thinking} aria-label="Send">
-              <Send className="h-4 w-4" />
-            </Button>
+          <div className="border-t border-border p-3 shrink-0 space-y-2 bg-card/60 backdrop-blur-sm">
+            {attachedImage && (
+              <div className="relative inline-flex items-center gap-2 p-1.5 pr-3 rounded-lg border border-gold/30 bg-muted/60 text-xs">
+                <img
+                  src={attachedImage}
+                  alt="Attached"
+                  className="h-12 w-12 rounded object-cover border border-border"
+                />
+                <div className="flex flex-col">
+                  <span className="font-medium text-foreground">Photo attached</span>
+                  <span className="text-[11px] text-muted-foreground">Will be processed by Copilot</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAttachedImage(null)}
+                  className="ml-2 h-6 w-6 rounded-full bg-background/80 hover:bg-destructive hover:text-destructive-foreground flex items-center justify-center border border-border transition-colors"
+                  aria-label="Remove photo"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            <div className="flex items-end gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) void processImageFile(file);
+                  e.target.value = "";
+                }}
+              />
+
+              <Button
+                type="button"
+                size="icon"
+                variant="outline"
+                className="shrink-0 h-11 w-11 rounded-xl border-border hover:border-gold hover:text-gold transition-colors"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isCompressing || c.thinking}
+                aria-label="Attach photo or document"
+                title="Attach image or take photo"
+              >
+                {isCompressing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-5 w-5" />}
+              </Button>
+
+              <Textarea
+                ref={inputRef}
+                rows={1}
+                value={draft}
+                placeholder={attachedImage ? "Add optional note (or tap Send)..." : "Ask HEOS or paste photo..."}
+                onFocus={() => setTimeout(toEnd, 300)}
+                onChange={(e) => {
+                  setDraft(e.target.value);
+                  adjustHeight();
+                }}
+                onPaste={handlePaste}
+                onKeyDown={(e) => {
+                  const isTouch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+                  if (e.key === "Enter" && !e.shiftKey && !isTouch) {
+                    e.preventDefault();
+                    send();
+                  }
+                }}
+                className="min-h-[44px] max-h-[180px] resize-none py-2.5 px-3 rounded-xl border-border text-sm leading-relaxed overflow-y-auto"
+              />
+
+              <Button
+                type="button"
+                size="icon"
+                variant={c.listening ? "destructive" : "outline"}
+                className="shrink-0 h-11 w-11 rounded-xl"
+                onClick={toggleMic}
+                aria-label={c.listening ? "Stop recording" : "Speak"}
+              >
+                {c.listening ? <MicOff className="h-4 w-4 animate-pulse" /> : <Mic className="h-4 w-4" />}
+              </Button>
+
+              <Button
+                type="button"
+                size="icon"
+                className="shrink-0 h-11 w-11 rounded-xl bg-gold hover:bg-gold/90 text-primary-foreground shadow-sm"
+                onClick={() => send()}
+                disabled={(!draft.trim() && !attachedImage) || c.thinking || isCompressing}
+                aria-label="Send"
+              >
+                <Send className="h-4 w-4" />
+              </Button>
+            </div>
           </div>
           </CopilotErrorBoundary>
         </SheetContent>
