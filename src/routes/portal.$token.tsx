@@ -170,13 +170,22 @@ function GuestPortal() {
   }, [b.email, arrivalHasTime, docComplete]);
 
   if (q.isLoading) {
-    return <div className="min-h-screen flex items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>;
+    return (
+      <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-4 px-4" data-portal-loading>
+        <div className="h-14 w-14 rounded-2xl border border-gold/40 bg-card/90 shadow-lg shadow-gold/10 flex items-center justify-center animate-pulse">
+          <Loader2 className="h-5 w-5 animate-spin text-gold" />
+        </div>
+        <span className="startup-rule" />
+        <p className="text-[11px] uppercase tracking-[0.28em] text-muted-foreground">Preparing Your Stay</p>
+      </div>
+    );
   }
   if (q.error) throw q.error instanceof Error ? q.error : new Error(errMsg(q.error, "Booking link not found"));
   if (!q.data) throw new Error("Booking link not found");
   const splashBanner = (
     <PropertyStartupSplash
       propertyId={bookingPropertyId}
+      isReady={!q.isLoading && !docsQ.isLoading && !!q.data}
       property={{
         name: propertyName,
         code: b.property?.code ?? getPropertyDomainConfig(bookingPropertyId).code,

@@ -3,8 +3,18 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { StartupSplashContent } from "@/components/startup-splash";
-import { claimStartupReveal, startupRevealAllowed, startupRevealKeyForProperty } from "@/lib/startup-reveal";
+import {
+  computeSplashPhase,
+  SPLASH_FADEOUT_MS,
+  SPLASH_REVEAL_MS,
+  StartupSplashContent,
+} from "@/components/startup-splash";
+import {
+  claimStartupReveal,
+  entranceDelaySeconds,
+  startupRevealAllowed,
+  startupRevealKeyForProperty,
+} from "@/lib/startup-reveal";
 
 describe("Dynamic Property Launch Splash Screen", () => {
   it("excludes /portal/* routes from root Excella splash while keeping portal tokens revealed per property", () => {
@@ -74,28 +84,41 @@ describe("Dynamic Property Launch Splash Screen", () => {
     expect(html).toContain("Visakhapatnam");
   });
 
-  it("mounts PropertyStartupSplash inside /portal/$token", () => {
+  it("mounts PropertyStartupSplash with isReady gating inside /portal/$token and eliminates raw blank flash", () => {
     const portalSrc = readFileSync(resolve(process.cwd(), "src/routes/portal.$token.tsx"), "utf8");
     expect(portalSrc).toContain("PropertyStartupSplash");
+    expect(portalSrc).toContain("isReady=");
     expect(portalSrc).toContain("bookingPropertyId");
     expect(portalSrc).toContain("setBrowserTabBranding");
+    expect(portalSrc).toContain("data-portal-loading");
   });
 
-  it("synchronizes 2.5s CSS reveal and component unmount timers and eliminates legacy H monogram assets", () => {
+  it("synchronizes 3.0s reveal, ready-gated resting hold, and 0.6s fadeout while eliminating legacy H assets", () => {
     const css = readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8");
-    expect(css).toContain("startup-splash-exit 2.5s");
-    expect(css).toContain("0%, 72%");
+    expect(css).toContain("startup-splash-resting");
+    expect(css).toContain("startup-splash-exiting");
+    expect(css).toContain("startup-splash-exit 0.6s");
 
     const splashSrc = readFileSync(resolve(process.cwd(), "src/components/startup-splash.tsx"), "utf8");
-    expect(splashSrc).toContain("2500");
-    expect(splashSrc).not.toContain("2200");
+    expect(SPLASH_REVEAL_MS).toBe(3000);
+    expect(SPLASH_FADEOUT_MS).toBe(600);
+    expect(splashSrc).toContain("SPLASH_REVEAL_MS = 3000");
+
+    expect(computeSplashPhase({ claimed: false, minElapsed: false, isReady: false, exitCompleted: false })).toBe("hidden");
+    expect(computeSplashPhase({ claimed: true, minElapsed: false, isReady: false, exitCompleted: false })).toBe("playing");
+    expect(computeSplashPhase({ claimed: true, minElapsed: true, isReady: false, exitCompleted: false })).toBe("resting");
+    expect(computeSplashPhase({ claimed: true, minElapsed: true, isReady: true, exitCompleted: false })).toBe("exiting");
+    expect(computeSplashPhase({ claimed: true, minElapsed: true, isReady: true, exitCompleted: true })).toBe("done");
+    expect(entranceDelaySeconds()).toBe(0);
 
     const tsiHtml = renderToStaticMarkup(
       createElement(StartupSplashContent, {
         propertyId: "hotel-the-sunrise-inn",
         property: { name: "Hotel The Sunrise Inn", logoUrl: "" },
+        phase: "resting",
       }),
     );
+    expect(tsiHtml).toContain("startup-splash-resting");
     expect(tsiHtml).not.toContain(">H<");
 
     for (const rel of [

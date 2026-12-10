@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2, RotateCcw, Search, Trash2 } from "lucide-react";
+import { Loader2, RotateCcw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import {
@@ -10,7 +10,13 @@ import {
   restoreBooking,
   SOFT_DELETE_RETENTION_DAYS,
 } from "@/lib/bookings-api";
-import { getRecycleBinRetention, setRecycleBinRetention } from "@/lib/app-settings-api";
+import {
+  DEFAULT_AUDIT_LOG_RETENTION,
+  getAuditLogRetention,
+  getRecycleBinRetention,
+  setAuditLogRetention,
+  setRecycleBinRetention,
+} from "@/lib/app-settings-api";
 
 export const Route = createFileRoute("/_authenticated/settings/recycle-bin")({
   head: () => ({
@@ -28,6 +34,7 @@ function SettingsRecycleBinPage() {
   const { properties } = useProperty();
   const [search, setSearch] = useState("");
   const [customDays, setCustomDays] = useState<number | "">("");
+  const [auditDays, setAuditDays] = useState<number | "">("");
 
   const { data: retentionSetting } = useQuery({
     queryKey: ["app-settings", "recycle-bin-retention"],
@@ -50,6 +57,32 @@ function SettingsRecycleBinPage() {
       toast.success(`Recycle Bin retention updated to ${Math.max(1, Math.min(365, Math.round(days)))} days`);
     },
     onError: (e: any) => toast.error(e?.message ?? "Could not save retention period"),
+  });
+
+  const { data: auditRetentionSetting } = useQuery({
+    queryKey: ["app-settings", "audit-log-retention"],
+    queryFn: getAuditLogRetention,
+  });
+  const auditRetentionDays = Math.max(
+    30,
+    Math.min(3650, Math.round(Number(auditRetentionSetting?.retention_days) || DEFAULT_AUDIT_LOG_RETENTION.retention_days)),
+  );
+
+  useEffect(() => {
+    if (auditRetentionSetting?.retention_days != null) {
+      setAuditDays(auditRetentionSetting.retention_days);
+    } else {
+      setAuditDays(DEFAULT_AUDIT_LOG_RETENTION.retention_days);
+    }
+  }, [auditRetentionSetting?.retention_days]);
+
+  const saveAuditRetentionMut = useMutation({
+    mutationFn: (days: number) => setAuditLogRetention({ retention_days: days }),
+    onSuccess: (_data, days) => {
+      qc.invalidateQueries({ queryKey: ["app-settings", "audit-log-retention"] });
+      toast.success(`Audit log retention updated to ${Math.max(30, Math.min(3650, Math.round(days)))} days`);
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not save audit retention period"),
   });
 
   const { data: deleted = [], isLoading } = useQuery({
@@ -208,6 +241,63 @@ function SettingsRecycleBinPage() {
             </table>
           </div>
         )}
+      </div>
+
+      <div className="luxe-card rounded-xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <ShieldCheck className="h-5 w-5 text-gold mt-0.5 shrink-0" />
+            <div>
+              <h3 className="font-display text-lg md:text-xl">Audit Trail Retention</h3>
+              <p className="text-xs text-muted-foreground mt-1">
+                System and booking activity audit logs are retained for {auditRetentionDays} days (~{(auditRetentionDays / 365).toFixed(1)} years) before automated archival cleanup.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { label: "1 Year", days: 365 },
+              { label: "3 Years", days: 1095 },
+              { label: "5 Years", days: 1825 },
+            ].map((preset) => (
+              <button
+                key={preset.days}
+                type="button"
+                onClick={() => setAuditDays(preset.days)}
+                className={`rounded-md border px-2.5 py-1 text-xs transition-colors ${
+                  auditDays === preset.days
+                    ? "border-gold bg-gold-soft/40 text-gold font-medium"
+                    : "border-border bg-muted/20 text-muted-foreground hover:border-gold/40"
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+
+            <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/20 px-3 py-1.5">
+              <span className="text-xs text-muted-foreground whitespace-nowrap">Audit Retention:</span>
+              <input
+                type="number"
+                min={30}
+                max={3650}
+                aria-label="Audit Retention (days)"
+                value={auditDays}
+                onChange={(e) => setAuditDays(e.target.value === "" ? "" : Number(e.target.value))}
+                className="w-24 rounded-md border border-border bg-input/60 px-2 py-1 text-xs text-foreground outline-none focus:border-gold"
+              />
+              <span className="text-xs text-muted-foreground">days</span>
+              <button
+                type="button"
+                onClick={() => saveAuditRetentionMut.mutate(Number(auditDays) || DEFAULT_AUDIT_LOG_RETENTION.retention_days)}
+                disabled={saveAuditRetentionMut.isPending || auditDays === "" || auditDays === auditRetentionDays}
+                className="rounded-md border border-gold/40 bg-gold-soft/30 px-3 py-1 text-xs font-medium text-gold hover:bg-gold-soft/50 disabled:opacity-50"
+              >
+                {saveAuditRetentionMut.isPending ? "Saving…" : "Save"}
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

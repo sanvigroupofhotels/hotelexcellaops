@@ -4,7 +4,8 @@ import { Link } from "@tanstack/react-router";
 import { Loader2, ShieldCheck, LogIn, LogOut, AlertTriangle, X, CheckCircle2, UserX, Ban } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { getPendingForAudit, performNightAudit, bulkSetStatus } from "@/lib/night-audit-api";
+import { getPendingForAudit, bulkSetStatus } from "@/lib/night-audit-api";
+import { performNightAuditNow } from "@/lib/perform-night-audit";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -122,23 +123,25 @@ export function NightAuditDialog({ open, onClose, inline = false }: { open: bool
   };
 
   const perform = useMutation({
-    mutationFn: () => performNightAudit({ mode: "manual" }),
+    mutationFn: () => performNightAuditNow({ propertyId: activePropertyId }),
     onSuccess: (res) => {
       if (!res.ok) {
-        if (res.reason === "already_done") {
-          toast.success("Night Audit already performed for this Business Date");
-          qc.invalidateQueries({ queryKey: ["business-date"] });
-          qc.invalidateQueries({ queryKey: ["night-audit-pending"] });
-          onClose();
-          return;
-        }
         toast.error("Cannot advance business date — pending items remain");
         refetch();
         return;
       }
-      toast.success(`Night audit complete · Business date → ${res.newBusinessDate}`);
-      qc.invalidateQueries({ queryKey: ["business-date"] });
-      qc.invalidateQueries({ queryKey: ["night-audit-pending"] });
+      toast.success("Night audit completed. Business date advanced.");
+      for (const k of [
+        "house-view",
+        "bookings",
+        "night-audit",
+        "night-audit-pending",
+        "business-date",
+        "property-night-audit-status",
+        "night-audit-sessions",
+      ]) {
+        qc.invalidateQueries({ queryKey: [k] });
+      }
       onClose();
     },
     onError: (e: any) => toast.error(e?.message ?? "Night audit failed"),

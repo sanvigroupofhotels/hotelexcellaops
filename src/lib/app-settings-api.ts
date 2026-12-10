@@ -175,3 +175,19 @@ export const setRecycleBinRetention = async (v: RecycleBinRetentionSettings): Pr
   const days = Math.max(1, Math.min(365, Math.round(Number(v.retention_days) || 45)));
   return writeSetting("recycle_bin_retention", { retention_days: days });
 };
+
+export interface AuditLogRetentionSettings {
+  retention_days: number;
+}
+export const DEFAULT_AUDIT_LOG_RETENTION: AuditLogRetentionSettings = {
+  retention_days: 1095, // 3 years
+};
+
+export const getAuditLogRetention = async (): Promise<AuditLogRetentionSettings> => {
+  return readSetting("audit_log_retention", DEFAULT_AUDIT_LOG_RETENTION);
+};
+
+export const setAuditLogRetention = async (v: AuditLogRetentionSettings): Promise<void> => {
+  const days = Math.max(30, Math.min(3650, Math.round(Number(v.retention_days) || 1095)));
+  return writeSetting("audit_log_retention", { retention_days: days });
+};
