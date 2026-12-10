@@ -174,6 +174,68 @@ export async function createGuestDocument(input: CreateGuestDocumentInput): Prom
   return row;
 }
 
+/**
+ * Attach a front or back ID image via Copilot, automatically pairing a `"back"` upload
+ * with an existing document of the same `docType` whose `back_path` is still null.
+ */
+export async function attachGuestDocumentSide(input: {
+  bookingId?: string | null;
+  customerId?: string | null;
+  docType: GuestDocType | string;
+  side: "front" | "back";
+  file: File;
+  notes?: string;
+  uploadedByName?: string;
+  source?: string | null;
+}): Promise<GuestDocumentRow> {
+  if (input.side === "back" && input.bookingId) {
+    const existing = await listGuestDocuments(input.bookingId);
+    const pairTarget = existing.find(
+      (doc) =>
+        doc.booking_id === input.bookingId &&
+        doc.doc_type.toLowerCase() === String(input.docType).toLowerCase() &&
+        !!doc.front_path &&
+        !doc.back_path,
+    );
+    if (pairTarget) {
+      const scope = `${input.bookingId}`;
+      const backPath = await uploadOne(scope, pairTarget.id, "back", input.file);
+      const mergedNotes = [pairTarget.notes, input.notes].filter(Boolean).join(" | ") || null;
+      const { data, error } = await supabase
+        .from("guest_documents" as any)
+        .update({ back_path: backPath, notes: mergedNotes } as any)
+        .eq("id", pairTarget.id)
+        .select()
+        .single();
+      if (error) throw error;
+      const updated = data as unknown as GuestDocumentRow;
+      void logActivity({
+        page: "Guest Documents",
+        action: "customer_documents_uploaded",
+        entity_type: "guest_document",
+        entity_id: updated.id,
+        entity_reference: updated.doc_type,
+        summary: `Attached back side for ${updated.doc_type}`,
+        metadata: { booking_id: updated.booking_id, customer_id: updated.customer_id, side: "back" },
+        source: "manual",
+      });
+      return updated;
+    }
+  }
+
+  return createGuestDocument({
+    bookingId: input.bookingId ?? null,
+    customerId: input.customerId ?? null,
+    docType: input.docType,
+    front: input.side === "front" ? input.file : null,
+    back: input.side === "back" ? input.file : null,
+    allowMissingFront: input.side === "back",
+    notes: input.notes,
+    uploadedByName: input.uploadedByName,
+    source: input.source ?? "copilot",
+  });
+}
+
 export async function softDeleteGuestDocument(id: string, deletedByName?: string): Promise<void> {
   const { data: { user } } = await supabase.auth.getUser();
   const { error } = await supabase

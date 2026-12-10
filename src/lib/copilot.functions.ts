@@ -60,6 +60,11 @@ export type CopilotDraft = {
   advance_paid?: number | null;
   /** Advance payment mode ("Cash" | "UPI" | "Card" | "Bank Transfer"). */
   advance_mode?: string | null;
+  /** Walk-in guest ID metadata extracted from attached ID card image. */
+  address?: string | null;
+  doc_type?: "Aadhaar" | "Passport" | "Driving License" | "PAN" | "Other" | null;
+  doc_number?: string | null;
+  doc_side?: "front" | "back" | null;
 };
 
 export function normalizeCopilotPetSize(raw?: unknown): CopilotPetSize {
@@ -170,9 +175,22 @@ export type CopilotUpdate = {
   check_out?: string | null;
 };
 
+export type CopilotDocType = "Aadhaar" | "Passport" | "Driving License" | "PAN" | "Other";
+
 /** Stay / billing / front-office action request. */
 export type CopilotOp =
-  | { kind: "check_in" | "check_out" | "payment"; target?: string | null; amount?: number | null; mode?: string | null; utr?: string | null }
+  | { kind: "check_in" | "check_out"; target?: string | null; amount?: number | null; mode?: string | null; utr?: string | null }
+  | { kind: "payment"; target?: string | null; amount?: number | null; mode?: string | null; utr?: string | null; image_data?: string | null }
+  | {
+      kind: "guest_id_doc";
+      target?: string | null;
+      doc_type: CopilotDocType;
+      doc_number?: string | null;
+      guest_name?: string | null;
+      address?: string | null;
+      side?: "front" | "back";
+      image_data?: string | null;
+    }
   | { kind: "room_shift"; target?: string | null; target_room?: string | null; current_room?: string | null }
   | { kind: "extend_stay"; target?: string | null; additional_nights?: number | null; new_checkout_date?: string | null }
   | { kind: "folio_charge"; target?: string | null; amount?: number | null; description?: string | null; category?: string | null }
@@ -181,6 +199,143 @@ export type CopilotOp =
   | { kind: "housekeeping_status"; room_number?: string | null; status?: "Clean" | "Dirty" | "Under Maintenance" | null }
   | { kind: "cancel_booking"; target?: string | null; reason?: string | null; is_no_show?: boolean | null }
   | { kind: "whatsapp_share"; target?: string | null; share_type?: "invoice" | "payment_link" | "confirmation" | null; amount?: number | null };
+
+export function normalizeCopilotDocType(raw: unknown): CopilotDocType {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (/aadhaar|aadhar|uidai/.test(s)) return "Aadhaar";
+  if (/passport/.test(s)) return "Passport";
+  if (/driv|licen|dl\b/.test(s)) return "Driving License";
+  if (/\bpan\b/.test(s)) return "PAN";
+  return s ? "Other" : "Aadhaar";
+}
+
+export function parseCopilotOpFromModel(
+  intent: string,
+  o: Record<string, any>,
+  lastUserImage?: string | null,
+): CopilotOp | null {
+  const str = (v: any, max = 80) => (v ? String(v).trim().slice(0, max) : null);
+  const ymd = (v: any) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  const normMode = (raw: any) => {
+    const s = String(raw ?? "").toLowerCase();
+    if (!s) return null;
+    if (/phonepe|gpay|paytm|upi/.test(s)) return "UPI";
+    if (/card/.test(s)) return "Card";
+    if (/bank|neft|rtgs|imps|transfer/.test(s)) return "Bank Transfer";
+    if (/cash/.test(s)) return "Cash";
+    return null;
+  };
+  const img =
+    typeof o.image_data === "string" && o.image_data.startsWith("data:image/")
+      ? o.image_data
+      : lastUserImage ?? null;
+
+  switch (intent) {
+    case "check_in":
+    case "check_out":
+      return {
+        kind: intent,
+        target: str(o.target),
+        amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
+        mode: normMode(o.mode),
+        utr: str(o.utr, 60),
+      };
+    case "payment":
+      return {
+        kind: "payment",
+        target: str(o.target),
+        amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
+        mode: normMode(o.mode),
+        utr: str(o.utr, 60),
+        image_data: img,
+      };
+    case "guest_id_doc":
+      return {
+        kind: "guest_id_doc",
+        target: str(o.target),
+        doc_type: normalizeCopilotDocType(o.doc_type),
+        doc_number: str(o.doc_number, 40),
+        guest_name: str(o.guest_name, 100),
+        address: str(o.address, 300),
+        side: String(o.side ?? "").toLowerCase() === "back" ? "back" : "front",
+        image_data: img,
+      };
+    case "room_shift":
+      return {
+        kind: "room_shift",
+        target: str(o.target ?? o.current_room),
+        target_room: str(o.target_room ?? o.to_room ?? o.room, 24),
+        current_room: str(o.current_room ?? o.from_room, 24),
+      };
+    case "extend_stay":
+      return {
+        kind: "extend_stay",
+        target: str(o.target),
+        additional_nights: Number(o.additional_nights) > 0 ? Math.floor(Number(o.additional_nights)) : null,
+        new_checkout_date: ymd(o.new_checkout_date ?? o.check_out),
+      };
+    case "folio_charge":
+      return {
+        kind: "folio_charge",
+        target: str(o.target),
+        amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
+        description: str(o.description ?? o.item, 120),
+        category: str(o.category, 60) ?? "Other",
+      };
+    case "apply_discount":
+      return {
+        kind: "apply_discount",
+        target: str(o.target),
+        discount_amount: Number(o.discount_amount ?? o.amount) > 0 ? Math.round(Number(o.discount_amount ?? o.amount)) : null,
+        discount_percent: Number(o.discount_percent ?? o.percent) > 0 ? Math.min(100, Number(o.discount_percent ?? o.percent)) : null,
+      };
+    case "security_deposit_op":
+      return {
+        kind: "security_deposit_op",
+        target: str(o.target),
+        action: String(o.action ?? "").toLowerCase().includes("claim") || String(o.action ?? "").toLowerCase().includes("deduct") ? "claim" : "refund",
+        amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
+        mode: normMode(o.mode) ?? "Cash",
+        reason: str(o.reason ?? o.description, 160),
+      };
+    case "housekeeping_status": {
+      const rawSt = String(o.status ?? "").toLowerCase();
+      const status: "Clean" | "Dirty" | "Under Maintenance" = /dirty|unclean/.test(rawSt)
+        ? "Dirty"
+        : /maint|out|service|oos/.test(rawSt)
+          ? "Under Maintenance"
+          : "Clean";
+      return {
+        kind: "housekeeping_status",
+        room_number: str(o.room_number ?? o.room, 24),
+        status,
+      };
+    }
+    case "cancel_booking":
+      return {
+        kind: "cancel_booking",
+        target: str(o.target),
+        reason: str(o.reason, 200),
+        is_no_show: Boolean(o.is_no_show),
+      };
+    case "whatsapp_share": {
+      const rawType = String(o.share_type ?? "").toLowerCase();
+      const share_type: "invoice" | "payment_link" | "confirmation" = /payment|pay|link/.test(rawType)
+        ? "payment_link"
+        : /confirm/.test(rawType)
+          ? "confirmation"
+          : "invoice";
+      return {
+        kind: "whatsapp_share",
+        target: str(o.target),
+        share_type,
+        amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
+      };
+    }
+    default:
+      return null;
+  }
+}
 
 export type CopilotActive = { id: string; label: string } | null;
 
@@ -254,25 +409,31 @@ Universal Extras, Pets, Times & Financial Separation (applies across ALL propert
   * "Security deposit: 1000/- (refundable after check-out)" -> security_deposit: 1000 (0% GST refundable folio deposit, separate from accommodation revenue).
   * "Adv paid : 2500/-" (or "3000/- paid") -> advance_paid, advance_mode (normalize PhonePe/GPay/Paytm to "UPI").
 Multi-leg & group bookings: If staff describe multiple dates or mixed categories, populate draft.legs as an array of {check_in, check_out, room_type, rooms, adults_per_room, extra_adults_per_room, children, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot} using ONLY this property's room categories (${categories.join(", ")}), set draft.check_in = min check_in, draft.check_out = max check_out, draft.security_deposit, draft.advance_paid, and draft.advance_mode.
-## Vision & Image Inputs
-When the user provides an image (e.g. photo of a screen, WhatsApp chat, handwritten slip, visiting card, GST certificate, or UPI receipt):
-1. Booking Inquiries / Vouchers / WhatsApp Chats:
+## Vision & Image Inputs & Attachment Rules
+When the user provides an image (e.g. photo of a screen, WhatsApp chat, handwritten slip, visiting card, GST certificate, Guest ID card, or UPI receipt):
+1. Booking Inquiries / Vouchers / WhatsApp Chats / Walk-In IDs:
    - Read the guest name, mobile number (10 digits), check-in/out dates, room type, number of guests, and agreed tariff or package total.
+   - If user uploads a Guest ID card and asks to create a new booking / walk-in (e.g. "Walk-in 1 night Oak room"), extract legal name, address, doc_type, doc_number, doc_side into draft and output intent: "create".
    - Output intent: "create" with the populated draft fields.
-2. Visiting Cards / GST Documents:
+2. Guest ID Cards (Aadhaar / Driving License / Passport / Voter ID / PAN) for an existing booking:
+   - Extract legal guest_name, doc_type ("Aadhaar"|"Passport"|"Driving License"|"PAN"|"Other"), masked doc_number, address, and side ("front"|"back"; e.g. address side or "here is the back side" -> "back").
+   - Resolve target from phrases like "to Mohan Rao", "to 9652577755", "to Room 204", "for today's check-in in 204" (null if active booking is already open).
+   - Output intent: "guest_id_doc", op: { target, doc_type, doc_number, guest_name, address, side }.
+3. Visiting Cards / GST Documents:
    - Extract the 15-character GSTIN, trade/legal business name, and billing address.
    - If active booking is set, include extracted GST details clearly so staff can attach GST to the folio.
-3. UPI / Bank Payment Screenshots:
+4. UPI / Bank Payment Screenshots (GPay / PhonePe / Paytm / Bank UPI / Card slip):
    - Extract amount, transaction reference (UTR), payer name, and payment date/time.
+   - Resolve target from phrases like "for room 204", "to Mohan Rao", "for TSIB-1234", or "today's check-in for 204".
    - Output intent: "payment" with op: { target, amount, utr, mode: "UPI" }.
-4. If an image is blurry or missing key details, extract what is visible and politely ask for the missing item in your reply.
+5. If an image is blurry or missing key details, extract what is visible and politely ask for the missing item in your reply.
 
 Always reply in the same language the staff used (Telugu script for Telugu, Devanagari for Hindi).
 Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}"), rooms (1), pet_size ("none"), extra_adults (0), extra_bed (0), early_check_in (false), late_check_out (false), security_deposit (0), advance_paid (0), gst_included (true).
 Current draft so far: ${JSON.stringify(data.draft ?? {})}. Merge new info into it; later messages override earlier values.
 If all required fields are present, reply with a one-line summary and say "Tap Confirm to create."
 For any state-modifying operation, reply briefly explaining what the preview card is ready for.
-Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, legs, security_deposit, advance_paid, advance_mode}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
+Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"guest_id_doc"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, legs, security_deposit, advance_paid, advance_mode, address, doc_type, doc_number, doc_side}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
 }
 
 /**
@@ -382,17 +543,11 @@ export const copilotParse = createServerFn({ method: "POST" })
               ? "Bank Transfer"
               : "Cash";
       }
+      if (d.doc_type) d.doc_type = normalizeCopilotDocType(d.doc_type);
+      if (d.doc_side) d.doc_side = String(d.doc_side).toLowerCase() === "back" ? "back" : "front";
       const str = (v: any, max = 80) => (v ? String(v).trim().slice(0, max) : null);
       const ymd = (v: any) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
-      const normMode = (raw: any) => {
-        const s = String(raw ?? "").toLowerCase();
-        if (!s) return null;
-        if (/phonepe|gpay|paytm|upi/.test(s)) return "UPI";
-        if (/card/.test(s)) return "Card";
-        if (/bank|neft|rtgs|imps|transfer/.test(s)) return "Bank Transfer";
-        if (/cash/.test(s)) return "Cash";
-        return null;
-      };
+      const lastUserImage = [...data.turns].reverse().find((t) => t.role === "user" && t.image)?.image ?? null;
 
       if (p.intent === "query" && p.query && ["vacancy", "occupant", "balance"].includes(p.query.kind)) {
         const q = p.query;
@@ -402,6 +557,7 @@ export const copilotParse = createServerFn({ method: "POST" })
         "check_in",
         "check_out",
         "payment",
+        "guest_id_doc",
         "room_shift",
         "extend_stay",
         "folio_charge",
@@ -413,101 +569,7 @@ export const copilotParse = createServerFn({ method: "POST" })
       ] as const;
       if (opKinds.includes(p.intent)) {
         const o = p.op ?? p[p.intent] ?? {};
-        const opKind = p.intent as (typeof opKinds)[number];
-        let op: CopilotOp;
-        switch (opKind) {
-          case "check_in":
-          case "check_out":
-          case "payment":
-            op = {
-              kind: opKind,
-              target: str(o.target),
-              amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
-              mode: normMode(o.mode),
-              utr: str(o.utr, 60),
-            };
-            break;
-          case "room_shift":
-            op = {
-              kind: "room_shift",
-              target: str(o.target ?? o.current_room),
-              target_room: str(o.target_room ?? o.to_room ?? o.room, 24),
-              current_room: str(o.current_room ?? o.from_room, 24),
-            };
-            break;
-          case "extend_stay":
-            op = {
-              kind: "extend_stay",
-              target: str(o.target),
-              additional_nights: Number(o.additional_nights) > 0 ? Math.floor(Number(o.additional_nights)) : null,
-              new_checkout_date: ymd(o.new_checkout_date ?? o.check_out),
-            };
-            break;
-          case "folio_charge":
-            op = {
-              kind: "folio_charge",
-              target: str(o.target),
-              amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
-              description: str(o.description ?? o.item, 120),
-              category: str(o.category, 60) ?? "Other",
-            };
-            break;
-          case "apply_discount":
-            op = {
-              kind: "apply_discount",
-              target: str(o.target),
-              discount_amount: Number(o.discount_amount ?? o.amount) > 0 ? Math.round(Number(o.discount_amount ?? o.amount)) : null,
-              discount_percent: Number(o.discount_percent ?? o.percent) > 0 ? Math.min(100, Number(o.discount_percent ?? o.percent)) : null,
-            };
-            break;
-          case "security_deposit_op":
-            op = {
-              kind: "security_deposit_op",
-              target: str(o.target),
-              action: String(o.action ?? "").toLowerCase().includes("claim") || String(o.action ?? "").toLowerCase().includes("deduct") ? "claim" : "refund",
-              amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
-              mode: normMode(o.mode) ?? "Cash",
-              reason: str(o.reason ?? o.description, 160),
-            };
-            break;
-          case "housekeeping_status": {
-            const rawSt = String(o.status ?? "").toLowerCase();
-            const status: "Clean" | "Dirty" | "Under Maintenance" = /dirty|unclean/.test(rawSt)
-              ? "Dirty"
-              : /maint|out|service|oos/.test(rawSt)
-                ? "Under Maintenance"
-                : "Clean";
-            op = {
-              kind: "housekeeping_status",
-              room_number: str(o.room_number ?? o.room, 24),
-              status,
-            };
-            break;
-          }
-          case "cancel_booking":
-            op = {
-              kind: "cancel_booking",
-              target: str(o.target),
-              reason: str(o.reason, 200),
-              is_no_show: Boolean(o.is_no_show),
-            };
-            break;
-          case "whatsapp_share": {
-            const rawType = String(o.share_type ?? "").toLowerCase();
-            const share_type: "invoice" | "payment_link" | "confirmation" = /payment|pay|link/.test(rawType)
-              ? "payment_link"
-              : /confirm/.test(rawType)
-                ? "confirmation"
-                : "invoice";
-            op = {
-              kind: "whatsapp_share",
-              target: str(o.target),
-              share_type,
-              amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
-            };
-            break;
-          }
-        }
+        const op = parseCopilotOpFromModel(p.intent, o, lastUserImage);
         return { intent: p.intent as CopilotOp["kind"], reply: String(p.reply ?? ""), draft: data.draft, ready: false, update: null, op };
       }
       const intent: "create" | "update" | "chat" = p.intent === "update" ? "update" : p.intent === "chat" ? "chat" : "create";

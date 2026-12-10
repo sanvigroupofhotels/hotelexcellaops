@@ -16,6 +16,7 @@ export type BookingActivityAction =
   | "room_unassigned"
   | "payment_added"
   | "payment_refunded"
+  | "document_uploaded"
   | "status_changed";
 
 export interface BookingActivityRow {
