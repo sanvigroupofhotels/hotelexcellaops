@@ -12,6 +12,7 @@ export type CopilotDraftLeg = {
   extra_adults_per_room?: number | null;
   children?: number | null;
   agreed_rate?: number | null;
+  agreed_total?: number | null;
   gst_included?: boolean | null;
   pet_size?: CopilotPetSize | null;
   extra_adults?: number | null;
@@ -35,7 +36,9 @@ export type CopilotDraft = {
   rooms?: number | null;
   /** Per-night rate agreed with the guest (per room, excluding extras & deposit). */
   agreed_rate?: number | null;
-  /** Whether agreed_rate already includes GST. */
+  /** All-inclusive package / final discounted total agreed for the stay (extras bundled). */
+  agreed_total?: number | null;
+  /** Whether agreed_rate / agreed_total already includes GST (defaults true). */
   gst_included?: boolean | null;
   /** Pet size for surcharge (medium = ₹750/night, large = ₹1,000/night). */
   pet_size?: CopilotPetSize | null;
@@ -185,7 +188,15 @@ Decide intent:
 
 For create:
 Required: guest_name, phone (10-digit Indian mobile, digits only), check_in, check_out (YYYY-MM-DD, check_out on or after check_in; resolve "tomorrow", "Nov 5", "2 nights"). Staff may book same-day Day-Use / Transit: today 9 AM to 1 PM means both dates are today, expected_arrival_time "09:00", expected_departure_time "13:00". Never turn a same-day request into an overnight stay. Default day-use expected_departure_time to "18:00" unless staff specify another time.
-Also required: agreed_rate (pure per-night, per-room room tariff agreed — do NOT add pet charges or security deposit into agreed_rate) and gst_included (true if tax-inclusive, false if extra). If agreed_rate is missing on a single-room booking, ask "What rate did you agree per night with the guest, and does it include GST?". For multi-leg group bookings where staff didn't mention a negotiated rate or say "rack rate"/"standard rate", set agreed_rate to 0 and gst_included true.
+Rate vs Package Total distinction:
+- Set draft.agreed_total when staff specify an all-inclusive package or final discounted total price:
+  e.g., "After discount price 3000", "Total price 3000", "Total 3000", "All inclusive 3000", "Package 3000", "Final price 3000", or "Price 3000 paid".
+  In this case, draft.agreed_total = 3000 and draft.gst_included = true.
+  IMPORTANT: Extras (extra adults, extra bed) are ALREADY BUNDLED inside this package price and must NOT be added on top.
+- Set draft.agreed_rate when staff specify a pure per-room nightly base tariff:
+  e.g., "Room Tariff : 2500/-", "Tariff 2000", "Rate 2000". Extras will add on top automatically.
+- Taxes: All staff-quoted prices are tax-inclusive by default (gst_included: true). Never ask staff "does it include GST?" or prompt whether taxes are included.
+- For multi-leg group bookings where staff didn't mention a negotiated rate or say "rack rate"/"standard rate", set agreed_rate to 0 and gst_included true.
 Universal Extras, Pets, Times & Financial Separation (applies across ALL properties):
 - Pet extraction:
   * If guest mentions a pet with Extra Pet Charge ₹1,000 / 1000/- or a large dog/pet -> set draft.pet_size = "large".
@@ -196,15 +207,16 @@ Universal Extras, Pets, Times & Financial Separation (applies across ALL propert
 - Arrival / Departure time phrases: extract HH:MM 24h strings (e.g. "1 pm or later" -> expected_arrival_time: "13:00", "9:30 am" -> "09:30").
 - Room Tariff vs Security Deposit vs Advance:
   * "Room Tarriff : 2500/-" (or "Tariff 2500") -> agreed_rate: 2500 (pure room rate; extras add on top automatically).
+  * "After Discount price 3000/-" (or "Total price 3000" / "Package 3000") -> agreed_total: 3000 (all-inclusive gross total; extras included).
   * "Security deposit: 1000/- (refundable after check-out)" -> security_deposit: 1000 (0% GST refundable folio deposit, separate from accommodation revenue).
-  * "Adv paid : 2500/-" -> advance_paid: 2500, advance_mode (normalize PhonePe/GPay/Paytm to "UPI").
-Multi-leg & group bookings: If staff describe multiple dates or mixed categories, populate draft.legs as an array of {check_in, check_out, room_type, rooms, adults_per_room, extra_adults_per_room, children, agreed_rate, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot} using ONLY this property's room categories (${categories.join(", ")}), set draft.check_in = min check_in, draft.check_out = max check_out, draft.security_deposit, draft.advance_paid, and draft.advance_mode.
+  * "Adv paid : 2500/-" (or "3000/- paid") -> advance_paid, advance_mode (normalize PhonePe/GPay/Paytm to "UPI").
+Multi-leg & group bookings: If staff describe multiple dates or mixed categories, populate draft.legs as an array of {check_in, check_out, room_type, rooms, adults_per_room, extra_adults_per_room, children, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot} using ONLY this property's room categories (${categories.join(", ")}), set draft.check_in = min check_in, draft.check_out = max check_out, draft.security_deposit, draft.advance_paid, and draft.advance_mode.
 Always reply in the same language the staff used (Telugu script for Telugu, Devanagari for Hindi).
-Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}"), rooms (1), pet_size ("none"), extra_adults (0), extra_bed (0), early_check_in (false), late_check_out (false), security_deposit (0), advance_paid (0).
+Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}"), rooms (1), pet_size ("none"), extra_adults (0), extra_bed (0), early_check_in (false), late_check_out (false), security_deposit (0), advance_paid (0), gst_included (true).
 Current draft so far: ${JSON.stringify(data.draft ?? {})}. Merge new info into it; later messages override earlier values.
 If all required fields are present, reply with a one-line summary and say "Tap Confirm to create."
 For any state-modifying operation, reply briefly explaining what the preview card is ready for.
-Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, legs, security_deposit, advance_paid, advance_mode}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
+Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, legs, security_deposit, advance_paid, advance_mode}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
 }
 
 /**
@@ -282,7 +294,8 @@ export const copilotParse = createServerFn({ method: "POST" })
             extra_adults_per_room: l.extra_adults_per_room != null ? Math.max(0, Math.floor(Number(l.extra_adults_per_room))) : null,
             children: l.children != null ? Math.max(0, Math.floor(Number(l.children))) : 0,
             agreed_rate: l.agreed_rate != null && Number(l.agreed_rate) >= 0 ? Math.round(Number(l.agreed_rate)) : null,
-            gst_included: l.gst_included == null ? null : (l.gst_included === true || String(l.gst_included) === "true"),
+            agreed_total: l.agreed_total != null && Number(l.agreed_total) >= 0 ? Math.round(Number(l.agreed_total)) : null,
+            gst_included: l.gst_included == null ? true : (l.gst_included === true || String(l.gst_included) === "true"),
             pet_size: l.pet_size != null ? normalizeCopilotPetSize(l.pet_size) : null,
             extra_adults: l.extra_adults != null ? Math.max(0, Math.floor(Number(l.extra_adults) || 0)) : null,
             extra_bed: l.extra_bed != null ? Math.max(0, Math.floor(Number(l.extra_bed) || 0)) : null,
@@ -457,14 +470,16 @@ export const copilotParse = createServerFn({ method: "POST" })
         return { intent, reply: String(p.reply ?? ""), draft: data.draft, ready: false, update };
       }
       if (d.agreed_rate != null) d.agreed_rate = Number(d.agreed_rate) >= 0 ? Math.round(Number(d.agreed_rate)) : null;
-      if (d.gst_included != null) d.gst_included = d.gst_included === true || String(d.gst_included) === "true";
+      if (d.agreed_total != null) d.agreed_total = Number(d.agreed_total) >= 0 ? Math.round(Number(d.agreed_total)) : null;
+      if (d.gst_included == null) d.gst_included = true;
+      else d.gst_included = d.gst_included === true || String(d.gst_included) === "true";
       for (const key of ["expected_arrival_time", "expected_departure_time"] as const) {
         if (d[key] && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(d[key]))) d[key] = null;
       }
       const hasValidLegs = Array.isArray(d.legs) && d.legs.length > 0 && d.legs.every((l) => l.check_in && l.check_out && l.check_out >= l.check_in && l.rooms >= 1);
       const ready = intent === "create"
         && !!(d.guest_name && d.phone?.length === 10 && d.check_in && d.check_out && d.check_out >= d.check_in)
-        && (hasValidLegs || (d.agreed_rate != null && typeof d.gst_included === "boolean"));
+        && (hasValidLegs || d.agreed_total != null || d.agreed_rate != null);
       return { intent, reply: String(p.reply ?? ""), draft: intent === "create" ? d : data.draft, ready, update: null as CopilotUpdate | null };
     } catch {
       return { reply: text || "Could you repeat that?", draft: data.draft, ready: false };

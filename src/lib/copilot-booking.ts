@@ -136,10 +136,21 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
 
   let advance_paid = 0;
   const advMatch = text.match(/(?:(\d[\d,.]*\s*k?)\s*(?:advance|adv\b)|(?:advance|adv)(?:\s*paid)?\s*[:=-]?\s*(?:of\s*|paid\s*)?(?:₹|rs\.?\s*)?(\d[\d,.]*\s*k?))/i);
-  if (advMatch) advance_paid = parseAmountToken(advMatch[1] || advMatch[2] || "0");
+  if (advMatch) {
+    advance_paid = parseAmountToken(advMatch[1] || advMatch[2] || "0");
+  } else {
+    const paidMatch = text.match(/(\d[\d,.]*\s*k?)\s*(?:\/-)?\s*\bpaid\b/i);
+    if (paidMatch) advance_paid = parseAmountToken(paidMatch[1] || "0");
+  }
+
+  let agreed_total: number | null = null;
+  const totalMatch =
+    text.match(/(?:after\s+discount(?:\s+(?:price|amount|total))?|total\s+(?:price|amount)|all[\s-]+inclusive|package(?:\s+price)?|final\s+(?:price|amount)|net\s+(?:price|amount)|total)\s*[:=-]?\s*(?:₹|rs\.?\s*)?(\d[\d,.]*\s*k?)/i)
+    || text.match(/(?:price|amount)\s*[:=-]?\s*(?:₹|rs\.?\s*)?(\d[\d,.]*\s*k?)\s*(?:\/-)?\s*(?:paid|all[\s-]+inclusive|net)\b/i);
+  if (totalMatch) agreed_total = parseAmountToken(totalMatch[1] || "0");
 
   let agreed_rate: number | null = null;
-  const tariffMatch = text.match(/(?:room\s*)?tarr?iff\s*[:=-]?\s*(?:₹|rs\.?\s*)?(\d[\d,.]*\s*k?)/i);
+  const tariffMatch = text.match(/(?:(?:room\s*)?tarr?iff|room\s*rate)\s*[:=-]?\s*(?:₹|rs\.?\s*)?(\d[\d,.]*\s*k?)/i);
   if (tariffMatch) agreed_rate = parseAmountToken(tariffMatch[1] || "0");
 
   // Pet extraction: detect explicit extra pet charge (₹1,000 => large, ₹750 => medium) or pet count/keywords
@@ -161,6 +172,7 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
   let extra_bed = 0;
   const bedMatch = text.match(/(?:extra\s*beds?\s*[:=-]?\s*(\d+)|(\d+)\s*extra\s*beds?)/i);
   if (bedMatch) extra_bed = Math.max(0, Number(bedMatch[1] || bedMatch[2] || 0));
+  else if (/\bextra\s*beds?\b/i.test(text)) extra_bed = 1;
 
   let extra_adults = 0;
   const extraAdultMatch = text.match(/(?:extra\s*adults?\s*[:=-]?\s*(\d+)|(\d+)\s*extra\s*adults?)/i);
@@ -187,10 +199,12 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
   else if (/\bbank|neft|rtgs|imps\b/i.test(text)) advance_mode = "Bank Transfer";
   else if (/\bcash\b/i.test(text)) advance_mode = "Cash";
 
-  // Extract date-anchored segments like "Dec 13-14 ..." or "Dec 13 to 14 ..."
-  const dateRegex = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})\s*(?:-|to|–|—)\s*(?:(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(\d{1,2})\b/gi;
+  // Extract date-anchored segments like "Dec 13-14 ..." or "Dec 13 th 1 PM To Dec 14 th 11 AM"
+  const dateRegex = /\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+(\d{1,2})(?:\s*(?:st|nd|rd|th))?(?:\s+\d{1,2}(?::[0-5]\d)?\s*(?:am|pm))?\s*(?:-|to|–|—)\s*(?:(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\s+)?(\d{1,2})(?:\s*(?:st|nd|rd|th))?(?:\s+\d{1,2}(?::[0-5]\d)?\s*(?:am|pm))?\b/gi;
   const matches = [...text.matchAll(dateRegex)];
   const legs: CopilotDraftLeg[] = [];
+  let rangeCheckIn: string | null = null;
+  let rangeCheckOut: string | null = null;
 
   for (let i = 0; i < matches.length; i++) {
     const m = matches[i];
@@ -202,6 +216,13 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
     let endYear = baseYear;
     if (endMonth < startMonth || (endMonth === startMonth && endDay < startDay)) endYear += 1;
     const check_out = toIsoDate(endYear, endMonth, endDay);
+    if (!rangeCheckIn) rangeCheckIn = check_in;
+    rangeCheckOut = check_out;
+
+    if (!expected_departure_time) {
+      const endSplit = m[0].split(/\s*(?:-|to|–|—)\s*/i);
+      if (endSplit[1]) expected_departure_time = parseTimePhrase(endSplit[1]);
+    }
 
     const sliceStart = (m.index ?? 0) + m[0].length;
     const sliceEnd = i + 1 < matches.length ? (matches[i + 1].index ?? text.length) : text.length;
@@ -231,7 +252,7 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
   // Fallback for ISO / key-value Check-in & Check-out lines when range syntax wasn't matched
   let isoCheckIn: string | null = null;
   let isoCheckOut: string | null = null;
-  if (legs.length === 0) {
+  if (!rangeCheckIn) {
     const ciIsoMatch = text.match(/check[\s-]*in\s*[:=-]\s*(\d{4}-\d{2}-\d{2})/i);
     const coIsoMatch = text.match(/check[\s-]*out\s*[:=-]\s*(\d{4}-\d{2}-\d{2})/i);
     if (ciIsoMatch) isoCheckIn = ciIsoMatch[1];
@@ -250,19 +271,45 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
       .trim();
     if (prefix.length >= 2) guest_name = prefix;
   }
+  if (!guest_name) {
+    for (const rawLine of text.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (
+        line.length >= 2 &&
+        line.length <= 60 &&
+        /^[a-z][a-z\s.'-]+$/i.test(line) &&
+        !/\b(?:oak|mapple|maple|deluxe|single|double|executive|room|bed|people|guests|pax|price|discount|total|tariff|tarriff|paid|deposit|advance|early|late|check|pet|upi|cash|card)\b/i.test(line)
+      ) {
+        guest_name = line;
+        break;
+      }
+    }
+  }
 
   const kvRoomMatch = text.match(/room\s*(?:type|category)?\s*[:=-]\s*([^\n]+)/i);
+  const inlineRoomMatch = text.match(/\b(?:ac\s+)?(deluxe\s+single|deluxe\s+double|oak(?:\s+room)?|mapple(?:\s+room)?|deluxe|executive)(?:\s+rooms?)?\b/i);
   const defaultCategory = opts.roomCategories?.length ? pickDefaultCopilotCategory(opts.roomCategories) : "Oak Room";
   const room_type = legs[0]?.room_type
-    ?? (kvRoomMatch ? normalizeCopilotRoomType(kvRoomMatch[1], opts.roomCategories) : defaultCategory);
+    ?? (kvRoomMatch
+      ? normalizeCopilotRoomType(kvRoomMatch[1], opts.roomCategories)
+      : inlineRoomMatch
+        ? normalizeCopilotRoomType(inlineRoomMatch[1], opts.roomCategories)
+        : defaultCategory);
 
-  const adultsLine = text.match(/(?:#\s*of\s*)?(?:adults?|guests?|pax)\s*[:=-]\s*(\d+)/i);
-  const check_in = legs.length ? legs.reduce((min, l) => (l.check_in < min ? l.check_in : min), legs[0].check_in) : isoCheckIn;
-  const check_out = legs.length ? legs.reduce((max, l) => (l.check_out > max ? l.check_out : max), legs[0].check_out) : isoCheckOut;
+  const adultsLine = text.match(/(?:(?:#\s*of\s*)?(?:adults?|guests?|pax)\s*[:=-]\s*(\d+)|\b(?:for|with)\s+(\d+)\s*(?:people|persons|guests|pax|adults?)\b)/i);
+  const check_in = legs.length
+    ? legs.reduce((min, l) => (l.check_in < min ? l.check_in : min), legs[0].check_in)
+    : (rangeCheckIn ?? isoCheckIn);
+  const check_out = legs.length
+    ? legs.reduce((max, l) => (l.check_out > max ? l.check_out : max), legs[0].check_out)
+    : (rangeCheckOut ?? isoCheckOut);
   const rooms = legs.length ? legs.reduce((s, l) => s + l.rooms, 0) : 1;
   const adults = legs.length
     ? legs.reduce((s, l) => s + l.rooms * (l.adults_per_room ?? 2), 0)
-    : (adultsLine ? Math.max(1, Number(adultsLine[1]) || 2) : 2);
+    : (adultsLine ? Math.max(1, Number(adultsLine[1] || adultsLine[2]) || 2) : 2);
+  if (extra_adults === 0 && legs.length === 0 && adults > rooms * 2) {
+    extra_adults = adults - rooms * 2;
+  }
 
   return {
     guest_name,
@@ -276,6 +323,7 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
     room_type,
     rooms,
     agreed_rate: agreed_rate ?? 0,
+    agreed_total,
     gst_included: true,
     pet_size,
     extra_adults,
@@ -474,11 +522,23 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
 
   const rawPricing = computePricing(items, 0, taxInfo.rate);
   const taxesIncluded = d.gst_included ?? true;
-  // Pure room tariff override adds canonical extras (pets, extra beds/adults, early CI, late CO)
-  // on top so negotiated room rates never erase guest extras.
-  const totalOverride = allLegsHaveAgreedRate && explicitAgreedTotal > 0
-    ? explicitAgreedTotal + rawPricing.additionalStayCharges
-    : (hasLegs ? rawPricing.itemsTotal : null);
+  const legLevelAgreedTotal =
+    legs.length > 0 && legs.every((l) => l.agreed_total != null && Number(l.agreed_total) > 0)
+      ? legs.reduce((s, l) => s + Math.round(Number(l.agreed_total)), 0)
+      : null;
+  const resolvedAgreedTotal =
+    d.agreed_total != null && Number(d.agreed_total) > 0
+      ? Math.round(Number(d.agreed_total))
+      : legLevelAgreedTotal;
+  // When an all-inclusive total package price is provided, lock the entire gross total
+  // directly (`agreed_total`) without adding extra adults or extra beds on top.
+  // Pure room tariff overrides (`agreed_rate`) add canonical extras on top automatically.
+  const hasAgreedTotal = resolvedAgreedTotal != null && resolvedAgreedTotal > 0;
+  const totalOverride = hasAgreedTotal
+    ? resolvedAgreedTotal
+    : (allLegsHaveAgreedRate && explicitAgreedTotal > 0
+        ? explicitAgreedTotal + rawPricing.additionalStayCharges
+        : (hasLegs ? rawPricing.itemsTotal : null));
 
   const p = computePricing(items, 0, taxInfo.rate, {
     totalOverride,
@@ -557,7 +617,7 @@ export async function createCopilotBooking(pv: CopilotPreview) {
       payment_status: "None",
       lead_source: "Direct",
       total_override: pv.totalOverride ?? null,
-      taxes_included: pv.taxesIncluded ?? false,
+      taxes_included: pv.taxesIncluded ?? true,
       allow_full_payment: s.allow_full_payment,
       allow_part_payment: s.allow_part_payment,
       allow_pay_at_hotel: s.allow_pay_at_hotel,
