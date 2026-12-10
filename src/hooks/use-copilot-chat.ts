@@ -229,13 +229,15 @@ export function useCopilotChat() {
             expected_arrival_time: r.draft.expected_arrival_time ?? localParsed.expected_arrival_time ?? null,
             expected_departure_time: r.draft.expected_departure_time ?? localParsed.expected_departure_time ?? null,
             agreed_rate: (r.draft.agreed_rate != null && r.draft.agreed_rate > 0) ? r.draft.agreed_rate : (localParsed.agreed_rate ?? r.draft.agreed_rate ?? 0),
+            agreed_total: (r.draft.agreed_total != null && r.draft.agreed_total > 0) ? r.draft.agreed_total : (localParsed.agreed_total ?? r.draft.agreed_total ?? null),
+            gst_included: r.draft.gst_included ?? localParsed.gst_included ?? true,
             security_deposit: r.draft.security_deposit ?? localParsed.security_deposit ?? 0,
             advance_paid: r.draft.advance_paid ?? localParsed.advance_paid ?? 0,
             advance_mode: r.draft.advance_mode ?? localParsed.advance_mode ?? null,
           }
         : null;
       setDraft(mergedDraft);
-      const isReady = !!(r.ready || (mergedDraft?.guest_name && mergedDraft?.phone?.length === 10 && mergedDraft?.legs?.length));
+      const isReady = !!(r.ready || (mergedDraft?.guest_name && mergedDraft?.phone?.length === 10 && (mergedDraft?.legs?.length || (mergedDraft?.check_in && mergedDraft?.check_out && (mergedDraft?.agreed_total != null || mergedDraft?.agreed_rate != null)))));
       let preview: CopilotPreview | undefined;
       if (isReady && mergedDraft) {
         try {
