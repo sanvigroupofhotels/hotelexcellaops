@@ -37,10 +37,55 @@ export function bookingLabel(b: { guest_name: string; booking_reference?: string
   return `${b.guest_name}${b.booking_reference ? ` (${b.booking_reference})` : ""}, ${String(b.check_in).slice(0, 10)} → ${String(b.check_out).slice(0, 10)}`;
 }
 
+export function normalizeCopilotTargetQuery(raw: string): {
+  query: string;
+  roomQuery: string | null;
+  preferTodayCheckIn: boolean;
+} {
+  const original = raw.trim();
+  const preferTodayCheckIn = /\btoday'?s?\b.*\bcheck[\s-]*in\b|\bcheck[\s-]*in\b.*\btoday\b/i.test(original);
+  const roomMatch = original.match(/\broom\s*(?:no\.?|number)?\s*[:#-]?\s*([a-z0-9-]+)\b/i);
+  const bareRoomMatch = !roomMatch && /^\d{2,4}[a-z]?$/i.test(original) ? [original, original] : null;
+  const roomQuery = (roomMatch?.[1] ?? bareRoomMatch?.[1] ?? "").trim() || null;
+  const cleaned = original
+    .replace(/\btoday'?s?\s+check[\s-]*in\s*(?:for|of|in)?\s*/gi, "")
+    .replace(/\b(?:attach|record|check[\s-]*in|to|for|booking)\b/gi, " ")
+    .replace(/\broom\s*(?:no\.?|number)?\s*[:#-]?\s*/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return {
+    query: roomQuery ?? (cleaned || original),
+    roomQuery,
+    preferTodayCheckIn,
+  };
+}
+
 export async function findCopilotMatches(q: string, propertyId?: string): Promise<CopilotMatch[]> {
   const effectivePropertyId = propertyId ?? getActivePropertyIdSnapshot();
-  const r = await searchBookings(q, { limit: 8, propertyId: effectivePropertyId });
-  return r.filter((b) => !CLOSED.includes(b.status));
+  const { query, roomQuery, preferTodayCheckIn } = normalizeCopilotTargetQuery(q);
+  const r = await searchBookings(query, { limit: 8, propertyId: effectivePropertyId });
+  let active = r.filter((b) => !CLOSED.includes(b.status));
+
+  if (roomQuery) {
+    const key = roomQuery.toLowerCase();
+    const roomHits = active.filter((b) =>
+      (b.roomNumbers ?? []).some((n) => String(n).trim().toLowerCase() === key),
+    );
+    if (roomHits.length > 0) active = roomHits;
+  }
+
+  if (preferTodayCheckIn && active.length > 1) {
+    const todayYMD = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    const todayHits = active.filter((b) => String(b.check_in).slice(0, 10) === todayYMD);
+    if (todayHits.length > 0) active = todayHits;
+  }
+
+  return active;
 }
 
 export async function buildUpdatePreview(bookingId: string, u: CopilotUpdate): Promise<CopilotUpdatePreview> {

@@ -9,13 +9,16 @@ import {
   buildDiscountPreview,
   buildExtendStayPreview,
   buildFolioChargePreview,
+  buildGuestIdPreview,
   buildHousekeepingPreview,
   buildPaymentPreview,
   buildRoomShiftPreview,
   buildWhatsAppSharePreview,
+  dataUrlToFile,
   executeStayOp,
   type CopilotStayOp,
 } from "@/lib/copilot-stay-ops";
+import { attachGuestDocumentSide } from "@/lib/guest-documents-api";
 import { buildUpdatePreview, applyCopilotUpdate, findCopilotMatches, bookingLabel, type CopilotMatch, type CopilotUpdatePreview } from "@/lib/copilot-update";
 import { useQueryClient } from "@tanstack/react-query";
 import { buildCopilotPreview, createCopilotBooking, parseBookingText, type CopilotPreview } from "@/lib/copilot-booking";
@@ -23,10 +26,21 @@ import { toLocalYMD } from "@/lib/utils";
 import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 
+export type WalkInAttachedDoc = {
+  docType: string;
+  docNumber?: string | null;
+  guestName?: string | null;
+  address?: string | null;
+  side?: "front" | "back";
+  imageData: string;
+};
+
+export type CopilotPreviewWithDoc = CopilotPreview & { attachedIdDoc?: WalkInAttachedDoc | null };
+
 export type CopilotLang = "en-IN" | "te-IN" | "hi-IN";
 export type CopilotMessage = {
   id: string; role: "user" | "assistant"; text: string; image?: string | null; at: number;
-  preview?: CopilotPreview; bookingId?: string; status?: "pending" | "created" | "dismissed" | "applied";
+  preview?: CopilotPreviewWithDoc; bookingId?: string; status?: "pending" | "created" | "dismissed" | "applied";
   update?: CopilotUpdatePreview; matches?: CopilotMatch[]; pendingUpdate?: CopilotUpdate;
   stay?: CopilotStayOp; pendingOp?: CopilotOp;
 };
@@ -215,7 +229,7 @@ export function useCopilotChat() {
         push({ role: "assistant", text: a.text, bookingId: a.bookingId, status: a.bookingId ? "applied" : undefined });
         return;
       }
-      if (r.op) { await runOp(r.op, r.reply); return; }
+      if (r.op) { await runOp(r.op, r.reply, img); return; }
       if (r.intent === "update" && r.update) {
         await runUpdate(r.update, r.reply);
         return;
@@ -250,13 +264,26 @@ export function useCopilotChat() {
         : null;
       setDraft(mergedDraft);
       const isReady = !!(r.ready || (mergedDraft?.guest_name && mergedDraft?.phone?.length === 10 && (mergedDraft?.legs?.length || (mergedDraft?.check_in && mergedDraft?.check_out && (mergedDraft?.agreed_total != null || mergedDraft?.agreed_rate != null)))));
-      let preview: CopilotPreview | undefined;
+      let preview: CopilotPreviewWithDoc | undefined;
       if (isReady && mergedDraft) {
         try {
-          preview = await buildCopilotPreview(mergedDraft, {
+          const built = await buildCopilotPreview(mergedDraft, {
             propertyId: concretePropertyId,
             roomCategories: roomCategoryNames,
           });
+          preview = img && mergedDraft.doc_type
+            ? {
+                ...built,
+                attachedIdDoc: {
+                  docType: mergedDraft.doc_type,
+                  docNumber: mergedDraft.doc_number ?? null,
+                  guestName: mergedDraft.guest_name ?? null,
+                  address: mergedDraft.address ?? null,
+                  side: mergedDraft.doc_side ?? "front",
+                  imageData: img,
+                },
+              }
+            : built;
         } catch (e: any) {
           push({ role: "assistant", text: `Couldn't check availability: ${e?.message ?? e}` });
         }
@@ -287,7 +314,7 @@ export function useCopilotChat() {
     } catch (e: any) { push({ role: "assistant", text: e?.message ?? "Couldn't prepare that change." }); }
   };
 
-  const opPreview = async (id: string, o: CopilotOp, reply?: string) => {
+  const opPreview = async (id: string, o: CopilotOp, reply?: string, imageData?: string | null) => {
     try {
       let op: CopilotStayOp;
       switch (o.kind) {
@@ -298,7 +325,17 @@ export function useCopilotChat() {
           op = await buildCheckOutPreview(id);
           break;
         case "payment":
-          op = await buildPaymentPreview(id, o.amount ?? null, o.mode ?? null, o.utr ?? null);
+          op = await buildPaymentPreview(id, o.amount ?? null, o.mode ?? null, o.utr ?? null, o.image_data ?? imageData ?? null);
+          break;
+        case "guest_id_doc":
+          op = await buildGuestIdPreview(id, {
+            doc_type: o.doc_type,
+            doc_number: o.doc_number,
+            guest_name: o.guest_name,
+            address: o.address,
+            side: o.side,
+            imageData: o.image_data ?? imageData ?? null,
+          });
           break;
         case "room_shift":
           op = await buildRoomShiftPreview(id, { targetRoom: o.target_room, currentRoom: o.current_room, propertyId: activePropertyId });
@@ -333,25 +370,44 @@ export function useCopilotChat() {
   };
 
   /** Resolve target booking (or room for housekeeping) before showing Action Preview Card. */
-  const runOp = async (o: CopilotOp, reply?: string) => {
+  const runOp = async (o: CopilotOp, reply?: string, imageData?: string | null) => {
     if (o.kind === "housekeeping_status") {
-      await opPreview("", o, reply);
+      await opPreview("", o, reply, imageData);
       return;
     }
+    const opWithImg: CopilotOp =
+      o.kind === "payment" || o.kind === "guest_id_doc"
+        ? { ...o, image_data: o.image_data ?? imageData ?? null }
+        : o;
     let id = active?.id ?? null;
-    if (o.target) {
-      const m = await findCopilotMatches(o.target, activePropertyId);
-      if (m.length === 0) { push({ role: "assistant", text: `I couldn't find an open booking for "${o.target}".` }); return; }
-      if (m.length > 1) { push({ role: "assistant", text: "Which booking? Tap one:", matches: m, pendingOp: o }); return; }
+    if (opWithImg.target) {
+      const m = await findCopilotMatches(opWithImg.target, activePropertyId);
+      if (m.length === 0) { push({ role: "assistant", text: `I couldn't find an open booking for "${opWithImg.target}".` }); return; }
+      if (m.length > 1) { push({ role: "assistant", text: "Which booking? Tap one:", matches: m, pendingOp: opWithImg }); return; }
       id = m[0].id;
     }
     if (!id) { push({ role: "assistant", text: "Which booking? Tell me the guest name, room or mobile number." }); return; }
-    await opPreview(id, o, reply);
+    await opPreview(id, opWithImg, reply, imageData);
   };
 
   const confirmStay = useCallback(async (
     msgId: string,
-    opts: { collectedBy: string; rooms?: Record<string, string>; overrideDocs?: boolean; settleMode?: string; targetRoomId?: string; reason?: string; mode?: string },
+    opts: {
+      collectedBy: string;
+      rooms?: Record<string, string>;
+      overrideDocs?: boolean;
+      settleMode?: string;
+      targetRoomId?: string;
+      reason?: string;
+      mode?: string;
+      amount?: number;
+      utr?: string;
+      docType?: string;
+      docNumber?: string;
+      guestName?: string;
+      address?: string;
+      side?: "front" | "back";
+    },
   ) => {
     const msg = messages.find((m) => m.id === msgId);
     if (!msg?.stay) return;
@@ -364,6 +420,9 @@ export function useCopilotChat() {
       check_in: `${s.guest_name} is checked in.`,
       check_out: `${s.guest_name} is checked out.`,
       payment: `Payment recorded for ${s.guest_name}.`,
+      guest_id_doc: s.kind === "guest_id_doc"
+        ? `Attached ${opts.docType || s.doc_type} (${opts.side || s.side}) for ${opts.guestName || s.guest_name}.`
+        : "Guest ID attached.",
       room_shift: s.kind === "room_shift"
         ? `Shifted ${s.guest_name} to Room ${s.options.find((o) => o.id === (opts.targetRoomId ?? s.toRoomId))?.room_number ?? s.toRoomNumber ?? "assigned"}.`
         : "Room shifted.",
@@ -406,10 +465,38 @@ export function useCopilotChat() {
     const msg = messages.find((m) => m.id === id);
     if (!msg?.preview) return;
     const b = await createCopilotBooking(msg.preview);
+    let docAttachedNote = "";
+    const idDoc = msg.preview.attachedIdDoc;
+    if (idDoc?.imageData && b?.id) {
+      try {
+        const side = idDoc.side === "back" ? "back" : "front";
+        const file = dataUrlToFile(idDoc.imageData, `walkin-${side}.jpg`);
+        const notes = [
+          idDoc.guestName && `Name: ${idDoc.guestName}`,
+          idDoc.docNumber && `ID: ${idDoc.docNumber}`,
+          idDoc.address && `Address: ${idDoc.address}`,
+        ]
+          .filter(Boolean)
+          .join(" | ");
+        await attachGuestDocumentSide({
+          bookingId: b.id,
+          customerId: (b as any).customer_id ?? null,
+          docType: idDoc.docType || "Aadhaar",
+          side,
+          file,
+          notes: notes || undefined,
+          uploadedByName: "Front Desk",
+          source: "copilot",
+        });
+        docAttachedNote = ` Attached ${idDoc.docType || "ID"} (${side}).`;
+      } catch {
+        docAttachedNote = " (ID upload skipped — please attach from Guest Documents.)";
+      }
+    }
     setMessages((prev) => prev.map((m) => (m.id === id ? { ...m, status: "created", bookingId: b.id } : m)));
     setDraft(null);
     setActive({ id: b.id, label: bookingLabel(b as any) });
-    push({ role: "assistant", text: `Booking created for ${b.guest_name}. You can now ask me to change its rate, early check-in, late checkout or dates.` });
+    push({ role: "assistant", text: `Booking created for ${b.guest_name}.${docAttachedNote} You can now ask me to change its rate, early check-in, late checkout or dates.` });
     return b;
   }, [messages]);
 

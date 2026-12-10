@@ -68,8 +68,16 @@ type StayOpts = {
   targetRoomId?: string;
   reason?: string;
   mode?: string;
+  amount?: number;
+  utr?: string;
+  docType?: string;
+  docNumber?: string;
+  guestName?: string;
+  address?: string;
+  side?: "front" | "back";
 };
 const MODES = ["Cash", "UPI", "Card"];
+const DOC_TYPES = ["Aadhaar", "Passport", "Driving License", "PAN", "Other"] as const;
 
 export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (o: StayOpts) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
   const op = m.stay!;
@@ -78,6 +86,11 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
   const [amount, setAmount] = useState(op.kind === "payment" ? String(op.amount || "") : "");
   const [mode, setMode] = useState(op.kind === "payment" ? op.mode : op.kind === "security_deposit_op" ? op.mode : "Cash");
   const [utr, setUtr] = useState(op.kind === "payment" ? op.utr : "");
+  const [docType, setDocType] = useState<string>(op.kind === "guest_id_doc" ? op.doc_type : "Aadhaar");
+  const [docNumber, setDocNumber] = useState(op.kind === "guest_id_doc" ? op.doc_number : "");
+  const [docGuestName, setDocGuestName] = useState(op.kind === "guest_id_doc" ? op.guest_name : "");
+  const [docAddress, setDocAddress] = useState(op.kind === "guest_id_doc" ? (op.address ?? "") : "");
+  const [docSide, setDocSide] = useState<"front" | "back">(op.kind === "guest_id_doc" ? op.side : "front");
   const [shiftRoomId, setShiftRoomId] = useState(op.kind === "room_shift" ? (op.toRoomId ?? "") : "");
   const [cancelReason, setCancelReason] = useState(op.kind === "cancel_booking" ? op.reason : "");
   const run = async (o: StayOpts) => { setBusy(true); try { await onConfirm(o); } finally { setBusy(false); } };
@@ -86,6 +99,7 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
     check_in: "Check-In",
     check_out: "Check-Out",
     payment: "Record Payment",
+    guest_id_doc: "Attach Guest ID Document",
     room_shift: "Room Shift",
     extend_stay: "Extend Stay",
     folio_charge: "Folio Charge",
@@ -125,6 +139,12 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
         {op.blocker && <div className="text-xs text-destructive">{op.blocker}</div>}
       </>)}
       {op.kind === "payment" && !done && (<>
+        {op.imageData && (
+          <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 p-1.5">
+            <img src={op.imageData} alt="Payment receipt preview" className="h-12 w-12 rounded object-cover border border-border" />
+            <span className="text-xs text-muted-foreground">Payment screenshot attached (stored on folio)</span>
+          </div>
+        )}
         <div className="text-xs text-muted-foreground">Balance due {inr(op.balance)}</div>
         <Input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} placeholder="Amount" />
         <div className="flex flex-wrap gap-1.5">
@@ -134,6 +154,55 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
         </div>
         {mode !== "Cash" && <Input value={utr} onChange={(e) => setUtr(e.target.value)} placeholder="UTR / reference (optional)" />}
       </>)}
+      {op.kind === "guest_id_doc" && (
+        <div className="space-y-2 pt-1 text-xs">
+          {op.imageData && (
+            <img
+              src={op.imageData}
+              alt="Document Preview"
+              className="h-24 w-auto rounded border border-border object-cover"
+            />
+          )}
+          {!done ? (
+            <>
+              <div className="flex flex-wrap gap-1.5">
+                {DOC_TYPES.map((dt) => (
+                  <button
+                    key={dt}
+                    type="button"
+                    onClick={() => setDocType(dt)}
+                    className={`px-2.5 py-1 rounded-full border text-xs ${docType === dt ? "bg-primary text-primary-foreground border-primary" : "border-border"}`}
+                  >
+                    {dt}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-1.5">
+                {(["front", "back"] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => setDocSide(s)}
+                    className={`px-2.5 py-1 rounded-full border text-xs capitalize ${docSide === s ? "bg-gold/20 border-gold text-foreground font-medium" : "border-border text-muted-foreground"}`}
+                  >
+                    {s} side
+                  </button>
+                ))}
+              </div>
+              <Input value={docGuestName} onChange={(e) => setDocGuestName(e.target.value)} placeholder="Guest Legal Name" className="h-8 text-xs" />
+              <Input value={docNumber} onChange={(e) => setDocNumber(e.target.value)} placeholder="ID Number (optional)" className="h-8 text-xs" />
+              {docAddress && (
+                <div className="text-muted-foreground">Address: <span className="text-foreground">{docAddress}</span></div>
+              )}
+            </>
+          ) : (
+            <div className="flex items-center justify-between text-muted-foreground">
+              <span>Type: <b className="text-foreground">{docType}</b> ({docSide})</span>
+              {docNumber && <span>ID: <b className="text-foreground">{docNumber}</b></span>}
+            </div>
+          )}
+        </div>
+      )}
       {op.kind === "room_shift" && (<>
         <div className="flex items-center gap-2 flex-wrap">
           <span>From Room <b>{op.fromRoomNumber}</b> →</span>
@@ -217,8 +286,17 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
             <Button size="sm" disabled={busy} onClick={() => run({})}>{busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm Check-Out</Button>
           ))}
           {op.kind === "payment" && (
-            <Button size="sm" disabled={busy || !(Number(amount) > 0)} onClick={() => { (op as any).amount = Number(amount); (op as any).mode = mode; (op as any).utr = utr; void run({}); }}>
+            <Button size="sm" disabled={busy || !(Number(amount) > 0)} onClick={() => void run({ amount: Number(amount), mode, utr })}>
               {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm {amount ? inr(Number(amount)) : ""} Payment
+            </Button>
+          )}
+          {op.kind === "guest_id_doc" && (
+            <Button
+              size="sm"
+              disabled={busy || !op.imageData}
+              onClick={() => void run({ docType, docNumber, guestName: docGuestName, address: docAddress, side: docSide })}
+            >
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Attach to Booking
             </Button>
           )}
           {op.kind === "room_shift" && (

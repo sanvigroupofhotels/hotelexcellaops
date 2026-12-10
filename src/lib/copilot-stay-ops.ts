@@ -30,7 +30,8 @@ import {
   moveBookingItemRoom,
 } from "@/lib/booking-item-operations-api";
 import { validateCheckout } from "@/lib/checkout-validation";
-import { createBookingPayment } from "@/lib/booking-payments-api";
+import { createBookingPayment, replacePaymentAttachment } from "@/lib/booking-payments-api";
+import { attachGuestDocumentSide, type GuestDocType } from "@/lib/guest-documents-api";
 import { createBookingCharge } from "@/lib/booking-charges-api";
 import { computePerNightRoomDemand, updateBookingStay } from "@/lib/booking-stay";
 import { getRoomTypeAvailability } from "@/lib/room-inventory";
@@ -66,7 +67,19 @@ export type CopilotStayItem = {
 export type CopilotStayOp =
   | { kind: "check_in"; bookingId: string; label: string; guest_name: string; items: CopilotStayItem[]; docsPending: boolean }
   | { kind: "check_out"; bookingId: string; label: string; guest_name: string; itemIds: string[]; rooms: string[]; balance: number; blocker: string | null }
-  | { kind: "payment"; bookingId: string; label: string; guest_name: string; customer_id: string | null; amount: number; mode: string; utr: string; balance: number }
+  | { kind: "payment"; bookingId: string; label: string; guest_name: string; customer_id: string | null; amount: number; mode: string; utr: string; balance: number; imageData?: string | null }
+  | {
+      kind: "guest_id_doc";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      customer_id: string | null;
+      doc_type: GuestDocType;
+      doc_number: string;
+      address?: string | null;
+      side: "front" | "back";
+      imageData?: string | null;
+    }
   | {
       kind: "room_shift";
       bookingId: string;
@@ -252,11 +265,24 @@ export async function buildCheckOutPreview(bookingId: string): Promise<CopilotSt
   };
 }
 
+export function dataUrlToFile(dataUrl: string, filename: string): File {
+  const match = dataUrl.match(/^data:([^;,]+)?(;base64)?,(.*)$/s);
+  if (!match) throw new Error("Invalid image data");
+  const mime = match[1] || "image/jpeg";
+  const isBase64 = Boolean(match[2]);
+  const payload = match[3] || "";
+  const bytes = isBase64
+    ? Uint8Array.from(atob(payload), (c) => c.charCodeAt(0))
+    : new TextEncoder().encode(decodeURIComponent(payload));
+  return new File([bytes], filename, { type: mime });
+}
+
 export async function buildPaymentPreview(
   bookingId: string,
   amount: number | null,
   mode: string | null,
   utr: string | null,
+  imageData: string | null = null,
 ): Promise<CopilotStayOp> {
   const { b } = await base(bookingId);
   const v = await validateCheckout(bookingId);
@@ -271,6 +297,38 @@ export async function buildPaymentPreview(
     mode: mode || "Cash",
     utr: utr ?? "",
     balance,
+    imageData: imageData ?? null,
+  };
+}
+
+export async function buildGuestIdPreview(
+  bookingId: string,
+  opts: {
+    doc_type?: GuestDocType | string | null;
+    doc_number?: string | null;
+    guest_name?: string | null;
+    address?: string | null;
+    side?: "front" | "back" | null;
+    imageData?: string | null;
+  },
+): Promise<CopilotStayOp> {
+  const { b } = await base(bookingId);
+  const rawType = String(opts.doc_type ?? "Aadhaar");
+  const doc_type: GuestDocType =
+    rawType === "Passport" || rawType === "Driving License" || rawType === "PAN" || rawType === "Other"
+      ? rawType
+      : "Aadhaar";
+  return {
+    kind: "guest_id_doc",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: opts.guest_name?.trim() || b.guest_name,
+    customer_id: b.customer_id ?? null,
+    doc_type,
+    doc_number: opts.doc_number?.trim() || "",
+    address: opts.address?.trim() || null,
+    side: opts.side === "back" ? "back" : "front",
+    imageData: opts.imageData ?? null,
   };
 }
 
@@ -649,6 +707,13 @@ export async function executeStayOp(
     targetRoomId?: string;
     reason?: string;
     mode?: string;
+    amount?: number;
+    utr?: string;
+    docType?: string;
+    docNumber?: string;
+    guestName?: string;
+    address?: string;
+    side?: "front" | "back";
   },
   qc: QueryClient,
 ) {
@@ -674,15 +739,49 @@ export async function executeStayOp(
     }
     for (const id of op.itemIds) await checkOutBookingItem(id);
   } else if (op.kind === "payment") {
-    await createBookingPayment({
+    const payment = await createBookingPayment({
       booking_id: op.bookingId,
       customer_id: op.customer_id,
-      amount: op.amount,
-      payment_mode: op.mode,
+      amount: opts.amount && opts.amount > 0 ? opts.amount : op.amount,
+      payment_mode: opts.mode || op.mode,
       collected_by: opts.collectedBy,
-      utr: op.utr || null,
-      notes: "Recorded via Copilot",
+      utr: (opts.utr ?? op.utr) || null,
+      notes: op.imageData ? "Recorded via Copilot with screenshot" : "Recorded via Copilot",
     });
+    if (op.imageData && payment?.id) {
+      const file = dataUrlToFile(op.imageData, "copilot-upi-receipt.jpg");
+      await replacePaymentAttachment(payment.id, op.bookingId, file);
+    }
+  } else if (op.kind === "guest_id_doc") {
+    if (!op.imageData) throw new Error("No document image attached.");
+    const docType = (opts.docType || op.doc_type || "Aadhaar") as GuestDocType;
+    const side = opts.side || op.side || "front";
+    const guestName = (opts.guestName ?? op.guest_name ?? "").trim();
+    const docNumber = (opts.docNumber ?? op.doc_number ?? "").trim();
+    const address = (opts.address ?? op.address ?? "").trim();
+    const notes = [
+      guestName && `Name: ${guestName}`,
+      docNumber && `ID: ${docNumber}`,
+      address && `Address: ${address}`,
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    const file = dataUrlToFile(op.imageData, `copilot-id-${side}.jpg`);
+    await attachGuestDocumentSide({
+      bookingId: op.bookingId,
+      customerId: op.customer_id,
+      docType,
+      side,
+      file,
+      notes: notes || undefined,
+      uploadedByName: opts.collectedBy || "Front Desk",
+      source: "copilot",
+    });
+    await logBookingActivity({
+      booking_id: op.bookingId,
+      action: "document_uploaded",
+      notes: `${docType} (${side}) attached via Copilot by ${opts.collectedBy || "Front Desk"}`,
+    }).catch(() => {});
   } else if (op.kind === "room_shift") {
     const destRoomId = opts.targetRoomId ?? op.toRoomId;
     if (!destRoomId) throw new Error("Pick a vacant destination room.");
