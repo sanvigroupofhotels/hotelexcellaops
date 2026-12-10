@@ -1,0 +1,1 @@
+COMMENT ON FUNCTION public.ensure_booking_created_audit() IS 'Safety net: guarantees every non-draft booking has a booking_created audit entry.';

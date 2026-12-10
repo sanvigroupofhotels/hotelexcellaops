@@ -302,6 +302,13 @@
       "when": 1796900000000,
       "tag": "0042_universal_booking_audit_fallback",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796900000001,
+      "tag": "0043_activate_universal_booking_audit",
+      "breakpoints": true
     }
   ]
 }
