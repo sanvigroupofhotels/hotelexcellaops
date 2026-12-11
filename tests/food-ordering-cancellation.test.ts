@@ -101,9 +101,6 @@ function createInMemoryFoodDb(seed: {
       then(onFulfilled: any, onRejected: any) {
         return exec().then(onFulfilled, onRejected);
       },
-      catch(onRejected: any) {
-        return exec().catch(onRejected);
-      },
     };
     return builder;
   }
