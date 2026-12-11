@@ -173,7 +173,11 @@ export type Database = {
           other_description: string | null
           price_overridden: boolean
           quantity: number
+          sac_code: string | null
           standard_unit_price: number | null
+          tax_amount: number
+          tax_rate: number
+          taxable_amount: number | null
           unit_price: number
           updated_at: string
           user_id: string
@@ -192,7 +196,11 @@ export type Database = {
           other_description?: string | null
           price_overridden?: boolean
           quantity?: number
+          sac_code?: string | null
           standard_unit_price?: number | null
+          tax_amount?: number
+          tax_rate?: number
+          taxable_amount?: number | null
           unit_price?: number
           updated_at?: string
           user_id: string
@@ -210,7 +218,11 @@ export type Database = {
           other_description?: string | null
           price_overridden?: boolean
           quantity?: number
+          sac_code?: string | null
           standard_unit_price?: number | null
+          tax_amount?: number
+          tax_rate?: number
+          taxable_amount?: number | null
           unit_price?: number
           updated_at?: string
           user_id?: string
@@ -1224,12 +1236,15 @@ export type Database = {
           auto_consume_qty: number
           created_at: string
           default_price: number
+          gst_rate_percent: number
           id: string
           inventory_item_id: string | null
           key: string
           label: string
           property_id: string
+          sac_code: string | null
           sort_order: number
+          tax_inclusive: boolean
           taxable: boolean
           updated_at: string
           user_id: string | null
@@ -1241,12 +1256,15 @@ export type Database = {
           auto_consume_qty?: number
           created_at?: string
           default_price?: number
+          gst_rate_percent?: number
           id?: string
           inventory_item_id?: string | null
           key: string
           label: string
           property_id?: string
+          sac_code?: string | null
           sort_order?: number
+          tax_inclusive?: boolean
           taxable?: boolean
           updated_at?: string
           user_id?: string | null
@@ -1257,12 +1275,15 @@ export type Database = {
           auto_consume_qty?: number
           created_at?: string
           default_price?: number
+          gst_rate_percent?: number
           id?: string
           inventory_item_id?: string | null
           key?: string
           label?: string
           property_id?: string
+          sac_code?: string | null
           sort_order?: number
+          tax_inclusive?: boolean
           taxable?: boolean
           updated_at?: string
           user_id?: string | null
@@ -1679,7 +1700,11 @@ export type Database = {
         Row: {
           active: boolean
           created_at: string
+          default_gst_rate: number
+          default_itc_eligible: boolean
           id: string
+          is_capex_default: boolean
+          itr_head: string
           name: string
           updated_at: string
           user_id: string
@@ -1688,7 +1713,11 @@ export type Database = {
         Insert: {
           active?: boolean
           created_at?: string
+          default_gst_rate?: number
+          default_itc_eligible?: boolean
           id?: string
+          is_capex_default?: boolean
+          itr_head?: string
           name: string
           updated_at?: string
           user_id: string
@@ -1696,12 +1725,140 @@ export type Database = {
         Update: {
           active?: boolean
           created_at?: string
+          default_gst_rate?: number
+          default_itc_eligible?: boolean
           id?: string
+          is_capex_default?: boolean
+          itr_head?: string
           name?: string
           updated_at?: string
           user_id?: string
         }
         Relationships: []
+      }
+      finance_expenses: {
+        Row: {
+          active: boolean
+          attachment_path: string | null
+          base_amount: number
+          category_name: string
+          cgst_amount: number
+          created_at: string
+          created_by: string | null
+          description: string | null
+          expense_date: string
+          expense_type_id: string | null
+          gst_rate_percent: number
+          id: string
+          igst_amount: number
+          invoice_date: string | null
+          invoice_number: string | null
+          is_capex: boolean
+          is_rcm: boolean
+          itc_eligible: boolean
+          itr_head: string
+          notes: string | null
+          payment_mode: string
+          property_id: string
+          sgst_amount: number
+          source_cash_tx_id: string | null
+          supply_type: string
+          tds_amount: number
+          total_amount: number
+          updated_at: string
+          updated_by: string | null
+          vendor_gstin: string | null
+          vendor_id: string | null
+          vendor_name: string | null
+          vendor_state_code: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          attachment_path?: string | null
+          base_amount?: number
+          category_name?: string
+          cgst_amount?: number
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          expense_date: string
+          expense_type_id?: string | null
+          gst_rate_percent?: number
+          id?: string
+          igst_amount?: number
+          invoice_date?: string | null
+          invoice_number?: string | null
+          is_capex?: boolean
+          is_rcm?: boolean
+          itc_eligible?: boolean
+          itr_head?: string
+          notes?: string | null
+          payment_mode?: string
+          property_id?: string
+          sgst_amount?: number
+          source_cash_tx_id?: string | null
+          supply_type?: string
+          tds_amount?: number
+          total_amount?: number
+          updated_at?: string
+          updated_by?: string | null
+          vendor_gstin?: string | null
+          vendor_id?: string | null
+          vendor_name?: string | null
+          vendor_state_code?: string | null
+        }
+        Update: {
+          active?: boolean
+          attachment_path?: string | null
+          base_amount?: number
+          category_name?: string
+          cgst_amount?: number
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          expense_date?: string
+          expense_type_id?: string | null
+          gst_rate_percent?: number
+          id?: string
+          igst_amount?: number
+          invoice_date?: string | null
+          invoice_number?: string | null
+          is_capex?: boolean
+          is_rcm?: boolean
+          itc_eligible?: boolean
+          itr_head?: string
+          notes?: string | null
+          payment_mode?: string
+          property_id?: string
+          sgst_amount?: number
+          source_cash_tx_id?: string | null
+          supply_type?: string
+          tds_amount?: number
+          total_amount?: number
+          updated_at?: string
+          updated_by?: string | null
+          vendor_gstin?: string | null
+          vendor_id?: string | null
+          vendor_name?: string | null
+          vendor_state_code?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "finance_expenses_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "finance_expenses_vendor_id_fkey"
+            columns: ["vendor_id"]
+            isOneToOne: false
+            referencedRelation: "vendors"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       external_bookings: {
         Row: {
@@ -2042,6 +2199,75 @@ export type Database = {
           },
           {
             foreignKeyName: "food_orders_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      gst_filing_periods: {
+        Row: {
+          arn_number: string | null
+          created_at: string
+          filed_at: string | null
+          filed_by: string | null
+          gstin: string | null
+          gstr2b_adjustment: number
+          id: string
+          itc_reversal: number
+          notes: string | null
+          ota_tcs_credit: number
+          period_month: string
+          property_id: string
+          rcm_tax: number
+          recognition_basis: string
+          snapshot: Json | null
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          arn_number?: string | null
+          created_at?: string
+          filed_at?: string | null
+          filed_by?: string | null
+          gstin?: string | null
+          gstr2b_adjustment?: number
+          id?: string
+          itc_reversal?: number
+          notes?: string | null
+          ota_tcs_credit?: number
+          period_month: string
+          property_id?: string
+          rcm_tax?: number
+          recognition_basis?: string
+          snapshot?: Json | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          arn_number?: string | null
+          created_at?: string
+          filed_at?: string | null
+          filed_by?: string | null
+          gstin?: string | null
+          gstr2b_adjustment?: number
+          id?: string
+          itc_reversal?: number
+          notes?: string | null
+          ota_tcs_credit?: number
+          period_month?: string
+          property_id?: string
+          rcm_tax?: number
+          recognition_basis?: string
+          snapshot?: Json | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "gst_filing_periods_property_id_fkey"
             columns: ["property_id"]
             isOneToOne: false
             referencedRelation: "properties"
@@ -3821,12 +4047,16 @@ export type Database = {
           code: string
           created_at: string
           email: string | null
+          gst_filing_frequency: string
+          gst_recognition_basis: string
           gstin: string | null
           id: string
           invoice_prefix: string
           legal_name: string | null
           name: string
+          pan: string | null
           phone: string | null
+          state_code: string | null
           updated_at: string
           upi_payee_name: string | null
           upi_vpa: string | null
@@ -3841,12 +4071,16 @@ export type Database = {
           code: string
           created_at?: string
           email?: string | null
+          gst_filing_frequency?: string
+          gst_recognition_basis?: string
           gstin?: string | null
           id: string
           invoice_prefix?: string
           legal_name?: string | null
           name: string
+          pan?: string | null
           phone?: string | null
+          state_code?: string | null
           updated_at?: string
           upi_payee_name?: string | null
           upi_vpa?: string | null
@@ -3860,12 +4094,16 @@ export type Database = {
           code?: string
           created_at?: string
           email?: string | null
+          gst_filing_frequency?: string
+          gst_recognition_basis?: string
           gstin?: string | null
           id?: string
           invoice_prefix?: string
           legal_name?: string | null
           name?: string
+          pan?: string | null
           phone?: string | null
+          state_code?: string | null
           updated_at?: string
           upi_payee_name?: string | null
           upi_vpa?: string | null
@@ -5361,11 +5599,14 @@ export type Database = {
           alt_phones: string[]
           contact_person: string
           created_at: string
+          gstin: string | null
           id: string
           maps_url: string | null
           name: string
           notes: string | null
+          pan: string | null
           phone: string
+          state_code: string | null
           updated_at: string
           user_id: string | null
           vendor_kind: string[]
@@ -5377,11 +5618,14 @@ export type Database = {
           alt_phones?: string[]
           contact_person: string
           created_at?: string
+          gstin?: string | null
           id?: string
           maps_url?: string | null
           name: string
           notes?: string | null
+          pan?: string | null
           phone: string
+          state_code?: string | null
           updated_at?: string
           user_id?: string | null
           vendor_kind?: string[]
@@ -5392,11 +5636,14 @@ export type Database = {
           alt_phones?: string[]
           contact_person?: string
           created_at?: string
+          gstin?: string | null
           id?: string
           maps_url?: string | null
           name?: string
           notes?: string | null
+          pan?: string | null
           phone?: string
+          state_code?: string | null
           updated_at?: string
           user_id?: string | null
           vendor_kind?: string[]
