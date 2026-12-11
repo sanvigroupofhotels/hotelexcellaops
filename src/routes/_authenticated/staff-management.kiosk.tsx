@@ -10,6 +10,7 @@ import { PermissionGate } from "@/components/permission-gate";
 import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
 import { getHrSettings, DEFAULT_HR_SETTINGS } from "@/lib/app-settings-api";
 import { haversineDistanceMeters } from "@/lib/payroll-engine";
+import { assertStaffKioskGeofence } from "@/lib/staff-geofence";
 import {
   listAttendance,
   listStaffHr,
@@ -234,12 +235,14 @@ function FaceKioskPage() {
       if (opts.method === "kiosk_face" && livenessRequired && !liveness?.passed) {
         throw new Error("Liveness check not yet passed — blink once or move slightly in front of camera");
       }
-      if (hrSettings.geo_fence_enabled && gps && !gps.verified) {
-        throw new Error(`Outside property geo-fence (${gps.distanceMeters}m > ${hrSettings.geo_radius_meters}m allowed)`);
-      }
-      if (hrSettings.geo_fence_enabled && !gps && opts.method === "kiosk_face") {
-        throw new Error("GPS location required for geo-fenced attendance");
-      }
+      const needsGeofence = opts.staffRow.geofence_required ?? true;
+      assertStaffKioskGeofence({
+        geoFenceEnabled: hrSettings.geo_fence_enabled,
+        geoRadiusMeters: hrSettings.geo_radius_meters,
+        staffGeofenceRequired: needsGeofence,
+        gps,
+        method: opts.method,
+      });
 
       const selfieFile = videoRef.current && cameraReady ? await captureVideoFrameAsFile(videoRef.current) : null;
       const existing = attByStaffId.get(opts.staffRow.id) ?? null;
@@ -257,7 +260,7 @@ function FaceKioskPage() {
         selfieFile,
         lat: gps?.lat ?? null,
         lng: gps?.lng ?? null,
-        geoVerified: gps?.verified ?? false,
+        geoVerified: needsGeofence ? (gps?.verified ?? false) : true,
         faceDistance: opts.distance ?? null,
       });
 
