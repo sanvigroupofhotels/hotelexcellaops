@@ -386,6 +386,13 @@
       "when": 1797100000001,
       "tag": "0054_activate_merged_kitchen_release",
       "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797100000002,
+      "tag": "0055_audit_log_soft_delete",
+      "breakpoints": true
     }
   ]
 }
