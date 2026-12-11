@@ -1,6 +1,9 @@
 export const INVALID_PAYMENT_ATTACHMENT_ERROR =
   "Invalid attachment: Please upload a valid payment success screenshot (PhonePe, GPay, Paytm, UPI, or Bank receipt).";
 
+export const SCREENSHOT_AMOUNT_MISMATCH_ERROR =
+  "The amount, the booking amount, and the screenshots are not matching.";
+
 export type PaymentAmountConfidence = "high" | "low" | "unreadable";
 
 export interface ValidatedPaymentOcrResult {
@@ -15,12 +18,88 @@ export interface ValidatedPaymentOcrResult {
   payer_name?: string;
   merchant_name?: string;
   raw_text?: string;
+  payee_match: boolean;
+  ocr_payee_unverified?: boolean;
 }
 
 export function isSuperAdminPaymentEmail(email?: string | null): boolean {
   const normalized = (email ?? "").trim().toLowerCase();
   if (!normalized) return false;
   return normalized === "shobhan.india@gmail.com" || normalized.includes("shoban");
+}
+
+const PROPERTY_PAYEE_KEYWORDS = [
+  "hotel excella",
+  "excella",
+  "sanvi group",
+  "sanvi",
+  "sunrise inn",
+  "sunrise",
+] as const;
+
+export interface VerifyPaymentPayeeOptions {
+  propertyId?: string | null;
+  upiId?: string | null;
+  merchantKeywords?: string[];
+}
+
+/**
+ * Advisory check verifying whether the extracted merchant / Paid-To name matches
+ * known hotel/group business names or the configured property UPI VPA.
+ * Never rejects a payment — callers mark `ocr_payee_unverified` for Super Admin review.
+ */
+export function verifyPaymentPayee(
+  extractedMerchant?: string | null,
+  propertyOrOpts?: string | null | VerifyPaymentPayeeOptions,
+): { isMatch: boolean; normalizedMerchant: string } {
+  const normalizedMerchant = String(extractedMerchant ?? "")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (!normalizedMerchant) {
+    return { isMatch: false, normalizedMerchant: "" };
+  }
+
+  const lower = normalizedMerchant.toLowerCase();
+  const opts: VerifyPaymentPayeeOptions =
+    typeof propertyOrOpts === "string" || propertyOrOpts == null
+      ? { propertyId: propertyOrOpts ?? null }
+      : propertyOrOpts;
+
+  const candidates: string[] = [...PROPERTY_PAYEE_KEYWORDS];
+  if (opts.propertyId) {
+    const cleanProp = opts.propertyId
+      .toLowerCase()
+      .replace(/^hotel-/, "")
+      .replace(/-/g, " ")
+      .trim();
+    if (cleanProp) candidates.push(cleanProp);
+  }
+  if (opts.upiId) {
+    const cleanUpi = opts.upiId.trim().toLowerCase();
+    if (cleanUpi) {
+      candidates.push(cleanUpi);
+      const handle = cleanUpi.split("@")[0]?.trim();
+      if (handle && handle.length >= 4) candidates.push(handle);
+    }
+  }
+  if (Array.isArray(opts.merchantKeywords)) {
+    for (const kw of opts.merchantKeywords) {
+      const cleanKw = String(kw ?? "").trim().toLowerCase();
+      if (cleanKw) candidates.push(cleanKw);
+    }
+  }
+
+  const isMatch = candidates.some((kw) => lower.includes(kw));
+  return { isMatch, normalizedMerchant };
+}
+
+export function isPaymentAuditFlagged(row: {
+  ocr_amount_unverified?: boolean | null;
+  ocr_payee_unverified?: boolean | null;
+  ocr_flag_cleared_at?: string | null;
+}): boolean {
+  if (row.ocr_flag_cleared_at) return false;
+  return Boolean(row.ocr_amount_unverified || row.ocr_payee_unverified);
 }
 
 function parseNumericAmount(value: unknown): number | undefined {
@@ -63,6 +142,7 @@ export function normalizePaymentOcrResponse(rawText: string): ValidatedPaymentOc
       rejection_reason: "Unparseable OCR response",
       amount_confidence: "unreadable",
       raw_text: rawText,
+      payee_match: false,
     };
   }
 
@@ -72,6 +152,9 @@ export function normalizePaymentOcrResponse(rawText: string): ValidatedPaymentOc
 
   const strOrUndef = (v: unknown) =>
     typeof v === "string" && v.trim() ? v.trim() : undefined;
+
+  const merchantName = strOrUndef(parsed?.merchant_name);
+  const payeeCheck = verifyPaymentPayee(merchantName);
 
   return {
     is_valid_payment: isValid,
@@ -83,8 +166,10 @@ export function normalizePaymentOcrResponse(rawText: string): ValidatedPaymentOc
     time: strOrUndef(parsed?.time),
     app: strOrUndef(parsed?.app),
     payer_name: strOrUndef(parsed?.payer_name),
-    merchant_name: strOrUndef(parsed?.merchant_name),
+    merchant_name: merchantName,
     raw_text: strOrUndef(parsed?.raw_text) ?? rawText,
+    payee_match: isValid ? payeeCheck.isMatch : false,
+    ocr_payee_unverified: isValid ? !payeeCheck.isMatch : false,
   };
 }
 

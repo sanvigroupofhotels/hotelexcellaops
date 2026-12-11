@@ -156,16 +156,25 @@ export async function submitNewBooking(input: SubmitNewBookingInput): Promise<Su
   if (input.advance && input.advance.amount > 0) {
     const { createBookingPayment } = await import("@/lib/booking-payments-api");
     const { data: { user } } = await supabase.auth.getUser();
-    const collectedBy = (input.advance as any).collected_by?.trim()
+    const adv: any = input.advance;
+    const collectedBy = adv.collected_by?.trim()
       || (user?.user_metadata as any)?.display_name || user?.email || "Front Desk";
     await createBookingPayment({
       booking_id: booking.id,
       customer_id: booking.customer_id,
+      property_id: (booking as any).property_id ?? null,
       amount: input.advance.amount,
       payment_mode: input.advance.payment_mode,
       collected_by: collectedBy,
-      notes: `Initial advance · ${booking.booking_reference}`,
-      skip_screenshot_check: true,
+      utr: adv.utr ?? null,
+      paid_to: adv.paid_to ?? null,
+      notes: adv.notes ?? `Initial advance · ${booking.booking_reference}`,
+      ...(adv.ocr_image_path !== undefined ? { ocr_image_path: adv.ocr_image_path } : {}),
+      ...(adv.ocr_extracted_text !== undefined ? { ocr_extracted_text: adv.ocr_extracted_text } : {}),
+      ...(adv.ocr_data !== undefined ? { ocr_data: adv.ocr_data } : {}),
+      ...(adv.ocr_amount_unverified !== undefined ? { ocr_amount_unverified: adv.ocr_amount_unverified } : {}),
+      ...(adv.ocr_payee_unverified !== undefined ? { ocr_payee_unverified: adv.ocr_payee_unverified } : {}),
+      ...(adv.ocr_extracted_payee !== undefined ? { ocr_extracted_payee: adv.ocr_extracted_payee } : {}),
     });
   }
 

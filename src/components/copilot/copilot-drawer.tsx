@@ -142,7 +142,17 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
         {op.imageData && (
           <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 p-1.5">
             <img src={op.imageData} alt="Payment receipt preview" className="h-12 w-12 rounded object-cover border border-border" />
-            <span className="text-xs text-muted-foreground">Payment screenshot attached (stored on folio)</span>
+            <span className="text-xs text-muted-foreground">Payment screenshot verified</span>
+          </div>
+        )}
+        {op.needsScreenshot && (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-300">
+            Payment screenshot required for non-Cash mode. Please attach a valid receipt image.
+          </div>
+        )}
+        {op.advisoryWarning && (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-300">
+            ⚠️ {op.advisoryWarning}
           </div>
         )}
         <div className="text-xs text-muted-foreground">Balance due {inr(op.balance)}</div>
@@ -286,7 +296,7 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
             <Button size="sm" disabled={busy} onClick={() => run({})}>{busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm Check-Out</Button>
           ))}
           {op.kind === "payment" && (
-            <Button size="sm" disabled={busy || !(Number(amount) > 0)} onClick={() => void run({ amount: Number(amount), mode, utr })}>
+            <Button size="sm" disabled={busy || !(Number(amount) > 0) || (Boolean(op.needsScreenshot) && mode.trim().toLowerCase() !== "cash")} onClick={() => void run({ amount: Number(amount), mode, utr })}>
               {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm {amount ? inr(Number(amount)) : ""} Payment
             </Button>
           )}
@@ -446,7 +456,7 @@ export class CopilotErrorBoundary extends Component<
   }
 }
 
-export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: () => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
+export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (opts?: { allowZeroAdvanceFallback?: boolean }) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
   const [busy, setBusy] = useState(false);
   const p = m.preview;
   if (!p) return null;
@@ -512,6 +522,17 @@ export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMes
           Advance {inr(advancePaid)}{p.advanceMode ? ` (${p.advanceMode})` : ""} · <span className="text-foreground font-medium">Balance Due {inr(balanceDue)}</span>
         </div>
       )}
+      {p.advanceVerification?.advisoryWarning && (
+        <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-300">
+          ⚠️ {p.advanceVerification.advisoryWarning}
+        </div>
+      )}
+      {p.needsPaymentScreenshot && m.status !== "created" && m.status !== "dismissed" && (
+        <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-300 space-y-1">
+          <div className="font-medium">Payment screenshot required to record ₹{advancePaid.toLocaleString("en-IN")} advance</div>
+          <div>Attach the receipt in chat or proceed with ₹0 advance and full balance due.</div>
+        </div>
+      )}
       {dups.length > 0 && m.status !== "created" && m.status !== "dismissed" && (
         <div role="alert" className="rounded-lg border border-gold/50 bg-gold/10 p-2 text-xs space-y-1">
           <div className="font-semibold text-gold">Guest already has an active stay for overlapping dates</div>
@@ -528,11 +549,18 @@ export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMes
       ) : m.status === "dismissed" ? (
         <div className="text-xs text-muted-foreground">Dismissed</div>
       ) : (
-        <div className="flex gap-2 pt-1">
-          <Button size="sm" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm(); } finally { setBusy(false); } }}>
-            {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
-            {dups.length ? "Proceed Anyway & Create" : isGroup ? "Confirm & Create Group Booking" : "Confirm & Create"}
-          </Button>
+        <div className="flex flex-wrap gap-2 pt-1">
+          {p.needsPaymentScreenshot ? (
+            <Button size="sm" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm({ allowZeroAdvanceFallback: true }); } finally { setBusy(false); } }}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+              Create with ₹0 Advance
+            </Button>
+          ) : (
+            <Button size="sm" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm(); } finally { setBusy(false); } }}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+              {dups.length ? "Proceed Anyway & Create" : isGroup ? "Confirm & Create Group Booking" : "Confirm & Create"}
+            </Button>
+          )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>Cancel</Button>
         </div>
       )}
@@ -734,9 +762,9 @@ export function CopilotDrawer() {
                         m={m}
                         onDismiss={() => c.dismissPreview(m.id)}
                         onOpen={() => setOpen(false)}
-                        onConfirm={async () => {
+                        onConfirm={async (opts) => {
                           try {
-                            await c.confirmPreview(m.id);
+                            await c.confirmPreview(m.id, opts);
                             qc.invalidateQueries();
                             toast.success("Booking created");
                           } catch (e: any) { toast.error(e?.message ?? "Could not create booking"); }

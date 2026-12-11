@@ -19,6 +19,8 @@ import { useCheckInController } from "@/lib/check-in-flow";
 import { useChargeCategories } from "@/hooks/use-charge-categories";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { useUserRole } from "@/hooks/use-role";
+import { useAuth } from "@/lib/auth";
+import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { groupStayAssignments, groupStayItems } from "@/lib/stay-segments";
 import { useInHouseItems } from "@/lib/in-house";
@@ -182,7 +184,27 @@ function HomePage() {
   // Front-office / housekeeping must not see management financials (revenue,
   // collections). Admin and owner continue to see the full metric set.
   const { role } = useUserRole();
+  const { user } = useAuth();
   const isFrontOffice = role === "fo_staff" || role === "housekeeping";
+  const isSuperAdmin = isSuperAdminPaymentEmail(user?.email);
+
+  const { data: unverifiedPaymentsCount = 0 } = useQuery({
+    queryKey: ["unverified-payments-count", activePropertyId],
+    enabled: isSuperAdmin,
+    staleTime: 30_000,
+    queryFn: async () => {
+      let q = activePropertyId
+        ? supabase
+            .from("booking_payments" as any)
+            .select("id, bookings!inner(property_id)", { count: "exact", head: true })
+            .eq("bookings.property_id", activePropertyId)
+        : supabase.from("booking_payments" as any).select("id", { count: "exact", head: true });
+      const { count } = await q
+        .or("ocr_amount_unverified.eq.true,ocr_payee_unverified.eq.true")
+        .is("ocr_flag_cleared_at", null);
+      return count ?? 0;
+    },
+  });
 
   // Cards: counts render plain numbers (no ₹), currency cards opt-in.
   const stats: Array<{ label: string; value: number; icon: any; emoji: string; to: string; currency?: boolean }> = [
@@ -258,6 +280,15 @@ function HomePage() {
               </Link>
             </p>
           </div>
+          {isSuperAdmin && unverifiedPaymentsCount > 0 && (
+            <Link
+              to={"/reporting/payments" as any}
+              search={{ filter: "unverified" } as any}
+              className="inline-flex items-center gap-1.5 self-start md:self-center rounded-full border border-amber-500/50 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-300 hover:bg-amber-500/25 transition"
+            >
+              ⚠️ {unverifiedPaymentsCount} Unverified Payment{unverifiedPaymentsCount === 1 ? "" : "s"} Pending Review
+            </Link>
+          )}
         </motion.section>
 
         {/* Quick actions */}

@@ -6,6 +6,8 @@ import {
   createBookingPayment, updateBookingPayment, replacePaymentAttachment,
   signedAttachmentUrl, isSuperAdminPaymentExempt, isCashPaymentMode, PAYMENT_MODES, type BookingPaymentRow,
 } from "@/lib/booking-payments-api";
+import { verifyPaymentPayee } from "@/lib/payment-ocr-validation";
+import { useActivePropertyId } from "@/context/property-context";
 import { useAuth } from "@/lib/auth";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
@@ -42,6 +44,7 @@ export function AddBookingPaymentModal({
   });
   const activeUser = fetchedUser ?? authCtxUser;
   const isSuperAdmin = isSuperAdminPaymentExempt(activeUser?.email);
+  const activePropertyId = useActivePropertyId();
   const currentStaff = useCurrentStaff();
   const { modes: paymentModes } = usePaymentModes({ purpose: isEdit ? "reporting" : "collection" });
 
@@ -89,6 +92,11 @@ export function AddBookingPaymentModal({
     !!ocrImagePath &&
     !!ocrOriginal &&
     ocrOriginal.amount_confidence !== "high";
+  const payeeVerification =
+    !isEdit && !!ocrImagePath && ocrOriginal?.is_valid_payment === true
+      ? verifyPaymentPayee(ocrOriginal.merchant_name, { propertyId: activePropertyId })
+      : null;
+  const isPayeeUnverified = Boolean(payeeVerification && !payeeVerification.isMatch);
 
   const handleClearedOcr = () => {
     setOcrImagePath(null);
@@ -145,6 +153,8 @@ export function AddBookingPaymentModal({
       ocr_data: ocrOriginal as any,
       ocr_corrections: Object.keys(corrections).length ? corrections : null,
       ocr_amount_unverified: isAmountUnverified,
+      ocr_payee_unverified: isPayeeUnverified,
+      ocr_extracted_payee: payeeVerification?.normalizedMerchant || ocrOriginal?.merchant_name || null,
       ocr_verified_at: ocrOriginal?.is_valid_payment === true ? new Date().toISOString() : null,
     };
   };
@@ -173,6 +183,8 @@ export function AddBookingPaymentModal({
         ocr_data: (extras as any).ocr_data,
         ocr_corrections: (extras as any).ocr_corrections,
         ocr_amount_unverified: (extras as any).ocr_amount_unverified,
+        ocr_payee_unverified: (extras as any).ocr_payee_unverified,
+        ocr_extracted_payee: (extras as any).ocr_extracted_payee,
         ocr_verified_at: (extras as any).ocr_verified_at,
       });
       return row;
@@ -282,6 +294,14 @@ export function AddBookingPaymentModal({
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
                 <span>
                   Amount unverified by AI — please double-check. This payment will be flagged for audit review.
+                </span>
+              </p>
+            )}
+            {isPayeeUnverified && (
+              <p className="flex items-start gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-300">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                <span>
+                  Advisory: Payment payee &lsquo;{payeeVerification?.normalizedMerchant || "Unknown"}&rsquo; does not match hotel account. Flagged for Super Admin audit.
                 </span>
               </p>
             )}

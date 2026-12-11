@@ -26,6 +26,13 @@ import { toLocalYMD } from "@/lib/utils";
 import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { cleanVoiceTranscript } from "@/lib/copilot-voice-cleanup";
+import { useAuth } from "@/lib/auth";
+import { extractPaymentDetails } from "@/lib/payment-ocr.functions";
+import {
+  COPILOT_MISSING_SCREENSHOT_PROMPT,
+  verifyCopilotPaymentScreenshot,
+} from "@/lib/copilot-payment-verification";
+import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 
 export type WalkInAttachedDoc = {
   docType: string;
@@ -153,6 +160,8 @@ export function useCopilotChat() {
   const recRef = useRef<any>(null);
   const loaded = useRef(false);
   const parse = useServerFn(copilotParse);
+  const extractOcrFn = useServerFn(extractPaymentDetails);
+  const { user: authUser } = useAuth();
   const [voiceOn, setVoiceOn] = useState(false);
   const langRef = useRef(lang); langRef.current = lang;
   const voiceRef = useRef(voiceOn); voiceRef.current = voiceOn;
@@ -266,13 +275,14 @@ export function useCopilotChat() {
       setDraft(mergedDraft);
       const isReady = !!(r.ready || (mergedDraft?.guest_name && mergedDraft?.phone?.length === 10 && (mergedDraft?.legs?.length || (mergedDraft?.check_in && mergedDraft?.check_out && (mergedDraft?.agreed_total != null || mergedDraft?.agreed_rate != null)))));
       let preview: CopilotPreviewWithDoc | undefined;
+      let extraReplyNote = "";
       if (isReady && mergedDraft) {
         try {
           const built = await buildCopilotPreview(mergedDraft, {
             propertyId: concretePropertyId,
             roomCategories: roomCategoryNames,
           });
-          preview = img && mergedDraft.doc_type
+          let nextPreview: CopilotPreviewWithDoc = img && mergedDraft.doc_type
             ? {
                 ...built,
                 attachedIdDoc: {
@@ -285,18 +295,51 @@ export function useCopilotChat() {
                 },
               }
             : built;
+
+          if (built.advancePaid > 0 && !mergedDraft.doc_type) {
+            const verifyRes = await verifyCopilotPaymentScreenshot({
+              imageData: img ?? null,
+              paymentMode: built.advanceMode ?? "UPI",
+              expectedAmount: built.advancePaid,
+              propertyId: concretePropertyId,
+              userEmail: authUser?.email ?? null,
+              extractOcr: ({ imageData }) => extractOcrFn({ data: { imageData } }) as any,
+            });
+            if (verifyRes.needsScreenshot) {
+              nextPreview = {
+                ...nextPreview,
+                needsPaymentScreenshot: true,
+                attachedPaymentImage: null,
+                advanceVerification: verifyRes,
+              };
+              extraReplyNote = ` ${verifyRes.promptMessage || COPILOT_MISSING_SCREENSHOT_PROMPT}`;
+            } else {
+              nextPreview = {
+                ...nextPreview,
+                needsPaymentScreenshot: false,
+                attachedPaymentImage: img ?? null,
+                advanceVerification: verifyRes,
+              };
+              if (verifyRes.advisoryWarning) {
+                extraReplyNote = ` ⚠️ ${verifyRes.advisoryWarning}`;
+              }
+            }
+          }
+
+          preview = nextPreview;
         } catch (e: any) {
-          push({ role: "assistant", text: `Couldn't check availability: ${e?.message ?? e}` });
+          push({ role: "assistant", text: e?.message ?? `Couldn't verify booking: ${e}` });
+          return;
         }
       }
       const dupNote = preview?.duplicates?.length ? " Note: an active booking already exists for this guest on overlapping dates. You can review it or proceed anyway." : "";
-      push({ role: "assistant", text: (r.reply || (preview ? "Here's the booking. Tap Confirm to create." : "Okay.")) + dupNote, preview, status: preview ? "pending" : undefined });
+      push({ role: "assistant", text: (r.reply || (preview ? "Here's the booking. Tap Confirm to create." : "Okay.")) + extraReplyNote + dupNote, preview, status: preview ? "pending" : undefined });
     } catch (e: any) {
       push({ role: "assistant", text: `Sorry, something went wrong: ${e?.message ?? "try again"}` });
     } finally {
       setThinking(false);
     }
-  }, [messages, draft, active, thinking, parse, activePropertyId, activeProperty?.name, activeProperty?.booking_prefix, roomCategoryNames.join("|")]);
+  }, [messages, draft, active, thinking, parse, extractOcrFn, authUser?.email, activePropertyId, activeProperty?.name, activeProperty?.booking_prefix, roomCategoryNames.join("|")]);
 
   /** Resolve target booking, then show an update preview card. */
   const runUpdate = async (u: CopilotUpdate, reply?: string) => {
@@ -325,9 +368,31 @@ export function useCopilotChat() {
         case "check_out":
           op = await buildCheckOutPreview(id);
           break;
-        case "payment":
-          op = await buildPaymentPreview(id, o.amount ?? null, o.mode ?? null, o.utr ?? null, o.image_data ?? imageData ?? null);
+        case "payment": {
+          const payImg = o.image_data ?? imageData ?? null;
+          const verification = await verifyCopilotPaymentScreenshot({
+            imageData: payImg,
+            paymentMode: o.mode ?? "UPI",
+            expectedAmount: Number(o.amount ?? 0),
+            propertyId: resolveConcretePropertyId(activePropertyId),
+            userEmail: authUser?.email ?? null,
+            extractOcr: ({ imageData }) => extractOcrFn({ data: { imageData } }) as any,
+          });
+          op = await buildPaymentPreview(
+            id,
+            o.amount ?? null,
+            o.mode ?? null,
+            o.utr ?? null,
+            payImg,
+            verification,
+          );
+          if (verification.needsScreenshot && !isSuperAdminPaymentEmail(authUser?.email)) {
+            reply = verification.promptMessage || COPILOT_MISSING_SCREENSHOT_PROMPT;
+          } else if (verification.advisoryWarning) {
+            reply = `${reply || "Please review and confirm."} ⚠️ ${verification.advisoryWarning}`;
+          }
           break;
+        }
         case "guest_id_doc":
           op = await buildGuestIdPreview(id, {
             doc_type: o.doc_type,
@@ -412,7 +477,7 @@ export function useCopilotChat() {
   ) => {
     const msg = messages.find((m) => m.id === msgId);
     if (!msg?.stay) return;
-    await executeStayOp(msg.stay, opts, qc);
+    await executeStayOp(msg.stay, { ...opts, userEmail: authUser?.email ?? null }, qc);
     setMessages((prev) =>
       prev.map((m) => (m.id === msgId ? { ...m, status: "applied", bookingId: msg.stay!.bookingId ?? undefined } : m)),
     );
@@ -462,10 +527,22 @@ export function useCopilotChat() {
     push({ role: "assistant", text: `Updated ${msg.update.guest_name}'s booking.` });
   }, [messages, qc]);
 
-  const confirmPreview = useCallback(async (id: string) => {
+  const confirmPreview = useCallback(async (id: string, opts?: { allowZeroAdvanceFallback?: boolean }) => {
     const msg = messages.find((m) => m.id === id);
     if (!msg?.preview) return;
-    const b = await createCopilotBooking(msg.preview);
+    const effectivePreview: CopilotPreviewWithDoc = opts?.allowZeroAdvanceFallback
+      ? {
+          ...msg.preview,
+          advancePaid: 0,
+          balanceDue: msg.preview.grandTotal ?? msg.preview.total ?? 0,
+          needsPaymentScreenshot: false,
+        }
+      : msg.preview;
+    const b = await createCopilotBooking(effectivePreview, {
+      allowZeroAdvanceFallback: opts?.allowZeroAdvanceFallback,
+      userEmail: authUser?.email ?? null,
+      extractOcr: ({ imageData }) => extractOcrFn({ data: { imageData } }) as any,
+    });
     let docAttachedNote = "";
     const idDoc = msg.preview.attachedIdDoc;
     if (idDoc?.imageData && b?.id) {

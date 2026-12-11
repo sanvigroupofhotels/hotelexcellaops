@@ -9,19 +9,21 @@ import {
  * Extract and verify payment details from a UPI / payment-app screenshot or bank receipt
  * using Lovable AI Gateway (Gemini 2.5 Flash, vision).
  *
- * Input: bucket path of the uploaded screenshot (payment-screenshots bucket).
+ * Input: either `imagePath` (bucket path in `payment-screenshots`) or `imageData`
+ * (compressed base64 data URL from Copilot chat).
  * Validation: strictly verifies the image is a completed payment receipt (PhonePe, GPay,
  *             Paytm, BHIM, Bank debit advice, POS card slip, IMPS/NEFT). If invalid,
- *             removes the uploaded file and throws a descriptive rejection error.
+ *             removes any uploaded bucket file and throws a descriptive rejection error.
  *
- * The handler NEVER auto-saves payment records. Caller pre-fills the form and enforces
- * amount locking when `amount_confidence === "high"`.
+ * The handler NEVER auto-saves payment records.
  */
 export const extractPaymentDetails = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((data: { imagePath: string }) => {
-    if (!data?.imagePath || typeof data.imagePath !== "string") {
-      throw new Error("imagePath is required");
+  .inputValidator((data: { imagePath?: string; imageData?: string }) => {
+    const hasPath = typeof data?.imagePath === "string" && data.imagePath.trim().length > 0;
+    const hasDataUrl = typeof data?.imageData === "string" && data.imageData.trim().startsWith("data:image/");
+    if (!hasPath && !hasDataUrl) {
+      throw new Error("imagePath or imageData is required");
     }
     return data;
   })
@@ -31,14 +33,19 @@ export const extractPaymentDetails = createServerFn({ method: "POST" })
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    // Pull bytes from the private bucket (server-side; service role can read).
-    const dl = await supabaseAdmin.storage.from("payment-screenshots").download(data.imagePath);
-    if (dl.error || !dl.data) {
-      throw new Error(`Could not read screenshot: ${dl.error?.message ?? "not found"}`);
+    let dataUrl: string;
+    if (data.imagePath) {
+      // Pull bytes from the private bucket (server-side; service role can read).
+      const dl = await supabaseAdmin.storage.from("payment-screenshots").download(data.imagePath);
+      if (dl.error || !dl.data) {
+        throw new Error(`Could not read screenshot: ${dl.error?.message ?? "not found"}`);
+      }
+      const buf = Buffer.from(await dl.data.arrayBuffer());
+      const mime = dl.data.type || "image/jpeg";
+      dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
+    } else {
+      dataUrl = data.imageData!.trim();
     }
-    const buf = Buffer.from(await dl.data.arrayBuffer());
-    const mime = dl.data.type || "image/jpeg";
-    const dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
 
     const systemPrompt = `You are a strict financial receipt verification & OCR engine for an Indian hotel PMS.
 Inspect the image and classify whether it is a genuine, COMPLETED Indian payment confirmation screenshot or receipt:
@@ -95,13 +102,15 @@ Rules:
 
     const extracted = normalizePaymentOcrResponse(text);
     if (!extracted.is_valid_payment) {
-      await supabaseAdmin.storage.from("payment-screenshots").remove([data.imagePath]).catch(() => {});
+      if (data.imagePath) {
+        await supabaseAdmin.storage.from("payment-screenshots").remove([data.imagePath]).catch(() => {});
+      }
       assertValidPaymentOcrResult(extracted);
     }
 
     return {
       extracted,
       raw_text: text,
-      image_path: data.imagePath,
+      image_path: data.imagePath ?? null,
     };
   });

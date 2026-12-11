@@ -176,6 +176,49 @@ export function emitPaymentReceived(p: {
   });
 }
 
+export function emitUnverifiedPaymentAlert(p: {
+  payment_id: string;
+  booking_id: string;
+  booking_reference?: string | null;
+  amount: number;
+  payment_mode: string;
+  collected_by: string;
+  ocr_amount_unverified?: boolean;
+  ocr_payee_unverified?: boolean;
+  ocr_extracted_payee?: string | null;
+  property_id?: string | null;
+  target_user_id?: string | null;
+}) {
+  const property_id = resolveNotificationPropertyId(p.property_id);
+  const bookingRef = p.booking_reference || p.booking_id.slice(0, 8);
+  const flagReason = p.ocr_payee_unverified
+    ? `mismatched payee${p.ocr_extracted_payee ? ` ("${p.ocr_extracted_payee}")` : ""}`
+    : "unverified amount";
+
+  return emitNotification({
+    type: "payment_received",
+    title: `⚠️ Unverified Payment Alert · ${bookingRef}`,
+    body: `₹${p.amount} ${p.payment_mode} recorded by ${p.collected_by} with ${flagReason}. Tap to review.`,
+    entity_type: "payment",
+    entity_id: p.payment_id,
+    entity_reference: bookingRef,
+    priority: "high",
+    audience_role: "super_admin",
+    user_id: p.target_user_id ?? null,
+    propertyId: property_id,
+    metadata: {
+      booking_id: p.booking_id,
+      payment_id: p.payment_id,
+      property_id,
+      unverified: true,
+      ocr_amount_unverified: !!p.ocr_amount_unverified,
+      ocr_payee_unverified: !!p.ocr_payee_unverified,
+      ocr_extracted_payee: p.ocr_extracted_payee ?? null,
+      target_email: "shobhan.india@gmail.com",
+    },
+  });
+}
+
 export function emitComplaintCreated(c: {
   id: string;
   complaint_number?: string | null;

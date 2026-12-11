@@ -22,6 +22,14 @@ import { getActivePropertyIdSnapshot, resolveConcretePropertyId } from "@/contex
 import type { LineItem } from "@/components/line-items-editor";
 import { checkBookingDuplicates, type DuplicateBookingMatch } from "@/lib/booking-duplicates-api";
 import { billableStayDays, DAY_USE_DEPARTURE_TIME, isDayUse, stayTimeISO } from "@/lib/day-use";
+import { supabase } from "@/integrations/supabase/client";
+import {
+  COPILOT_MISSING_SCREENSHOT_PROMPT,
+  verifyCopilotPaymentScreenshot,
+  type CopilotPaymentVerificationResult,
+} from "@/lib/copilot-payment-verification";
+import { isSuperAdminPaymentEmail, type ValidatedPaymentOcrResult } from "@/lib/payment-ocr-validation";
+import { compressUploadImage } from "@/lib/compress-upload-image";
 
 export type CopilotLegCheck = {
   check_in: string;
@@ -75,6 +83,9 @@ export type CopilotPreview = {
   legChecks: CopilotLegCheck[];
   shortage: boolean;
   roomSummary: string;
+  needsPaymentScreenshot?: boolean;
+  attachedPaymentImage?: string | null;
+  advanceVerification?: CopilotPaymentVerificationResult | null;
 };
 
 const MONTHS: Record<string, number> = {
@@ -578,7 +589,17 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
   };
 }
 
-export async function createCopilotBooking(pv: CopilotPreview) {
+export async function createCopilotBooking(
+  pv: CopilotPreview,
+  opts?: {
+    allowZeroAdvanceFallback?: boolean;
+    userEmail?: string | null;
+    extractOcr?: (input: { imageData: string }) => Promise<{
+      extracted: Partial<ValidatedPaymentOcrResult>;
+      raw_text?: string;
+    }>;
+  },
+) {
   if (pv.shortage) {
     const firstShort = pv.legChecks.find((c) => !c.ok);
     if (firstShort) {
@@ -588,6 +609,54 @@ export async function createCopilotBooking(pv: CopilotPreview) {
   const propertyId = getActivePropertyIdSnapshot();
   const s = await getPaymentSettings(propertyId).catch(() => DEFAULT_PAYMENT_SETTINGS);
   const d = pv.draft;
+
+  let effectiveAdvance = pv.advancePaid;
+  let effectiveMode = pv.advanceMode || "UPI";
+  let ocrImagePath: string | null = null;
+  let verification: CopilotPaymentVerificationResult | null = pv.advanceVerification ?? null;
+
+  if (effectiveAdvance > 0) {
+    const isCash = effectiveMode.trim().toLowerCase() === "cash";
+    const isSuperAdmin = isSuperAdminPaymentEmail(opts?.userEmail);
+    const hasAttachedImg = Boolean(pv.attachedPaymentImage?.startsWith("data:image/"));
+
+    if (!verification && (!isCash && !isSuperAdmin || hasAttachedImg)) {
+      verification = await verifyCopilotPaymentScreenshot({
+        imageData: pv.attachedPaymentImage ?? null,
+        paymentMode: effectiveMode,
+        expectedAmount: effectiveAdvance,
+        propertyId,
+        userEmail: opts?.userEmail,
+        upiId: (s as any).upi_id ?? null,
+        extractOcr: opts?.extractOcr,
+      });
+    }
+
+    if (verification?.needsScreenshot) {
+      if (opts?.allowZeroAdvanceFallback) {
+        effectiveAdvance = 0;
+      } else {
+        throw new Error(verification.promptMessage || COPILOT_MISSING_SCREENSHOT_PROMPT);
+      }
+    }
+
+    if (effectiveAdvance > 0 && hasAttachedImg && (supabase as any)?.storage?.from) {
+      try {
+        const res = await fetch(pv.attachedPaymentImage!);
+        const blob = await res.blob();
+        const rawFile = new File([blob], "copilot-advance-receipt.jpg", { type: blob.type || "image/jpeg" });
+        const compressed = await compressUploadImage(rawFile);
+        const path = `_copilot/${crypto.randomUUID()}.jpg`;
+        const up = await supabase.storage
+          .from("payment-screenshots")
+          .upload(path, compressed, { cacheControl: "3600", upsert: false, contentType: compressed.type || "image/jpeg" });
+        if (!up.error) ocrImagePath = path;
+      } catch {
+        // Storage upload best-effort when running under mocked environments without storage
+      }
+    }
+  }
+
   const { booking } = await submitNewBooking({
     linkedCustomerId: null,
     forceNew: false,
@@ -625,7 +694,23 @@ export async function createCopilotBooking(pv: CopilotPreview) {
       part_payment_value: s.default_part_percent,
     },
     items: pv.items,
-    advance: pv.advancePaid > 0 ? { amount: pv.advancePaid, payment_mode: pv.advanceMode || "UPI" } : undefined,
+    advance: effectiveAdvance > 0
+      ? {
+          amount: effectiveAdvance,
+          payment_mode: effectiveMode,
+          ...(verification?.ocrData?.txn_id ? { utr: verification.ocrData.txn_id } : {}),
+          ...(verification?.ocrData?.merchant_name ? { paid_to: verification.ocrData.merchant_name } : {}),
+          ...(ocrImagePath ? { ocr_image_path: ocrImagePath } : {}),
+          ...(verification?.ocrRawText ? { ocr_extracted_text: verification.ocrRawText } : {}),
+          ...(verification?.ocrData ? { ocr_data: verification.ocrData } : {}),
+          ...(verification ? {
+            ocr_amount_unverified: verification.ocrAmountUnverified,
+            ocr_payee_unverified: verification.ocrPayeeUnverified,
+            ocr_extracted_payee: verification.ocrExtractedPayee,
+          } : {}),
+        }
+      : undefined,
   });
+
   return booking;
 }
