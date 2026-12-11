@@ -5,7 +5,7 @@ import { hasAdministratorAccess } from "@/lib/access-policy";
 
 // Username: any non-empty trimmed string. No character/length restrictions per admin policy.
 const USERNAME_Z = z.string().trim().min(1).max(255);
-const ACTIVE_ROLES_Z = z.enum(["admin", "owner", "fo_staff", "housekeeping"]);
+const ACTIVE_ROLES_Z = z.enum(["admin", "owner", "fo_staff", "housekeeping", "kitchen"]);
 
 /** Synthesized login-email domain for username-only users (per approved design §10). */
 const SYNTH_EMAIL_DOMAIN = "hotelexcella.in";
@@ -33,6 +33,7 @@ export const createUserFn = createServerFn({ method: "POST" })
         display_name: z.string().min(1).max(120),
         role: ACTIVE_ROLES_Z,
         assigned_property_id: z.string().trim().max(80).nullable().optional(),
+        assigned_kitchen_id: z.string().uuid().nullable().optional(),
       })
       .parse(d),
   )
@@ -72,6 +73,7 @@ export const createUserFn = createServerFn({ method: "POST" })
         username: data.username,
         email: authEmail,
         assigned_property_id: assignedPropertyId,
+        assigned_kitchen_id: data.role === "kitchen" ? (data.assigned_kitchen_id ?? null) : null,
       } as any)
       .eq("id", uid);
 
@@ -91,6 +93,7 @@ export const updateUserFn = createServerFn({ method: "POST" })
         email: z.string().email().max(255).optional().or(z.literal("")),
         username: USERNAME_Z.optional().or(z.literal("")),
         assigned_property_id: z.string().trim().max(80).nullable().optional(),
+        assigned_kitchen_id: z.string().uuid().nullable().optional(),
       })
       .parse(d),
   )
@@ -118,6 +121,7 @@ export const updateUserFn = createServerFn({ method: "POST" })
     if (data.email && data.email.length > 0) patch.email = data.email;
     if (data.username) patch.username = data.username;
     if (data.assigned_property_id !== undefined) patch.assigned_property_id = data.assigned_property_id || null;
+    if (data.assigned_kitchen_id !== undefined) patch.assigned_kitchen_id = data.assigned_kitchen_id || null;
     if (Object.keys(patch).length > 0) {
       const { error } = await supabaseAdmin.from("profiles").update(patch).eq("id", data.id);
       if (error) throw new Error(error.message);
@@ -173,7 +177,7 @@ export const listUsersFn = createServerFn({ method: "GET" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const [{ data: profiles, error: pErr }, { data: roles, error: rErr }, adminUsers] =
       await Promise.all([
-        supabaseAdmin.from("profiles").select("id, email, display_name, username, assigned_property_id, created_at").order("created_at"),
+        supabaseAdmin.from("profiles").select("id, email, display_name, username, assigned_property_id, assigned_kitchen_id, created_at").order("created_at"),
         supabaseAdmin.from("user_roles").select("user_id, role"),
         supabaseAdmin.auth.admin.listUsers({ perPage: 200 }),
       ]);
@@ -202,6 +206,7 @@ export const listUsersFn = createServerFn({ method: "GET" })
       username: p.username ?? null,
       display_name: p.display_name,
       assigned_property_id: p.assigned_property_id ?? null,
+      assigned_kitchen_id: p.assigned_kitchen_id ?? null,
       role: byRole.get(p.id) ?? ("housekeeping" as R),
       active: byActive.get(p.id) ?? true,
       created_at: p.created_at,

@@ -12,6 +12,7 @@ import {
   type NotificationRow as NotificationRowType,
 } from "@/lib/notifications-api";
 import { Bell, Search, Check, CheckCheck, Trash2, Loader2, X, Filter } from "lucide-react";
+import { FoodOrderNotificationActions } from "@/components/food-order-notification-actions";
 import { useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
@@ -275,6 +276,9 @@ function NotificationRow({
         <div className="text-xs text-muted-foreground whitespace-pre-line mt-0.5 line-clamp-3">
           {n.body}
         </div>
+        {n.entity_type === "food_order" && n.entity_id && (
+          <FoodOrderNotificationActions orderId={n.entity_id} propertyId={n.property_id} />
+        )}
         {isUnread && (
           <button
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); onRead(); }}

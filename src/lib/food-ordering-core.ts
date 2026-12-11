@@ -1,0 +1,500 @@
+/**
+ * Pure multi-kitchen food ordering, margin calculation, CSV parsing, KOT splitting,
+ * Room QR URL generation, and WhatsApp KOT formatting utilities (zero I/O).
+ */
+import { applyTaxes } from "@/lib/pricing";
+import { getPropertyDomainConfig } from "@/lib/property-domain";
+import { phoneToWaDigits } from "@/lib/phone";
+
+export type KitchenType = "in_house" | "third_party";
+export type MenuPricingStatus = "approved" | "pending_review";
+export type KotStatus = "new" | "sent_to_kitchen" | "preparing" | "ready" | "delivered" | "cancelled";
+
+export const FOOD_SAC_CODE = "996331";
+export const DEFAULT_FOOD_GST_PERCENT = 5;
+export const DEFAULT_FOOD_GST_RATE = 0.05;
+export const GITHUB_MENU_IMAGE_BASE =
+  "https://raw.githubusercontent.com/sanvigroupofhotels/hotel-excella-orderfood/HEAD/images/";
+
+export interface KitchenRow {
+  id: string;
+  property_id: string;
+  name: string;
+  kitchen_type: KitchenType;
+  whatsapp_phone: string;
+  vendor_tax_percent: number;
+  vendor_tax_included: boolean;
+  default_margin_percent: number;
+  active: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface MenuItemRow {
+  id: string;
+  property_id: string;
+  kitchen_id: string;
+  sort_order: number;
+  dietary_type: string;
+  category: string;
+  name: string;
+  description: string;
+  image_url: string;
+  in_stock: boolean;
+  vendor_price: number;
+  guest_price: number | null;
+  pricing_status: MenuPricingStatus;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface FoodOrderRow {
+  id: string;
+  property_id: string;
+  order_reference: string;
+  booking_id: string | null;
+  room_number: string | null;
+  guest_name: string;
+  phone: string;
+  notes: string | null;
+  subtotal: number;
+  tax_rate: number;
+  taxes: number;
+  total: number;
+  status: string;
+  folio_posted_at: string | null;
+  folio_charge_id: string | null;
+  source: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FoodOrderKotRow {
+  id: string;
+  order_id: string;
+  property_id: string;
+  kitchen_id: string;
+  kot_reference: string;
+  order_reference: string;
+  room_number: string | null;
+  guest_name: string;
+  order_notes: string | null;
+  status: KotStatus;
+  vendor_subtotal: number;
+  vendor_tax: number;
+  vendor_total: number;
+  guest_subtotal: number;
+  sent_to_kitchen_at: string | null;
+  sent_by_name: string | null;
+  ready_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FoodOrderItemRow {
+  id: string;
+  order_id: string;
+  kot_id: string;
+  menu_item_id: string | null;
+  item_name: string;
+  category: string;
+  dietary_type: string;
+  quantity: number;
+  vendor_unit_price: number;
+  guest_unit_price: number;
+  vendor_line_total: number;
+  guest_line_total: number;
+  notes: string | null;
+}
+
+/** Resolve dish image path: supports full HTTP/app URLs and menu.csv filenames. */
+export function resolveMenuImageUrl(raw?: string | null): string {
+  const s = (raw ?? "").trim();
+  if (!s) return "";
+  if (/^(https?:\/\/|\/|data:image\/)/i.test(s)) return s;
+  const file = s.replace(/^images\//i, "");
+  return `${GITHUB_MENU_IMAGE_BASE}${encodeURIComponent(file)}`;
+}
+
+/** Compute true vendor cost after vendor GST (when vendor prices exclude tax). */
+export function computeVendorLandedCost(
+  vendorPrice: number,
+  vendorTaxPercent: number,
+  vendorTaxIncluded: boolean,
+): { base: number; tax: number; fullCost: number } {
+  const safePrice = Math.max(0, Number(vendorPrice) || 0);
+  const safeTaxPct = Math.max(0, Number(vendorTaxPercent) || 0);
+  const rate = safeTaxPct / 100;
+  if (vendorTaxIncluded || rate === 0) {
+    const base = rate > 0 ? Math.round((safePrice / (1 + rate)) * 100) / 100 : safePrice;
+    const tax = Math.max(0, Math.round((safePrice - base) * 100) / 100);
+    return { base, tax, fullCost: Math.round(safePrice * 100) / 100 };
+  }
+  const tax = Math.round(safePrice * rate * 100) / 100;
+  return { base: safePrice, tax, fullCost: Math.round((safePrice + tax) * 100) / 100 };
+}
+
+/**
+ * Calculate Admin margin suggestion cleanly:
+ * adds configurable commission % on top of full vendor landed cost, optionally rounding
+ * cleanly to nearest ₹5 / ₹10 so guest menu pricing stays crisp.
+ */
+export function suggestGuestPrice(input: {
+  vendorPrice: number;
+  vendorTaxPercent?: number;
+  vendorTaxIncluded?: boolean;
+  marginPercent?: number;
+  roundTo?: number;
+}): {
+  fullVendorCost: number;
+  suggestedGuestPrice: number;
+  netMarginAmount: number;
+  netMarginPercent: number;
+} {
+  const landed = computeVendorLandedCost(
+    input.vendorPrice,
+    input.vendorTaxPercent ?? 0,
+    input.vendorTaxIncluded ?? true,
+  );
+  const marginPct = Math.max(0, Number(input.marginPercent ?? 25) || 0);
+  const rawSelling = landed.fullCost * (1 + marginPct / 100);
+  const step = input.roundTo && input.roundTo > 1 ? input.roundTo : 1;
+  const suggestedGuestPrice = Math.max(
+    Math.ceil(landed.fullCost),
+    Math.ceil(rawSelling / step) * step,
+  );
+  const netMarginAmount = Math.round((suggestedGuestPrice - landed.fullCost) * 100) / 100;
+  const netMarginPercent =
+    landed.fullCost > 0
+      ? Math.round((netMarginAmount / landed.fullCost) * 1000) / 10
+      : 0;
+  return {
+    fullVendorCost: landed.fullCost,
+    suggestedGuestPrice,
+    netMarginAmount,
+    netMarginPercent,
+  };
+}
+
+/**
+ * Guest F&B checkout totals: menu cards display tax-exclusive prices (`subtotal`),
+ * and configurable Food GST (SAC 996331, 5% default) is added at checkout.
+ */
+export function computeGuestFoodTotals(
+  items: ReadonlyArray<{ guest_unit_price: number; quantity: number }>,
+  foodTaxRate: number = DEFAULT_FOOD_GST_RATE,
+): { subtotal: number; taxRate: number; taxes: number; total: number } {
+  const subtotal = items.reduce(
+    (s, it) => s + Math.max(0, Number(it.guest_unit_price) || 0) * Math.max(1, Math.floor(Number(it.quantity) || 1)),
+    0,
+  );
+  return applyTaxes(Math.round(subtotal), foodTaxRate, false);
+}
+
+/**
+ * Split one unified guest food cart into one KOT per kitchen while computing both
+ * vendor-only totals (for Kitchen KOTs) and guest totals (for Folio / Order summary).
+ */
+export function splitOrderByKitchen(
+  cartItems: ReadonlyArray<{
+    menuItem: MenuItemRow;
+    quantity: number;
+    notes?: string | null;
+  }>,
+  kitchensById: ReadonlyMap<string, KitchenRow>,
+  foodTaxRate: number = DEFAULT_FOOD_GST_RATE,
+) {
+  const groups = new Map<
+    string,
+    {
+      kitchen: KitchenRow;
+      items: Array<{
+        menuItem: MenuItemRow;
+        quantity: number;
+        vendor_unit_price: number;
+        guest_unit_price: number;
+        vendor_line_total: number;
+        guest_line_total: number;
+        notes: string | null;
+      }>;
+      vendor_subtotal: number;
+      vendor_tax: number;
+      vendor_total: number;
+      guest_subtotal: number;
+    }
+  >();
+
+  for (const row of cartItems) {
+    const qty = Math.max(1, Math.floor(Number(row.quantity) || 1));
+    const item = row.menuItem;
+    if (item.guest_price == null || item.pricing_status !== "approved") {
+      throw new Error(`Item "${item.name}" is awaiting price approval and cannot be ordered yet.`);
+    }
+    if (!item.in_stock) {
+      throw new Error(`Item "${item.name}" is currently out of stock.`);
+    }
+    const kitchen = kitchensById.get(item.kitchen_id);
+    if (!kitchen || !kitchen.active) {
+      throw new Error(`Kitchen for "${item.name}" is currently unavailable.`);
+    }
+    const vendorUnit = Math.max(0, Number(item.vendor_price) || 0);
+    const guestUnit = Math.max(0, Number(item.guest_price) || 0);
+    const vendorLine = Math.round(vendorUnit * qty * 100) / 100;
+    const guestLine = Math.round(guestUnit * qty * 100) / 100;
+
+    let g = groups.get(kitchen.id);
+    if (!g) {
+      g = {
+        kitchen,
+        items: [],
+        vendor_subtotal: 0,
+        vendor_tax: 0,
+        vendor_total: 0,
+        guest_subtotal: 0,
+      };
+      groups.set(kitchen.id, g);
+    }
+    g.items.push({
+      menuItem: item,
+      quantity: qty,
+      vendor_unit_price: vendorUnit,
+      guest_unit_price: guestUnit,
+      vendor_line_total: vendorLine,
+      guest_line_total: guestLine,
+      notes: row.notes?.trim() || null,
+    });
+    g.vendor_subtotal = Math.round((g.vendor_subtotal + vendorLine) * 100) / 100;
+    g.guest_subtotal = Math.round((g.guest_subtotal + guestLine) * 100) / 100;
+  }
+
+  for (const g of groups.values()) {
+    const landed = computeVendorLandedCost(
+      g.vendor_subtotal,
+      g.kitchen.vendor_tax_percent,
+      g.kitchen.vendor_tax_included,
+    );
+    g.vendor_tax = landed.tax;
+    g.vendor_total = landed.fullCost;
+  }
+
+  const allGuestItems = Array.from(groups.values()).flatMap((g) => g.items);
+  const pricing = computeGuestFoodTotals(allGuestItems, foodTaxRate);
+  return {
+    kots: Array.from(groups.values()),
+    ...pricing,
+  };
+}
+
+/** RFC-4180 aware single-line CSV row parser. */
+function parseCsvRow(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === "," && !inQuotes) {
+      out.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
+}
+
+export interface ParsedMenuCsvRow {
+  sort_order: number;
+  dietary_type: string;
+  category: string;
+  name: string;
+  description: string;
+  price: number;
+  vendor_price: number;
+  guest_price: number | null;
+  image_url: string;
+  in_stock: boolean;
+}
+
+/**
+ * Parse Hotel Excella `menu.csv` format:
+ *   Sorter_by_Category,Type,Category,Name,Description,Price,ImageURL
+ * Plus optional extended columns: Vendor_Price, Guest_Price, In_Stock.
+ */
+export function parseMenuCsv(csvText: string): ParsedMenuCsvRow[] {
+  const lines = csvText
+    .replace(/^\uFEFF/, "")
+    .split(/\r?\n/)
+    .filter((l) => l.trim().length > 0);
+  if (lines.length === 0) return [];
+
+  const header = parseCsvRow(lines[0]).map((h) => h.toLowerCase().replace(/[^a-z0-9_]/g, "_"));
+  const col = (name: string, ...aliases: string[]) => {
+    for (const candidate of [name, ...aliases]) {
+      const idx = header.indexOf(candidate);
+      if (idx !== -1) return idx;
+    }
+    return -1;
+  };
+  const hasHeader = col("name") !== -1 && col("category") !== -1;
+  const start = hasHeader ? 1 : 0;
+
+  const idxSort = hasHeader ? col("sorter_by_category", "sort_order") : 0;
+  const idxType = hasHeader ? col("type", "dietary_type") : 1;
+  const idxCat = hasHeader ? col("category") : 2;
+  const idxName = hasHeader ? col("name") : 3;
+  const idxDesc = hasHeader ? col("description") : 4;
+  const idxPrice = hasHeader ? col("price") : 5;
+  const idxImg = hasHeader ? col("imageurl", "image_url") : 6;
+  const idxVendor = hasHeader ? col("vendor_price") : -1;
+  const idxGuest = hasHeader ? col("guest_price") : -1;
+  const idxStock = hasHeader ? col("in_stock") : -1;
+
+  const items: ParsedMenuCsvRow[] = [];
+  for (let i = start; i < lines.length; i++) {
+    const cells = parseCsvRow(lines[i]);
+    const name = (cells[idxName] ?? "").trim();
+    const category = (cells[idxCat] ?? "").trim() || "General";
+    if (!name) continue;
+    const rawPrice = Number(String(cells[idxPrice] ?? "").replace(/[^0-9.]/g, "")) || 0;
+    const rawVendor = idxVendor !== -1 ? Number(String(cells[idxVendor] ?? "").replace(/[^0-9.]/g, "")) : NaN;
+    const rawGuest = idxGuest !== -1 ? Number(String(cells[idxGuest] ?? "").replace(/[^0-9.]/g, "")) : NaN;
+    const stockCell = idxStock !== -1 ? (cells[idxStock] ?? "").toLowerCase() : "";
+    const in_stock = stockCell === "false" || stockCell === "0" || stockCell === "no" ? false : true;
+    const vendor_price = Number.isFinite(rawVendor) && rawVendor >= 0 ? rawVendor : rawPrice;
+    const guest_price = Number.isFinite(rawGuest) && rawGuest > 0 ? rawGuest : rawPrice;
+
+    items.push({
+      sort_order: Math.max(1, Math.round(Number(cells[idxSort] ?? 1) || 1)),
+      dietary_type: (cells[idxType] ?? "").trim() || "General",
+      category,
+      name,
+      description: (cells[idxDesc] ?? "").trim(),
+      price: guest_price || vendor_price,
+      vendor_price,
+      guest_price: guest_price > 0 ? guest_price : null,
+      image_url: (cells[idxImg] ?? "").trim(),
+      in_stock,
+    });
+  }
+  return items;
+}
+
+function escapeCsvCell(val: unknown): string {
+  const s = String(val ?? "");
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function exportMenuCsv(items: ReadonlyArray<MenuItemRow>, includeVendor = true): string {
+  const headers = includeVendor
+    ? ["Sorter_by_Category", "Type", "Category", "Name", "Description", "Price", "ImageURL", "Vendor_Price", "Guest_Price", "In_Stock"]
+    : ["Sorter_by_Category", "Type", "Category", "Name", "Description", "Price", "ImageURL"];
+  const rows = items.map((it) => {
+    const base = [
+      it.sort_order,
+      it.dietary_type,
+      it.category,
+      it.name,
+      it.description,
+      it.guest_price ?? it.vendor_price,
+      it.image_url,
+    ];
+    if (includeVendor) {
+      base.push(it.vendor_price, it.guest_price ?? "", it.in_stock ? "true" : "false");
+    }
+    return base.map(escapeCsvCell).join(",");
+  });
+  return [headers.join(","), ...rows].join("\n");
+}
+
+/**
+ * Format WhatsApp KOT dispatched from Reception/Admin to a Kitchen.
+ * Never exposes hotel customer markup/margin to Third-Party kitchens.
+ */
+export function buildKitchenKotMessage(input: {
+  hotelName: string;
+  kitchenName: string;
+  kitchenType: KitchenType;
+  kotReference: string;
+  orderReference: string;
+  roomNumber?: string | null;
+  guestName: string;
+  notes?: string | null;
+  items: ReadonlyArray<{ quantity: number; item_name: string; vendor_line_total: number; notes?: string | null }>;
+  vendorTotal: number;
+}): string {
+  const lines = [
+    `*KOT · ${input.kotReference}* (Order #${input.orderReference})`,
+    `Hotel: ${input.hotelName} · Kitchen: ${input.kitchenName}`,
+    `Room: ${input.roomNumber?.trim() || "Walk-in / Table"} · Guest: ${input.guestName}`,
+    "",
+    "*Items:*",
+    ...input.items.map(
+      (it) =>
+        `• ${it.quantity} × ${it.item_name}${input.kitchenType === "third_party" ? ` (₹${Math.round(it.vendor_line_total)})` : ""}${it.notes ? ` — ${it.notes}` : ""}`,
+    ),
+  ];
+  if (input.kitchenType === "third_party") {
+    lines.push("", `Vendor Total (incl. vendor tax): ₹${Math.round(input.vendorTotal)}`);
+  }
+  if (input.notes?.trim()) {
+    lines.push("", `Special Instructions: ${input.notes.trim()}`);
+  }
+  lines.push("", "Please confirm prep start.");
+  return lines.join("\n");
+}
+
+export function buildKitchenWhatsAppLink(kitchenPhone: string, message: string): string {
+  const digits = phoneToWaDigits(kitchenPhone);
+  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+/** Format customer-facing WhatsApp confirmation sent when guest taps Order Now. */
+export function buildGuestFoodWhatsAppMessage(input: {
+  hotelName: string;
+  orderReference: string;
+  roomNumber?: string | null;
+  guestName: string;
+  phone: string;
+  items: ReadonlyArray<{ quantity: number; item_name: string; guest_line_total: number }>;
+  subtotal: number;
+  taxRate: number;
+  taxes: number;
+  total: number;
+  notes?: string | null;
+}): string {
+  const pct = Math.round(input.taxRate * 100);
+  return [
+    `Hi ${input.hotelName}, here is my room food order:`,
+    `Order Ref: #${input.orderReference}`,
+    `Room: ${input.roomNumber?.trim() || "Reception / Dining"}`,
+    `Guest: ${input.guestName} (${input.phone})`,
+    "",
+    ...input.items.map((it) => `• ${it.quantity} × ${it.item_name} — ₹${Math.round(it.guest_line_total)}`),
+    "",
+    `Subtotal: ₹${Math.round(input.subtotal)}`,
+    `Food GST (${pct}%, SAC ${FOOD_SAC_CODE}): ₹${Math.round(input.taxes)}`,
+    `*Total: ₹${Math.round(input.total)}*`,
+    input.notes?.trim() ? `Notes: ${input.notes.trim()}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Build printable Room QR URL using property's live guest origin. */
+export function buildRoomFoodQrUrl(propertyId: string, roomNumber?: string | null): string {
+  const cfg = getPropertyDomainConfig(propertyId);
+  const origin = cfg.guestPortalOrigin.replace(/\/$/, "");
+  const params = new URLSearchParams();
+  if (propertyId && propertyId !== "hotel-excella") params.set("property", propertyId);
+  if (roomNumber?.trim()) params.set("room", roomNumber.trim());
+  const qs = params.toString();
+  return `${origin}/order-food${qs ? `?${qs}` : ""}`;
+}

@@ -1,0 +1,960 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  Check,
+  ChefHat,
+  Download,
+  ExternalLink,
+  Loader2,
+  Pencil,
+  Plus,
+  Printer,
+  QrCode,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  UtensilsCrossed,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { Topbar } from "@/components/topbar";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { useAssignedKitchenId, useUserRole } from "@/hooks/use-role";
+import { supabase } from "@/integrations/supabase/client";
+import excellaMenuCsv from "@/data/excella-menu.csv?raw";
+import {
+  buildRoomFoodQrUrl,
+  computeVendorLandedCost,
+  exportMenuCsv,
+  resolveMenuImageUrl,
+  suggestGuestPrice,
+  type KitchenRow,
+  type KitchenType,
+  type MenuItemRow,
+} from "@/lib/food-ordering-core";
+import {
+  approveMenuItemsBulk,
+  deleteKitchen,
+  deleteMenuItem,
+  importMenuCsvToKitchen,
+  listKitchens,
+  listMenuItems,
+  toggleMenuItemStock,
+  upsertKitchen,
+  upsertMenuItem,
+} from "@/lib/food-ordering-api";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/_authenticated/menu")({
+  component: MenuMasterPage,
+});
+
+function inr(n: number) {
+  return `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
+}
+
+function MenuMasterPage() {
+  const qc = useQueryClient();
+  const propertyId = useActivePropertyId();
+  const { activeProperty } = useProperty();
+  const { isAdmin, isKitchen } = useUserRole();
+  const { data: assignedKitchenId } = useAssignedKitchenId();
+
+  const effectivePropertyId = propertyId === "all" ? "hotel-excella" : propertyId;
+  const [selectedKitchenId, setSelectedKitchenId] = useState<string>("");
+  const [search, setSearch] = useState("");
+  const [catFilter, setCatFilter] = useState("All");
+  const [pendingOnly, setPendingOnly] = useState(false);
+
+  const [kitchenModalOpen, setKitchenModalOpen] = useState(false);
+  const [editingKitchen, setEditingKitchen] = useState<KitchenRow | null>(null);
+  const [dishModalOpen, setDishModalOpen] = useState(false);
+  const [editingDish, setEditingDish] = useState<MenuItemRow | null>(null);
+  const [qrModalOpen, setQrModalOpen] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const kitchensQ = useQuery({
+    queryKey: ["kitchens", effectivePropertyId],
+    queryFn: () => listKitchens(effectivePropertyId),
+  });
+
+  const kitchens = kitchensQ.data ?? [];
+  const activeKitchenId =
+    isKitchen && assignedKitchenId
+      ? assignedKitchenId
+      : selectedKitchenId && kitchens.some((k) => k.id === selectedKitchenId)
+        ? selectedKitchenId
+        : kitchens[0]?.id ?? "";
+
+  useEffect(() => {
+    if (!selectedKitchenId && kitchens.length > 0) {
+      setSelectedKitchenId(kitchens[0].id);
+    }
+  }, [kitchens, selectedKitchenId]);
+
+  const activeKitchen = useMemo(
+    () => kitchens.find((k) => k.id === activeKitchenId) ?? null,
+    [kitchens, activeKitchenId],
+  );
+
+  const itemsQ = useQuery({
+    queryKey: ["menu-items", effectivePropertyId, activeKitchenId],
+    queryFn: () =>
+      listMenuItems({
+        propertyId: effectivePropertyId,
+        kitchenId: activeKitchenId || undefined,
+      }),
+    enabled: Boolean(activeKitchenId),
+  });
+
+  const items = itemsQ.data ?? [];
+
+  const pendingItems = useMemo(
+    () => items.filter((it) => it.pricing_status === "pending_review" || it.guest_price == null),
+    [items],
+  );
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    items.forEach((it) => set.add(it.category));
+    return ["All", ...Array.from(set)];
+  }, [items]);
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return items.filter((it) => {
+      if (pendingOnly && it.pricing_status !== "pending_review" && it.guest_price != null) return false;
+      if (catFilter !== "All" && it.category !== catFilter) return false;
+      if (q) {
+        const hay = `${it.name} ${it.category} ${it.description}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, pendingOnly, catFilter, search]);
+
+  const invalidateAll = () => {
+    qc.invalidateQueries({ queryKey: ["menu-items"] });
+    qc.invalidateQueries({ queryKey: ["kitchens"] });
+    qc.invalidateQueries({ queryKey: ["public-food-menu"] });
+  };
+
+  const stockMut = useMutation({
+    mutationFn: ({ id, next }: { id: string; next: boolean }) => toggleMenuItemStock(id, next),
+    onSuccess: invalidateAll,
+    onError: (e: any) => toast.error(e?.message || "Failed to update stock"),
+  });
+
+  const deleteDishMut = useMutation({
+    mutationFn: (id: string) => deleteMenuItem(id),
+    onSuccess: () => {
+      invalidateAll();
+      toast.success("Dish removed");
+    },
+    onError: (e: any) => toast.error(e?.message || "Could not delete dish"),
+  });
+
+  const importDefaultMut = useMutation({
+    mutationFn: async () => {
+      if (!activeKitchen) throw new Error("Create or select a kitchen first.");
+      return importMenuCsvToKitchen({
+        propertyId: effectivePropertyId,
+        kitchen: activeKitchen,
+        csvText: excellaMenuCsv,
+        isThirdPartyUploader: isKitchen && activeKitchen.kitchen_type === "third_party",
+      });
+    },
+    onSuccess: (res) => {
+      invalidateAll();
+      toast.success(`Imported ${res.imported} dishes from Excella default menu`);
+    },
+    onError: (e: any) => toast.error(e?.message || "CSV import failed"),
+  });
+
+  const bulkApproveMut = useMutation({
+    mutationFn: async (marginPct: number) => {
+      if (!activeKitchen) throw new Error("Select a kitchen first");
+      return approveMenuItemsBulk({
+        items: pendingItems,
+        kitchen: activeKitchen,
+        marginPercent: marginPct,
+        roundTo: 5,
+      });
+    },
+    onSuccess: (count) => {
+      invalidateAll();
+      toast.success(`Approved & published ${count} dishes to guest menu`);
+    },
+    onError: (e: any) => toast.error(e?.message || "Bulk approval failed"),
+  });
+
+  async function handleCsvUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !activeKitchen) return;
+    try {
+      const text = await file.text();
+      const res = await importMenuCsvToKitchen({
+        propertyId: effectivePropertyId,
+        kitchen: activeKitchen,
+        csvText: text,
+        isThirdPartyUploader: isKitchen && activeKitchen.kitchen_type === "third_party",
+      });
+      invalidateAll();
+      toast.success(`Imported ${res.imported} dishes into ${activeKitchen.name}`);
+    } catch (err: any) {
+      toast.error(err?.message || "CSV import failed");
+    }
+  }
+
+  function handleCsvDownload() {
+    const csv = exportMenuCsv(items, !isKitchen);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(activeKitchen?.name || "menu").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <div className="min-h-screen pb-14">
+      <Topbar
+        title={isKitchen ? "Kitchen Menu & Stock" : "Menu Master"}
+        subtitle={
+          isKitchen
+            ? "Manage dish availability & vendor rates"
+            : `Kitchens, CSV menus, margins & room QR cards · ${activeProperty?.name || effectivePropertyId}`
+        }
+      />
+
+      <div className="max-w-7xl mx-auto px-4 md:px-6 pt-5 space-y-5">
+        {/* Kitchen Selector Strip */}
+        <div className="luxe-card rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {kitchens.map((k) => {
+                if (isKitchen && assignedKitchenId && k.id !== assignedKitchenId) return null;
+                const active = k.id === activeKitchenId;
+                return (
+                  <button
+                    key={k.id}
+                    type="button"
+                    onClick={() => setSelectedKitchenId(k.id)}
+                    className={cn(
+                      "inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs transition",
+                      active
+                        ? "border-gold/60 bg-gold-soft text-gold font-medium"
+                        : "border-border bg-card text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <ChefHat className="h-3.5 w-3.5" />
+                    <span>{k.name}</span>
+                    <span
+                      className={cn(
+                        "rounded-full px-1.5 py-0.5 text-[9px] uppercase tracking-wider border",
+                        k.kitchen_type === "third_party"
+                          ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
+                          : "border-emerald-500/40 bg-emerald-500/10 text-emerald-400",
+                      )}
+                    >
+                      {k.kitchen_type === "third_party" ? "3rd-Party" : "In-House"}
+                    </span>
+                  </button>
+                );
+              })}
+
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingKitchen(null);
+                    setKitchenModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-dashed border-gold/50 px-3 py-2 text-xs text-gold hover:bg-gold-soft/40"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Kitchen
+                </button>
+              )}
+            </div>
+
+            {isAdmin && activeKitchen && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingKitchen(activeKitchen);
+                    setKitchenModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs hover:border-gold/40"
+                >
+                  <Pencil className="h-3 w-3" /> Kitchen Settings
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-gold/40 bg-gold-soft px-3 py-1.5 text-xs font-medium text-gold"
+                >
+                  <QrCode className="h-3.5 w-3.5" /> Room QR Tent Cards
+                </button>
+              </div>
+            )}
+          </div>
+
+          {activeKitchen && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[11px] text-muted-foreground pt-1 border-t border-border/50">
+              <span>WhatsApp: <strong className="text-foreground">{activeKitchen.whatsapp_phone || "Not set"}</strong></span>
+              {activeKitchen.kitchen_type === "third_party" && (
+                <>
+                  <span>
+                    Vendor Tax:{" "}
+                    <strong className="text-foreground">
+                      {activeKitchen.vendor_tax_percent}% ({activeKitchen.vendor_tax_included ? "Tax-Inclusive" : "Tax-Exclusive"})
+                    </strong>
+                  </span>
+                  {!isKitchen && (
+                    <span>
+                      Default Commission: <strong className="text-gold">+{activeKitchen.default_margin_percent}%</strong>
+                    </span>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Admin Pending Price Approval Gate */}
+        {!isKitchen && pendingItems.length > 0 && activeKitchen && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="h-5 w-5 text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <div className="text-sm font-medium text-amber-300">
+                  {pendingItems.length} Third-Party {pendingItems.length === 1 ? "dish awaits" : "dishes await"} guest price approval
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Guests cannot see or order pending items until Admin sets the guest selling price and approves them.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingOnly((v) => !v)}
+                className="rounded-md border border-amber-500/40 px-2.5 py-1.5 text-xs text-amber-300 hover:bg-amber-500/20"
+              >
+                {pendingOnly ? "Show All" : "Filter Pending"}
+              </button>
+              {[20, 25, 30].map((pct) => (
+                <button
+                  key={pct}
+                  type="button"
+                  disabled={bulkApproveMut.isPending}
+                  onClick={() => bulkApproveMut.mutate(pct)}
+                  className="inline-flex items-center gap-1 rounded-md gold-gradient px-3 py-1.5 text-xs font-medium text-charcoal disabled:opacity-50"
+                >
+                  <Sparkles className="h-3 w-3" /> Approve All +{pct}%
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Search & CSV Toolbar */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[260px]">
+            <div className="relative flex-1 min-w-[200px] max-w-sm">
+              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search dish, category…"
+                className="w-full rounded-lg border border-border bg-card pl-8 pr-3 py-2 text-xs"
+              />
+            </div>
+            <select
+              value={catFilter}
+              onChange={(e) => setCatFilter(e.target.value)}
+              className="rounded-lg border border-border bg-card px-3 py-2 text-xs"
+            >
+              {categories.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={handleCsvUpload}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={!activeKitchen}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs hover:border-gold/50 disabled:opacity-50"
+            >
+              <Upload className="h-3.5 w-3.5" /> Import CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleCsvDownload}
+              disabled={items.length === 0}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs hover:border-gold/50 disabled:opacity-50"
+            >
+              <Download className="h-3.5 w-3.5" /> Export CSV
+            </button>
+            {isAdmin && items.length === 0 && activeKitchen && (
+              <button
+                type="button"
+                disabled={importDefaultMut.isPending}
+                onClick={() => importDefaultMut.mutate()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gold/50 bg-gold-soft px-3 py-2 text-xs font-medium text-gold disabled:opacity-50"
+              >
+                {importDefaultMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <UtensilsCrossed className="h-3.5 w-3.5" />}
+                Load Excella Default Menu
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!activeKitchen}
+              onClick={() => {
+                setEditingDish(null);
+                setDishModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg gold-gradient px-3.5 py-2 text-xs font-semibold text-charcoal disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Dish
+            </button>
+          </div>
+        </div>
+
+        {/* Dish Table */}
+        <div className="luxe-card rounded-xl overflow-hidden">
+          {itemsQ.isLoading ? (
+            <div className="p-10 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>
+          ) : filteredItems.length === 0 ? (
+            <div className="p-10 text-center space-y-2">
+              <UtensilsCrossed className="h-8 w-8 text-muted-foreground/40 mx-auto" />
+              <div className="text-sm font-medium">No dishes found in {activeKitchen?.name || "this kitchen"}</div>
+              <p className="text-xs text-muted-foreground">Upload a CSV file or click "Add Dish" to build this menu.</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="border-b border-border bg-muted/20 text-[10px] uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="text-left px-4 py-3">Dish</th>
+                    <th className="text-left px-3 py-3">Category</th>
+                    <th className="text-right px-3 py-3">
+                      {activeKitchen?.kitchen_type === "third_party" ? "Vendor Price" : "Base Price"}
+                    </th>
+                    {!isKitchen && <th className="text-right px-3 py-3">Guest Menu Price</th>}
+                    {!isKitchen && activeKitchen?.kitchen_type === "third_party" && (
+                      <th className="text-right px-3 py-3">Net Margin</th>
+                    )}
+                    <th className="text-center px-3 py-3">Status</th>
+                    <th className="text-center px-3 py-3">Stock</th>
+                    <th className="text-right px-4 py-3">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {filteredItems.map((it) => {
+                    const landed = activeKitchen
+                      ? computeVendorLandedCost(
+                          it.vendor_price,
+                          activeKitchen.vendor_tax_percent,
+                          activeKitchen.vendor_tax_included,
+                        )
+                      : { fullCost: it.vendor_price };
+                    const netProfit =
+                      it.guest_price != null ? Math.round((it.guest_price - landed.fullCost) * 100) / 100 : null;
+                    const imgSrc = resolveMenuImageUrl(it.image_url);
+
+                    return (
+                      <tr key={it.id} className="hover:bg-muted/20">
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2.5">
+                            {imgSrc ? (
+                              <img src={imgSrc} alt={it.name} className="h-9 w-9 rounded object-cover border border-border/60 shrink-0" />
+                            ) : (
+                              <div className="h-9 w-9 rounded border border-border/60 bg-muted/30 flex items-center justify-center shrink-0">
+                                <UtensilsCrossed className="h-4 w-4 text-muted-foreground/50" />
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-medium text-foreground truncate max-w-[230px]">{it.name}</div>
+                              <div className="text-[10px] text-muted-foreground">{it.dietary_type}</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-muted-foreground">{it.category}</td>
+                        <td className="px-3 py-2.5 text-right font-mono">{inr(it.vendor_price)}</td>
+                        {!isKitchen && (
+                          <td className="px-3 py-2.5 text-right font-mono font-medium text-gold">
+                            {it.guest_price != null ? inr(it.guest_price) : "—"}
+                          </td>
+                        )}
+                        {!isKitchen && activeKitchen?.kitchen_type === "third_party" && (
+                          <td className="px-3 py-2.5 text-right tabular-nums">
+                            {netProfit != null ? (
+                              <span className={netProfit >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                                {netProfit >= 0 ? "+" : ""}
+                                {inr(netProfit)}
+                              </span>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
+                        )}
+                        <td className="px-3 py-2.5 text-center">
+                          {it.pricing_status === "approved" ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-400">
+                              <Check className="h-2.5 w-2.5" /> Live
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] text-amber-400">
+                              Pending Review
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => stockMut.mutate({ id: it.id, next: !it.in_stock })}
+                            className={cn(
+                              "rounded-full border px-2.5 py-0.5 text-[10px] font-medium",
+                              it.in_stock
+                                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                                : "border-rose-500/40 bg-rose-500/10 text-rose-400",
+                            )}
+                          >
+                            {it.in_stock ? "In Stock" : "Out of Stock"}
+                          </button>
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingDish(it);
+                                setDishModalOpen(true);
+                              }}
+                              className="rounded border border-border px-2 py-1 text-[11px] hover:border-gold/50"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (confirm(`Delete "${it.name}"?`)) deleteDishMut.mutate(it.id);
+                                }}
+                                className="rounded border border-border px-2 py-1 text-[11px] text-muted-foreground hover:text-destructive"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {kitchenModalOpen && (
+        <KitchenModal
+          propertyId={effectivePropertyId}
+          initial={editingKitchen}
+          onClose={() => setKitchenModalOpen(false)}
+          onSaved={() => {
+            invalidateAll();
+            setKitchenModalOpen(false);
+          }}
+        />
+      )}
+
+      {dishModalOpen && activeKitchen && (
+        <DishModal
+          propertyId={effectivePropertyId}
+          kitchen={activeKitchen}
+          initial={editingDish}
+          isKitchenUser={isKitchen}
+          onClose={() => setDishModalOpen(false)}
+          onSaved={() => {
+            invalidateAll();
+            setDishModalOpen(false);
+          }}
+        />
+      )}
+
+      {qrModalOpen && (
+        <RoomQrModal propertyId={effectivePropertyId} onClose={() => setQrModalOpen(false)} />
+      )}
+    </div>
+  );
+}
+
+function KitchenModal({
+  propertyId,
+  initial,
+  onClose,
+  onSaved,
+}: {
+  propertyId: string;
+  initial: KitchenRow | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [name, setName] = useState(initial?.name ?? "");
+  const [type, setType] = useState<KitchenType>(initial?.kitchen_type ?? "in_house");
+  const [whatsapp, setWhatsapp] = useState(initial?.whatsapp_phone ?? "");
+  const [vendorTax, setVendorTax] = useState(String(initial?.vendor_tax_percent ?? 5));
+  const [taxIncluded, setTaxIncluded] = useState(initial?.vendor_tax_included ?? true);
+  const [margin, setMargin] = useState(String(initial?.default_margin_percent ?? 25));
+  const [saving, setSaving] = useState(false);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    setSaving(true);
+    try {
+      await upsertKitchen({
+        id: initial?.id,
+        property_id: propertyId,
+        name,
+        kitchen_type: type,
+        whatsapp_phone: whatsapp,
+        vendor_tax_percent: Number(vendorTax) || 0,
+        vendor_tax_included: taxIncluded,
+        default_margin_percent: Number(margin) || 0,
+        active: true,
+      });
+      toast.success(initial ? "Kitchen updated" : "Kitchen created");
+      onSaved();
+    } catch (err: any) {
+      toast.error(err?.message || "Could not save kitchen");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <form onSubmit={save} className="luxe-card rounded-xl w-full max-w-md p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-display text-lg">{initial ? "Edit Kitchen" : "Add Kitchen"}</h3>
+          <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Kitchen Name *</span>
+          <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Spice Garden Cloud Kitchen" className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm" />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Kitchen Type</span>
+          <select value={type} onChange={(e) => setType(e.target.value as KitchenType)} className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm">
+            <option value="in_house">In-House Hotel Kitchen</option>
+            <option value="third_party">Third-Party Vendor / Cloud Kitchen</option>
+          </select>
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Kitchen WhatsApp Number</span>
+          <input value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="e.g. 919876543210" className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm" />
+        </label>
+
+        {type === "third_party" && (
+          <div className="grid grid-cols-2 gap-3 pt-1">
+            <label className="block space-y-1">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Vendor GST (%)</span>
+              <input type="number" step="0.5" value={vendorTax} onChange={(e) => setVendorTax(e.target.value)} className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm" />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Default Markup (%)</span>
+              <input type="number" step="1" value={margin} onChange={(e) => setMargin(e.target.value)} className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm" />
+            </label>
+            <label className="col-span-2 flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={taxIncluded} onChange={(e) => setTaxIncluded(e.target.checked)} />
+              Vendor prices include vendor GST
+            </label>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between pt-2">
+          {initial ? (
+            <button
+              type="button"
+              onClick={async () => {
+                if (!confirm(`Delete ${initial.name}?`)) return;
+                try {
+                  await deleteKitchen(initial.id);
+                  toast.success("Kitchen deleted");
+                  onSaved();
+                } catch (e: any) {
+                  toast.error(e?.message || "Cannot delete kitchen");
+                }
+              }}
+              className="text-xs text-destructive hover:underline"
+            >
+              Delete Kitchen
+            </button>
+          ) : (
+            <span />
+          )}
+          <div className="flex gap-2">
+            <button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-1.5 text-xs">Cancel</button>
+            <button type="submit" disabled={saving} className="rounded-md gold-gradient px-4 py-1.5 text-xs font-semibold text-charcoal">
+              {saving ? "Saving…" : "Save"}
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function DishModal({
+  propertyId,
+  kitchen,
+  initial,
+  isKitchenUser,
+  onClose,
+  onSaved,
+}: {
+  propertyId: string;
+  kitchen: KitchenRow;
+  initial: MenuItemRow | null;
+  isKitchenUser: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [name, setName] = useState(initial?.name ?? "");
+  const [category, setCategory] = useState(initial?.category ?? "Starters");
+  const [dietary, setDietary] = useState(initial?.dietary_type ?? "Veg");
+  const [desc, setDesc] = useState(initial?.description ?? "");
+  const [imageUrl, setImageUrl] = useState(initial?.image_url ?? "");
+  const [vendorPrice, setVendorPrice] = useState(String(initial?.vendor_price ?? 150));
+  const [guestPrice, setGuestPrice] = useState(
+    initial?.guest_price != null ? String(initial.guest_price) : String(initial?.vendor_price ?? 180),
+  );
+  const [inStock, setInStock] = useState(initial?.in_stock ?? true);
+  const [saving, setSaving] = useState(false);
+
+  const landed = computeVendorLandedCost(
+    Number(vendorPrice) || 0,
+    kitchen.vendor_tax_percent,
+    kitchen.vendor_tax_included,
+  );
+  const netProfit = Math.round(((Number(guestPrice) || 0) - landed.fullCost) * 100) / 100;
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const vp = Math.max(0, Number(vendorPrice) || 0);
+      const isThirdPartyEditor = isKitchenUser && kitchen.kitchen_type === "third_party";
+      await upsertMenuItem({
+        id: initial?.id,
+        property_id: propertyId,
+        kitchen_id: kitchen.id,
+        name,
+        category,
+        dietary_type: dietary,
+        description: desc,
+        image_url: imageUrl,
+        in_stock: inStock,
+        vendor_price: vp,
+        guest_price: isThirdPartyEditor
+          ? undefined
+          : kitchen.kitchen_type === "in_house" && isKitchenUser
+            ? vp
+            : Math.max(0, Number(guestPrice) || vp),
+        pricing_status: isThirdPartyEditor ? "pending_review" : "approved",
+      });
+      toast.success(
+        isThirdPartyEditor
+          ? "Saved — guest menu will publish after Admin approves markup"
+          : initial
+            ? "Dish updated"
+            : "Dish added",
+      );
+      onSaved();
+    } catch (err: any) {
+      toast.error(err?.message || "Could not save dish");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <form onSubmit={save} className="luxe-card rounded-xl w-full max-w-lg p-5 space-y-3 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <h3 className="font-display text-lg">{initial ? "Edit Dish" : "Add Dish"}</h3>
+          <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="block space-y-1 sm:col-span-2">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Dish Name *</span>
+            <input required value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm" />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Category *</span>
+            <input required value={category} onChange={(e) => setCategory(e.target.value)} className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm" />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Type</span>
+            <select value={dietary} onChange={(e) => setDietary(e.target.value)} className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm">
+              <option value="Veg">Veg</option>
+              <option value="Non-Veg">Non-Veg</option>
+              <option value="Egg">Egg</option>
+              <option value="Beverage">Beverage</option>
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">
+              {kitchen.kitchen_type === "third_party" ? "Vendor Price (₹) *" : "Base Price (₹) *"}
+            </span>
+            <input required type="number" step="1" min="0" value={vendorPrice} onChange={(e) => setVendorPrice(e.target.value)} className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm" />
+          </label>
+
+          {!isKitchenUser && (
+            <label className="block space-y-1">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Guest Selling Price (₹) *</span>
+              <input required type="number" step="1" min="0" value={guestPrice} onChange={(e) => setGuestPrice(e.target.value)} className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm" />
+            </label>
+          )}
+        </div>
+
+        {!isKitchenUser && kitchen.kitchen_type === "third_party" && (
+          <div className="rounded-lg border border-gold/30 bg-gold-soft/20 p-3 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>Full Vendor Cost (incl. tax): <strong>{inr(landed.fullCost)}</strong></span>
+              <span className={netProfit >= 0 ? "text-emerald-400 font-medium" : "text-rose-400 font-medium"}>
+                Net Profit: {netProfit >= 0 ? "+" : ""}{inr(netProfit)}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-muted-foreground mr-1">Suggest Markup:</span>
+              {[20, 25, 30].map((pct) => {
+                const s = suggestGuestPrice({
+                  vendorPrice: Number(vendorPrice) || 0,
+                  vendorTaxPercent: kitchen.vendor_tax_percent,
+                  vendorTaxIncluded: kitchen.vendor_tax_included,
+                  marginPercent: pct,
+                  roundTo: 5,
+                });
+                return (
+                  <button
+                    key={pct}
+                    type="button"
+                    onClick={() => setGuestPrice(String(s.suggestedGuestPrice))}
+                    className="rounded border border-gold/40 bg-card px-2 py-0.5 text-[11px] text-gold hover:bg-gold-soft"
+                  >
+                    +{pct}% ({inr(s.suggestedGuestPrice)})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Description</span>
+          <textarea rows={2} value={desc} onChange={(e) => setDesc(e.target.value)} className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs" />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Image Filename or URL</span>
+          <input value={imageUrl} onChange={(e) => setImageUrl(e.target.value)} placeholder="e.g. Chicken_Biryani.jpg or https://..." className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs" />
+        </label>
+
+        <label className="flex items-center gap-2 text-xs">
+          <input type="checkbox" checked={inStock} onChange={(e) => setInStock(e.target.checked)} />
+          In Stock & Available
+        </label>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-1.5 text-xs">Cancel</button>
+          <button type="submit" disabled={saving} className="rounded-md gold-gradient px-4 py-1.5 text-xs font-semibold text-charcoal">
+            {saving ? "Saving…" : "Save Dish"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function RoomQrModal({ propertyId, onClose }: { propertyId: string; onClose: () => void }) {
+  const roomsQ = useQuery({
+    queryKey: ["rooms-for-qr", propertyId],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("rooms" as any)
+        .select("room_number,room_type")
+        .eq("property_id", propertyId)
+        .order("room_number", { ascending: true });
+      return (data ?? []) as unknown as Array<{ room_number: string; room_type: string }>;
+    },
+  });
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+      <div className="luxe-card rounded-xl w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-border print:hidden">
+          <div>
+            <h3 className="font-display text-lg">Room Food Ordering QR Tent Cards</h3>
+            <p className="text-xs text-muted-foreground">Each QR locks the guest directly to their room number.</p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-3 py-1.5 text-xs font-semibold text-charcoal"
+            >
+              <Printer className="h-3.5 w-3.5" /> Print Cards
+            </button>
+            <button type="button" onClick={onClose} className="p-1.5"><X className="h-4 w-4" /></button>
+          </div>
+        </div>
+        <div className="p-5 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+          {(roomsQ.data ?? []).map((r) => {
+            const url = buildRoomFoodQrUrl(propertyId, r.room_number);
+            const qrSrc = `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(url)}`;
+            return (
+              <div key={r.room_number} className="rounded-xl border border-gold/40 bg-card p-4 text-center space-y-2">
+                <div className="text-[10px] uppercase tracking-[0.2em] text-gold">In-Room Dining</div>
+                <div className="font-display text-xl">Room {r.room_number}</div>
+                <img src={qrSrc} alt={`QR for Room ${r.room_number}`} className="mx-auto h-36 w-36 rounded-lg bg-white p-2" />
+                <div className="text-[10px] text-muted-foreground break-all">{url}</div>
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] text-gold hover:underline print:hidden"
+                >
+                  Test Link <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

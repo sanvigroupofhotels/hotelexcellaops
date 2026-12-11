@@ -57,6 +57,10 @@ export function resolveNotificationRoute(n: NotificationLike): string {
       return "/reporting/crm-analytics";
     case "night_audit":
       return "/night-audit";
+    case "food_order":
+      return "/operations/food-orders";
+    case "food_kot":
+      return "/kitchen";
   }
 
   // 4. Customer profile via metadata (e.g. abandoned lead with customer)

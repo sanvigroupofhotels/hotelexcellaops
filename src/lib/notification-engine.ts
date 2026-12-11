@@ -23,6 +23,8 @@ export type NotificationEventType =
   | "payment_received"
   | "complaint_created"
   | "review_received"
+  | "food_order_created"
+  | "food_order_ready"
   | "test";
 
 export type NotificationPriority = "low" | "normal" | "high" | "urgent";
