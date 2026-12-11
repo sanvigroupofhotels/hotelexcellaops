@@ -21,7 +21,18 @@ export const COLLECTION_TYPES = [
 ] as const;
 
 export interface StaffRow { id: string; user_id: string; name: string; mobile: string | null; active: boolean; available_in_cashbook: boolean; available_in_dues: boolean; available_in_complaints: boolean; created_at: string; updated_at: string; }
-export interface ExpenseTypeRow { id: string; user_id: string; name: string; active: boolean; created_at: string; updated_at: string; }
+export interface ExpenseTypeRow {
+  id: string;
+  user_id: string;
+  name: string;
+  active: boolean;
+  itr_head?: string;
+  default_gst_rate?: number;
+  default_itc_eligible?: boolean;
+  is_capex_default?: boolean;
+  created_at: string;
+  updated_at: string;
+}
 export interface CashTxRow {
   id: string; user_id: string;
   property_id?: string;

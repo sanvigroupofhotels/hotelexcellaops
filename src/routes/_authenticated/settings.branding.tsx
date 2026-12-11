@@ -8,7 +8,10 @@ import { cn } from "@/lib/utils";
 import { fileToDataURL, processSignature, type SignatureProcessResult } from "@/lib/signature-processor";
 import { Button } from "@/components/ui/button";
 import { brandingSchema } from "@/lib/branding.functions";
-import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { useActivePropertyId, useProperty, resolveConcretePropertyId } from "@/context/property-context";
+import { updatePropertyTaxIdentity } from "@/lib/finance/finance-api";
+import { extractPanFromGstin, extractStateCodeFromGstin } from "@/lib/finance/tax-identity";
+import type { GstFilingFrequency, GstRecognitionBasis } from "@/lib/finance/types";
 import { DEFAULT_PROPERTY_ID, getPropertyDisplayName } from "@/lib/property-domain";
 import crest from "@/assets/excella-crown-white-complete.webp.asset.json";
 
@@ -203,6 +206,8 @@ function BrandingPage() {
         </Button>
       </div>
 
+      <EntityTaxIdentityCard propertyId={resolveConcretePropertyId(propertyId)} propertyName={propertyName} gstinHint={draft.gstin} />
+
       {reviewOpen && reviewData && (
         <SignatureReview
           result={reviewData}
@@ -223,6 +228,140 @@ function BrandingPage() {
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (<div className="space-y-1.5"><div className={labelCls}>{label}</div>{children}</div>);
+}
+
+function EntityTaxIdentityCard({
+  propertyId,
+  propertyName,
+  gstinHint,
+}: {
+  propertyId: string;
+  propertyName: string;
+  gstinHint?: string;
+}) {
+  const qc = useQueryClient();
+  const { properties } = useProperty();
+  const prop = properties.find((p) => p.id === propertyId);
+  const [pan, setPan] = useState(prop?.pan ?? "");
+  const [stateCode, setStateCode] = useState(prop?.state_code ?? "");
+  const [frequency, setFrequency] = useState<GstFilingFrequency>(
+    prop?.gst_filing_frequency === "qrmp" ? "qrmp" : "monthly",
+  );
+  const [basis, setBasis] = useState<GstRecognitionBasis>(
+    prop?.gst_recognition_basis === "checkin" || prop?.gst_recognition_basis === "payment"
+      ? prop.gst_recognition_basis
+      : "checkout",
+  );
+
+  useEffect(() => {
+    setPan(prop?.pan ?? "");
+    setStateCode(prop?.state_code ?? extractStateCodeFromGstin(gstinHint) ?? "");
+    setFrequency(prop?.gst_filing_frequency === "qrmp" ? "qrmp" : "monthly");
+    setBasis(
+      prop?.gst_recognition_basis === "checkin" || prop?.gst_recognition_basis === "payment"
+        ? prop.gst_recognition_basis
+        : "checkout",
+    );
+  }, [prop?.id, prop?.pan, prop?.state_code, prop?.gst_filing_frequency, prop?.gst_recognition_basis, gstinHint]);
+
+  const suggestedPan = extractPanFromGstin(gstinHint);
+
+  const saveTax = useMutation({
+    mutationFn: () =>
+      updatePropertyTaxIdentity({
+        propertyId,
+        pan: pan.trim().toUpperCase() || null,
+        state_code: stateCode.trim() || null,
+        gst_filing_frequency: frequency,
+        gst_recognition_basis: basis,
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["properties"] });
+      toast.success(`Saved PAN & GST filing profile for ${propertyName}`);
+    },
+    onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Failed to save tax profile"),
+  });
+
+  return (
+    <div className="mt-4 space-y-4 rounded-xl border border-border/70 bg-muted/10 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h4 className="font-display text-base">Entity PAN & GST Filing Profile</h4>
+          <p className="text-[11px] text-muted-foreground">
+            Per-property Income Tax PAN (for independent CA schedules & consolidated group ITR) and GST return preferences.
+          </p>
+        </div>
+        {suggestedPan && !pan.trim() && (
+          <Button type="button" variant="outline" size="sm" onClick={() => setPan(suggestedPan)}>
+            Use PAN from GSTIN ({suggestedPan})
+          </Button>
+        )}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Field label="Income Tax PAN">
+          <input
+            aria-label="Entity PAN"
+            className={inputCls}
+            maxLength={10}
+            value={pan}
+            onChange={(e) => setPan(e.target.value.toUpperCase())}
+            placeholder="ABCDE1234F"
+          />
+        </Field>
+        <Field label="GST State Code">
+          <input
+            aria-label="GST State Code"
+            className={inputCls}
+            maxLength={2}
+            value={stateCode}
+            onChange={(e) => setStateCode(e.target.value.replace(/\D/g, "").slice(0, 2))}
+            placeholder="37"
+          />
+        </Field>
+        <Field label="GST Filing Frequency">
+          <select
+            aria-label="GST Filing Frequency"
+            className={inputCls}
+            value={frequency}
+            onChange={(e) => setFrequency(e.target.value === "qrmp" ? "qrmp" : "monthly")}
+          >
+            <option value="monthly">Monthly (GSTR-1 + 3B)</option>
+            <option value="qrmp">Quarterly (QRMP)</option>
+          </select>
+        </Field>
+        <Field label="GST Recognition Basis">
+          <select
+            aria-label="GST Recognition Basis"
+            className={inputCls}
+            value={basis}
+            onChange={(e) =>
+              setBasis(
+                e.target.value === "checkin" || e.target.value === "payment"
+                  ? e.target.value
+                  : "checkout",
+              )
+            }
+          >
+            <option value="checkout">Check-Out / Tax Invoice Date</option>
+            <option value="checkin">Check-In Date</option>
+            <option value="payment">Payment Receipt Date</option>
+          </select>
+        </Field>
+      </div>
+      <div className="flex justify-end">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={saveTax.isPending}
+          onClick={() => saveTax.mutate()}
+        >
+          {saveTax.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />}
+          Save Tax Profile
+        </Button>
+      </div>
+    </div>
+  );
 }
 
 /* ─────────────────────── Signature Review Modal ─────────────────────── */

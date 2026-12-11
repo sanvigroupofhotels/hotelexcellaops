@@ -35,6 +35,10 @@ export interface Property {
   legal_name?: string | null;
   email?: string | null;
   gstin?: string | null;
+  pan?: string | null;
+  state_code?: string | null;
+  gst_filing_frequency?: string | null;
+  gst_recognition_basis?: string | null;
   logo_url?: string | null;
   active: boolean;
 }
