@@ -1,0 +1,397 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Topbar } from "@/components/topbar";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { Camera, CheckCircle2, MapPin, ScanFace, ShieldAlert, UserCheck } from "lucide-react";
+import { toast } from "sonner";
+import { PermissionGate } from "@/components/permission-gate";
+import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
+import { getHrSettings, DEFAULT_HR_SETTINGS } from "@/lib/app-settings-api";
+import { haversineDistanceMeters } from "@/lib/payroll-engine";
+import {
+  listAttendance,
+  listStaffHr,
+  listStaffShifts,
+  recordKioskPunch,
+  type StaffHrRow,
+} from "@/lib/staff-hr-api";
+import {
+  captureVideoFrameAsFile,
+  DEFAULT_FACE_MATCH_THRESHOLD,
+  ensureFaceModelsLoaded,
+  extractFaceDescriptorFromVideo,
+  findBestFaceMatch,
+  type FaceCandidate,
+  type FaceMatchResult,
+} from "@/lib/face-recognition";
+
+export const Route = createFileRoute("/_authenticated/staff-management/kiosk")({
+  component: () => (
+    <PermissionGate permission="staff.kiosk">
+      <FaceKioskPage />
+    </PermissionGate>
+  ),
+});
+
+function nowHHMMSS() {
+  const d = new Date();
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:00`;
+}
+
+function FaceKioskPage() {
+  const qc = useQueryClient();
+  const { activePropertyId } = useProperty();
+  const concreteProp = resolveConcretePropertyId(activePropertyId);
+  const today = new Date().toISOString().slice(0, 10);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const [cameraReady, setCameraReady] = useState(false);
+  const [modelsReady, setModelsReady] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [autoScan, setAutoScan] = useState(true);
+  const [scanning, setScanning] = useState(false);
+  const [matched, setMatched] = useState<FaceMatchResult | null>(null);
+  const [gps, setGps] = useState<{ lat: number; lng: number; distanceMeters: number | null; verified: boolean } | null>(null);
+  const [manualStaffId, setManualStaffId] = useState("");
+  const [lastConfirmation, setLastConfirmation] = useState<{
+    name: string;
+    direction: "in" | "out";
+    time: string;
+    lateMinutes: number;
+  } | null>(null);
+
+  const { data: hrSettings = DEFAULT_HR_SETTINGS } = useQuery({
+    queryKey: ["hr-settings", concreteProp],
+    queryFn: () => getHrSettings(concreteProp),
+  });
+
+  const { data: staff = [] } = useQuery({
+    queryKey: ["staff-hr-active", concreteProp],
+    queryFn: () => listStaffHr(true, concreteProp),
+  });
+
+  const { data: shifts = [] } = useQuery({
+    queryKey: ["staff-shifts", concreteProp],
+    queryFn: () => listStaffShifts({ activeOnly: true, propertyId: concreteProp }),
+  });
+
+  const { data: todayAttendance = [] } = useQuery({
+    queryKey: ["attendance", concreteProp, today, today],
+    queryFn: () => listAttendance({ from: today, to: today, propertyId: concreteProp }),
+  });
+
+  const shiftById = useMemo(() => new Map(shifts.map((s) => [s.id, s])), [shifts]);
+  const attByStaffId = useMemo(() => new Map(todayAttendance.map((a) => [a.staff_id, a])), [todayAttendance]);
+  const staffById = useMemo(() => new Map(staff.map((s) => [s.id, s])), [staff]);
+
+  const candidates: FaceCandidate[] = useMemo(() => {
+    return staff
+      .filter((s) => Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0)
+      .map((s) => ({
+        staffId: s.id,
+        name: s.name,
+        descriptor: s.face_descriptor as number[],
+      }));
+  }, [staff]);
+
+  // Browser-only initialization of camera + face-api models
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    let active = true;
+
+    async function init() {
+      try {
+        await ensureFaceModelsLoaded("/models/face-api");
+        if (active) setModelsReady(true);
+      } catch (e: any) {
+        if (active) setCameraError(e?.message || "Could not load face recognition models");
+      }
+
+      if (!navigator.mediaDevices?.getUserMedia) {
+        if (active) setCameraError("Camera not available in this browser");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+          audio: false,
+        });
+        if (!active) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          await videoRef.current.play().catch(() => {});
+        }
+        setCameraReady(true);
+      } catch (err: any) {
+        if (active) setCameraError(err?.message || "Camera permission denied — use Manual Fallback below");
+      }
+    }
+
+    init();
+
+    return () => {
+      active = false;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    };
+  }, []);
+
+  // Optional GPS Geo-Fence Check
+  useEffect(() => {
+    if (typeof window === "undefined" || !navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        let dist: number | null = null;
+        let verified = true;
+        if (hrSettings.geo_fence_enabled && hrSettings.property_lat != null && hrSettings.property_lng != null) {
+          dist = Math.round(haversineDistanceMeters(lat, lng, hrSettings.property_lat, hrSettings.property_lng));
+          verified = dist <= (hrSettings.geo_radius_meters || 150);
+        }
+        setGps({ lat, lng, distanceMeters: dist, verified });
+      },
+      () => {
+        setGps(null);
+      },
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
+  }, [hrSettings.geo_fence_enabled, hrSettings.property_lat, hrSettings.property_lng, hrSettings.geo_radius_meters]);
+
+  async function scanOnce() {
+    if (!videoRef.current || !cameraReady || !modelsReady || candidates.length === 0 || scanning) return;
+    setScanning(true);
+    try {
+      const desc = await extractFaceDescriptorFromVideo(videoRef.current);
+      if (!desc) {
+        setMatched(null);
+        return;
+      }
+      const threshold = hrSettings.face_match_threshold || DEFAULT_FACE_MATCH_THRESHOLD;
+      const best = findBestFaceMatch(desc, candidates, threshold);
+      setMatched(best);
+    } catch {
+      // ignore transient frame read errors
+    } finally {
+      setScanning(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!autoScan || !cameraReady || !modelsReady || candidates.length === 0) return;
+    const timer = setInterval(() => {
+      void scanOnce();
+    }, 1100);
+    return () => clearInterval(timer);
+  });
+
+  const confirmPunch = useMutation({
+    mutationFn: async (opts: { staffRow: StaffHrRow; method: "kiosk_face" | "manual"; distance?: number | null }) => {
+      if (hrSettings.geo_fence_enabled && gps && !gps.verified) {
+        throw new Error(`Outside property geo-fence (${gps.distanceMeters}m > ${hrSettings.geo_radius_meters}m allowed)`);
+      }
+      if (hrSettings.geo_fence_enabled && !gps && opts.method === "kiosk_face") {
+        throw new Error("GPS location required for geo-fenced attendance");
+      }
+
+      const selfieFile = videoRef.current && cameraReady ? await captureVideoFrameAsFile(videoRef.current) : null;
+      const existing = attByStaffId.get(opts.staffRow.id) ?? null;
+      const shift = opts.staffRow.default_shift_id ? shiftById.get(opts.staffRow.default_shift_id) : undefined;
+      const timeNow = nowHHMMSS();
+
+      const res = await recordKioskPunch({
+        staff: opts.staffRow,
+        shift,
+        existingToday: existing,
+        action: "auto",
+        dateYmd: today,
+        timeHHMM: timeNow,
+        method: opts.method,
+        selfieFile,
+        lat: gps?.lat ?? null,
+        lng: gps?.lng ?? null,
+        geoVerified: gps?.verified ?? false,
+        faceDistance: opts.distance ?? null,
+      });
+
+      return { name: opts.staffRow.name, time: timeNow.slice(0, 5), ...res };
+    },
+    onSuccess: (res) => {
+      setLastConfirmation({ name: res.name, direction: res.direction, time: res.time, lateMinutes: res.lateMinutes });
+      toast.success(`${res.name} clocked ${res.direction.toUpperCase()} at ${res.time}`);
+      setMatched(null);
+      setManualStaffId("");
+      qc.invalidateQueries({ queryKey: ["attendance"] });
+    },
+    onError: (e: any) => toast.error(e.message ?? "Punch failed"),
+  });
+
+  const matchedStaff = matched ? staffById.get(matched.staffId) : null;
+  const matchedExisting = matchedStaff ? attByStaffId.get(matchedStaff.id) : null;
+  const nextDirection = matchedExisting?.check_in_time && !matchedExisting?.check_out_time ? "Clock Out" : "Clock In";
+
+  return (
+    <div className="min-h-screen">
+      <Topbar title="Face Attendance Kiosk" subtitle="PagarBook Lens style contactless AI check-in & check-out" />
+      <main className="p-4 md:p-6 max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left: Live Camera Scanner */}
+        <div className="lg:col-span-7 space-y-4">
+          <div className="luxe-card rounded-xl p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ScanFace className="h-5 w-5 text-gold" />
+                <span className="font-display text-lg">Live Recognition Terminal</span>
+              </div>
+              <div className="flex items-center gap-3 text-xs">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border">
+                  <MapPin className="h-3 w-3 text-gold" />
+                  {gps
+                    ? gps.verified
+                      ? `Geo Verified${gps.distanceMeters != null ? ` (${gps.distanceMeters}m)` : ""}`
+                      : `Outside Fence (${gps.distanceMeters}m)`
+                    : hrSettings.geo_fence_enabled
+                      ? "Awaiting GPS"
+                      : "GPS Optional"}
+                </span>
+                <label className="flex items-center gap-1.5">
+                  <Switch checked={autoScan} onCheckedChange={setAutoScan} /> Auto-Scan
+                </label>
+              </div>
+            </div>
+
+            <div className="relative rounded-xl overflow-hidden bg-black/80 border border-border aspect-video flex items-center justify-center">
+              <video ref={videoRef} playsInline muted className="w-full h-full object-cover scale-x-[-1]" />
+              {!cameraReady && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-sm text-muted-foreground bg-black/70">
+                  <Camera className="h-8 w-8 text-gold mb-2" />
+                  {cameraError ?? "Initializing camera & AI face models..."}
+                </div>
+              )}
+              {matched && matchedStaff && (
+                <div className="absolute bottom-3 left-3 right-3 rounded-lg bg-background/90 backdrop-blur border border-gold/50 p-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs text-emerald-400 font-medium flex items-center gap-1">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Face Matched ({matched.confidencePct}% match)
+                    </div>
+                    <div className="font-display text-lg">{matchedStaff.name}</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {matchedStaff.designation ?? "Staff"}
+                      {matchedExisting?.check_in_time ? ` · In at ${matchedExisting.check_in_time.slice(0, 5)}` : ""}
+                    </div>
+                  </div>
+                  <Button
+                    onClick={() => confirmPunch.mutate({ staffRow: matchedStaff, method: "kiosk_face", distance: matched.distance })}
+                    disabled={confirmPunch.isPending}
+                  >
+                    <UserCheck className="h-4 w-4" /> Confirm {nextDirection}
+                  </Button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                Enrolled Staff Faces: <b className="text-foreground">{candidates.length}</b> / {staff.length}
+                {!modelsReady && " · Loading AI models..."}
+              </span>
+              <Button variant="outline" size="sm" onClick={() => void scanOnce()} disabled={!cameraReady || !modelsReady || scanning}>
+                {scanning ? "Scanning..." : "Scan Face Now"}
+              </Button>
+            </div>
+
+            {candidates.length === 0 && (
+              <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-center gap-2">
+                <ShieldAlert className="h-4 w-4 shrink-0" />
+                No staff faces enrolled yet for this hotel. Enroll reference photos under Staff Master → Edit Staff → Face ID.
+              </div>
+            )}
+
+            {lastConfirmation && (
+              <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-200 flex items-center justify-between">
+                <span>
+                  <b>{lastConfirmation.name}</b> punched <b>{lastConfirmation.direction.toUpperCase()}</b> at <b>{lastConfirmation.time}</b>
+                  {lastConfirmation.lateMinutes > 0 && ` · Late ${lastConfirmation.lateMinutes} mins`}
+                </span>
+                <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+              </div>
+            )}
+          </div>
+
+          {/* Manual / Admin Fallback */}
+          <div className="luxe-card rounded-xl p-4 space-y-3">
+            <div className="text-sm font-medium">Manual / Lighting Fallback Punch</div>
+            <div className="flex flex-wrap gap-2">
+              <select
+                className="flex-1 min-w-[200px] bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+                value={manualStaffId}
+                onChange={(e) => setManualStaffId(e.target.value)}
+              >
+                <option value="">Select staff member...</option>
+                {staff.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name} {s.designation ? `(${s.designation})` : ""}
+                  </option>
+                ))}
+              </select>
+              <Button
+                variant="outline"
+                disabled={!manualStaffId || confirmPunch.isPending}
+                onClick={() => {
+                  const row = staffById.get(manualStaffId);
+                  if (row) confirmPunch.mutate({ staffRow: row, method: "manual" });
+                }}
+              >
+                Clock In / Out
+              </Button>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Today's Live Attendance Feed */}
+        <div className="lg:col-span-5">
+          <div className="luxe-card rounded-xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg">Today's Live Punches</h3>
+              <span className="text-xs text-muted-foreground">{today}</span>
+            </div>
+            <div className="space-y-2 max-h-[540px] overflow-y-auto">
+              {todayAttendance.length === 0 && (
+                <div className="text-center py-10 text-sm text-muted-foreground">No punches recorded today yet.</div>
+              )}
+              {todayAttendance.map((a) => {
+                const st = staffById.get(a.staff_id);
+                return (
+                  <div key={a.id} className="rounded-lg border border-border/60 bg-card/50 p-3 flex items-center justify-between gap-2 text-xs">
+                    <div>
+                      <div className="font-medium text-sm">{st?.name ?? "Staff"}</div>
+                      <div className="text-muted-foreground mt-0.5">
+                        In: <b className="text-foreground">{a.check_in_time?.slice(0, 5) ?? "—"}</b>
+                        {" · "}
+                        Out: <b className="text-foreground">{a.check_out_time?.slice(0, 5) ?? "—"}</b>
+                        {a.late_minutes > 0 && <span className="text-amber-400"> · Late {a.late_minutes}m</span>}
+                      </div>
+                    </div>
+                    <div className="text-right space-y-1">
+                      <span className="inline-block px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px]">
+                        {a.punch_method === "kiosk_face" ? "Face ID" : a.punch_method === "self_kiosk" ? "Self" : "Manual"}
+                      </span>
+                      {a.geo_verified && <div className="text-[10px] text-emerald-400">GPS ✓</div>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}

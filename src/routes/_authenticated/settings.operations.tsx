@@ -1,11 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getOpsSettings, setOpsSettings, type OpsSettings } from "@/lib/app-settings-api";
+import {
+  getOpsSettings, setOpsSettings, type OpsSettings,
+  getHrSettings, setHrSettings, DEFAULT_HR_SETTINGS, type HrSettings,
+} from "@/lib/app-settings-api";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { toast } from "sonner";
-import { Loader2 } from "lucide-react";
+import { Loader2, MapPin } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/settings/operations")({ component: OpsPage });
 
@@ -40,23 +43,119 @@ function OpsPage() {
   });
   if (isLoading || !draft) return <div className="luxe-card rounded-xl p-8 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>;
   return (
+    <div className="space-y-6">
+      <div className="luxe-card rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-display text-lg md:text-xl">Operations</h3>
+          <span className="rounded-full border border-gold/40 bg-gold/10 px-2.5 py-0.5 text-xs font-medium text-gold">{propertyName}</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <Field label="Check-In Time"><input type="time" className={inputCls} value={draft.check_in_time} onChange={(e) => setDraft({ ...draft, check_in_time: e.target.value })} /></Field>
+          <Field label="Check-Out Time"><input type="time" className={inputCls} value={draft.check_out_time} onChange={(e) => setDraft({ ...draft, check_out_time: e.target.value })} /></Field>
+          <Field label="Currency"><input className={inputCls} value={draft.currency} onChange={(e) => setDraft({ ...draft, currency: e.target.value })} /></Field>
+          <Field label="Timezone"><input className={inputCls} value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} /></Field>
+          <Field label="Default GST / Tax Rate (%)"><input type="number" step="0.5" min="0" max="100" className={inputCls} value={draft.tax_rate_percent ?? 5} onChange={(e) => setDraft({ ...draft, tax_rate_percent: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} placeholder="5" /></Field>
+          <Field label="Food GST Rate (%) · SAC 996331"><input type="number" step="0.5" min="0" max="100" className={inputCls} value={draft.food_tax_rate_percent ?? 5} onChange={(e) => setDraft({ ...draft, food_tax_rate_percent: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} placeholder="5" /></Field>
+        </div>
+        <div className="flex justify-end pt-2">
+          <button onClick={() => save.mutate()} disabled={save.isPending}
+            className="inline-flex items-center gap-1.5 gold-gradient text-charcoal rounded-md px-5 py-2 text-xs font-medium disabled:opacity-60">
+            {save.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save
+          </button>
+        </div>
+      </div>
+
+      <HrOpsCard propertyId={propertyId} propertyName={propertyName} />
+    </div>
+  );
+}
+
+function HrOpsCard({ propertyId, propertyName }: { propertyId: string; propertyName: string }) {
+  const qc = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ["hr-settings", propertyId],
+    queryFn: () => getHrSettings(propertyId),
+  });
+  const [hrState, setHrState] = useState<{ propertyId: string; values: HrSettings } | null>(null);
+  useEffect(() => {
+    if (data) setHrState({ propertyId, values: { ...DEFAULT_HR_SETTINGS, ...data } });
+  }, [data, propertyId]);
+
+  const draft = hrState?.propertyId === propertyId ? hrState.values : DEFAULT_HR_SETTINGS;
+  const setDraft = (next: HrSettings) => setHrState({ propertyId, values: next });
+
+  const save = useMutation({
+    mutationFn: () => setHrSettings(draft, propertyId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["hr-settings", propertyId] });
+      toast.success(`Saved HR & Kiosk settings for ${propertyName}`);
+    },
+    onError: (e: any) => toast.error(e.message ?? "Failed to save HR settings"),
+  });
+
+  function captureCurrentLocation() {
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      toast.error("Geolocation is not supported by this browser");
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setDraft({
+          ...draft,
+          property_lat: Math.round(pos.coords.latitude * 1e6) / 1e6,
+          property_lng: Math.round(pos.coords.longitude * 1e6) / 1e6,
+        });
+        toast.success("Captured hotel GPS coordinates");
+      },
+      (err) => toast.error(err.message || "Could not read current location"),
+      { enableHighAccuracy: true, timeout: 10000 },
+    );
+  }
+
+  return (
     <div className="luxe-card rounded-xl p-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-display text-lg md:text-xl">Operations</h3>
-        <span className="rounded-full border border-gold/40 bg-gold/10 px-2.5 py-0.5 text-xs font-medium text-gold">{propertyName}</span>
+        <div>
+          <h3 className="font-display text-lg md:text-xl">HR, Face Kiosk & Cashbook Sync</h3>
+          <p className="text-xs text-muted-foreground">Geo-fence radius, face match threshold, and Cashbook expense categories.</p>
+        </div>
+        <button type="button" onClick={captureCurrentLocation}
+          className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs hover:border-gold/50">
+          <MapPin className="h-3.5 w-3.5 text-gold" /> Use Current Location
+        </button>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <Field label="Check-In Time"><input type="time" className={inputCls} value={draft.check_in_time} onChange={(e) => setDraft({ ...draft, check_in_time: e.target.value })} /></Field>
-        <Field label="Check-Out Time"><input type="time" className={inputCls} value={draft.check_out_time} onChange={(e) => setDraft({ ...draft, check_out_time: e.target.value })} /></Field>
-        <Field label="Currency"><input className={inputCls} value={draft.currency} onChange={(e) => setDraft({ ...draft, currency: e.target.value })} /></Field>
-        <Field label="Timezone"><input className={inputCls} value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} /></Field>
-        <Field label="Default GST / Tax Rate (%)"><input type="number" step="0.5" min="0" max="100" className={inputCls} value={draft.tax_rate_percent ?? 5} onChange={(e) => setDraft({ ...draft, tax_rate_percent: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} placeholder="5" /></Field>
-        <Field label="Food GST Rate (%) · SAC 996331"><input type="number" step="0.5" min="0" max="100" className={inputCls} value={draft.food_tax_rate_percent ?? 5} onChange={(e) => setDraft({ ...draft, food_tax_rate_percent: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} placeholder="5" /></Field>
+        <label className="flex items-center gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" checked={draft.geo_fence_enabled} onChange={(e) => setDraft({ ...draft, geo_fence_enabled: e.target.checked })} />
+          Require GPS Geo-Fence Check at Kiosk
+        </label>
+        <Field label="Property Latitude">
+          <input type="number" step="0.000001" className={inputCls} value={draft.property_lat ?? ""} onChange={(e) => setDraft({ ...draft, property_lat: e.target.value === "" ? null : Number(e.target.value) })} placeholder="17.686815" />
+        </Field>
+        <Field label="Property Longitude">
+          <input type="number" step="0.000001" className={inputCls} value={draft.property_lng ?? ""} onChange={(e) => setDraft({ ...draft, property_lng: e.target.value === "" ? null : Number(e.target.value) })} placeholder="83.218482" />
+        </Field>
+        <Field label="Geo-Fence Radius (meters)">
+          <input type="number" min="25" max="5000" className={inputCls} value={draft.geo_radius_meters} onChange={(e) => setDraft({ ...draft, geo_radius_meters: Number(e.target.value) || 150 })} />
+        </Field>
+        <Field label="Face Match Distance Threshold (0.35 strict – 0.55 loose)">
+          <input type="number" step="0.01" min="0.3" max="0.65" className={inputCls} value={draft.face_match_threshold} onChange={(e) => setDraft({ ...draft, face_match_threshold: Number(e.target.value) || 0.48 })} />
+        </Field>
+        <Field label="Salary Cashbook Expense Type">
+          <input className={inputCls} value={draft.salary_expense_type} onChange={(e) => setDraft({ ...draft, salary_expense_type: e.target.value })} />
+        </Field>
+        <Field label="Advance Cashbook Expense Type">
+          <input className={inputCls} value={draft.advance_expense_type} onChange={(e) => setDraft({ ...draft, advance_expense_type: e.target.value })} />
+        </Field>
+        <label className="flex items-center gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" checked={draft.auto_post_cashbook_default} onChange={(e) => setDraft({ ...draft, auto_post_cashbook_default: e.target.checked })} />
+          Default "Post to Cashbook" ON for Cash Salary & Advance payouts
+        </label>
       </div>
       <div className="flex justify-end pt-2">
         <button onClick={() => save.mutate()} disabled={save.isPending}
           className="inline-flex items-center gap-1.5 gold-gradient text-charcoal rounded-md px-5 py-2 text-xs font-medium disabled:opacity-60">
-          {save.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save
+          {save.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save HR Settings
         </button>
       </div>
     </div>

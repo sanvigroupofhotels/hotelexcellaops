@@ -4121,10 +4121,14 @@ export type Database = {
         Row: {
           advance_date: string
           amount: number
+          cash_tx_id: string | null
           created_at: string
           id: string
           notes: string | null
+          payment_mode: string | null
+          recovered_amount: number
           recovered_in_month: string | null
+          recovery_history: Json
           staff_id: string
           updated_at: string
           user_id: string
@@ -4133,10 +4137,14 @@ export type Database = {
         Insert: {
           advance_date?: string
           amount: number
+          cash_tx_id?: string | null
           created_at?: string
           id?: string
           notes?: string | null
+          payment_mode?: string | null
+          recovered_amount?: number
           recovered_in_month?: string | null
+          recovery_history?: Json
           staff_id: string
           updated_at?: string
           user_id: string
@@ -4144,10 +4152,14 @@ export type Database = {
         Update: {
           advance_date?: string
           amount?: number
+          cash_tx_id?: string | null
           created_at?: string
           id?: string
           notes?: string | null
+          payment_mode?: string | null
+          recovered_amount?: number
           recovered_in_month?: string | null
+          recovery_history?: Json
           staff_id?: string
           updated_at?: string
           user_id?: string
@@ -4167,28 +4179,43 @@ export type Database = {
           absent_days: number
           absent_deduction: number
           advance_recovery: number
+          allowance_component: number
+          basic_component: number
           bonus: number
+          cash_tx_id: string | null
           created_at: string
+          esi_deduction: number
           gross: number
           halfday_count: number
           halfday_deduction: number
+          hra_component: number
           id: string
           incentives: number
+          late_fine_deduction: number
           leave_days: number
           month: string
           net: number
           notes: string | null
           other_deductions: number
+          overtime_hours: number
+          overtime_pay: number
           paid_amount: number
           paid_at: string | null
+          paid_leave_days: number
+          pay_type: string
           payment_mode: string | null
+          payslip_shared_at: string | null
+          pf_deduction: number
           present_days: number
+          pt_deduction: number
           salary_period_from: string | null
           salary_period_to: string | null
           staff_id: string
           status: string
+          tds_deduction: number
           updated_at: string
           user_id: string
+          week_off_days: number
           working_days_basis: string
         }
         ComputedFields: never
@@ -4196,56 +4223,86 @@ export type Database = {
           absent_days?: number
           absent_deduction?: number
           advance_recovery?: number
+          allowance_component?: number
+          basic_component?: number
           bonus?: number
+          cash_tx_id?: string | null
           created_at?: string
+          esi_deduction?: number
           gross?: number
           halfday_count?: number
           halfday_deduction?: number
+          hra_component?: number
           id?: string
           incentives?: number
+          late_fine_deduction?: number
           leave_days?: number
           month: string
           net?: number
           notes?: string | null
           other_deductions?: number
+          overtime_hours?: number
+          overtime_pay?: number
           paid_amount?: number
           paid_at?: string | null
+          paid_leave_days?: number
+          pay_type?: string
           payment_mode?: string | null
+          payslip_shared_at?: string | null
+          pf_deduction?: number
           present_days?: number
+          pt_deduction?: number
           salary_period_from?: string | null
           salary_period_to?: string | null
           staff_id: string
           status?: string
+          tds_deduction?: number
           updated_at?: string
           user_id: string
+          week_off_days?: number
           working_days_basis?: string
         }
         Update: {
           absent_days?: number
           absent_deduction?: number
           advance_recovery?: number
+          allowance_component?: number
+          basic_component?: number
           bonus?: number
+          cash_tx_id?: string | null
           created_at?: string
+          esi_deduction?: number
           gross?: number
           halfday_count?: number
           halfday_deduction?: number
+          hra_component?: number
           id?: string
           incentives?: number
+          late_fine_deduction?: number
           leave_days?: number
           month?: string
           net?: number
           notes?: string | null
           other_deductions?: number
+          overtime_hours?: number
+          overtime_pay?: number
           paid_amount?: number
           paid_at?: string | null
+          paid_leave_days?: number
+          pay_type?: string
           payment_mode?: string | null
+          payslip_shared_at?: string | null
+          pf_deduction?: number
           present_days?: number
+          pt_deduction?: number
           salary_period_from?: string | null
           salary_period_to?: string | null
           staff_id?: string
           status?: string
+          tds_deduction?: number
           updated_at?: string
           user_id?: string
+          week_off_days?: number
           working_days_basis?: string
         }
         Relationships: [
@@ -4262,66 +4319,144 @@ export type Database = {
         Row: {
           accommodation_provided: boolean
           active: boolean
+          alternate_week_off: boolean
+          auth_user_id: string | null
           available_in_cashbook: boolean
           available_in_complaints: boolean
           available_in_dues: boolean
+          bank_account_number: string | null
           basic_salary: number | null
           created_at: string
+          daily_rate: number | null
           date_of_joining: string | null
+          default_shift_id: string | null
           department: string | null
           designation: string | null
           employee_code: string | null
+          esi_employee_pct: number
+          esi_employer_pct: number
+          esi_enabled: boolean
+          face_descriptor: Json | null
+          face_enrolled_at: string | null
+          face_photo_path: string | null
           food_provided: boolean
+          hourly_rate: number | null
+          hra_amount: number
           id: string
+          ifsc_code: string | null
+          leave_quota_cl: number
+          leave_quota_el: number
+          leave_quota_sl: number
           mobile: string | null
           monthly_salary: number | null
           name: string
+          other_allowance: number
+          pay_type: string
+          pf_employee_pct: number
+          pf_employer_pct: number
+          pf_enabled: boolean
           property_id: string
+          pt_amount: number
+          tds_amount: number
           updated_at: string
+          upi_id: string | null
           user_id: string
+          weekly_off_days: number[]
         }
         ComputedFields: never
         Insert: {
           accommodation_provided?: boolean
           active?: boolean
+          alternate_week_off?: boolean
+          auth_user_id?: string | null
           available_in_cashbook?: boolean
           available_in_complaints?: boolean
           available_in_dues?: boolean
+          bank_account_number?: string | null
           basic_salary?: number | null
           created_at?: string
+          daily_rate?: number | null
           date_of_joining?: string | null
+          default_shift_id?: string | null
           department?: string | null
           designation?: string | null
           employee_code?: string | null
+          esi_employee_pct?: number
+          esi_employer_pct?: number
+          esi_enabled?: boolean
+          face_descriptor?: Json | null
+          face_enrolled_at?: string | null
+          face_photo_path?: string | null
           food_provided?: boolean
+          hourly_rate?: number | null
+          hra_amount?: number
           id?: string
+          ifsc_code?: string | null
+          leave_quota_cl?: number
+          leave_quota_el?: number
+          leave_quota_sl?: number
           mobile?: string | null
           monthly_salary?: number | null
           name: string
+          other_allowance?: number
+          pay_type?: string
+          pf_employee_pct?: number
+          pf_employer_pct?: number
+          pf_enabled?: boolean
           property_id?: string
+          pt_amount?: number
+          tds_amount?: number
           updated_at?: string
+          upi_id?: string | null
           user_id: string
+          weekly_off_days?: number[]
         }
         Update: {
           accommodation_provided?: boolean
           active?: boolean
+          alternate_week_off?: boolean
+          auth_user_id?: string | null
           available_in_cashbook?: boolean
           available_in_complaints?: boolean
           available_in_dues?: boolean
+          bank_account_number?: string | null
           basic_salary?: number | null
           created_at?: string
+          daily_rate?: number | null
           date_of_joining?: string | null
+          default_shift_id?: string | null
           department?: string | null
           designation?: string | null
           employee_code?: string | null
+          esi_employee_pct?: number
+          esi_employer_pct?: number
+          esi_enabled?: boolean
+          face_descriptor?: Json | null
+          face_enrolled_at?: string | null
+          face_photo_path?: string | null
           food_provided?: boolean
+          hourly_rate?: number | null
+          hra_amount?: number
           id?: string
+          ifsc_code?: string | null
+          leave_quota_cl?: number
+          leave_quota_el?: number
+          leave_quota_sl?: number
           mobile?: string | null
           monthly_salary?: number | null
           name?: string
+          other_allowance?: number
+          pay_type?: string
+          pf_employee_pct?: number
+          pf_employer_pct?: number
+          pf_enabled?: boolean
           property_id?: string
+          pt_amount?: number
+          tds_amount?: number
           updated_at?: string
+          upi_id?: string | null
           user_id?: string
+          weekly_off_days?: number[]
         }
         Relationships: [
           {
@@ -4339,8 +4474,20 @@ export type Database = {
           check_out_time: string | null
           created_at: string
           date: string
+          early_out_minutes: number
+          face_distance: number | null
+          geo_verified: boolean
           id: string
+          late_fine_amount: number
+          late_minutes: number
           notes: string | null
+          overtime_approved: boolean
+          overtime_minutes: number
+          punch_lat: number | null
+          punch_lng: number | null
+          punch_method: string
+          selfie_path: string | null
+          shift_id: string | null
           staff_id: string
           status: Database["public"]["Enums"]["attendance_status"]
           updated_at: string
@@ -4352,8 +4499,20 @@ export type Database = {
           check_out_time?: string | null
           created_at?: string
           date: string
+          early_out_minutes?: number
+          face_distance?: number | null
+          geo_verified?: boolean
           id?: string
+          late_fine_amount?: number
+          late_minutes?: number
           notes?: string | null
+          overtime_approved?: boolean
+          overtime_minutes?: number
+          punch_lat?: number | null
+          punch_lng?: number | null
+          punch_method?: string
+          selfie_path?: string | null
+          shift_id?: string | null
           staff_id: string
           status: Database["public"]["Enums"]["attendance_status"]
           updated_at?: string
@@ -4364,8 +4523,20 @@ export type Database = {
           check_out_time?: string | null
           created_at?: string
           date?: string
+          early_out_minutes?: number
+          face_distance?: number | null
+          geo_verified?: boolean
           id?: string
+          late_fine_amount?: number
+          late_minutes?: number
           notes?: string | null
+          overtime_approved?: boolean
+          overtime_minutes?: number
+          punch_lat?: number | null
+          punch_lng?: number | null
+          punch_method?: string
+          selfie_path?: string | null
+          shift_id?: string | null
           staff_id?: string
           status?: Database["public"]["Enums"]["attendance_status"]
           updated_at?: string
@@ -4377,6 +4548,142 @@ export type Database = {
             columns: ["staff_id"]
             isOneToOne: false
             referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      staff_leave_requests: {
+        Row: {
+          created_at: string
+          days_count: number
+          from_date: string
+          id: string
+          leave_type: string
+          property_id: string
+          reason: string | null
+          requested_by: string | null
+          review_notes: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          staff_id: string
+          status: string
+          to_date: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          days_count: number
+          from_date: string
+          id?: string
+          leave_type: string
+          property_id?: string
+          reason?: string | null
+          requested_by?: string | null
+          review_notes?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          staff_id: string
+          status?: string
+          to_date: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          days_count?: number
+          from_date?: string
+          id?: string
+          leave_type?: string
+          property_id?: string
+          reason?: string | null
+          requested_by?: string | null
+          review_notes?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          staff_id?: string
+          status?: string
+          to_date?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "staff_leave_requests_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "staff_leave_requests_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      staff_shifts: {
+        Row: {
+          active: boolean
+          code: string | null
+          created_at: string
+          end_time: string
+          grace_minutes: number
+          half_day_threshold_minutes: number
+          id: string
+          is_overnight: boolean
+          late_fine_amount: number
+          late_fine_type: string
+          name: string
+          overtime_grace_minutes: number
+          overtime_multiplier: number
+          property_id: string
+          start_time: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          code?: string | null
+          created_at?: string
+          end_time: string
+          grace_minutes?: number
+          half_day_threshold_minutes?: number
+          id?: string
+          is_overnight?: boolean
+          late_fine_amount?: number
+          late_fine_type?: string
+          name: string
+          overtime_grace_minutes?: number
+          overtime_multiplier?: number
+          property_id?: string
+          start_time: string
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          code?: string | null
+          created_at?: string
+          end_time?: string
+          grace_minutes?: number
+          half_day_threshold_minutes?: number
+          id?: string
+          is_overnight?: boolean
+          late_fine_amount?: number
+          late_fine_type?: string
+          name?: string
+          overtime_grace_minutes?: number
+          overtime_multiplier?: number
+          property_id?: string
+          start_time?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "staff_shifts_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
             referencedColumns: ["id"]
           },
         ]

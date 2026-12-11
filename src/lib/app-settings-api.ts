@@ -200,3 +200,36 @@ export const setAuditLogRetention = async (v: AuditLogRetentionSettings): Promis
   const days = Math.max(30, Math.min(3650, Math.round(Number(v.retention_days) || 1095)));
   return writeSetting("audit_log_retention", { retention_days: days });
 };
+
+export interface HrSettings {
+  geo_fence_enabled: boolean;
+  property_lat: number | null;
+  property_lng: number | null;
+  geo_radius_meters: number;
+  face_match_threshold: number;
+  auto_post_cashbook_default: boolean;
+  salary_expense_type: string;
+  advance_expense_type: string;
+}
+
+export const DEFAULT_HR_SETTINGS: HrSettings = {
+  geo_fence_enabled: false,
+  property_lat: null,
+  property_lng: null,
+  geo_radius_meters: 150,
+  face_match_threshold: 0.48,
+  auto_post_cashbook_default: true,
+  salary_expense_type: "Staff Salary",
+  advance_expense_type: "Staff Advance",
+};
+
+export const getHrSettings = (propertyIdOrCtx?: unknown): Promise<HrSettings> =>
+  readSetting(scopedSettingKey("hr_settings", resolvePropertyArg(propertyIdOrCtx)), DEFAULT_HR_SETTINGS);
+
+export const setHrSettings = (v: HrSettings, propertyId?: string): Promise<void> =>
+  writeSetting(scopedSettingKey("hr_settings", resolvePropertyArg(propertyId)), {
+    ...DEFAULT_HR_SETTINGS,
+    ...v,
+    geo_radius_meters: Math.max(25, Math.min(5000, Number(v.geo_radius_meters) || 150)),
+    face_match_threshold: Math.max(0.3, Math.min(0.65, Number(v.face_match_threshold) || 0.48)),
+  });
