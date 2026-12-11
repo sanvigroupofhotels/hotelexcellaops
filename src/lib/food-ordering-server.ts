@@ -584,17 +584,20 @@ export async function autoPostCheckedInOrderToFolioServer(
     .single();
   if (updErr) throw new Error(updErr.message);
 
-  await db
-    .from("booking_activities")
-    .insert({
-      booking_id: match.bookingId,
-      actor_name: "Room Service Engine",
-      actor_role: "system",
-      action: "booking_updated",
-      notes: `Room service order #${order.order_reference} auto-posted to folio (₹${Math.round(order.total)} · SAC ${FOOD_SAC_CODE})`,
-      metadata: { food_order_id: order.id, charge_id: insertedCharge.id, amount: order.total },
-    })
-    .catch(() => {});
+  try {
+    await db
+      .from("booking_activities")
+      .insert({
+        booking_id: match.bookingId,
+        actor_name: "Room Service Engine",
+        actor_role: "system",
+        action: "booking_updated",
+        notes: `Room service order #${order.order_reference} auto-posted to folio (₹${Math.round(order.total)} · SAC ${FOOD_SAC_CODE})`,
+        metadata: { food_order_id: order.id, charge_id: insertedCharge.id, amount: order.total },
+      });
+  } catch {
+    // Non-fatal activity log
+  }
 
   return (updatedOrder as FoodOrderRow) ?? {
     ...order,
@@ -781,44 +784,50 @@ export async function cancelFoodOrderServer(
   if (updKotErr) throw new Error(updKotErr.message);
 
   if (order.booking_id) {
-    await client
-      .from("booking_activities")
-      .insert({
-        booking_id: order.booking_id,
-        actor_name: input.actorName || (input.isStaffOrAdmin ? "Front Desk" : "Guest"),
-        actor_role: input.isStaffOrAdmin ? "staff" : "guest",
-        action: "booking_updated",
-        notes: `Food order #${order.order_reference} cancelled (${effectiveReason})${rolledBackChargeId ? " · Folio charge rolled back" : ""}`,
-        metadata: {
-          food_order_id: order.id,
-          rolled_back_charge_id: rolledBackChargeId,
-          reason: effectiveReason,
-        },
-      })
-      .catch(() => {});
+    try {
+      await client
+        .from("booking_activities")
+        .insert({
+          booking_id: order.booking_id,
+          actor_name: input.actorName || (input.isStaffOrAdmin ? "Front Desk" : "Guest"),
+          actor_role: input.isStaffOrAdmin ? "staff" : "guest",
+          action: "booking_updated",
+          notes: `Food order #${order.order_reference} cancelled (${effectiveReason})${rolledBackChargeId ? " · Folio charge rolled back" : ""}`,
+          metadata: {
+            food_order_id: order.id,
+            rolled_back_charge_id: rolledBackChargeId,
+            reason: effectiveReason,
+          },
+        });
+    } catch {
+      // Non-fatal activity log
+    }
   }
 
-  await client
-    .from("notifications")
-    .insert({
-      type: "food_order_cancelled",
-      title: `Order Cancelled · ${order.room_number ? `Room ${order.room_number}` : order.guest_name} (#${order.order_reference})`,
-      body: `${cancelNote}${rolledBackChargeId ? "\nRoom folio charge was automatically removed." : ""}`,
-      entity_type: "food_order",
-      entity_id: order.id,
-      entity_reference: order.order_reference,
-      priority: "high",
-      audience_role: "operations",
-      property_id: order.property_id,
-      status: "unread",
-      metadata: {
-        order_id: order.id,
-        order_reference: order.order_reference,
-        rolled_back_charge_id: rolledBackChargeId,
-        kitchen_ids: kots.map((k) => k.kitchen_id),
-      },
-    })
-    .catch(() => {});
+  try {
+    await client
+      .from("notifications")
+      .insert({
+        type: "food_order_cancelled",
+        title: `Order Cancelled · ${order.room_number ? `Room ${order.room_number}` : order.guest_name} (#${order.order_reference})`,
+        body: `${cancelNote}${rolledBackChargeId ? "\nRoom folio charge was automatically removed." : ""}`,
+        entity_type: "food_order",
+        entity_id: order.id,
+        entity_reference: order.order_reference,
+        priority: "high",
+        audience_role: "operations",
+        property_id: order.property_id,
+        status: "unread",
+        metadata: {
+          order_id: order.id,
+          order_reference: order.order_reference,
+          rolled_back_charge_id: rolledBackChargeId,
+          kitchen_ids: kots.map((k) => k.kitchen_id),
+        },
+      });
+  } catch {
+    // Non-fatal notification dispatch
+  }
 
   return {
     order: (updatedOrder as FoodOrderRow) ?? { ...order, status: "cancelled", folio_charge_id: null, folio_posted_at: null },
@@ -993,17 +1002,20 @@ export async function adjustKotItemsServer(
     if (chUpdErr) throw new Error(chUpdErr.message);
 
     if (order.booking_id) {
-      await client
-        .from("booking_activities")
-        .insert({
-          booking_id: order.booking_id,
-          actor_name: input.actorName || "Kitchen",
-          actor_role: "kitchen",
-          action: "booking_updated",
-          notes: `Kitchen adjusted order #${order.order_reference} · Folio charge synced to ₹${Math.round(recalc.orderTotal)}`,
-          metadata: { food_order_id: order.id, charge_id: updatedChargeId, new_total: recalc.orderTotal },
-        })
-        .catch(() => {});
+      try {
+        await client
+          .from("booking_activities")
+          .insert({
+            booking_id: order.booking_id,
+            actor_name: input.actorName || "Kitchen",
+            actor_role: "kitchen",
+            action: "booking_updated",
+            notes: `Kitchen adjusted order #${order.order_reference} · Folio charge synced to ₹${Math.round(recalc.orderTotal)}`,
+            metadata: { food_order_id: order.id, charge_id: updatedChargeId, new_total: recalc.orderTotal },
+          });
+      } catch {
+        // Non-fatal activity log
+      }
     }
   }
 
