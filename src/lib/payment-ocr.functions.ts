@@ -1,16 +1,21 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import {
+  assertValidPaymentOcrResult,
+  normalizePaymentOcrResponse,
+} from "@/lib/payment-ocr-validation";
 
 /**
- * Extract payment details from a UPI / payment-app screenshot using
- * Lovable AI Gateway (Gemini 2.5 Flash, vision).
+ * Extract and verify payment details from a UPI / payment-app screenshot or bank receipt
+ * using Lovable AI Gateway (Gemini 2.5 Flash, vision).
  *
  * Input: bucket path of the uploaded screenshot (payment-screenshots bucket).
- * Output: best-effort JSON with amount, txn_id, date, time, app, payer_name,
- *         merchant_name, plus the raw model text for audit.
+ * Validation: strictly verifies the image is a completed payment receipt (PhonePe, GPay,
+ *             Paytm, BHIM, Bank debit advice, POS card slip, IMPS/NEFT). If invalid,
+ *             removes the uploaded file and throws a descriptive rejection error.
  *
- * The handler NEVER auto-saves anything. Caller (Add Payment modal) pre-fills
- * the form with the returned values; staff must verify & submit.
+ * The handler NEVER auto-saves payment records. Caller pre-fills the form and enforces
+ * amount locking when `amount_confidence === "high"`.
  */
 export const extractPaymentDetails = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -35,19 +40,29 @@ export const extractPaymentDetails = createServerFn({ method: "POST" })
     const mime = dl.data.type || "image/jpeg";
     const dataUrl = `data:${mime};base64,${buf.toString("base64")}`;
 
-    const systemPrompt = `You extract payment details from screenshots of Indian UPI apps such as BharatPe, PhonePe, Google Pay (GPay), Paytm, Amazon Pay, etc.
-Return ONLY a JSON object with these keys (omit a key if you cannot read it confidently):
+    const systemPrompt = `You are a strict financial receipt verification & OCR engine for an Indian hotel PMS.
+Inspect the image and classify whether it is a genuine, COMPLETED Indian payment confirmation screenshot or receipt:
+- Valid examples: PhonePe, Google Pay (GPay), Paytm, BHIM, Amazon Pay, BharatPe, WhatsApp Pay, bank transfer/IMPS/NEFT/RTGS debit advice, or POS card slip clearly showing a successful/completed payment.
+- Invalid examples (MUST set "is_valid_payment": false): random photos, selfies, ID cards, hotel invoices/quotations/bills, pending/processing/failed/declined transactions, QR code screens without completed payment, or e-commerce carts.
+
+Return ONLY a JSON object with these keys (no markdown fences):
 {
-  "amount": number,            // rupees, no symbol, no commas
-  "txn_id": string,            // UTR / transaction reference
-  "date": string,              // YYYY-MM-DD
-  "time": string,              // HH:MM in 24h
-  "app": string,               // PhonePe | GPay | Paytm | BharatPe | UPI | etc.
+  "is_valid_payment": boolean,
+  "rejection_reason": string,       // required when is_valid_payment is false
+  "amount": number,                 // rupees paid, numeric only, no symbol or commas
+  "amount_confidence": "high" | "low" | "unreadable",
+  "txn_id": string,                 // UTR / transaction reference number
+  "date": string,                   // YYYY-MM-DD
+  "time": string,                   // HH:MM in 24h
+  "app": string,                    // PhonePe | GPay | Paytm | BHIM | Bank Transfer | Card Slip | BharatPe | UPI
   "payer_name": string,
-  "merchant_name": string,
-  "raw_text": string           // any other useful text you can read
+  "merchant_name": string,          // Paid To / destination VPA or merchant
+  "raw_text": string                // relevant readable text
 }
-Do not invent values. Do not include markdown fences.`;
+Rules:
+- Set "amount_confidence": "high" ONLY when the paid Rupee amount is crystal clear and unambiguous.
+- Set "amount_confidence": "low" or "unreadable" if cropped, blurry, ambiguous, or unreadable.
+- Do not invent or guess missing values.`;
 
     const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
       method: "POST",
@@ -56,10 +71,16 @@ Do not invent values. Do not include markdown fences.`;
         model: "google/gemini-2.5-flash",
         messages: [
           { role: "system", content: systemPrompt },
-          { role: "user", content: [
-            { type: "text", text: "Extract payment details from this screenshot. Return JSON only." },
-            { type: "image_url", image_url: { url: dataUrl } },
-          ]},
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: "Verify whether this is a completed payment confirmation screenshot/receipt and extract payment details. Return JSON only.",
+              },
+              { type: "image_url", image_url: { url: dataUrl } },
+            ],
+          },
         ],
         temperature: 0,
       }),
@@ -72,16 +93,14 @@ Do not invent values. Do not include markdown fences.`;
     const json: any = await res.json();
     const text: string = json?.choices?.[0]?.message?.content ?? "";
 
-    let parsed: Record<string, any> = {};
-    try {
-      const stripped = text.trim().replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();
-      parsed = JSON.parse(stripped);
-    } catch {
-      parsed = { raw_text: text };
+    const extracted = normalizePaymentOcrResponse(text);
+    if (!extracted.is_valid_payment) {
+      await supabaseAdmin.storage.from("payment-screenshots").remove([data.imagePath]).catch(() => {});
+      assertValidPaymentOcrResult(extracted);
     }
 
     return {
-      extracted: parsed,
+      extracted,
       raw_text: text,
       image_path: data.imagePath,
     };

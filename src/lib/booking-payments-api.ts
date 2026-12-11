@@ -4,24 +4,33 @@ import { logActivity } from "@/lib/activity-log";
 import { compressUploadImage } from "@/lib/compress-upload-image";
 import { isAuditSuperAdminEmail } from "@/lib/audit-admin-policy";
 import { isPaymentModePermittedForUser } from "@/lib/payment-mode-policy";
+import {
+  assertSubmittedAmountMatchesVerifiedOcr,
+  isSuperAdminPaymentEmail,
+  type ValidatedPaymentOcrResult,
+} from "@/lib/payment-ocr-validation";
 import type { MasterDataRow } from "@/lib/master-data-api";
 
 
 export const PAYMENT_MODES = ["Cash", "UPI", "Bank Transfer", "Card", "Hotelzify", "OTA"] as const;
 export type PaymentMode = (typeof PAYMENT_MODES)[number] | string;
 
+export function isCashPaymentMode(mode?: string | null): boolean {
+  return (mode ?? "").trim().toLowerCase() === "cash";
+}
+
 export function isSuperAdminPaymentExempt(email?: string | null): boolean {
-  const normalized = (email ?? "").trim().toLowerCase();
-  if (!normalized) return false;
-  return normalized === "shobhan.india@gmail.com" || normalized.includes("shoban");
+  return isSuperAdminPaymentEmail(email);
 }
 
 export function assertPaymentScreenshotAllowed(opts: {
   email?: string | null;
   ocrImagePath?: string | null;
   isRefund?: boolean;
+  paymentMode?: string | null;
 }): void {
   if (opts.isRefund) return;
+  if (isCashPaymentMode(opts.paymentMode)) return;
   if (isSuperAdminPaymentExempt(opts.email)) return;
   if (!opts.ocrImagePath?.trim()) {
     throw new Error("Payment screenshot / receipt is mandatory for non-super-admin staff.");
@@ -46,6 +55,8 @@ export interface BookingPaymentRow {
   ocr_extracted_text?: string | null;
   ocr_data?: any;
   ocr_corrections?: any;
+  ocr_amount_unverified?: boolean;
+  ocr_verified_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -67,6 +78,8 @@ export interface BookingPaymentInput {
   ocr_extracted_text?: string | null;
   ocr_data?: any;
   ocr_corrections?: any;
+  ocr_amount_unverified?: boolean;
+  ocr_verified_at?: string | null;
   skip_screenshot_check?: boolean;
 }
 
@@ -91,8 +104,15 @@ export async function createBookingPayment(input: BookingPaymentInput) {
       email: user.email,
       ocrImagePath: input.ocr_image_path,
       isRefund: input.is_refund,
+      paymentMode: input.payment_mode,
     });
   }
+  assertSubmittedAmountMatchesVerifiedOcr({
+    amount: input.amount,
+    email: user.email,
+    isRefund: input.is_refund,
+    ocrData: (input.ocr_data as Partial<ValidatedPaymentOcrResult> | null | undefined) ?? null,
+  });
   if (!input.is_refund && !isAuditSuperAdminEmail(user.email)) {
     const [{ data: roleRows }, { data: modeRows }] = await Promise.all([
       supabase.from("user_roles").select("role").eq("user_id", user.id),
@@ -113,6 +133,18 @@ export async function createBookingPayment(input: BookingPaymentInput) {
       throw new Error(`Payment mode "${input.payment_mode}" is not permitted for your role.`);
     }
   }
+  const ocrData = input.ocr_data as Partial<ValidatedPaymentOcrResult> | undefined;
+  const computedOcrAmountUnverified =
+    input.ocr_amount_unverified !== undefined
+      ? Boolean(input.ocr_amount_unverified)
+      : Boolean(ocrData && ocrData.amount_confidence !== "high");
+  const computedOcrVerifiedAt =
+    input.ocr_verified_at !== undefined
+      ? input.ocr_verified_at
+      : ocrData?.is_valid_payment === true
+        ? new Date().toISOString()
+        : null;
+
   const row: any = {
     booking_id: input.booking_id,
     customer_id: input.customer_id ?? null,
@@ -129,6 +161,12 @@ export async function createBookingPayment(input: BookingPaymentInput) {
     ...(input.ocr_extracted_text !== undefined ? { ocr_extracted_text: input.ocr_extracted_text } : {}),
     ...(input.ocr_data !== undefined ? { ocr_data: input.ocr_data } : {}),
     ...(input.ocr_corrections !== undefined ? { ocr_corrections: input.ocr_corrections } : {}),
+    ...(input.ocr_data !== undefined || input.ocr_amount_unverified !== undefined
+      ? { ocr_amount_unverified: computedOcrAmountUnverified }
+      : {}),
+    ...(computedOcrVerifiedAt !== null || input.ocr_verified_at !== undefined
+      ? { ocr_verified_at: computedOcrVerifiedAt }
+      : {}),
     user_id: user.id,
   };
   const { data, error } = await supabase.from("booking_payments" as any).insert(row).select().single();

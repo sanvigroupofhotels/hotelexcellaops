@@ -22,6 +22,7 @@ export function NumField({
   step,
   inputMode: inputModeProp,
   placeholder,
+  disabled = false,
 }: {
   label?: string;
   hint?: string;
@@ -35,6 +36,7 @@ export function NumField({
   step?: number;
   inputMode?: "numeric" | "decimal" | "tel";
   placeholder?: string;
+  disabled?: boolean;
 }) {
   const [raw, setRaw] = useState<string>(String(value));
   useEffect(() => {
@@ -75,6 +77,7 @@ export function NumField({
           value={raw}
           step={step}
           placeholder={placeholder}
+          disabled={disabled}
           onChange={(e) => {
             const v = sanitize(e.target.value);
             if (v === "" || v === ".") {
@@ -102,9 +105,13 @@ export function NumField({
             if (clamped !== n) setRaw(String(clamped));
             onChange(clamped);
           }}
-          className={`w-full bg-input/60 border border-border rounded-md ${
+          className={`w-full border border-border rounded-md ${
             prefix ? "pl-7 pr-3" : "px-3"
-          } py-3 text-base sm:text-sm font-medium tabular-nums text-foreground focus:outline-none focus:ring-2 focus:ring-gold/40 focus:border-gold/50 transition`}
+          } py-3 text-base sm:text-sm font-medium tabular-nums focus:outline-none focus:ring-2 focus:ring-gold/40 focus:border-gold/50 transition ${
+            disabled
+              ? "bg-muted/60 text-muted-foreground opacity-75 cursor-not-allowed"
+              : "bg-input/60 text-foreground"
+          }`}
         />
       </div>
       {hint && <span className="block text-[10px] text-muted-foreground/70 mt-1">{hint}</span>}
