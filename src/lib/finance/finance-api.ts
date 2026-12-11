@@ -1,6 +1,9 @@
 import type { Db } from "@/lib/db";
-import type { Database } from "@/integrations/supabase/types";
 import { supabase } from "@/integrations/supabase/client";
+
+// Finance tables are not in the generated types until their database change is applied.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const financeDb = (client: Db): any => client;
 import {
   getRawActivePropertyIdSnapshot,
   resolveConcretePropertyId,
@@ -97,7 +100,7 @@ export async function listFinanceExpenses(
   },
   client: Db = supabase,
 ): Promise<FinanceExpenseRow[]> {
-  let q = client.from("finance_expenses").select("*");
+  let q = financeDb(client).from("finance_expenses").select("*");
   if (!opts?.includeInactive) q = q.eq("active", true);
   const scoped = scopedPropertyFilter(opts?.propertyId);
   if (scoped) q = q.eq("property_id", scoped);
@@ -171,7 +174,7 @@ export async function createFinanceExpense(input: FinanceExpenseInput): Promise<
     updated_by: user.id,
   };
 
-  const { data, error } = await supabase
+  const { data, error } = await financeDb(supabase)
     .from("finance_expenses")
     .insert(row)
     .select()
@@ -189,7 +192,7 @@ export async function updateFinanceExpense(
   } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
 
-  const next: Database["public"]["Tables"]["finance_expenses"]["Update"] = {
+  const next: Record<string, unknown> = {
     ...patch,
     updated_by: user.id,
   };
@@ -200,7 +203,7 @@ export async function updateFinanceExpense(
       next.vendor_state_code = extractStateCodeFromGstin(clean);
     }
   }
-  const { data, error } = await supabase
+  const { data, error } = await financeDb(supabase)
     .from("finance_expenses")
     .update(next)
     .eq("id", id)
@@ -291,7 +294,7 @@ export async function getGstFilingPeriod(
   periodMonth: string,
   client: Db = supabase,
 ): Promise<GstFilingPeriodRow | null> {
-  const { data, error } = await client
+  const { data, error } = await financeDb(client)
     .from("gst_filing_periods")
     .select("*")
     .eq("property_id", propertyId)
@@ -344,7 +347,7 @@ export async function upsertGstFilingPeriod(input: {
       : {}),
   };
 
-  const { data, error } = await supabase
+  const { data, error } = await financeDb(supabase)
     .from("gst_filing_periods")
     .upsert(payload, { onConflict: "property_id,period_month" })
     .select()
