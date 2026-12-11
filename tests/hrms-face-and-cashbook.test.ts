@@ -133,4 +133,14 @@ describe("HRMS self-service database access", () => {
     expect(policy?.[0]).toContain("requested_by = (select auth.uid())");
     expect(policy?.[0]).toContain("reviewed_by IS NULL");
   });
+
+  it("limits staff shift reads to the signed-in user's assigned properties", () => {
+    const shiftSql = fs.readFileSync(
+      path.resolve(__dirname, "../drizzle/migrations/0050_scope_staff_shift_reads.sql"),
+      "utf8",
+    );
+    const policy = shiftSql.match(/CREATE POLICY "staff_shifts_select_all"[\s\S]*?;/);
+    expect(policy?.[0]).toContain("USING (public.has_property_access(property_id))");
+    expect(policy?.[0]).not.toContain("USING (true)");
+  });
 });

@@ -351,6 +351,13 @@
       "when": 1797000000004,
       "tag": "0049_harden_hrms_self_service_access",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797000000005,
+      "tag": "0050_scope_staff_shift_reads",
+      "breakpoints": true
     }
   ]
 }
