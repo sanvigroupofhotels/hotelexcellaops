@@ -26,6 +26,7 @@ export type NotificationEventType =
   | "food_order_created"
   | "food_order_ready"
   | "food_order_cancelled"
+  | "menu_price_changed"
   | "test";
 
 export type NotificationPriority = "low" | "normal" | "high" | "urgent";
@@ -271,5 +272,31 @@ export function emitReviewReceived(r: {
     priority: r.rating <= 2 ? "high" : "normal",
     propertyId: property_id,
     metadata: { booking_id: r.booking_id, property_id, rating: r.rating },
+  });
+}
+
+export function emitMenuPriceChangedAlert(input: {
+  kitchen_id: string;
+  kitchen_name: string;
+  item_name: string;
+  vendor_price: number;
+  property_id?: string | null;
+}) {
+  const property_id = resolveNotificationPropertyId(input.property_id);
+  return emitNotification({
+    type: "menu_price_changed",
+    title: `🔔 Menu Price Update · ${input.kitchen_name}`,
+    body: `${input.kitchen_name} updated price for "${input.item_name}" (Vendor Cost: ₹${Math.round(input.vendor_price)}). Tap to review and set guest markup.`,
+    entity_type: "kitchen",
+    entity_id: input.kitchen_id,
+    entity_reference: input.kitchen_name,
+    priority: "high",
+    audience_role: "owner",
+    propertyId: property_id,
+    metadata: {
+      kitchen_id: input.kitchen_id,
+      property_id,
+      url: `/menu?kitchen=${input.kitchen_id}&status=pending`,
+    },
   });
 }

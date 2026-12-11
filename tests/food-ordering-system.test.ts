@@ -167,7 +167,7 @@ describe("Multi-Kitchen Food Ordering & Vendor Margin Engine", () => {
     expect(() => splitOrderByKitchen([{ menuItem: outOfStockDish, quantity: 1 }], kitchens)).toThrow(/out of stock/i);
   });
 
-  it("formats Third-Party Kitchen WhatsApp KOT showing vendor totals only (zero markup leakage)", () => {
+  it("formats Third-Party Kitchen WhatsApp KOT stripping all monetary values (clean prep ticket only)", () => {
     const msg = buildKitchenKotMessage({
       hotelName: "Hotel Excella",
       kitchenName: "Royal Spice Partner Kitchen",
@@ -182,8 +182,11 @@ describe("Multi-Kitchen Food Ordering & Vendor Margin Engine", () => {
     });
     expect(msg).toContain("KOT-101-A");
     expect(msg).toContain("Room: 204");
-    expect(msg).toContain("₹400");
-    expect(msg).toContain("₹420");
+    expect(msg).toContain("• 2 × Chicken Biryani");
+    expect(msg).not.toContain("₹");
+    expect(msg).not.toContain("400");
+    expect(msg).not.toContain("420");
+    expect(msg).not.toContain("Vendor Total");
     expect(msg).not.toContain("Guest Total");
   });
 

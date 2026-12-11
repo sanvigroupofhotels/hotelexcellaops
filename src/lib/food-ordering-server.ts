@@ -131,12 +131,223 @@ export async function fetchPublicFoodMenuServer(propertyIdInput?: string | null)
   };
 }
 
-export async function createCanonicalFoodOrderServer(rawData: CreatePublicFoodOrderInput) {
+export function normalizeLast10Phone(phone?: string | null): string {
+  return String(phone ?? "").replace(/\D/g, "").slice(-10);
+}
+
+function getHotelTodayYmd(): string {
+  // IST (+05:30) calendar date so overnight/midnight arrivals align with hotel front desk
+  return new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+}
+
+function appendOrderNote(existing: string | null | undefined, addition: string): string {
+  const cleanExisting = (existing ?? "").trim();
+  const cleanAddition = addition.trim();
+  if (!cleanAddition) return cleanExisting;
+  if (!cleanExisting) return cleanAddition;
+  if (cleanExisting.includes(cleanAddition)) return cleanExisting;
+  return `${cleanExisting} | ${cleanAddition}`;
+}
+
+export interface FoodOrderBookingMatchResult {
+  bookingId: string | null;
+  bookingUserId: string | null;
+  bookingStatus: string | null;
+  matchedViaMobilePreCheckin: boolean;
+  notes: string | null;
+}
+
+/**
+ * 4-tier Smart Room + Mobile Booking Lookup Hierarchy:
+ *  0) Explicit booking_reference
+ *  1) Room currently Checked-In in PMS (flags co-guest note if mobile differs)
+ *  2) Pre-check-in Confirmed/Guaranteed/Pending booking overlapping today with matching 10-digit mobile
+ *  3) Fallback Checked-In / today Confirmed booking matching guest mobile
+ *  4) Unmatched Walk-In (leaves booking_id = null + flags Direct Collection on Delivery)
+ */
+export async function resolveFoodOrderBookingMatchServer(
+  db: any,
+  input: {
+    propertyId: string;
+    bookingReference?: string | null;
+    roomNumber?: string | null;
+    phone: string;
+    guestName: string;
+    existingNotes?: string | null;
+    todayYmd?: string;
+  },
+): Promise<FoodOrderBookingMatchResult> {
+  const last10 = normalizeLast10Phone(input.phone);
+  const todayYmd = input.todayYmd || getHotelTodayYmd();
+  let orderNotes = input.existingNotes?.trim() || null;
+
+  let matchedBookingId: string | null = null;
+  let matchedBookingUserId: string | null = null;
+  let matchedBookingStatus: string | null = null;
+  let matchedViaMobilePreCheckin = false;
+
+  // Match 0: Explicit booking reference
+  if (input.bookingReference) {
+    const { data: bByRef } = await db
+      .from("bookings")
+      .select("id,user_id,status")
+      .eq("property_id", input.propertyId)
+      .eq("booking_reference", input.bookingReference)
+      .is("deleted_at", null)
+      .maybeSingle();
+    matchedBookingId = bByRef?.id ?? null;
+    matchedBookingUserId = bByRef?.user_id ?? null;
+    matchedBookingStatus = bByRef?.status ?? null;
+  }
+
+  // Match 1 & 2: Room-based lookup (Checked-In first, then Confirmed/today + mobile verification)
+  if (!matchedBookingId && input.roomNumber?.trim()) {
+    const cleanRoom = input.roomNumber.trim();
+    const { data: roomRow } = await db
+      .from("rooms")
+      .select("id")
+      .eq("property_id", input.propertyId)
+      .ilike("room_number", cleanRoom)
+      .maybeSingle();
+
+    if (roomRow?.id) {
+      const { data: itemMatch } = await db
+        .from("booking_items")
+        .select("booking_id, bookings!inner(id,user_id,status,phone,property_id,deleted_at)")
+        .eq("assigned_room_id", roomRow.id)
+        .eq("item_status", "Checked-In")
+        .eq("bookings.property_id", input.propertyId)
+        .is("bookings.deleted_at", null)
+        .limit(1)
+        .maybeSingle();
+
+      if (itemMatch?.booking_id) {
+        matchedBookingId = itemMatch.booking_id;
+        matchedBookingUserId = itemMatch.bookings?.user_id ?? null;
+        matchedBookingStatus = itemMatch.bookings?.status ?? "Checked-In";
+        const bookedLast10 = normalizeLast10Phone(itemMatch.bookings?.phone);
+        if (last10.length === 10 && bookedLast10 && bookedLast10 !== last10) {
+          orderNotes = appendOrderNote(orderNotes, `Ordered by ${input.guestName.trim()} (${input.phone})`);
+        }
+      }
+    }
+
+    // Match 2: Room is not yet Checked-In — check Confirmed/Guaranteed/Pending for today matching guest mobile
+    if (!matchedBookingId && last10.length === 10) {
+      if (roomRow?.id) {
+        const { data: preItems } = await db
+          .from("booking_items")
+          .select("booking_id, bookings!inner(id,user_id,status,phone,check_in,check_out,property_id,deleted_at)")
+          .eq("assigned_room_id", roomRow.id)
+          .eq("bookings.property_id", input.propertyId)
+          .is("bookings.deleted_at", null);
+
+        const matchedPreItem = ((preItems ?? []) as any[]).find((row) => {
+          const bk = row?.bookings;
+          if (!bk) return false;
+          if (!["Confirmed", "Guaranteed", "Pending"].includes(String(bk.status ?? ""))) return false;
+          const ci = String(bk.check_in ?? "").slice(0, 10);
+          const co = String(bk.check_out ?? "").slice(0, 10);
+          const inWindow = (!ci || ci <= todayYmd) && (!co || co >= todayYmd);
+          return inWindow && normalizeLast10Phone(bk.phone) === last10;
+        });
+
+        if (matchedPreItem?.bookings) {
+          matchedBookingId = matchedPreItem.bookings.id ?? matchedPreItem.booking_id;
+          matchedBookingUserId = matchedPreItem.bookings.user_id ?? null;
+          matchedBookingStatus = matchedPreItem.bookings.status ?? "Confirmed";
+          matchedViaMobilePreCheckin = true;
+        }
+      }
+
+      if (!matchedBookingId) {
+        const { data: confirmedByPhone } = await db
+          .from("bookings")
+          .select("id,user_id,status,phone,check_in,check_out")
+          .eq("property_id", input.propertyId)
+          .in("status", ["Confirmed", "Guaranteed", "Pending"])
+          .lte("check_in", todayYmd)
+          .gte("check_out", todayYmd)
+          .is("deleted_at", null)
+          .ilike("phone", `%${last10}`);
+
+        const hit = (confirmedByPhone ?? [])[0] as any;
+        if (hit?.id) {
+          matchedBookingId = hit.id;
+          matchedBookingUserId = hit.user_id ?? null;
+          matchedBookingStatus = hit.status ?? "Confirmed";
+          matchedViaMobilePreCheckin = true;
+        }
+      }
+
+      if (matchedViaMobilePreCheckin && matchedBookingId) {
+        orderNotes = appendOrderNote(orderNotes, "Pre-checkin food order matched via mobile verification");
+      }
+    }
+  }
+
+  // Match 3: Fallback by Phone Only (room omitted or not matched above)
+  if (!matchedBookingId && last10.length === 10) {
+    const { data: checkedInByPhone } = await db
+      .from("bookings")
+      .select("id,user_id,status,phone")
+      .eq("property_id", input.propertyId)
+      .eq("status", "Checked-In")
+      .is("deleted_at", null)
+      .ilike("phone", `%${last10}`);
+
+    if (checkedInByPhone?.[0]?.id) {
+      matchedBookingId = checkedInByPhone[0].id;
+      matchedBookingUserId = checkedInByPhone[0].user_id ?? null;
+      matchedBookingStatus = checkedInByPhone[0].status ?? "Checked-In";
+    } else {
+      const { data: confirmedFallback } = await db
+        .from("bookings")
+        .select("id,user_id,status,phone,check_in,check_out")
+        .eq("property_id", input.propertyId)
+        .eq("status", "Confirmed")
+        .lte("check_in", todayYmd)
+        .gte("check_out", todayYmd)
+        .is("deleted_at", null)
+        .ilike("phone", `%${last10}`);
+
+      if (confirmedFallback?.[0]?.id) {
+        matchedBookingId = confirmedFallback[0].id;
+        matchedBookingUserId = confirmedFallback[0].user_id ?? null;
+        matchedBookingStatus = confirmedFallback[0].status ?? "Confirmed";
+        matchedViaMobilePreCheckin = true;
+        orderNotes = appendOrderNote(orderNotes, "Pre-checkin food order matched via mobile verification");
+      }
+    }
+  }
+
+  // Match 4: Unmatched / Walk-in
+  if (!matchedBookingId) {
+    orderNotes = appendOrderNote(
+      orderNotes,
+      "Direct Collection on Delivery (Room not checked in / unverified phone)",
+    );
+  }
+
+  return {
+    bookingId: matchedBookingId,
+    bookingUserId: matchedBookingUserId,
+    bookingStatus: matchedBookingStatus,
+    matchedViaMobilePreCheckin,
+    notes: orderNotes,
+  };
+}
+
+export async function createCanonicalFoodOrderServer(
+  rawData: CreatePublicFoodOrderInput,
+  opts?: { dbClient?: any; todayYmd?: string },
+) {
   const data = createPublicFoodOrderSchema.parse(rawData);
   const propertyId = data.property_id || DEFAULT_PROPERTY_ID;
   const isSecondary = propertyId !== DEFAULT_PROPERTY_ID;
   const phone = normalizeOrThrow(data.phone);
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const supabaseAdmin =
+    opts?.dbClient ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
 
   const opsKey = scopedSettingKey("ops", propertyId);
   const brandKey = scopedSettingKey("branding", propertyId);
@@ -230,59 +441,19 @@ export async function createCanonicalFoodOrderServer(rawData: CreatePublicFoodOr
 
   const split = splitOrderByKitchen(cart, kitchensById, foodTaxRate);
 
-  // Best-effort link to an active Checked-In stay (by booking ref, room number, or phone)
-  let matchedBookingId: string | null = null;
-  let matchedBookingUserId: string | null = null;
-  let matchedBookingStatus: string | null = null;
-  if (data.booking_reference) {
-    const { data: bByRef } = await supabaseAdmin
-      .from("bookings")
-      .select("id,user_id,status")
-      .eq("property_id", propertyId)
-      .eq("booking_reference", data.booking_reference)
-      .is("deleted_at", null)
-      .maybeSingle();
-    matchedBookingId = bByRef?.id ?? null;
-    matchedBookingUserId = (bByRef as any)?.user_id ?? null;
-    matchedBookingStatus = (bByRef as any)?.status ?? null;
-  }
-  if (!matchedBookingId && data.room_number?.trim()) {
-    const { data: roomRow } = await supabaseAdmin
-      .from("rooms")
-      .select("id")
-      .eq("property_id", propertyId)
-      .ilike("room_number", data.room_number.trim())
-      .maybeSingle();
-    if (roomRow?.id) {
-      const { data: itemMatch } = await supabaseAdmin
-        .from("booking_items")
-        .select("booking_id, bookings!inner(id,user_id,status,property_id,deleted_at)")
-        .eq("assigned_room_id", roomRow.id)
-        .eq("item_status", "Checked-In")
-        .eq("bookings.property_id", propertyId)
-        .is("bookings.deleted_at", null)
-        .limit(1)
-        .maybeSingle();
-      matchedBookingId = (itemMatch as any)?.booking_id ?? null;
-      matchedBookingUserId = (itemMatch as any)?.bookings?.user_id ?? null;
-      matchedBookingStatus = (itemMatch as any)?.bookings?.status ?? "Checked-In";
-    }
-  }
-  if (!matchedBookingId) {
-    const last10 = phone.replace(/\D/g, "").slice(-10);
-    if (last10.length === 10) {
-      const { data: phoneBookings } = await supabaseAdmin
-        .from("bookings")
-        .select("id,user_id,status,phone")
-        .eq("property_id", propertyId)
-        .eq("status", "Checked-In")
-        .is("deleted_at", null)
-        .ilike("phone", `%${last10}`);
-      matchedBookingId = phoneBookings?.[0]?.id ?? null;
-      matchedBookingUserId = (phoneBookings?.[0] as any)?.user_id ?? null;
-      matchedBookingStatus = (phoneBookings?.[0] as any)?.status ?? null;
-    }
-  }
+  // Smart Room + Mobile Booking Lookup Hierarchy
+  const match = await resolveFoodOrderBookingMatchServer(supabaseAdmin, {
+    propertyId,
+    bookingReference: data.booking_reference,
+    roomNumber: data.room_number,
+    phone,
+    guestName: data.guest_name,
+    existingNotes: data.notes,
+    todayYmd: opts?.todayYmd,
+  });
+  const matchedBookingId = match.bookingId;
+  const matchedBookingUserId = match.bookingUserId;
+  const matchedBookingStatus = match.bookingStatus;
 
   const orderReference = genOrderRef((propRow as any)?.booking_prefix, propertyId);
   const { data: createdOrder, error: orderErr } = await supabaseAdmin
@@ -291,10 +462,11 @@ export async function createCanonicalFoodOrderServer(rawData: CreatePublicFoodOr
       property_id: propertyId,
       order_reference: orderReference,
       booking_id: matchedBookingId,
+      folio_charge_id: null,
       room_number: data.room_number?.trim() || null,
       guest_name: data.guest_name.trim(),
       phone,
-      notes: data.notes?.trim() || null,
+      notes: match.notes,
       subtotal: split.subtotal,
       tax_rate: split.taxRate,
       taxes: split.taxes,
@@ -308,11 +480,18 @@ export async function createCanonicalFoodOrderServer(rawData: CreatePublicFoodOr
   if (orderErr) throw new Error(orderErr.message);
   let order = createdOrder as unknown as FoodOrderRow;
 
-  // Immediate Folio Auto-Posting when order matches a Checked-In stay
-  if (matchedBookingId && matchedBookingStatus === "Checked-In") {
+  // Immediate Folio Auto-Posting if stay is Checked-In OR Confirmed (verified pre-check-in via mobile)
+  if (
+    matchedBookingId &&
+    (matchedBookingStatus === "Checked-In" ||
+      matchedBookingStatus === "Confirmed" ||
+      match.matchedViaMobilePreCheckin)
+  ) {
     order = await autoPostCheckedInOrderToFolioServer(supabaseAdmin, order, {
       bookingId: matchedBookingId,
       bookingUserId: matchedBookingUserId,
+      bookingStatus: matchedBookingStatus,
+      matchedViaMobilePreCheckin: match.matchedViaMobilePreCheckin,
     });
   }
 
@@ -526,7 +705,12 @@ export function isWebsiteBridgeAuthorized(request: Request, env: Record<string, 
 export async function autoPostCheckedInOrderToFolioServer(
   db: any,
   order: FoodOrderRow,
-  match: { bookingId: string; bookingUserId?: string | null },
+  match: {
+    bookingId: string;
+    bookingUserId?: string | null;
+    bookingStatus?: string | null;
+    matchedViaMobilePreCheckin?: boolean;
+  },
 ): Promise<FoodOrderRow> {
   if (order.folio_charge_id) return order;
 
@@ -585,6 +769,11 @@ export async function autoPostCheckedInOrderToFolioServer(
   if (updErr) throw new Error(updErr.message);
 
   try {
+    const isPreCheckinMobileMatch =
+      match.matchedViaMobilePreCheckin || match.bookingStatus === "Confirmed";
+    const activityNote = isPreCheckinMobileMatch
+      ? `Room Service charge ₹${Math.round(order.total)} auto-posted to folio for Room ${order.room_number?.trim() || "—"} (verified via guest mobile).`
+      : `Room service order #${order.order_reference} auto-posted to folio (₹${Math.round(order.total)} · SAC ${FOOD_SAC_CODE})`;
     await db
       .from("booking_activities")
       .insert({
@@ -592,8 +781,13 @@ export async function autoPostCheckedInOrderToFolioServer(
         actor_name: "Room Service Engine",
         actor_role: "system",
         action: "booking_updated",
-        notes: `Room service order #${order.order_reference} auto-posted to folio (₹${Math.round(order.total)} · SAC ${FOOD_SAC_CODE})`,
-        metadata: { food_order_id: order.id, charge_id: insertedCharge.id, amount: order.total },
+        notes: activityNote,
+        metadata: {
+          food_order_id: order.id,
+          charge_id: insertedCharge.id,
+          amount: order.total,
+          pre_checkin_mobile_match: isPreCheckinMobileMatch,
+        },
       });
   } catch {
     // Non-fatal activity log

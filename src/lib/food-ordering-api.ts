@@ -7,7 +7,7 @@ import { createBookingCharge } from "@/lib/booking-charges-api";
 import { logBookingActivity } from "@/lib/booking-activities-api";
 import { createCashTx, softDeleteCashTx, uploadCashTxAttachment } from "@/lib/cash-api";
 import { getActiveAuditClose, isTxLocked } from "@/lib/cash-audit-api";
-import { emitNotification } from "@/lib/notification-engine";
+import { emitMenuPriceChangedAlert, emitNotification } from "@/lib/notification-engine";
 import {
   buildVendorSettlementSummary,
   DEFAULT_FOOD_GST_RATE,
@@ -110,6 +110,7 @@ export async function upsertMenuItem(input: {
   id?: string;
   property_id?: string | null;
   kitchen_id: string;
+  kitchen_name?: string;
   sort_order?: number;
   dietary_type?: string;
   category: string;
@@ -138,6 +139,7 @@ export async function upsertMenuItem(input: {
     updated_at: new Date().toISOString(),
   };
   if (row.guest_price === undefined) delete row.guest_price;
+  let saved: MenuItemRow;
   if (input.id) {
     const { data, error } = await supabase
       .from("menu_items" as any)
@@ -146,11 +148,37 @@ export async function upsertMenuItem(input: {
       .select()
       .single();
     if (error) throw error;
-    return data as unknown as MenuItemRow;
+    saved = data as unknown as MenuItemRow;
+  } else {
+    const { data, error } = await supabase.from("menu_items" as any).insert(row).select().single();
+    if (error) throw error;
+    saved = data as unknown as MenuItemRow;
   }
-  const { data, error } = await supabase.from("menu_items" as any).insert(row).select().single();
-  if (error) throw error;
-  return data as unknown as MenuItemRow;
+
+  if (saved.pricing_status === "pending_review") {
+    let kitchenName = input.kitchen_name?.trim() || "";
+    if (!kitchenName) {
+      try {
+        const { data: kRow } = await supabase
+          .from("kitchens" as any)
+          .select("name")
+          .eq("id", input.kitchen_id)
+          .maybeSingle();
+        kitchenName = (kRow as any)?.name || "Partner Kitchen";
+      } catch {
+        kitchenName = "Partner Kitchen";
+      }
+    }
+    void emitMenuPriceChangedAlert({
+      kitchen_id: input.kitchen_id,
+      kitchen_name: kitchenName,
+      item_name: saved.name,
+      vendor_price: saved.vendor_price,
+      property_id: pid,
+    });
+  }
+
+  return saved;
 }
 
 export async function toggleMenuItemStock(id: string, in_stock: boolean): Promise<void> {
@@ -201,6 +229,17 @@ export async function importMenuCsvToKitchen(opts: {
   for (let i = 0; i < rows.length; i += chunkSize) {
     const { error } = await supabase.from("menu_items" as any).insert(rows.slice(i, i + chunkSize) as any);
     if (error) throw error;
+  }
+  const pendingRows = rows.filter((r) => r.pricing_status === "pending_review");
+  if (pendingRows.length > 0 && opts.isThirdPartyUploader) {
+    const sample = pendingRows[0];
+    void emitMenuPriceChangedAlert({
+      kitchen_id: opts.kitchen.id,
+      kitchen_name: opts.kitchen.name,
+      item_name: pendingRows.length === 1 ? sample.name : `${sample.name} (+${pendingRows.length - 1} more)`,
+      vendor_price: sample.vendor_price,
+      property_id: pid,
+    });
   }
   return { imported: rows.length };
 }

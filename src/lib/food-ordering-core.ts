@@ -454,7 +454,8 @@ export function exportMenuCsv(items: ReadonlyArray<MenuItemRow>, includeVendor =
 
 /**
  * Format WhatsApp KOT dispatched from Reception/Admin to a Kitchen.
- * Never exposes hotel customer markup/margin to Third-Party kitchens.
+ * Strips all monetary values and customer markups so kitchens receive
+ * a clean prep ticket only.
  */
 export function buildKitchenKotMessage(input: {
   hotelName: string;
@@ -468,6 +469,8 @@ export function buildKitchenKotMessage(input: {
   items: ReadonlyArray<{ quantity: number; item_name: string; vendor_line_total: number; notes?: string | null }>;
   vendorTotal: number;
 }): string {
+  void input.kitchenType;
+  void input.vendorTotal;
   const lines = [
     `*KOT · ${input.kotReference}* (Order #${input.orderReference})`,
     `Hotel: ${input.hotelName} · Kitchen: ${input.kitchenName}`,
@@ -475,13 +478,9 @@ export function buildKitchenKotMessage(input: {
     "",
     "*Items:*",
     ...input.items.map(
-      (it) =>
-        `• ${it.quantity} × ${it.item_name}${input.kitchenType === "third_party" ? ` (₹${Math.round(it.vendor_line_total)})` : ""}${it.notes ? ` — ${it.notes}` : ""}`,
+      (it) => `• ${it.quantity} × ${it.item_name}${it.notes ? ` — ${it.notes}` : ""}`,
     ),
   ];
-  if (input.kitchenType === "third_party") {
-    lines.push("", `Vendor Total (incl. vendor tax): ₹${Math.round(input.vendorTotal)}`);
-  }
   if (input.notes?.trim()) {
     lines.push("", `Special Instructions: ${input.notes.trim()}`);
   }
