@@ -165,6 +165,7 @@ export async function submitNewBooking(input: SubmitNewBookingInput): Promise<Su
       payment_mode: input.advance.payment_mode,
       collected_by: collectedBy,
       notes: `Initial advance · ${booking.booking_reference}`,
+      skip_screenshot_check: true,
     });
   }
 

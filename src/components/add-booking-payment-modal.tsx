@@ -4,8 +4,9 @@ import { listStaff } from "@/lib/cash-api";
 import { supabase } from "@/integrations/supabase/client";
 import {
   createBookingPayment, updateBookingPayment, replacePaymentAttachment,
-  signedAttachmentUrl, PAYMENT_MODES, type BookingPaymentRow,
+  signedAttachmentUrl, isSuperAdminPaymentExempt, PAYMENT_MODES, type BookingPaymentRow,
 } from "@/lib/booking-payments-api";
+import { useAuth } from "@/lib/auth";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { toast } from "sonner";
@@ -33,6 +34,14 @@ export function AddBookingPaymentModal({
 }) {
   const qc = useQueryClient();
   const isEdit = !!payment;
+  const { user: authCtxUser } = useAuth();
+  const { data: fetchedUser } = useQuery({
+    queryKey: ["auth-user-payment-guard"],
+    queryFn: async () => (await supabase.auth.getUser()).data.user ?? null,
+    staleTime: 60_000,
+  });
+  const activeUser = fetchedUser ?? authCtxUser;
+  const isSuperAdmin = isSuperAdminPaymentExempt(activeUser?.email);
   const currentStaff = useCurrentStaff();
   const { modes: paymentModes } = usePaymentModes();
 
@@ -120,16 +129,21 @@ export function AddBookingPaymentModal({
           notes: notes || null, utr: utr || null, paid_to: paidTo || null,
         });
       }
+      if (!isEdit && !isSuperAdmin && !ocrImagePath) {
+        toast.error("Please upload the payment screenshot before saving.");
+        throw new Error("Payment screenshot / receipt is mandatory to record this payment.");
+      }
+      const extras = buildPatchExtras();
       const row = await createBookingPayment({
         booking_id: bookingId, customer_id: customerId,
         amount, payment_mode: mode, collected_by: collectedBy,
         occurred_at: new Date(occurredAt).toISOString(),
         notes: notes || null, utr: utr || null, paid_to: paidTo || null,
+        ocr_image_path: ocrImagePath,
+        ocr_extracted_text: (extras as any).ocr_extracted_text,
+        ocr_data: (extras as any).ocr_data,
+        ocr_corrections: (extras as any).ocr_corrections,
       });
-      const extras = buildPatchExtras();
-      if (Object.keys(extras).length > 0) {
-        await supabase.from("booking_payments" as any).update(extras as any).eq("id", row.id);
-      }
       return row;
     },
     onSuccess: async () => {
@@ -190,7 +204,18 @@ export function AddBookingPaymentModal({
         <h3 className="font-display text-xl">{isEdit ? "Edit Payment" : "Add Payment"}</h3>
 
         {!isEdit && (
-          <PaymentOcrPicker bookingId={bookingId} onExtracted={handleExtracted} />
+          <div className="space-y-1.5">
+            <PaymentOcrPicker bookingId={bookingId} onExtracted={handleExtracted} />
+            {!isSuperAdmin && !ocrImagePath ? (
+              <p className="text-[11px] font-medium text-amber-400">
+                Payment screenshot / receipt is mandatory to record this payment.
+              </p>
+            ) : isSuperAdmin && !ocrImagePath ? (
+              <p className="text-[11px] text-muted-foreground">
+                Super Admin exemption active — screenshot optional.
+              </p>
+            ) : null}
+          </div>
         )}
 
         <div className="grid grid-cols-2 gap-3 text-sm">
@@ -271,7 +296,7 @@ export function AddBookingPaymentModal({
 
         <div className="flex justify-end gap-2 pt-1">
           <button onClick={onClose} className="rounded-md border border-border bg-card px-3 py-2 text-xs">Cancel</button>
-          <button onClick={() => save.mutate()} disabled={save.isPending || !collectedBy || !(amount > 0)}
+          <button onClick={() => save.mutate()} disabled={save.isPending || !collectedBy || !(amount > 0) || (!isEdit && !isSuperAdmin && !ocrImagePath)}
             className="rounded-md gold-gradient px-4 py-2 text-xs font-medium text-charcoal disabled:opacity-50">
             {save.isPending ? "Saving…" : isEdit ? "Save Changes" : "Save Payment"}
           </button>

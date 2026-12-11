@@ -735,6 +735,7 @@ export async function executeStayOp(
         payment_mode: opts.settleMode,
         collected_by: opts.collectedBy,
         notes: "Settled at checkout via Copilot",
+        skip_screenshot_check: true,
       });
     }
     for (const id of op.itemIds) await checkOutBookingItem(id);
@@ -747,6 +748,7 @@ export async function executeStayOp(
       collected_by: opts.collectedBy,
       utr: (opts.utr ?? op.utr) || null,
       notes: op.imageData ? "Recorded via Copilot with screenshot" : "Recorded via Copilot",
+      skip_screenshot_check: true,
     });
     if (op.imageData && payment?.id) {
       const file = dataUrlToFile(op.imageData, "copilot-upi-receipt.jpg");

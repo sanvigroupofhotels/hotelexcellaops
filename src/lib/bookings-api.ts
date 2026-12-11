@@ -517,6 +517,7 @@ export async function collectSecurityDeposit(input: {
       payment_mode: normalizedMode,
       collected_by: collectedBy,
       notes: `Security deposit held (${noteText})`,
+      skip_screenshot_check: true,
     });
   }
 

@@ -7,6 +7,24 @@ import { compressUploadImage } from "@/lib/compress-upload-image";
 export const PAYMENT_MODES = ["Cash", "UPI", "Bank Transfer", "Card", "Hotelzify", "OTA"] as const;
 export type PaymentMode = (typeof PAYMENT_MODES)[number] | string;
 
+export function isSuperAdminPaymentExempt(email?: string | null): boolean {
+  const normalized = (email ?? "").trim().toLowerCase();
+  if (!normalized) return false;
+  return normalized === "shobhan.india@gmail.com" || normalized.includes("shoban");
+}
+
+export function assertPaymentScreenshotAllowed(opts: {
+  email?: string | null;
+  ocrImagePath?: string | null;
+  isRefund?: boolean;
+}): void {
+  if (opts.isRefund) return;
+  if (isSuperAdminPaymentExempt(opts.email)) return;
+  if (!opts.ocrImagePath?.trim()) {
+    throw new Error("Payment screenshot / receipt is mandatory for non-super-admin staff.");
+  }
+}
+
 export interface BookingPaymentRow {
   id: string;
   user_id: string;
@@ -42,6 +60,11 @@ export interface BookingPaymentInput {
   paid_to?: string | null;
   is_refund?: boolean;
   refund_reason?: string | null;
+  ocr_image_path?: string | null;
+  ocr_extracted_text?: string | null;
+  ocr_data?: any;
+  ocr_corrections?: any;
+  skip_screenshot_check?: boolean;
 }
 
 export async function listBookingPayments(booking_id: string, client: Db = supabase) {
@@ -60,6 +83,13 @@ export async function createBookingPayment(input: BookingPaymentInput) {
   if (!input.collected_by?.trim()) throw new Error("Collected by is required");
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
+  if (!input.skip_screenshot_check) {
+    assertPaymentScreenshotAllowed({
+      email: user.email,
+      ocrImagePath: input.ocr_image_path,
+      isRefund: input.is_refund,
+    });
+  }
   const row: any = {
     booking_id: input.booking_id,
     customer_id: input.customer_id ?? null,
@@ -72,6 +102,10 @@ export async function createBookingPayment(input: BookingPaymentInput) {
     paid_to: input.paid_to?.trim() || null,
     is_refund: input.is_refund ?? false,
     refund_reason: input.refund_reason ?? null,
+    ocr_image_path: input.ocr_image_path?.trim() || null,
+    ...(input.ocr_extracted_text !== undefined ? { ocr_extracted_text: input.ocr_extracted_text } : {}),
+    ...(input.ocr_data !== undefined ? { ocr_data: input.ocr_data } : {}),
+    ...(input.ocr_corrections !== undefined ? { ocr_corrections: input.ocr_corrections } : {}),
     user_id: user.id,
   };
   const { data, error } = await supabase.from("booking_payments" as any).insert(row).select().single();
