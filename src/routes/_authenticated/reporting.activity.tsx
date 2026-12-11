@@ -1,9 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { Topbar } from "@/components/topbar";
 import { supabase } from "@/integrations/supabase/client";
 import { useUserRole } from "@/hooks/use-role";
+import { useAuth } from "@/lib/auth";
+import { isAuditSuperAdminEmail } from "@/lib/audit-admin-policy";
+import { restoreAuditEntryFn, softDeleteAuditEntryFn } from "@/lib/audit-admin.functions";
 import { scopedPropertyFilter, useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { Input } from "@/components/ui/input";
@@ -12,7 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Badge } from "@/components/ui/badge";
 import { downloadCSV } from "@/lib/csv";
-import { Download, Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { Download, EyeOff, Loader2, RotateCcw } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/reporting/activity")({
   head: () => ({ meta: [
@@ -41,6 +46,8 @@ type Row = {
   source: string;
   correlation_id: string | null;
   property_key?: string | null;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
   before_state: any;
   after_state: any;
   metadata: any;
@@ -60,8 +67,36 @@ const ACTION_OPTIONS = [
 ];
 
 function ActivityTracking() {
+  const qc = useQueryClient();
+  const { user } = useAuth();
+  const isSuperAdmin = isAuditSuperAdminEmail(user?.email);
   const { canManage } = useUserRole();
   const { activePropertyId, isAllPropertiesMode } = useProperty();
+  const [auditTab, setAuditTab] = useState<"active" | "hidden">("active");
+  const effectiveTab = isSuperAdmin ? auditTab : "active";
+  const softDeleteFn = useServerFn(softDeleteAuditEntryFn);
+  const restoreFn = useServerFn(restoreAuditEntryFn);
+
+  const hideMut = useMutation({
+    mutationFn: (id: string) => softDeleteFn({ data: { target: "activity_log", id } }),
+    onSuccess: () => {
+      toast.success("Audit entry moved to Recycle Bin");
+      qc.invalidateQueries({ queryKey: ["activity-log"] });
+      setSelected(null);
+    },
+    onError: (e: any) => toast.error(e?.message || "Could not hide audit entry"),
+  });
+
+  const restoreMut = useMutation({
+    mutationFn: (id: string) => restoreFn({ data: { target: "activity_log", id } }),
+    onSuccess: () => {
+      toast.success("Audit entry restored to Active Logs");
+      qc.invalidateQueries({ queryKey: ["activity-log"] });
+      setSelected(null);
+    },
+    onError: (e: any) => toast.error(e?.message || "Could not restore audit entry"),
+  });
+
   const [from, setFrom] = useState<string>(() => {
     const d = new Date(); d.setDate(d.getDate() - 7);
     return d.toISOString().slice(0, 10);
@@ -88,7 +123,7 @@ function ActivityTracking() {
   });
 
   const { data = [], isLoading, refetch, isFetching } = useQuery({
-    queryKey: ["activity-log", { from, to, source, action, page, actor, canManage, activePropertyId }],
+    queryKey: ["activity-log", { from, to, source, action, page, actor, canManage, activePropertyId, effectiveTab }],
     queryFn: async () => {
       let q = supabase
         .from("activity_log" as any)
@@ -97,6 +132,11 @@ function ActivityTracking() {
         .lte("occurred_at", `${to}T23:59:59`)
         .order("occurred_at", { ascending: false })
         .limit(500);
+      if (effectiveTab === "hidden" && isSuperAdmin) {
+        q = q.not("deleted_at", "is", null);
+      } else {
+        q = q.is("deleted_at", null);
+      }
       const scoped = scopedPropertyFilter(activePropertyId);
       if (scoped) q = q.eq("property_key", scoped);
       if (source !== "all") q = q.eq("source", source);
@@ -131,8 +171,29 @@ function ActivityTracking() {
 
   return (
     <div className="space-y-4">
-      <Topbar title="Activity Tracking" />
+      <Topbar title={isSuperAdmin && effectiveTab === "hidden" ? "Audit Recycle Bin" : "Activity Tracking"} />
       <div className="px-4">
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          <Button
+            type="button"
+            size="sm"
+            variant={effectiveTab === "active" ? "default" : "outline"}
+            onClick={() => setAuditTab("active")}
+          >
+            Active Logs
+          </Button>
+          {isSuperAdmin && (
+            <Button
+              type="button"
+              size="sm"
+              variant={effectiveTab === "hidden" ? "default" : "outline"}
+              onClick={() => setAuditTab("hidden")}
+            >
+              <EyeOff className="h-3.5 w-3.5 mr-1.5" />
+              Hidden / Recycle Bin
+            </Button>
+          )}
+        </div>
         <div className="luxe-card p-4">
           <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
             <div><label className="text-xs text-muted-foreground">From</label>
@@ -206,6 +267,7 @@ function ActivityTracking() {
                   <th className="text-left p-3">Source</th>
                   <th className="text-left p-3">Details</th>
                   <th className="text-left p-3">Correlation</th>
+                  {isSuperAdmin && <th className="text-right p-3">Audit Control</th>}
                 </tr>
               </thead>
               <tbody>
@@ -230,6 +292,36 @@ function ActivityTracking() {
                     <td className="p-3"><Badge variant="secondary">{r.source}</Badge></td>
                     <td className="p-3 text-muted-foreground">{r.summary ?? ""}</td>
                     <td className="p-3 font-mono text-[10px] text-muted-foreground">{r.correlation_id ? r.correlation_id.slice(0, 8) : "—"}</td>
+                    {isSuperAdmin && (
+                      <td className="p-3 text-right" onClick={(e) => e.stopPropagation()}>
+                        {effectiveTab === "hidden" ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={restoreMut.isPending}
+                            onClick={() => restoreMut.mutate(r.id)}
+                            className="h-7 px-2 text-xs"
+                          >
+                            <RotateCcw className="h-3 w-3 mr-1" /> Restore
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={hideMut.isPending}
+                            onClick={() => {
+                              if (!confirm("Hide this audit log entry?")) return;
+                              hideMut.mutate(r.id);
+                            }}
+                            className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
+                          >
+                            <EyeOff className="h-3 w-3 mr-1" /> Hide
+                          </Button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>

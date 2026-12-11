@@ -15,6 +15,8 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { useUserRole } from "@/hooks/use-role";
+import { useAuth } from "@/lib/auth";
+import { isAuditSuperAdminEmail } from "@/lib/audit-admin-policy";
 import { usePermissions } from "@/hooks/use-permissions";
 import { UserMenu } from "@/components/user-menu";
 import { NotificationBell as MobileNotificationBell } from "@/components/notification-bell";
@@ -259,6 +261,8 @@ function ExpandableGroup({
 
 function NavItems({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const { user } = useAuth();
+  const isSuperAdminAudit = isAuditSuperAdminEmail(user?.email);
   const { isAdmin, canManage, isHousekeeping, isKitchen } = useUserRole();
   const { has, hasAny, isLoading } = usePermissions();
   const naStatus = useNightAuditStatus();
@@ -453,6 +457,26 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
         label="Reporting" icon={FileBarChart} prefix="/reporting"
         children={reportingChildren} onNavigate={onNavigate} pathname={pathname}
       />
+      {isSuperAdminAudit && (() => {
+        const active = pathname === "/reporting/activity" || pathname.startsWith("/reporting/activity/");
+        return (
+          <Link
+            to="/reporting/activity"
+            onClick={onNavigate}
+            className={cn(
+              "relative flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-all duration-200",
+              active ? "text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent/60",
+            )}
+          >
+            {active && (
+              <motion.div layoutId="sidebar-active" className="absolute inset-0 rounded-md bg-gold-soft border border-gold/30"
+                transition={{ type: "spring", stiffness: 380, damping: 30 }} />
+            )}
+            <ShieldCheck className={cn("relative h-4 w-4 shrink-0", active && "text-gold")} />
+            <span className="relative flex-1">Audit Log</span>
+          </Link>
+        );
+      })()}
       <ExpandableGroup
         label="Users" icon={UsersRound} prefix="/users"
         children={usersChildren} onNavigate={onNavigate} pathname={pathname}

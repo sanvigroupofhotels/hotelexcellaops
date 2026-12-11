@@ -31,6 +31,8 @@ export interface BookingActivityRow {
   notes: string | null;
   metadata: Record<string, any> | null;
   created_at: string;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
 }
 
 async function currentActor() {
@@ -80,6 +82,7 @@ export async function listBookingActivities(booking_id: string) {
     .from("booking_activities" as any)
     .select("*")
     .eq("booking_id", booking_id)
+    .is("deleted_at", null)
     .order("created_at", { ascending: false });
   if (error) throw error;
   return (data ?? []) as unknown as BookingActivityRow[];

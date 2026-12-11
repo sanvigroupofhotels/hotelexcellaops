@@ -43,6 +43,9 @@ import { bookingStatusStyles, type BookingStatus } from "@/lib/mock-data";
 import { useCheckInController } from "@/lib/check-in-flow";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { useUserRole } from "@/hooks/use-role";
+import { useAuth } from "@/lib/auth";
+import { isAuditSuperAdminEmail } from "@/lib/audit-admin-policy";
+import { softDeleteAuditEntryFn } from "@/lib/audit-admin.functions";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyBranding } from "@/hooks/use-property-branding";
 import { BookingPropertyGuard, resolveBookingPropertyAccess } from "@/components/booking-property-guard";
@@ -117,6 +120,10 @@ function BookingDetail() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const { isAdmin, canManage, isLoading: roleLoading } = useUserRole();
+  const { user: authUser } = useAuth();
+  const isAuditSuperAdmin = isAuditSuperAdminEmail(authUser?.email);
+  const hideBookingActivity = useServerFn(softDeleteAuditEntryFn);
+  const [hidingActivityId, setHidingActivityId] = useState<string | null>(null);
   const activePropertyId = useActivePropertyId();
   const { properties, setActivePropertyId, isLoading: propertyLoading } = useProperty();
   const currentStaff = useCurrentStaff();
@@ -964,9 +971,34 @@ function BookingDetail() {
                         a.action === "payment_refunded" && "text-warning",
                         (a.action === "booking_created" || a.action === "booking_updated") && "text-gold",
                       )}>{formatActivity(a)}</span>
-                      <span className="text-[10px] text-muted-foreground tabular-nums shrink-0">
-                        {new Date(a.created_at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10px] text-muted-foreground tabular-nums">
+                          {new Date(a.created_at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
+                        </span>
+                        {isAuditSuperAdmin && (
+                          <button
+                            type="button"
+                            disabled={hidingActivityId === a.id}
+                            title="Hide activity entry"
+                            onClick={async () => {
+                              if (!confirm("Hide this activity entry?")) return;
+                              setHidingActivityId(a.id);
+                              try {
+                                await hideBookingActivity({ data: { target: "booking_activities", id: a.id } });
+                                toast.success("Activity entry hidden");
+                                qc.invalidateQueries({ queryKey: ["booking-activities", id] });
+                              } catch (err: any) {
+                                toast.error(err?.message || "Could not hide activity entry");
+                              } finally {
+                                setHidingActivityId(null);
+                              }
+                            }}
+                            className="rounded p-1 text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-40"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     {a.notes && <div className="text-[10px] text-muted-foreground mt-0.5">"{a.notes}"</div>}
                     <div className="text-[10px] text-muted-foreground mt-0.5">
