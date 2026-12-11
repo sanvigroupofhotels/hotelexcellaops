@@ -114,3 +114,23 @@ describe("Cashbook auto-posting idempotency & audit lock guard", () => {
     );
   });
 });
+
+describe("HRMS self-service database access", () => {
+  const sql = fs.readFileSync(
+    path.resolve(__dirname, "../drizzle/migrations/0049_harden_hrms_self_service_access.sql"),
+    "utf8",
+  );
+
+  it("limits kiosk attendance updates to the signed-in employee's own staff row", () => {
+    const policy = sql.match(/CREATE POLICY "attendance_update_kiosk"[\s\S]*?;/);
+    expect(policy?.[0]).toContain("s.id = staff_id AND s.auth_user_id = (select auth.uid())");
+    expect(policy?.[0].match(/s\.id = staff_id/g)).toHaveLength(2);
+  });
+
+  it("requires employee-created leave requests to be pending and unreviewed", () => {
+    const policy = sql.match(/CREATE POLICY "leave_requests_insert_policy"[\s\S]*?;/);
+    expect(policy?.[0]).toContain("status = 'Pending'");
+    expect(policy?.[0]).toContain("requested_by = (select auth.uid())");
+    expect(policy?.[0]).toContain("reviewed_by IS NULL");
+  });
+});

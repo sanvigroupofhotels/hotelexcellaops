@@ -1800,6 +1800,255 @@ export type Database = {
           },
         ]
       }
+      food_order_items: {
+        Row: {
+          category: string
+          created_at: string
+          dietary_type: string
+          guest_line_total: number
+          guest_unit_price: number
+          id: string
+          item_name: string
+          kot_id: string
+          menu_item_id: string | null
+          notes: string | null
+          order_id: string
+          quantity: number
+          vendor_line_total: number
+          vendor_unit_price: number
+        }
+        ComputedFields: never
+        Insert: {
+          category?: string
+          created_at?: string
+          dietary_type?: string
+          guest_line_total?: number
+          guest_unit_price?: number
+          id?: string
+          item_name: string
+          kot_id: string
+          menu_item_id?: string | null
+          notes?: string | null
+          order_id: string
+          quantity?: number
+          vendor_line_total?: number
+          vendor_unit_price?: number
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          dietary_type?: string
+          guest_line_total?: number
+          guest_unit_price?: number
+          id?: string
+          item_name?: string
+          kot_id?: string
+          menu_item_id?: string | null
+          notes?: string | null
+          order_id?: string
+          quantity?: number
+          vendor_line_total?: number
+          vendor_unit_price?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "food_order_items_kot_id_fkey"
+            columns: ["kot_id"]
+            isOneToOne: false
+            referencedRelation: "food_order_kots"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "food_order_items_menu_item_id_fkey"
+            columns: ["menu_item_id"]
+            isOneToOne: false
+            referencedRelation: "menu_items"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "food_order_items_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "food_orders"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      food_order_kots: {
+        Row: {
+          created_at: string
+          guest_name: string
+          guest_subtotal: number
+          id: string
+          kitchen_id: string
+          kot_reference: string
+          order_id: string
+          order_notes: string | null
+          order_reference: string
+          property_id: string
+          ready_at: string | null
+          room_number: string | null
+          sent_by_name: string | null
+          sent_to_kitchen_at: string | null
+          status: string
+          updated_at: string
+          vendor_subtotal: number
+          vendor_tax: number
+          vendor_total: number
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          guest_name: string
+          guest_subtotal?: number
+          id?: string
+          kitchen_id: string
+          kot_reference: string
+          order_id: string
+          order_notes?: string | null
+          order_reference: string
+          property_id?: string
+          ready_at?: string | null
+          room_number?: string | null
+          sent_by_name?: string | null
+          sent_to_kitchen_at?: string | null
+          status?: string
+          updated_at?: string
+          vendor_subtotal?: number
+          vendor_tax?: number
+          vendor_total?: number
+        }
+        Update: {
+          created_at?: string
+          guest_name?: string
+          guest_subtotal?: number
+          id?: string
+          kitchen_id?: string
+          kot_reference?: string
+          order_id?: string
+          order_notes?: string | null
+          order_reference?: string
+          property_id?: string
+          ready_at?: string | null
+          room_number?: string | null
+          sent_by_name?: string | null
+          sent_to_kitchen_at?: string | null
+          status?: string
+          updated_at?: string
+          vendor_subtotal?: number
+          vendor_tax?: number
+          vendor_total?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "food_order_kots_kitchen_id_fkey"
+            columns: ["kitchen_id"]
+            isOneToOne: false
+            referencedRelation: "kitchens"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "food_order_kots_order_id_fkey"
+            columns: ["order_id"]
+            isOneToOne: false
+            referencedRelation: "food_orders"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "food_order_kots_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      food_orders: {
+        Row: {
+          booking_id: string | null
+          created_at: string
+          folio_charge_id: string | null
+          folio_posted_at: string | null
+          guest_name: string
+          id: string
+          notes: string | null
+          order_reference: string
+          phone: string
+          property_id: string
+          room_number: string | null
+          source: string
+          status: string
+          subtotal: number
+          tax_rate: number
+          taxes: number
+          total: number
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          booking_id?: string | null
+          created_at?: string
+          folio_charge_id?: string | null
+          folio_posted_at?: string | null
+          guest_name: string
+          id?: string
+          notes?: string | null
+          order_reference: string
+          phone: string
+          property_id?: string
+          room_number?: string | null
+          source?: string
+          status?: string
+          subtotal?: number
+          tax_rate?: number
+          taxes?: number
+          total?: number
+          updated_at?: string
+        }
+        Update: {
+          booking_id?: string | null
+          created_at?: string
+          folio_charge_id?: string | null
+          folio_posted_at?: string | null
+          guest_name?: string
+          id?: string
+          notes?: string | null
+          order_reference?: string
+          phone?: string
+          property_id?: string
+          room_number?: string | null
+          source?: string
+          status?: string
+          subtotal?: number
+          tax_rate?: number
+          taxes?: number
+          total?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "food_orders_booking_id_fkey"
+            columns: ["booking_id"]
+            isOneToOne: false
+            referencedRelation: "bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "food_orders_folio_charge_id_fkey"
+            columns: ["folio_charge_id"]
+            isOneToOne: false
+            referencedRelation: "booking_charges"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "food_orders_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       guest_documents: {
         Row: {
           back_path: string | null
@@ -2455,6 +2704,57 @@ export type Database = {
           },
         ]
       }
+      kitchens: {
+        Row: {
+          active: boolean
+          created_at: string
+          default_margin_percent: number
+          id: string
+          kitchen_type: string
+          name: string
+          property_id: string
+          updated_at: string
+          vendor_tax_included: boolean
+          vendor_tax_percent: number
+          whatsapp_phone: string
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          created_at?: string
+          default_margin_percent?: number
+          id?: string
+          kitchen_type?: string
+          name: string
+          property_id?: string
+          updated_at?: string
+          vendor_tax_included?: boolean
+          vendor_tax_percent?: number
+          whatsapp_phone?: string
+        }
+        Update: {
+          active?: boolean
+          created_at?: string
+          default_margin_percent?: number
+          id?: string
+          kitchen_type?: string
+          name?: string
+          property_id?: string
+          updated_at?: string
+          vendor_tax_included?: boolean
+          vendor_tax_percent?: number
+          whatsapp_phone?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "kitchens_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       laundry_batch_lines: {
         Row: {
           batch_id: string
@@ -2942,6 +3242,76 @@ export type Database = {
         }
         Relationships: []
       }
+      menu_items: {
+        Row: {
+          category: string
+          created_at: string
+          description: string
+          dietary_type: string
+          guest_price: number | null
+          id: string
+          image_url: string
+          in_stock: boolean
+          kitchen_id: string
+          name: string
+          pricing_status: string
+          property_id: string
+          sort_order: number
+          updated_at: string
+          vendor_price: number
+        }
+        ComputedFields: never
+        Insert: {
+          category: string
+          created_at?: string
+          description?: string
+          dietary_type?: string
+          guest_price?: number | null
+          id?: string
+          image_url?: string
+          in_stock?: boolean
+          kitchen_id: string
+          name: string
+          pricing_status?: string
+          property_id?: string
+          sort_order?: number
+          updated_at?: string
+          vendor_price?: number
+        }
+        Update: {
+          category?: string
+          created_at?: string
+          description?: string
+          dietary_type?: string
+          guest_price?: number | null
+          id?: string
+          image_url?: string
+          in_stock?: boolean
+          kitchen_id?: string
+          name?: string
+          pricing_status?: string
+          property_id?: string
+          sort_order?: number
+          updated_at?: string
+          vendor_price?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "menu_items_kitchen_id_fkey"
+            columns: ["kitchen_id"]
+            isOneToOne: false
+            referencedRelation: "kitchens"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "menu_items_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       night_audit_decisions: {
         Row: {
           action: string
@@ -3278,6 +3648,7 @@ export type Database = {
       }
       profiles: {
         Row: {
+          assigned_kitchen_id: string | null
           assigned_property_id: string | null
           created_at: string
           display_name: string | null
@@ -3287,6 +3658,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          assigned_kitchen_id?: string | null
           assigned_property_id?: string | null
           created_at?: string
           display_name?: string | null
@@ -3295,6 +3667,7 @@ export type Database = {
           username?: string | null
         }
         Update: {
+          assigned_kitchen_id?: string | null
           assigned_property_id?: string | null
           created_at?: string
           display_name?: string | null
@@ -3303,6 +3676,13 @@ export type Database = {
           username?: string | null
         }
         Relationships: [
+          {
+            foreignKeyName: "profiles_assigned_kitchen_id_fkey"
+            columns: ["assigned_kitchen_id"]
+            isOneToOne: false
+            referencedRelation: "kitchens"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "profiles_assigned_property_id_fkey"
             columns: ["assigned_property_id"]
@@ -4121,10 +4501,14 @@ export type Database = {
         Row: {
           advance_date: string
           amount: number
+          cash_tx_id: string | null
           created_at: string
           id: string
           notes: string | null
+          payment_mode: string | null
+          recovered_amount: number
           recovered_in_month: string | null
+          recovery_history: NonNullable<Json>
           staff_id: string
           updated_at: string
           user_id: string
@@ -4133,10 +4517,14 @@ export type Database = {
         Insert: {
           advance_date?: string
           amount: number
+          cash_tx_id?: string | null
           created_at?: string
           id?: string
           notes?: string | null
+          payment_mode?: string | null
+          recovered_amount?: number
           recovered_in_month?: string | null
+          recovery_history?: NonNullable<Json>
           staff_id: string
           updated_at?: string
           user_id: string
@@ -4144,15 +4532,26 @@ export type Database = {
         Update: {
           advance_date?: string
           amount?: number
+          cash_tx_id?: string | null
           created_at?: string
           id?: string
           notes?: string | null
+          payment_mode?: string | null
+          recovered_amount?: number
           recovered_in_month?: string | null
+          recovery_history?: NonNullable<Json>
           staff_id?: string
           updated_at?: string
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "salary_advances_cash_tx_id_fkey"
+            columns: ["cash_tx_id"]
+            isOneToOne: false
+            referencedRelation: "cash_transactions"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "salary_advances_staff_id_fkey"
             columns: ["staff_id"]
@@ -4167,28 +4566,43 @@ export type Database = {
           absent_days: number
           absent_deduction: number
           advance_recovery: number
+          allowance_component: number
+          basic_component: number
           bonus: number
+          cash_tx_id: string | null
           created_at: string
+          esi_deduction: number
           gross: number
           halfday_count: number
           halfday_deduction: number
+          hra_component: number
           id: string
           incentives: number
+          late_fine_deduction: number
           leave_days: number
           month: string
           net: number
           notes: string | null
           other_deductions: number
+          overtime_hours: number
+          overtime_pay: number
           paid_amount: number
           paid_at: string | null
+          paid_leave_days: number
+          pay_type: string
           payment_mode: string | null
+          payslip_shared_at: string | null
+          pf_deduction: number
           present_days: number
+          pt_deduction: number
           salary_period_from: string | null
           salary_period_to: string | null
           staff_id: string
           status: string
+          tds_deduction: number
           updated_at: string
           user_id: string
+          week_off_days: number
           working_days_basis: string
         }
         ComputedFields: never
@@ -4196,59 +4610,96 @@ export type Database = {
           absent_days?: number
           absent_deduction?: number
           advance_recovery?: number
+          allowance_component?: number
+          basic_component?: number
           bonus?: number
+          cash_tx_id?: string | null
           created_at?: string
+          esi_deduction?: number
           gross?: number
           halfday_count?: number
           halfday_deduction?: number
+          hra_component?: number
           id?: string
           incentives?: number
+          late_fine_deduction?: number
           leave_days?: number
           month: string
           net?: number
           notes?: string | null
           other_deductions?: number
+          overtime_hours?: number
+          overtime_pay?: number
           paid_amount?: number
           paid_at?: string | null
+          paid_leave_days?: number
+          pay_type?: string
           payment_mode?: string | null
+          payslip_shared_at?: string | null
+          pf_deduction?: number
           present_days?: number
+          pt_deduction?: number
           salary_period_from?: string | null
           salary_period_to?: string | null
           staff_id: string
           status?: string
+          tds_deduction?: number
           updated_at?: string
           user_id: string
+          week_off_days?: number
           working_days_basis?: string
         }
         Update: {
           absent_days?: number
           absent_deduction?: number
           advance_recovery?: number
+          allowance_component?: number
+          basic_component?: number
           bonus?: number
+          cash_tx_id?: string | null
           created_at?: string
+          esi_deduction?: number
           gross?: number
           halfday_count?: number
           halfday_deduction?: number
+          hra_component?: number
           id?: string
           incentives?: number
+          late_fine_deduction?: number
           leave_days?: number
           month?: string
           net?: number
           notes?: string | null
           other_deductions?: number
+          overtime_hours?: number
+          overtime_pay?: number
           paid_amount?: number
           paid_at?: string | null
+          paid_leave_days?: number
+          pay_type?: string
           payment_mode?: string | null
+          payslip_shared_at?: string | null
+          pf_deduction?: number
           present_days?: number
+          pt_deduction?: number
           salary_period_from?: string | null
           salary_period_to?: string | null
           staff_id?: string
           status?: string
+          tds_deduction?: number
           updated_at?: string
           user_id?: string
+          week_off_days?: number
           working_days_basis?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "salary_payments_cash_tx_id_fkey"
+            columns: ["cash_tx_id"]
+            isOneToOne: false
+            referencedRelation: "cash_transactions"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "salary_payments_staff_id_fkey"
             columns: ["staff_id"]
@@ -4262,68 +4713,153 @@ export type Database = {
         Row: {
           accommodation_provided: boolean
           active: boolean
+          alternate_week_off: boolean
+          auth_user_id: string | null
           available_in_cashbook: boolean
           available_in_complaints: boolean
           available_in_dues: boolean
+          bank_account_number: string | null
           basic_salary: number | null
           created_at: string
+          daily_rate: number | null
           date_of_joining: string | null
+          default_shift_id: string | null
           department: string | null
           designation: string | null
           employee_code: string | null
+          esi_employee_pct: number
+          esi_employer_pct: number
+          esi_enabled: boolean
+          face_descriptor: Json | null
+          face_enrolled_at: string | null
+          face_photo_path: string | null
           food_provided: boolean
+          hourly_rate: number | null
+          hra_amount: number
           id: string
+          ifsc_code: string | null
+          leave_quota_cl: number
+          leave_quota_el: number
+          leave_quota_sl: number
           mobile: string | null
           monthly_salary: number | null
           name: string
+          other_allowance: number
+          pay_type: string
+          pf_employee_pct: number
+          pf_employer_pct: number
+          pf_enabled: boolean
           property_id: string
+          pt_amount: number
+          tds_amount: number
           updated_at: string
+          upi_id: string | null
           user_id: string
+          weekly_off_days: number[]
         }
         ComputedFields: never
         Insert: {
           accommodation_provided?: boolean
           active?: boolean
+          alternate_week_off?: boolean
+          auth_user_id?: string | null
           available_in_cashbook?: boolean
           available_in_complaints?: boolean
           available_in_dues?: boolean
+          bank_account_number?: string | null
           basic_salary?: number | null
           created_at?: string
+          daily_rate?: number | null
           date_of_joining?: string | null
+          default_shift_id?: string | null
           department?: string | null
           designation?: string | null
           employee_code?: string | null
+          esi_employee_pct?: number
+          esi_employer_pct?: number
+          esi_enabled?: boolean
+          face_descriptor?: Json | null
+          face_enrolled_at?: string | null
+          face_photo_path?: string | null
           food_provided?: boolean
+          hourly_rate?: number | null
+          hra_amount?: number
           id?: string
+          ifsc_code?: string | null
+          leave_quota_cl?: number
+          leave_quota_el?: number
+          leave_quota_sl?: number
           mobile?: string | null
           monthly_salary?: number | null
           name: string
+          other_allowance?: number
+          pay_type?: string
+          pf_employee_pct?: number
+          pf_employer_pct?: number
+          pf_enabled?: boolean
           property_id?: string
+          pt_amount?: number
+          tds_amount?: number
           updated_at?: string
+          upi_id?: string | null
           user_id: string
+          weekly_off_days?: number[]
         }
         Update: {
           accommodation_provided?: boolean
           active?: boolean
+          alternate_week_off?: boolean
+          auth_user_id?: string | null
           available_in_cashbook?: boolean
           available_in_complaints?: boolean
           available_in_dues?: boolean
+          bank_account_number?: string | null
           basic_salary?: number | null
           created_at?: string
+          daily_rate?: number | null
           date_of_joining?: string | null
+          default_shift_id?: string | null
           department?: string | null
           designation?: string | null
           employee_code?: string | null
+          esi_employee_pct?: number
+          esi_employer_pct?: number
+          esi_enabled?: boolean
+          face_descriptor?: Json | null
+          face_enrolled_at?: string | null
+          face_photo_path?: string | null
           food_provided?: boolean
+          hourly_rate?: number | null
+          hra_amount?: number
           id?: string
+          ifsc_code?: string | null
+          leave_quota_cl?: number
+          leave_quota_el?: number
+          leave_quota_sl?: number
           mobile?: string | null
           monthly_salary?: number | null
           name?: string
+          other_allowance?: number
+          pay_type?: string
+          pf_employee_pct?: number
+          pf_employer_pct?: number
+          pf_enabled?: boolean
           property_id?: string
+          pt_amount?: number
+          tds_amount?: number
           updated_at?: string
+          upi_id?: string | null
           user_id?: string
+          weekly_off_days?: number[]
         }
         Relationships: [
+          {
+            foreignKeyName: "staff_default_shift_id_fkey"
+            columns: ["default_shift_id"]
+            isOneToOne: false
+            referencedRelation: "staff_shifts"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "staff_property_id_fkey"
             columns: ["property_id"]
@@ -4339,8 +4875,20 @@ export type Database = {
           check_out_time: string | null
           created_at: string
           date: string
+          early_out_minutes: number
+          face_distance: number | null
+          geo_verified: boolean
           id: string
+          late_fine_amount: number
+          late_minutes: number
           notes: string | null
+          overtime_approved: boolean
+          overtime_minutes: number
+          punch_lat: number | null
+          punch_lng: number | null
+          punch_method: string
+          selfie_path: string | null
+          shift_id: string | null
           staff_id: string
           status: Database["public"]["Enums"]["attendance_status"]
           updated_at: string
@@ -4352,8 +4900,20 @@ export type Database = {
           check_out_time?: string | null
           created_at?: string
           date: string
+          early_out_minutes?: number
+          face_distance?: number | null
+          geo_verified?: boolean
           id?: string
+          late_fine_amount?: number
+          late_minutes?: number
           notes?: string | null
+          overtime_approved?: boolean
+          overtime_minutes?: number
+          punch_lat?: number | null
+          punch_lng?: number | null
+          punch_method?: string
+          selfie_path?: string | null
+          shift_id?: string | null
           staff_id: string
           status: Database["public"]["Enums"]["attendance_status"]
           updated_at?: string
@@ -4364,14 +4924,33 @@ export type Database = {
           check_out_time?: string | null
           created_at?: string
           date?: string
+          early_out_minutes?: number
+          face_distance?: number | null
+          geo_verified?: boolean
           id?: string
+          late_fine_amount?: number
+          late_minutes?: number
           notes?: string | null
+          overtime_approved?: boolean
+          overtime_minutes?: number
+          punch_lat?: number | null
+          punch_lng?: number | null
+          punch_method?: string
+          selfie_path?: string | null
+          shift_id?: string | null
           staff_id?: string
           status?: Database["public"]["Enums"]["attendance_status"]
           updated_at?: string
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "staff_attendance_shift_id_fkey"
+            columns: ["shift_id"]
+            isOneToOne: false
+            referencedRelation: "staff_shifts"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "staff_attendance_staff_id_fkey"
             columns: ["staff_id"]
@@ -4434,6 +5013,142 @@ export type Database = {
             columns: ["staff_id"]
             isOneToOne: false
             referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      staff_leave_requests: {
+        Row: {
+          created_at: string
+          days_count: number
+          from_date: string
+          id: string
+          leave_type: string
+          property_id: string
+          reason: string | null
+          requested_by: string | null
+          review_notes: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          staff_id: string
+          status: string
+          to_date: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          days_count: number
+          from_date: string
+          id?: string
+          leave_type: string
+          property_id?: string
+          reason?: string | null
+          requested_by?: string | null
+          review_notes?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          staff_id: string
+          status?: string
+          to_date: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          days_count?: number
+          from_date?: string
+          id?: string
+          leave_type?: string
+          property_id?: string
+          reason?: string | null
+          requested_by?: string | null
+          review_notes?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          staff_id?: string
+          status?: string
+          to_date?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "staff_leave_requests_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "staff_leave_requests_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      staff_shifts: {
+        Row: {
+          active: boolean
+          code: string | null
+          created_at: string
+          end_time: string
+          grace_minutes: number
+          half_day_threshold_minutes: number
+          id: string
+          is_overnight: boolean
+          late_fine_amount: number
+          late_fine_type: string
+          name: string
+          overtime_grace_minutes: number
+          overtime_multiplier: number
+          property_id: string
+          start_time: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          code?: string | null
+          created_at?: string
+          end_time: string
+          grace_minutes?: number
+          half_day_threshold_minutes?: number
+          id?: string
+          is_overnight?: boolean
+          late_fine_amount?: number
+          late_fine_type?: string
+          name: string
+          overtime_grace_minutes?: number
+          overtime_multiplier?: number
+          property_id?: string
+          start_time: string
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          code?: string | null
+          created_at?: string
+          end_time?: string
+          grace_minutes?: number
+          half_day_threshold_minutes?: number
+          id?: string
+          is_overnight?: boolean
+          late_fine_amount?: number
+          late_fine_type?: string
+          name?: string
+          overtime_grace_minutes?: number
+          overtime_multiplier?: number
+          property_id?: string
+          start_time?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "staff_shifts_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
             referencedColumns: ["id"]
           },
         ]
@@ -4758,6 +5473,10 @@ export type Database = {
           uid: string
         }[]
       }
+      current_assigned_kitchen_id: {
+        Args: Record<PropertyKey, never>
+        Returns: string
+      }
       current_assigned_property_id: {
         Args: Record<PropertyKey, never>
         Returns: string
@@ -4782,6 +5501,7 @@ export type Database = {
           start_date: string
         }[]
       }
+      has_kitchen_access: { Args: { p_kitchen_id: string }; Returns: boolean }
       has_permission: {
         Args: { _permission_key: string; _user_id: string }
         Returns: boolean
@@ -4796,6 +5516,7 @@ export type Database = {
       }
       is_admin: { Args: Record<PropertyKey, never>; Returns: boolean }
       is_cash_tx_locked: { Args: { p_occurred_at: string }; Returns: boolean }
+      is_kitchen_role: { Args: Record<PropertyKey, never>; Returns: boolean }
       log_activity: {
         Args: {
           p_action: string
@@ -4919,6 +5640,7 @@ export type Database = {
         | "reception"
         | "fo_staff"
         | "housekeeping"
+        | "kitchen"
       attendance_status: "Present" | "Absent" | "HalfDay" | "Leave"
       booking_item_status:
         | "Confirmed"
@@ -5124,6 +5846,7 @@ export const Constants = {
         "reception",
         "fo_staff",
         "housekeeping",
+        "kitchen",
       ],
       attendance_status: ["Present", "Absent", "HalfDay", "Leave"],
       booking_item_status: [
