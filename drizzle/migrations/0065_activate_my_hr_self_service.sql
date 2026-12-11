@@ -1,0 +1,1 @@
+COMMENT ON COLUMN public.staff.leave_quota_cl IS 'Casual leave quota; defaults to 0 (zero-leave policy).';
