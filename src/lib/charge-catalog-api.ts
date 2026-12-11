@@ -23,6 +23,9 @@ export interface ChargeCatalogRow {
   label: string;
   default_price: number;
   taxable: boolean;
+  sac_code?: string | null;
+  gst_rate_percent?: number;
+  tax_inclusive?: boolean;
   sort_order: number;
   active: boolean;
   inventory_item_id: string | null;
@@ -37,6 +40,9 @@ export interface ChargeCatalogInput {
   label: string;
   default_price?: number;
   taxable?: boolean;
+  sac_code?: string | null;
+  gst_rate_percent?: number;
+  tax_inclusive?: boolean;
   sort_order?: number;
   active?: boolean;
   inventory_item_id?: string | null;

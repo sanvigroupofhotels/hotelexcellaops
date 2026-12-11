@@ -20,6 +20,10 @@ export interface BookingChargeInput {
   added_by?: string | null;
   occurred_at?: string;
   notes?: string | null;
+  sac_code?: string | null;
+  tax_rate?: number;
+  taxable_amount?: number | null;
+  tax_amount?: number;
 }
 
 /**
