@@ -529,12 +529,8 @@ export type Database = {
           ocr_amount_unverified: boolean | null
           ocr_corrections: Json | null
           ocr_data: Json | null
-          ocr_extracted_payee: string | null
           ocr_extracted_text: string | null
-          ocr_flag_cleared_at: string | null
-          ocr_flag_cleared_by: string | null
           ocr_image_path: string | null
-          ocr_payee_unverified: boolean | null
           ocr_verified_at: string | null
           ota_import_key: string | null
           paid_to: string | null
@@ -562,12 +558,8 @@ export type Database = {
           ocr_amount_unverified?: boolean | null
           ocr_corrections?: Json | null
           ocr_data?: Json | null
-          ocr_extracted_payee?: string | null
           ocr_extracted_text?: string | null
-          ocr_flag_cleared_at?: string | null
-          ocr_flag_cleared_by?: string | null
           ocr_image_path?: string | null
-          ocr_payee_unverified?: boolean | null
           ocr_verified_at?: string | null
           ota_import_key?: string | null
           paid_to?: string | null
@@ -594,12 +586,8 @@ export type Database = {
           ocr_amount_unverified?: boolean | null
           ocr_corrections?: Json | null
           ocr_data?: Json | null
-          ocr_extracted_payee?: string | null
           ocr_extracted_text?: string | null
-          ocr_flag_cleared_at?: string | null
-          ocr_flag_cleared_by?: string | null
           ocr_image_path?: string | null
-          ocr_payee_unverified?: boolean | null
           ocr_verified_at?: string | null
           ota_import_key?: string | null
           paid_to?: string | null
@@ -5197,7 +5185,6 @@ export type Database = {
           face_enrolled_at: string | null
           face_photo_path: string | null
           food_provided: boolean
-          geofence_required: boolean
           hourly_rate: number | null
           hra_amount: number
           id: string
@@ -5246,7 +5233,6 @@ export type Database = {
           face_enrolled_at?: string | null
           face_photo_path?: string | null
           food_provided?: boolean
-          geofence_required?: boolean
           hourly_rate?: number | null
           hra_amount?: number
           id?: string
@@ -5294,7 +5280,6 @@ export type Database = {
           face_enrolled_at?: string | null
           face_photo_path?: string | null
           food_provided?: boolean
-          geofence_required?: boolean
           hourly_rate?: number | null
           hra_amount?: number
           id?: string
