@@ -2411,6 +2411,10 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
   const [editPayment, setEditPayment] = useState<BookingPaymentRow | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [auditOpen, setAuditOpen] = useState(false);
+  const { user: payAuthUser } = useAuth();
+  const isPayAuditSuperAdmin = isAuditSuperAdminEmail(payAuthUser?.email);
+  const hidePaymentActivity = useServerFn(softDeleteAuditEntryFn);
+  const [hidingPayActId, setHidingPayActId] = useState<string | null>(null);
   const { data: payments = [] } = useQuery({
     queryKey: ["booking-payments", bookingId],
     queryFn: () => listBookingPayments(bookingId),
@@ -2543,9 +2547,35 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
                       a.action === "deleted" && "text-destructive",
                       a.action === "updated" && "text-gold",
                     )}>{a.summary}</span>
-                    <span className="text-[10px] text-muted-foreground tabular-nums shrink-0">
+                    <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[10px] text-muted-foreground tabular-nums">
                       {new Date(a.created_at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
                     </span>
+                    {isPayAuditSuperAdmin && (
+                      <button
+                        type="button"
+                        disabled={hidingPayActId === a.id}
+                        title="Hide audit entry"
+                        aria-label="Hide audit entry"
+                        onClick={async () => {
+                          if (!confirm("Hide this audit entry?")) return;
+                          setHidingPayActId(a.id);
+                          try {
+                            await hidePaymentActivity({ data: { target: "booking_payment_activities", id: a.id } });
+                            toast.success("Audit entry hidden");
+                            qc.invalidateQueries({ queryKey: ["booking-payment-activities", bookingId] });
+                          } catch (err: any) {
+                            toast.error(err?.message || "Could not hide audit entry");
+                          } finally {
+                            setHidingPayActId(null);
+                          }
+                        }}
+                        className="rounded p-1 text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-40"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                    </div>
                   </div>
                   {a.field && (a.old_value || a.new_value) && (
                     <div className="text-[10px] text-muted-foreground mt-0.5">

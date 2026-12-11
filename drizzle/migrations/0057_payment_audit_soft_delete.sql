@@ -1,0 +1,2 @@
+ALTER TABLE public.booking_payment_activities ADD COLUMN IF NOT EXISTS deleted_at timestamptz DEFAULT NULL, ADD COLUMN IF NOT EXISTS deleted_by uuid DEFAULT NULL;
+CREATE INDEX IF NOT EXISTS idx_booking_payment_activities_active ON public.booking_payment_activities (booking_id, created_at DESC) WHERE deleted_at IS NULL;

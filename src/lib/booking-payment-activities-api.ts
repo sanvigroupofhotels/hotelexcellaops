@@ -20,6 +20,7 @@ export async function listBookingPaymentActivities(booking_id: string) {
     .from("booking_payment_activities" as any)
     .select("*")
     .eq("booking_id", booking_id)
+    .is("deleted_at", null)
     .order("created_at", { ascending: false });
   if (error) throw error;
   return (data ?? []) as unknown as BookingPaymentActivity[];

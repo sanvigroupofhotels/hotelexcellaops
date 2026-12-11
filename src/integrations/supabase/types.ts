@@ -471,6 +471,8 @@ export type Database = {
           actor_role: string | null
           booking_id: string
           created_at: string
+          deleted_at: string | null
+          deleted_by: string | null
           field: string | null
           id: string
           new_value: string | null
@@ -486,6 +488,8 @@ export type Database = {
           actor_role?: string | null
           booking_id: string
           created_at?: string
+          deleted_at?: string | null
+          deleted_by?: string | null
           field?: string | null
           id?: string
           new_value?: string | null
@@ -500,6 +504,8 @@ export type Database = {
           actor_role?: string | null
           booking_id?: string
           created_at?: string
+          deleted_at?: string | null
+          deleted_by?: string | null
           field?: string | null
           id?: string
           new_value?: string | null

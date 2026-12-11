@@ -1,4 +1,4 @@
-export type AuditSoftDeleteTarget = "activity_log" | "booking_activities";
+export type AuditSoftDeleteTarget = "activity_log" | "booking_activities" | "booking_payment_activities";
 
 export function isAuditSuperAdminEmail(email?: string | null): boolean {
   const normalized = (email ?? "").trim().toLowerCase();

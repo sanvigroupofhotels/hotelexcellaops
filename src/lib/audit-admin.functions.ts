@@ -16,7 +16,7 @@ export {
 };
 
 const TARGET_INPUT_Z = z.object({
-  target: z.enum(["activity_log", "booking_activities"]),
+  target: z.enum(["activity_log", "booking_activities", "booking_payment_activities"]),
   id: z.string().uuid(),
 });
 
