@@ -24,6 +24,8 @@ export type Database = {
           before_state: Json | null
           correlation_id: string | null
           created_at: string
+          deleted_at: string | null
+          deleted_by: string | null
           entity_id: string | null
           entity_reference: string | null
           entity_type: string | null
@@ -46,6 +48,8 @@ export type Database = {
           before_state?: Json | null
           correlation_id?: string | null
           created_at?: string
+          deleted_at?: string | null
+          deleted_by?: string | null
           entity_id?: string | null
           entity_reference?: string | null
           entity_type?: string | null
@@ -67,6 +71,8 @@ export type Database = {
           before_state?: Json | null
           correlation_id?: string | null
           created_at?: string
+          deleted_at?: string | null
+          deleted_by?: string | null
           entity_id?: string | null
           entity_reference?: string | null
           entity_type?: string | null
@@ -116,6 +122,8 @@ export type Database = {
           actor_role: string | null
           booking_id: string
           created_at: string
+          deleted_at: string | null
+          deleted_by: string | null
           from_status: string | null
           id: string
           metadata: Json | null
@@ -130,6 +138,8 @@ export type Database = {
           actor_role?: string | null
           booking_id: string
           created_at?: string
+          deleted_at?: string | null
+          deleted_by?: string | null
           from_status?: string | null
           id?: string
           metadata?: Json | null
@@ -143,6 +153,8 @@ export type Database = {
           actor_role?: string | null
           booking_id?: string
           created_at?: string
+          deleted_at?: string | null
+          deleted_by?: string | null
           from_status?: string | null
           id?: string
           metadata?: Json | null

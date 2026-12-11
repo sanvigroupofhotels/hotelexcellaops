@@ -1,0 +1,1 @@
+COMMENT ON COLUMN public.activity_log.deleted_at IS 'Super Admin soft-delete timestamp; hidden from normal audit views when set.';

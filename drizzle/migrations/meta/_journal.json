@@ -393,6 +393,13 @@
       "when": 1797100000002,
       "tag": "0055_audit_log_soft_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1797100000003,
+      "tag": "0056_activate_audit_log_soft_delete",
+      "breakpoints": true
     }
   ]
 }
