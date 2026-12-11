@@ -1,5 +1,10 @@
 # Roadmap
 
+## Current request — Kitchen post-merge completion
+- [x] Verify merged migration repair and apply pending release to the live database.
+- [x] Confirmed 165 approved Excella dishes and no duplicate names; fixed food checkout boolean phone validation. Temporary admin verified ₹85 Butter Naan + ₹4 GST = ₹89 order through Preparing → Ready → Delivered and Front Office read-back; 21 Kitchen tests pass and phone menu has no horizontal overflow.
+- [x] Kitchen settlement reads work; no third-party kitchens exist, so actual vendor payout is not exercised. Next: publish checkout fix, verify real phone WhatsApp/chime/printer and folio posting, configure Sunrise menu separately if required. Staff/Finance feature work deferred.
+
 ## Current request — Copilot Oak Room Default & Configurable Recycle Bin Retention
 - [x] Prioritized Oak categories in `pickDefaultCopilotCategory()` / `normalizeCopilotRoomType()` / `buildCopilotSystemPrompt()` (`src/lib/copilot.functions.ts`) and `parseBookingText()` (`src/lib/copilot-booking.ts`) while falling back to the primary category on properties without Oak (e.g. `Deluxe Double` on Hotel The Sunrise Inn), verified in `src/lib/copilot.functions.test.ts`.
 - [x] Added `getRecycleBinRetention()` / `setRecycleBinRetention()` (`app_settings` key `"recycle_bin_retention"`, clamped `1–365`, default `45` days) in `src/lib/app-settings-api.ts`, inline Admin configuration UI on `/settings/recycle-bin`, synced copy/countdown badges across `/bookings` Recycle Bin and Booking Detail, and dynamic `app_settings` lookup in `/api/public/cleanup-deleted-bookings` (`tests/booking-soft-delete.test.ts`).

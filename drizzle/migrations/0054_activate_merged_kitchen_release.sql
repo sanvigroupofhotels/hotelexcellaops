@@ -1,0 +1,1 @@
+COMMENT ON TABLE public.kitchen_vendor_settlements IS 'Kitchen vendor payout ledger activated with the merged Kitchen Phase 2 release.';

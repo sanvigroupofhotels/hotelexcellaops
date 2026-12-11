@@ -39,6 +39,14 @@ import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/kitchen")({
   component: KitchenQueuePage,
+  head: () => ({ meta: [
+    { title: "Kitchen Queue — Sanvi Group HEOS" },
+    { name: "description", content: "Prepare and track hotel room-service kitchen tickets." },
+    { property: "og:title", content: "Kitchen Queue — Sanvi Group HEOS" },
+    { property: "og:description", content: "Prepare and track hotel room-service kitchen tickets." },
+    { property: "og:type", content: "website" },
+    { name: "twitter:card", content: "summary" },
+  ] }),
 });
 
 function inr(n: number) {

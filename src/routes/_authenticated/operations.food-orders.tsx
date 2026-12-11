@@ -46,6 +46,14 @@ import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/operations/food-orders")({
   component: FoodOrdersOperationsPage,
+  head: () => ({ meta: [
+    { title: "Food Orders & Settlements — Sanvi Group HEOS" },
+    { name: "description", content: "Dispatch guest food orders and manage kitchen vendor settlements." },
+    { property: "og:title", content: "Food Orders & Settlements — Sanvi Group HEOS" },
+    { property: "og:description", content: "Dispatch guest food orders and manage kitchen vendor settlements." },
+    { property: "og:type", content: "website" },
+    { name: "twitter:card", content: "summary" },
+  ] }),
 });
 
 function inr(n: number) {

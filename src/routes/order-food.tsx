@@ -29,7 +29,7 @@ import {
   getPublicFoodMenuFn,
 } from "@/lib/food-ordering.functions";
 import { PhoneField } from "@/components/phone-field";
-import { validatePhoneNumber } from "@/lib/phone";
+import { foodOrderPhoneError } from "@/lib/food-ordering-validation";
 import { cn } from "@/lib/utils";
 
 type OrderFoodSearch = {
@@ -54,6 +54,11 @@ export const Route = createFileRoute("/order-food")({
   head: () => ({
     meta: [
       { title: "Order Food — In-Room Dining" },
+      { name: "description", content: "Order freshly prepared in-room dining from Sanvi Group hotel kitchens." },
+      { property: "og:title", content: "Order Food — Sanvi Group In-Room Dining" },
+      { property: "og:description", content: "Choose dishes from your hotel's kitchen and submit your room service order." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
       { name: "robots", content: "noindex, nofollow" },
     ],
   }),
@@ -202,7 +207,7 @@ function PublicOrderFoodPage() {
       toast.error("Please enter your full name.");
       return;
     }
-    const phoneErr = validatePhoneNumber(phone);
+    const phoneErr = foodOrderPhoneError(phone);
     if (phoneErr) {
       toast.error(phoneErr);
       return;

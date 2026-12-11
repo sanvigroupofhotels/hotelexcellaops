@@ -50,6 +50,14 @@ import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/menu")({
   component: MenuMasterPage,
+  head: () => ({ meta: [
+    { title: "Menu Master — Sanvi Group HEOS" },
+    { name: "description", content: "Manage hotel kitchen menus, availability and approved guest prices." },
+    { property: "og:title", content: "Menu Master — Sanvi Group HEOS" },
+    { property: "og:description", content: "Manage hotel kitchen menus, availability and approved guest prices." },
+    { property: "og:type", content: "website" },
+    { name: "twitter:card", content: "summary" },
+  ] }),
 });
 
 function inr(n: number) {
