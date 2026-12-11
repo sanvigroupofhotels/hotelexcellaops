@@ -1,12 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import {
   CheckCircle2,
   ChefHat,
   Clock,
   Flame,
   Loader2,
+  MessageCircle,
+  Printer,
   UtensilsCrossed,
   Volume2,
   VolumeX,
@@ -16,13 +19,22 @@ import { Topbar } from "@/components/topbar";
 import { useActivePropertyId } from "@/context/property-context";
 import { useAssignedKitchenId, useUserRole } from "@/hooks/use-role";
 import { supabase } from "@/integrations/supabase/client";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import type { KotStatus } from "@/lib/food-ordering-core";
+import { getKotGuestWhatsAppLinkFn } from "@/lib/food-ordering.functions";
 import {
   listKitchenKots,
   listKitchens,
   updateKotStatus,
   type KitchenKotWithItems,
 } from "@/lib/food-ordering-api";
+import {
+  KotThermalPrintPortal,
+  readPreferredThermalWidth,
+  savePreferredThermalWidth,
+  type KotThermalPrintPayload,
+  type ThermalPaperWidth,
+} from "@/components/kitchen/kot-thermal-receipt";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/kitchen")({
@@ -76,8 +88,34 @@ function KitchenQueuePage() {
   const [selectedKitchenId, setSelectedKitchenId] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<"active" | "completed" | "all">("active");
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [paperWidth, setPaperWidth] = useState<ThermalPaperWidth>(() => readPreferredThermalWidth());
+  const [printPayload, setPrintPayload] = useState<KotThermalPrintPayload | null>(null);
+  const [notifyingKotId, setNotifyingKotId] = useState<string | null>(null);
+  const getGuestWaLink = useServerFn(getKotGuestWhatsAppLinkFn);
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
+
+  async function handleNotifyGuestWhatsApp(kot: KitchenKotWithItems) {
+    const stage = kot.status === "ready" ? "ready" : "preparing";
+    setNotifyingKotId(kot.id);
+    try {
+      const res = await getGuestWaLink({ data: { kot_id: kot.id, stage } });
+      qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
+      qc.invalidateQueries({ queryKey: ["food-orders"] });
+      if ((res as any)?.whatsappUrl) {
+        window.open((res as any).whatsappUrl, "_blank", "noopener,noreferrer");
+      }
+      toast.success(
+        stage === "ready"
+          ? "Opened WhatsApp delivery alert for guest"
+          : "Opened WhatsApp preparing alert for guest",
+      );
+    } catch (e: any) {
+      toast.error(e?.message || "Could not prepare guest WhatsApp alert");
+    } finally {
+      setNotifyingKotId(null);
+    }
+  }
 
   const effectiveKitchenId =
     isKitchen && assignedKitchenId ? assignedKitchenId : selectedKitchenId || undefined;
@@ -188,18 +226,40 @@ function KitchenQueuePage() {
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              const next = !soundEnabled;
-              setSoundEnabled(next);
-              if (next) playKitchenChime();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs hover:border-gold/50"
-          >
-            {soundEnabled ? <Volume2 className="h-4 w-4 text-gold" /> : <VolumeX className="h-4 w-4 text-muted-foreground" />}
-            {soundEnabled ? "Chime On" : "Muted"}
-          </button>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-[11px]">
+              {(["80mm", "58mm"] as const).map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => {
+                    setPaperWidth(w);
+                    savePreferredThermalWidth(w);
+                  }}
+                  className={cn(
+                    "px-2.5 py-1.5 rounded-md transition",
+                    paperWidth === w ? "bg-gold-soft text-gold font-medium" : "text-muted-foreground hover:text-foreground",
+                  )}
+                  title={`Thermal receipt paper width: ${w}`}
+                >
+                  {w} KOT
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !soundEnabled;
+                setSoundEnabled(next);
+                if (next) playKitchenChime();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs hover:border-gold/50"
+            >
+              {soundEnabled ? <Volume2 className="h-4 w-4 text-gold" /> : <VolumeX className="h-4 w-4 text-muted-foreground" />}
+              {soundEnabled ? "Chime On" : "Muted"}
+            </button>
+          </div>
         </div>
 
         {kotsQ.isLoading ? (
@@ -314,6 +374,47 @@ function KitchenQueuePage() {
                         <CheckCircle2 className="h-4 w-4 text-emerald-400" /> Mark Delivered
                       </button>
                     )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPrintPayload({
+                            kot,
+                            hotelName: getPropertyDisplayName(kot.property_id),
+                            paperWidth,
+                            copyType: "vendor",
+                          })
+                        }
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium hover:border-gold/50"
+                      >
+                        <Printer className="h-3.5 w-3.5 text-gold" /> Print KOT ({paperWidth})
+                      </button>
+
+                      {(kot.status === "preparing" || kot.status === "ready") &&
+                        (!isKitchen || kot.kitchen?.kitchen_type === "in_house") && (
+                          <button
+                            type="button"
+                            disabled={notifyingKotId === kot.id}
+                            onClick={() => handleNotifyGuestWhatsApp(kot)}
+                            className={cn(
+                              "flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium disabled:opacity-50",
+                              (kot.status === "ready" ? kot.guest_notified_ready_at : kot.guest_notified_preparing_at)
+                                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                                : "border-gold/40 bg-gold-soft text-gold",
+                            )}
+                          >
+                            {notifyingKotId === kot.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <MessageCircle className="h-3.5 w-3.5" />
+                            )}
+                            {(kot.status === "ready" ? kot.guest_notified_ready_at : kot.guest_notified_preparing_at)
+                              ? "Resend Guest WA"
+                              : "WhatsApp Guest"}
+                          </button>
+                        )}
+                    </div>
                   </div>
                 </div>
               );
@@ -321,6 +422,8 @@ function KitchenQueuePage() {
           </div>
         )}
       </div>
+
+      <KotThermalPrintPortal payload={printPayload} onDone={() => setPrintPayload(null)} />
     </div>
   );
 }

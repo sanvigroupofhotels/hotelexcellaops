@@ -1,19 +1,46 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Banknote,
   CheckCircle2,
   ChefHat,
   Loader2,
+  MessageCircle,
+  Printer,
   Receipt,
   Search,
   UtensilsCrossed,
+  Wallet,
+  X,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Topbar } from "@/components/topbar";
 import { FoodOrderNotificationActions } from "@/components/food-order-notification-actions";
+import {
+  KotThermalPrintPortal,
+  readPreferredThermalWidth,
+  savePreferredThermalWidth,
+  type KotThermalPrintPayload,
+  type ThermalPaperWidth,
+} from "@/components/kitchen/kot-thermal-receipt";
 import { useActivePropertyId } from "@/context/property-context";
-import { FOOD_SAC_CODE } from "@/lib/food-ordering-core";
-import { listFoodOrders, type FoodOrderWithKots } from "@/lib/food-ordering-api";
+import { CASH_OUT_ATTACHMENT_THRESHOLD_INR, listStaff } from "@/lib/cash-api";
+import {
+  buildGuestOrderStatusWhatsAppLink,
+  buildGuestOrderStatusWhatsAppMessage,
+  FOOD_SAC_CODE,
+  type VendorSettlementSummary,
+} from "@/lib/food-ordering-core";
+import {
+  KITCHEN_VENDOR_PAYOUT_TYPE,
+  listFoodOrders,
+  listVendorSettlementSummaries,
+  markKotGuestNotified,
+  recordVendorSettlementPayout,
+  type FoodOrderWithKots,
+  type KitchenKotWithItems,
+} from "@/lib/food-ordering-api";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
 
@@ -26,14 +53,24 @@ function inr(n: number) {
 }
 
 function FoodOrdersOperationsPage() {
+  const qc = useQueryClient();
   const propertyId = useActivePropertyId();
+  const [activeTab, setActiveTab] = useState<"orders" | "settlements">("orders");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "unposted" | "posted">("all");
+  const [paperWidth, setPaperWidth] = useState<ThermalPaperWidth>(() => readPreferredThermalWidth());
+  const [printPayload, setPrintPayload] = useState<KotThermalPrintPayload | null>(null);
+  const [payoutTarget, setPayoutTarget] = useState<VendorSettlementSummary | null>(null);
 
   const ordersQ = useQuery({
     queryKey: ["food-orders", propertyId],
     queryFn: () => listFoodOrders(propertyId),
     refetchInterval: 30_000,
+  });
+
+  const settlementsQ = useQuery({
+    queryKey: ["vendor-settlements", propertyId],
+    queryFn: () => listVendorSettlementSummaries(propertyId),
   });
 
   const orders = (ordersQ.data ?? []) as FoodOrderWithKots[];
@@ -67,14 +104,101 @@ function FoodOrdersOperationsPage() {
     };
   }, [orders]);
 
+  const totalUnsettledVendorDue = useMemo(
+    () => (settlementsQ.data?.summaries ?? []).reduce((s, row) => s + row.unsettledPayable, 0),
+    [settlementsQ.data?.summaries],
+  );
+
+  async function handleGuestWhatsAppDispatch(
+    order: FoodOrderWithKots,
+    kot: KitchenKotWithItems,
+    stage: "preparing" | "ready",
+  ) {
+    const itemSummary = kot.items.map((it) => `${it.quantity}× ${it.item_name}`).slice(0, 5).join(", ");
+    const msg = buildGuestOrderStatusWhatsAppMessage({
+      hotelName: getPropertyDisplayName(order.property_id),
+      orderReference: order.order_reference,
+      roomNumber: order.room_number,
+      guestName: order.guest_name,
+      status: stage,
+      itemSummary,
+    });
+    const url = buildGuestOrderStatusWhatsAppLink(order.phone, msg);
+    if (!url) {
+      toast.error("Valid guest phone number missing on this order.");
+      return;
+    }
+    try {
+      await markKotGuestNotified(kot.id, stage);
+      qc.invalidateQueries({ queryKey: ["food-orders"] });
+      qc.invalidateQueries({ queryKey: ["food-order-detail", order.id] });
+    } catch {
+      // non-fatal tracking error
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+    toast.success(`Opened WhatsApp ${stage === "ready" ? "Out for Delivery" : "Preparing"} message`);
+  }
+
   return (
     <div className="min-h-screen pb-14">
       <Topbar
-        title="Food Orders"
-        subtitle="Multi-Kitchen Dispatch, Vendor Costing & Room Folio Posting"
+        title="Food Orders & Settlements"
+        subtitle="Multi-Kitchen Dispatch, Thermal KOT Printing, Guest WhatsApp & Vendor Payouts"
       />
 
       <div className="max-w-7xl mx-auto px-4 md:px-6 pt-5 space-y-5">
+        {/* Top Tab Switcher + Thermal Width Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-xl border border-border bg-card p-1 text-xs">
+            <button
+              type="button"
+              onClick={() => setActiveTab("orders")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg px-4 py-2 font-medium transition",
+                activeTab === "orders" ? "bg-gold-soft text-gold" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <UtensilsCrossed className="h-3.5 w-3.5" /> Orders & Dispatch
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("settlements")}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-lg px-4 py-2 font-medium transition",
+                activeTab === "settlements" ? "bg-gold-soft text-gold" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <Wallet className="h-3.5 w-3.5" /> Vendor Settlements
+              {totalUnsettledVendorDue > 0 && (
+                <span className="rounded-full bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[10px] text-amber-400">
+                  {inr(totalUnsettledVendorDue)}
+                </span>
+              )}
+            </button>
+          </div>
+
+          {activeTab === "orders" && (
+            <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-[11px]">
+              {(["80mm", "58mm"] as const).map((w) => (
+                <button
+                  key={w}
+                  type="button"
+                  onClick={() => {
+                    setPaperWidth(w);
+                    savePreferredThermalWidth(w);
+                  }}
+                  className={cn(
+                    "px-2.5 py-1.5 rounded-md transition",
+                    paperWidth === w ? "bg-gold-soft text-gold font-medium" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {w} Thermal
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* KPI Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="luxe-card rounded-xl p-4">
@@ -95,139 +219,522 @@ function FoodOrdersOperationsPage() {
           </div>
         </div>
 
-        {/* Filters */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[220px] max-w-sm">
-            <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search order ref, room, guest, mobile…"
-              className="w-full rounded-lg border border-border bg-card pl-8 pr-3 py-2 text-xs"
-            />
-          </div>
-          <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-xs">
-            {(["all", "unposted", "posted"] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setFilter(k)}
-                className={cn(
-                  "rounded-md px-3 py-1.5 transition capitalize",
-                  filter === k ? "bg-gold-soft text-gold font-medium" : "text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {k === "all" ? "All Orders" : k === "unposted" ? "Unposted to Folio" : "Posted"}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {ordersQ.isLoading ? (
-          <div className="luxe-card rounded-xl p-12 flex justify-center">
-            <Loader2 className="h-6 w-6 animate-spin text-gold" />
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="luxe-card rounded-xl p-12 text-center space-y-2">
-            <UtensilsCrossed className="h-9 w-9 text-muted-foreground/40 mx-auto" />
-            <div className="font-display text-lg">No food orders yet</div>
-            <p className="text-xs text-muted-foreground">
-              Orders placed from Room QR cards or the Guest Portal appear here automatically.
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {filtered.map((o) => {
-              const propName = getPropertyDisplayName(o.property_id);
-              const vendorSum = o.kots.reduce((s, k) => s + Number(k.vendor_total || 0), 0);
-              const hotelProfit = Math.round(Number(o.subtotal || 0) - vendorSum);
-
-              return (
-                <div key={o.id} className="luxe-card rounded-xl p-4 sm:p-5 space-y-3">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-semibold text-gold">#{o.order_reference}</span>
-                        <span className="rounded-full border border-border bg-secondary/40 px-2 py-0.5 text-[10px]">
-                          {o.room_number ? `Room ${o.room_number}` : "Walk-In"}
-                        </span>
-                        <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase text-muted-foreground">
-                          {o.source}
-                        </span>
-                        {propertyId === "all" && (
-                          <span className="rounded-full border border-gold/30 bg-gold-soft/30 px-2 py-0.5 text-[10px] text-gold">
-                            {propName}
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-sm font-medium">
-                        {o.guest_name} · <span className="text-muted-foreground">{o.phone}</span>
-                      </div>
-                      <div className="text-[11px] text-muted-foreground">
-                        {new Date(o.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
-                        {o.notes ? ` · Note: ${o.notes}` : ""}
-                      </div>
-                    </div>
-
-                    <div className="text-right space-y-0.5">
-                      <div className="font-display text-xl text-gold">{inr(o.total)}</div>
-                      <div className="text-[11px] text-muted-foreground">
-                        Subtotal {inr(o.subtotal)} + GST ({Math.round(o.tax_rate * 100)}%, SAC {FOOD_SAC_CODE}) {inr(o.taxes)}
-                      </div>
-                      {vendorSum > 0 && hotelProfit !== 0 && (
-                        <div className="text-[11px] text-emerald-400">
-                          Vendor Cost {inr(vendorSum)} · Margin {hotelProfit >= 0 ? "+" : ""}{inr(hotelProfit)}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Per-Kitchen Split KOT Cards */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-border/60">
-                    {o.kots.map((k) => (
-                      <div key={k.id} className="rounded-lg border border-border bg-background/40 p-3 space-y-2 text-xs">
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5 font-medium">
-                            <ChefHat className="h-3.5 w-3.5 text-gold" />
-                            <span>{k.kitchen?.name || "Kitchen"}</span>
-                            <span className="font-mono text-[10px] text-muted-foreground">({k.kot_reference})</span>
-                          </div>
-                          <span className="rounded-full border border-border px-2 py-0.5 text-[10px] capitalize">
-                            {k.status.replace(/_/g, " ")}
-                          </span>
-                        </div>
-                        <div className="space-y-1 text-[11px] text-muted-foreground">
-                          {k.items.map((it) => (
-                            <div key={it.id} className="flex justify-between gap-2">
-                              <span>{it.quantity}× {it.item_name}</span>
-                              <span>{inr(it.guest_line_total)}</span>
-                            </div>
-                          ))}
-                        </div>
-                        {k.sent_by_name && (
-                          <div className="text-[10px] text-emerald-400 flex items-center gap-1">
-                            <CheckCircle2 className="h-3 w-3" /> Sent by {k.sent_by_name}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Action Bar */}
-                  <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
-                    <FoodOrderNotificationActions orderId={o.id} propertyId={o.property_id} />
-                    {o.folio_charge_id && (
-                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
-                        <Receipt className="h-3.5 w-3.5" /> Billed to room folio
-                      </span>
+        {activeTab === "orders" ? (
+          <>
+            {/* Filters */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-[220px] max-w-sm">
+                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search order ref, room, guest, mobile…"
+                  className="w-full rounded-lg border border-border bg-card pl-8 pr-3 py-2 text-xs"
+                />
+              </div>
+              <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-xs">
+                {(["all", "unposted", "posted"] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setFilter(k)}
+                    className={cn(
+                      "rounded-md px-3 py-1.5 transition capitalize",
+                      filter === k ? "bg-gold-soft text-gold font-medium" : "text-muted-foreground hover:text-foreground",
                     )}
-                  </div>
+                  >
+                    {k === "all" ? "All Orders" : k === "unposted" ? "Unposted to Folio" : "Posted"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {ordersQ.isLoading ? (
+              <div className="luxe-card rounded-xl p-12 flex justify-center">
+                <Loader2 className="h-6 w-6 animate-spin text-gold" />
+              </div>
+            ) : filtered.length === 0 ? (
+              <div className="luxe-card rounded-xl p-12 text-center space-y-2">
+                <UtensilsCrossed className="h-9 w-9 text-muted-foreground/40 mx-auto" />
+                <div className="font-display text-lg">No food orders yet</div>
+                <p className="text-xs text-muted-foreground">
+                  Orders placed from Room QR cards, Guest Portal, or your Website appear here automatically.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {filtered.map((o) => {
+                  const propName = getPropertyDisplayName(o.property_id);
+                  const vendorSum = o.kots.reduce((s, k) => s + Number(k.vendor_total || 0), 0);
+                  const hotelProfit = Math.round(Number(o.subtotal || 0) - vendorSum);
+
+                  return (
+                    <div key={o.id} className="luxe-card rounded-xl p-4 sm:p-5 space-y-3">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono text-xs font-semibold text-gold">#{o.order_reference}</span>
+                            <span className="rounded-full border border-border bg-secondary/40 px-2 py-0.5 text-[10px]">
+                              {o.room_number ? `Room ${o.room_number}` : "Walk-In"}
+                            </span>
+                            <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase text-muted-foreground">
+                              {o.source}
+                            </span>
+                            {propertyId === "all" && (
+                              <span className="rounded-full border border-gold/30 bg-gold-soft/30 px-2 py-0.5 text-[10px] text-gold">
+                                {propName}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-sm font-medium">
+                            {o.guest_name} · <span className="text-muted-foreground">{o.phone}</span>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {new Date(o.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+                            {o.notes ? ` · Note: ${o.notes}` : ""}
+                          </div>
+                        </div>
+
+                        <div className="text-right space-y-0.5">
+                          <div className="font-display text-xl text-gold">{inr(o.total)}</div>
+                          <div className="text-[11px] text-muted-foreground">
+                            Subtotal {inr(o.subtotal)} + GST ({Math.round(o.tax_rate * 100)}%, SAC {FOOD_SAC_CODE}) {inr(o.taxes)}
+                          </div>
+                          {vendorSum > 0 && hotelProfit !== 0 && (
+                            <div className="text-[11px] text-emerald-400">
+                              Vendor Cost {inr(vendorSum)} · Margin {hotelProfit >= 0 ? "+" : ""}{inr(hotelProfit)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Per-Kitchen Split KOT Cards */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-border/60">
+                        {o.kots.map((k) => {
+                          const kotWithItems: KitchenKotWithItems = k;
+                          return (
+                            <div key={k.id} className="rounded-lg border border-border bg-background/40 p-3 space-y-2 text-xs">
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 font-medium">
+                                  <ChefHat className="h-3.5 w-3.5 text-gold" />
+                                  <span>{k.kitchen?.name || "Kitchen"}</span>
+                                  <span className="font-mono text-[10px] text-muted-foreground">({k.kot_reference})</span>
+                                </div>
+                                <span className="rounded-full border border-border px-2 py-0.5 text-[10px] capitalize">
+                                  {k.status.replace(/_/g, " ")}
+                                </span>
+                              </div>
+                              <div className="space-y-1 text-[11px] text-muted-foreground">
+                                {k.items.map((it) => (
+                                  <div key={it.id} className="flex justify-between gap-2">
+                                    <span>{it.quantity}× {it.item_name}</span>
+                                    <span>{inr(it.guest_line_total)}</span>
+                                  </div>
+                                ))}
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/40">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPrintPayload({
+                                        kot: kotWithItems,
+                                        hotelName: propName,
+                                        paperWidth,
+                                        copyType: "vendor",
+                                        foodTaxRate: o.tax_rate,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50"
+                                  >
+                                    <Printer className="h-3 w-3" /> Kitchen KOT
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPrintPayload({
+                                        kot: kotWithItems,
+                                        hotelName: propName,
+                                        paperWidth,
+                                        copyType: "hotel",
+                                        foodTaxRate: o.tax_rate,
+                                      })
+                                    }
+                                    className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50"
+                                  >
+                                    <Printer className="h-3 w-3 text-gold" /> Hotel Copy
+                                  </button>
+                                </div>
+
+                                {o.phone && (k.status === "preparing" || k.status === "ready") && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleGuestWhatsAppDispatch(
+                                        o,
+                                        kotWithItems,
+                                        k.status === "ready" ? "ready" : "preparing",
+                                      )
+                                    }
+                                    className={cn(
+                                      "inline-flex items-center gap-1 rounded border px-2 py-1 text-[10px] font-medium",
+                                      (k.status === "ready" ? k.guest_notified_ready_at : k.guest_notified_preparing_at)
+                                        ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400"
+                                        : "border-gold/40 bg-gold-soft text-gold",
+                                    )}
+                                  >
+                                    <MessageCircle className="h-3 w-3" />
+                                    {k.status === "ready" ? "WA: Out for Delivery" : "WA: Preparing"}
+                                  </button>
+                                )}
+                              </div>
+                              {k.sent_by_name && (
+                                <div className="text-[10px] text-emerald-400 flex items-center gap-1">
+                                  <CheckCircle2 className="h-3 w-3" /> Sent by {k.sent_by_name}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* Action Bar */}
+                      <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                        <FoodOrderNotificationActions orderId={o.id} propertyId={o.property_id} />
+                        {o.folio_charge_id && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
+                            <Receipt className="h-3.5 w-3.5" /> Billed to room folio
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : (
+          /* Third-Party Vendor Settlements Tab */
+          <div className="space-y-6">
+            {settlementsQ.isLoading ? (
+              <div className="luxe-card rounded-xl p-12 flex justify-center">
+                <Loader2 className="h-6 w-6 animate-spin text-gold" />
+              </div>
+            ) : (settlementsQ.data?.summaries.length ?? 0) === 0 ? (
+              <div className="luxe-card rounded-xl p-10 text-center space-y-2">
+                <Wallet className="h-9 w-9 text-muted-foreground/40 mx-auto" />
+                <div className="font-display text-lg">No Third-Party Kitchens Configured</div>
+                <p className="text-xs text-muted-foreground">
+                  Add a Third-Party Kitchen under Menu Master to track vendor payables, hotel markup, and Cashbook payouts.
+                </p>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {settlementsQ.data!.summaries.map((s) => (
+                    <div key={s.kitchen.id} className="luxe-card rounded-xl p-5 space-y-4">
+                      <div className="flex items-start justify-between gap-3">
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <ChefHat className="h-4 w-4 text-gold" />
+                            <h3 className="font-display text-lg">{s.kitchen.name}</h3>
+                          </div>
+                          <div className="text-[11px] text-muted-foreground mt-0.5">
+                            {s.totalOrders} orders ({s.totalKots} KOTs) · Vendor Tax {s.kitchen.vendor_tax_percent}%
+                          </div>
+                        </div>
+                        <span
+                          className={cn(
+                            "rounded-full border px-2.5 py-0.5 text-[10px] font-medium",
+                            s.unsettledPayable > 0
+                              ? "border-amber-500/40 bg-amber-500/10 text-amber-400"
+                              : "border-emerald-500/40 bg-emerald-500/10 text-emerald-400",
+                          )}
+                        >
+                          {s.unsettledPayable > 0 ? `${s.unsettledKots.length} Unsettled KOTs` : "All Settled"}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-3 text-xs rounded-lg border border-border/70 bg-background/40 p-3">
+                        <div>
+                          <div className="text-[10px] text-muted-foreground uppercase">Gross Sales</div>
+                          <div className="font-medium text-sm">{inr(s.grossSales)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-muted-foreground uppercase">Hotel Markup Earned</div>
+                          <div className="font-medium text-sm text-emerald-400">+{inr(s.hotelMarginEarned)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-muted-foreground uppercase">Total Settled</div>
+                          <div className="font-medium text-sm">{inr(s.totalSettledPaid)}</div>
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-muted-foreground uppercase">Net Payable Due</div>
+                          <div className="font-semibold text-sm text-gold">{inr(s.unsettledPayable)}</div>
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={s.unsettledKots.length === 0}
+                          onClick={() => setPayoutTarget(s)}
+                          className="inline-flex items-center gap-1.5 rounded-lg gold-gradient px-4 py-2 text-xs font-semibold text-charcoal disabled:opacity-40"
+                        >
+                          <Banknote className="h-3.5 w-3.5" /> Record Vendor Payout
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              );
-            })}
+
+                {/* Settlement History Table */}
+                <div className="luxe-card rounded-xl overflow-hidden">
+                  <div className="px-4 py-3 border-b border-border flex items-center justify-between">
+                    <h3 className="font-display text-base">Payout Ledger History</h3>
+                    <span className="text-[11px] text-muted-foreground">
+                      Category: {KITCHEN_VENDOR_PAYOUT_TYPE}
+                    </span>
+                  </div>
+                  {(settlementsQ.data?.settlements.length ?? 0) === 0 ? (
+                    <div className="p-8 text-center text-xs text-muted-foreground">
+                      No vendor payouts recorded yet.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="border-b border-border bg-muted/20 text-[10px] uppercase tracking-wider text-muted-foreground">
+                          <tr>
+                            <th className="text-left px-4 py-2.5">Date</th>
+                            <th className="text-left px-3 py-2.5">Vendor Kitchen</th>
+                            <th className="text-right px-3 py-2.5">KOTs</th>
+                            <th className="text-right px-3 py-2.5">Gross Sales</th>
+                            <th className="text-right px-3 py-2.5">Hotel Margin</th>
+                            <th className="text-right px-3 py-2.5">Paid to Vendor</th>
+                            <th className="text-left px-4 py-2.5">Staff / Ref</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/60">
+                          {settlementsQ.data!.settlements.map((st) => {
+                            const kName = settlementsQ.data!.kitchenById.get(st.kitchen_id)?.name ?? "Vendor";
+                            return (
+                              <tr key={st.id}>
+                                <td className="px-4 py-2.5 text-muted-foreground">
+                                  {new Date(st.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                                </td>
+                                <td className="px-3 py-2.5 font-medium">{kName}</td>
+                                <td className="px-3 py-2.5 text-right">{st.kot_count}</td>
+                                <td className="px-3 py-2.5 text-right">{inr(st.gross_guest_sales)}</td>
+                                <td className="px-3 py-2.5 text-right text-emerald-400">+{inr(st.hotel_margin_earned)}</td>
+                                <td className="px-3 py-2.5 text-right font-semibold text-gold">{inr(st.amount_paid)}</td>
+                                <td className="px-4 py-2.5 text-muted-foreground">
+                                  {st.staff_name || "Staff"}
+                                  {st.payment_reference ? ` · ${st.payment_reference}` : ""}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         )}
       </div>
+
+      {payoutTarget && (
+        <RecordVendorPayoutModal
+          propertyId={propertyId === "all" ? payoutTarget.kitchen.property_id : propertyId}
+          summary={payoutTarget}
+          onClose={() => setPayoutTarget(null)}
+          onSaved={() => {
+            setPayoutTarget(null);
+            qc.invalidateQueries({ queryKey: ["vendor-settlements"] });
+            qc.invalidateQueries({ queryKey: ["food-orders"] });
+            qc.invalidateQueries({ queryKey: ["cash-tx"] });
+          }}
+        />
+      )}
+
+      <KotThermalPrintPortal payload={printPayload} onDone={() => setPrintPayload(null)} />
+    </div>
+  );
+}
+
+function RecordVendorPayoutModal({
+  propertyId,
+  summary,
+  onClose,
+  onSaved,
+}: {
+  propertyId: string;
+  summary: VendorSettlementSummary;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [amountPaid, setAmountPaid] = useState(String(Math.round(summary.unsettledPayable)));
+  const [staffId, setStaffId] = useState("");
+  const [occurredAt, setOccurredAt] = useState(() => new Date().toISOString().slice(0, 10));
+  const [paymentRef, setPaymentRef] = useState("");
+  const [notes, setNotes] = useState("");
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+
+  const staffQ = useQuery({
+    queryKey: ["cashbook-staff"],
+    queryFn: () => listStaff(true, { availability: "cashbook" }),
+  });
+
+  const payoutMut = useMutation({
+    mutationFn: async () => {
+      const staff = (staffQ.data ?? []).find((s) => s.id === staffId);
+      if (!staff) throw new Error("Please select a Cashbook staff member.");
+      return recordVendorSettlementPayout({
+        propertyId,
+        kitchen: summary.kitchen,
+        kots: summary.unsettledKots,
+        amountPaid: Number(amountPaid) || 0,
+        staffId: staff.id,
+        staffName: staff.name,
+        paymentReference: paymentRef,
+        notes,
+        occurredAt,
+        attachmentFile,
+      });
+    },
+    onSuccess: () => {
+      toast.success(`Recorded ${KITCHEN_VENDOR_PAYOUT_TYPE} for ${summary.kitchen.name} in Cashbook`);
+      onSaved();
+    },
+    onError: (e: any) => toast.error(e?.message || "Failed to record vendor payout"),
+  });
+
+  const numericAmount = Number(amountPaid) || 0;
+  const attachmentRecommended = numericAmount >= CASH_OUT_ATTACHMENT_THRESHOLD_INR;
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          payoutMut.mutate();
+        }}
+        className="luxe-card rounded-xl w-full max-w-md p-5 space-y-3"
+      >
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="font-display text-lg">Record Vendor Payout</h3>
+            <p className="text-[11px] text-muted-foreground">
+              {summary.kitchen.name} · {summary.unsettledKots.length} unsettled KOTs
+            </p>
+          </div>
+          <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
+        </div>
+
+        <div className="rounded-lg border border-border bg-background/50 p-3 text-xs space-y-1">
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Gross Guest Sales</span>
+            <span>{inr(summary.unsettledGrossSales)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-muted-foreground">Hotel Markup Retained</span>
+            <span className="text-emerald-400">+{inr(summary.unsettledMargin)}</span>
+          </div>
+          <div className="flex justify-between pt-1 border-t border-border/50 font-semibold">
+            <span>Net Payable to Vendor</span>
+            <span className="text-gold">{inr(summary.unsettledPayable)}</span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Payout Amount (₹) *</span>
+            <input
+              required
+              type="number"
+              min="1"
+              step="1"
+              value={amountPaid}
+              onChange={(e) => setAmountPaid(e.target.value)}
+              className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Payout Date *</span>
+            <input
+              required
+              type="date"
+              value={occurredAt}
+              onChange={(e) => setOccurredAt(e.target.value)}
+              className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+            />
+          </label>
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Staff Handling Payout *</span>
+          <select
+            required
+            value={staffId}
+            onChange={(e) => setStaffId(e.target.value)}
+            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+          >
+            <option value="">Select Cashbook staff member…</option>
+            {(staffQ.data ?? []).map((s) => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">UTR / Payment Reference</span>
+          <input
+            value={paymentRef}
+            onChange={(e) => setPaymentRef(e.target.value)}
+            placeholder="e.g. UPI / IMPS / Cash voucher #"
+            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">
+            Voucher / Receipt Photo {attachmentRecommended ? "(Recommended >= ₹" + CASH_OUT_ATTACHMENT_THRESHOLD_INR + ")" : "(Optional)"}
+          </span>
+          <input
+            type="file"
+            accept="image/*,application/pdf"
+            onChange={(e) => setAttachmentFile(e.target.files?.[0] ?? null)}
+            className="w-full text-xs text-muted-foreground"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Notes</span>
+          <textarea
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Settlement period or adjustment notes…"
+            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs"
+          />
+        </label>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-1.5 text-xs">
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={payoutMut.isPending}
+            className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-4 py-1.5 text-xs font-semibold text-charcoal disabled:opacity-50"
+          >
+            {payoutMut.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            Post Expense to Cashbook
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

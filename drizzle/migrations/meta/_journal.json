@@ -367,6 +367,13 @@
       "breakpoints": true
     },
     {
+      "idx": 52,
+      "version": "7",
+      "when": 1797000000007,
+      "tag": "0052_kitchen_vendor_settlements",
+      "breakpoints": true
+    },
+    {
       "idx": 53,
       "version": "7",
       "when": 1797100000000,
