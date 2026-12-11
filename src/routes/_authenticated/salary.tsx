@@ -8,8 +8,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Switch } from "@/components/ui/switch";
 import {
-  IndianRupee, Calculator, ChevronLeft, ChevronRight, FileDown, MessageCircle, Plus, Trash2, CheckCheck, FileSpreadsheet, Lock, Unlock, Building2,
+  IndianRupee, Calculator, ChevronLeft, ChevronRight, FileDown, MessageCircle, Plus, Trash2, CheckCheck, FileSpreadsheet, Lock, Unlock, Building2, ShieldCheck,
 } from "lucide-react";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "sonner";
 import {
   listStaffHr, listStaffShifts, listAttendance, listAdvances, listSalaryPayments,
@@ -27,6 +28,7 @@ import {
   downloadSalarySlipPdf, shareSalarySlipWhatsApp, downloadWageRegisterPdf, downloadMusterRollPdf,
 } from "@/lib/salary-slip-pdf";
 import { downloadCSV } from "@/lib/csv";
+import { buildEsiStatementRows, buildPfEcrRows } from "@/lib/hrms-analytics-and-statutory";
 import { useUserRole } from "@/hooks/use-role";
 import { PermissionGate } from "@/components/permission-gate";
 import { usePropertyBranding } from "@/hooks/use-property-branding";
@@ -274,6 +276,41 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
           <Button size="sm" variant="outline" onClick={() => setBankExportOpen(true)} disabled={rows.length === 0}>
             <Building2 className="h-4 w-4" /> Bank NEFT/RTGS
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline" disabled={rows.length === 0}>
+                <ShieldCheck className="h-4 w-4 text-gold" /> Compliance Exports
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onClick={() => {
+                  const ecr = buildPfEcrRows({ computedRows: rows, staffById });
+                  if (ecr.length === 0) {
+                    toast.info("No PF-enabled staff found for this month");
+                    return;
+                  }
+                  downloadCSV(`PF_ECR_Summary_${month}.csv`, ecr);
+                  toast.success(`Exported PF ECR CSV (${ecr.length} members)`);
+                }}
+              >
+                <FileSpreadsheet className="h-4 w-4 mr-2 text-gold" /> PF ECR Summary CSV
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => {
+                  const esi = buildEsiStatementRows({ computedRows: rows, staffById });
+                  if (esi.length === 0) {
+                    toast.info("No ESI-enabled staff found for this month");
+                    return;
+                  }
+                  downloadCSV(`ESI_Statement_${month}.csv`, esi);
+                  toast.success(`Exported ESI Statement CSV (${esi.length} IPs)`);
+                }}
+              >
+                <FileSpreadsheet className="h-4 w-4 mr-2 text-gold" /> ESI Statement CSV
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Button size="sm" variant="outline" onClick={() => setBulkWaOpen(true)} disabled={rows.length === 0}>
             <MessageCircle className="h-4 w-4 text-emerald-400" /> Bulk WhatsApp Slips
           </Button>
@@ -1081,6 +1118,7 @@ function ReportsTab({ month }: { month: string }) {
 
   const activeStaff = useMemo(() => staff.filter((s) => s.active), [staff]);
   const shiftById = useMemo(() => new Map(shifts.map((s) => [s.id, s])), [shifts]);
+  const reportStaffById = useMemo(() => new Map(staff.map((s) => [s.id, s])), [staff]);
   const paymentsByStaffId = useMemo(() => new Map(payments.map((p) => [p.staff_id, p])), [payments]);
   const nameById = new Map(staff.map((s) => [s.id, s.name]));
   const staffPropertyMap = useMemo(() => new Map(staff.map((s) => [s.id, s.property_id ?? null])), [staff]);
@@ -1198,6 +1236,34 @@ function ReportsTab({ month }: { month: string }) {
             <FileDown className="h-3.5 w-3.5" /> Wage Register PDF
           </Button>
           <Button variant="outline" size="sm" onClick={exportStatutoryCsv}><FileSpreadsheet className="h-3.5 w-3.5" /> PF/ESI/PT CSV</Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const ecr = buildPfEcrRows({ computedRows, staffById: reportStaffById });
+              if (ecr.length === 0) {
+                toast.info("No PF-enabled staff found for this month");
+                return;
+              }
+              downloadCSV(`PF_ECR_Summary_${month}.csv`, ecr);
+            }}
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" /> PF ECR CSV
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const esi = buildEsiStatementRows({ computedRows, staffById: reportStaffById });
+              if (esi.length === 0) {
+                toast.info("No ESI-enabled staff found for this month");
+                return;
+              }
+              downloadCSV(`ESI_Statement_${month}.csv`, esi);
+            }}
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" /> ESI Statement CSV
+          </Button>
         </div>
       </div>
 

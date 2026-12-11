@@ -86,6 +86,7 @@ export const getMyHrBundle = createServerFn({ method: "POST" })
         linked: false as const,
         staff: null,
         property: null,
+        hrSettings: { ...DEFAULT_HR_SETTINGS },
         shifts: [],
         attendance: [],
         leaveRequests: [],
@@ -98,6 +99,7 @@ export const getMyHrBundle = createServerFn({ method: "POST" })
 
     const dbAdmin = supabaseAdmin as any;
     const [
+      hrSettings,
       { data: propRow },
       { data: shifts },
       { data: attendance },
@@ -106,6 +108,7 @@ export const getMyHrBundle = createServerFn({ method: "POST" })
       { data: payments },
       { data: documents },
     ] = await Promise.all([
+      loadPropertyHrSettings(dbAdmin, s.property_id),
       dbAdmin.from("properties").select("id, name, legal_name, address, phone, email").eq("id", s.property_id).maybeSingle(),
       dbAdmin.from("staff_shifts").select("*").eq("property_id", s.property_id).eq("active", true).order("start_time"),
       dbAdmin.from("staff_attendance").select("*").eq("staff_id", s.id).gte("date", range.from).lte("date", range.to).order("date"),
@@ -129,6 +132,7 @@ export const getMyHrBundle = createServerFn({ method: "POST" })
         phone?: string | null;
         email?: string | null;
       } | null,
+      hrSettings,
       shifts: (shifts ?? []) as any[],
       attendance: (attendance ?? []) as any[],
       leaveRequests: (leaveRequests ?? []) as any[],
