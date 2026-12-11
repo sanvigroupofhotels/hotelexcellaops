@@ -526,10 +526,12 @@ export type Database = {
           is_refund: boolean
           notes: string | null
           occurred_at: string
+          ocr_amount_unverified: boolean | null
           ocr_corrections: Json | null
           ocr_data: Json | null
           ocr_extracted_text: string | null
           ocr_image_path: string | null
+          ocr_verified_at: string | null
           ota_import_key: string | null
           paid_to: string | null
           payment_mode: string
@@ -553,10 +555,12 @@ export type Database = {
           is_refund?: boolean
           notes?: string | null
           occurred_at?: string
+          ocr_amount_unverified?: boolean | null
           ocr_corrections?: Json | null
           ocr_data?: Json | null
           ocr_extracted_text?: string | null
           ocr_image_path?: string | null
+          ocr_verified_at?: string | null
           ota_import_key?: string | null
           paid_to?: string | null
           payment_mode: string
@@ -579,10 +583,12 @@ export type Database = {
           is_refund?: boolean
           notes?: string | null
           occurred_at?: string
+          ocr_amount_unverified?: boolean | null
           ocr_corrections?: Json | null
           ocr_data?: Json | null
           ocr_extracted_text?: string | null
           ocr_image_path?: string | null
+          ocr_verified_at?: string | null
           ota_import_key?: string | null
           paid_to?: string | null
           payment_mode?: string
@@ -3578,6 +3584,8 @@ export type Database = {
       master_data: {
         Row: {
           active: boolean
+          allowed_roles: string[] | null
+          allowed_user_emails: string[] | null
           category: string
           created_at: string
           id: string
@@ -3589,6 +3597,8 @@ export type Database = {
         ComputedFields: never
         Insert: {
           active?: boolean
+          allowed_roles?: string[] | null
+          allowed_user_emails?: string[] | null
           category: string
           created_at?: string
           id?: string
@@ -3599,6 +3609,8 @@ export type Database = {
         }
         Update: {
           active?: boolean
+          allowed_roles?: string[] | null
+          allowed_user_emails?: string[] | null
           category?: string
           created_at?: string
           id?: string

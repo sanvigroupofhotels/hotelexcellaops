@@ -1,0 +1,1 @@
+COMMENT ON COLUMN public.booking_payments.ocr_amount_unverified IS 'Marks payments whose receipt amount requires manual audit review.';

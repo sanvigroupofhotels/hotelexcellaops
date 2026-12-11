@@ -421,6 +421,13 @@
       "when": 1797100000006,
       "tag": "0059_payment_screenshot_ai_verification",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797100000007,
+      "tag": "0060_activate_payment_permissions_and_receipt_verification",
+      "breakpoints": true
     }
   ]
 }
