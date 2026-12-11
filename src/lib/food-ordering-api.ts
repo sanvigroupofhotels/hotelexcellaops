@@ -5,8 +5,11 @@
 import { supabase } from "@/integrations/supabase/client";
 import { createBookingCharge } from "@/lib/booking-charges-api";
 import { logBookingActivity } from "@/lib/booking-activities-api";
+import { createCashTx, softDeleteCashTx, uploadCashTxAttachment } from "@/lib/cash-api";
+import { getActiveAuditClose, isTxLocked } from "@/lib/cash-audit-api";
 import { emitNotification } from "@/lib/notification-engine";
 import {
+  buildVendorSettlementSummary,
   DEFAULT_FOOD_GST_RATE,
   FOOD_SAC_CODE,
   parseMenuCsv,
@@ -19,6 +22,8 @@ import {
   type KotStatus,
   type MenuItemRow,
   type MenuPricingStatus,
+  type VendorSettlementRow,
+  type VendorSettlementSummary,
 } from "@/lib/food-ordering-core";
 import { resolveConcretePropertyId, scopedPropertyFilter } from "@/context/property-context";
 
@@ -475,4 +480,163 @@ export async function postFoodOrderToFolio(opts: {
   }).catch(() => {});
 
   return { chargeId: charge.id, order: updated as unknown as FoodOrderRow };
+}
+
+export const KITCHEN_VENDOR_PAYOUT_TYPE = "Kitchen Vendor Payout";
+
+export async function listVendorSettlements(propertyId?: string | null): Promise<VendorSettlementRow[]> {
+  let q = supabase
+    .from("kitchen_vendor_settlements" as any)
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(200);
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data ?? []) as unknown as VendorSettlementRow[];
+}
+
+export async function listVendorSettlementSummaries(propertyId?: string | null): Promise<{
+  summaries: VendorSettlementSummary[];
+  settlements: VendorSettlementRow[];
+  kitchenById: Map<string, KitchenRow>;
+}> {
+  let kotsQ = supabase
+    .from("food_order_kots" as any)
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(1000);
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) kotsQ = kotsQ.eq("property_id", scoped);
+
+  const [kitchens, settlements, kotsRes] = await Promise.all([
+    listKitchens(propertyId),
+    listVendorSettlements(propertyId),
+    kotsQ,
+  ]);
+  if (kotsRes.error) throw kotsRes.error;
+  const kots = (kotsRes.data ?? []) as unknown as FoodOrderKotRow[];
+  const kitchenById = new Map(kitchens.map((k) => [k.id, k]));
+
+  return {
+    summaries: buildVendorSettlementSummary(kitchens, kots, settlements),
+    settlements,
+    kitchenById,
+  };
+}
+
+export async function recordVendorSettlementPayout(input: {
+  propertyId: string;
+  kitchen: KitchenRow;
+  kots: FoodOrderKotRow[];
+  amountPaid: number;
+  staffId: string;
+  staffName: string;
+  paymentReference?: string | null;
+  notes?: string | null;
+  occurredAt?: string | null;
+  attachmentFile?: File | null;
+}): Promise<{ settlement: VendorSettlementRow; cashTxId: string }> {
+  const pid = resolveConcretePropertyId(input.propertyId);
+  const amountPaid = Math.round((Number(input.amountPaid) || 0) * 100) / 100;
+  if (!(amountPaid > 0)) throw new Error("Payout amount must be greater than zero.");
+  if (!input.staffId) throw new Error("Select a Cashbook staff member.");
+  const eligibleKots = input.kots.filter((k) => !k.settlement_id && k.status !== "cancelled");
+  if (eligibleKots.length === 0) throw new Error("No unsettled KOTs selected for payout.");
+
+  const occurredIso = input.occurredAt?.trim()
+    ? (input.occurredAt.length === 10 ? `${input.occurredAt}T12:00:00.000Z` : input.occurredAt)
+    : new Date().toISOString();
+
+  const activeClose = await getActiveAuditClose(pid);
+  if (isTxLocked(occurredIso, activeClose)) {
+    throw new Error(
+      `Cashbook is locked through ${activeClose?.closed_through_date}. Reopen Cash Audit or pick an open date.`,
+    );
+  }
+
+  const dates = eligibleKots.map((k) => k.created_at.slice(0, 10)).sort();
+  const periodFrom = dates[0] ?? null;
+  const periodTo = dates[dates.length - 1] ?? null;
+  const grossSales = Math.round(eligibleKots.reduce((s, k) => s + (Number(k.guest_subtotal) || 0), 0) * 100) / 100;
+  const vendorPayable = Math.round(eligibleKots.reduce((s, k) => s + (Number(k.vendor_total) || 0), 0) * 100) / 100;
+  const hotelMargin = Math.round((grossSales - vendorPayable) * 100) / 100;
+
+  const cashTx = await createCashTx({
+    property_id: pid,
+    kind: "expense",
+    type_name: KITCHEN_VENDOR_PAYOUT_TYPE,
+    staff_id: input.staffId,
+    staff_name: input.staffName,
+    amount: amountPaid,
+    occurred_at: occurredIso,
+    description: `${input.kitchen.name} payout (${eligibleKots.length} KOTs${periodFrom ? ` · ${periodFrom} to ${periodTo}` : ""})`,
+    notes: [
+      input.paymentReference?.trim() ? `Ref: ${input.paymentReference.trim()}` : null,
+      input.notes?.trim() || null,
+    ]
+      .filter(Boolean)
+      .join(" · ") || null,
+  });
+
+  if (input.attachmentFile) {
+    await uploadCashTxAttachment(cashTx.id, input.attachmentFile).catch((e) => {
+      console.warn("[vendor payout attachment]", e?.message);
+    });
+  }
+
+  const { data: authData } = await supabase.auth.getUser();
+  const { data: settlementData, error: setErr } = await supabase
+    .from("kitchen_vendor_settlements" as any)
+    .insert({
+      property_id: pid,
+      kitchen_id: input.kitchen.id,
+      period_from: periodFrom,
+      period_to: periodTo,
+      kot_count: eligibleKots.length,
+      gross_guest_sales: grossSales,
+      hotel_margin_earned: hotelMargin,
+      vendor_payable_amount: vendorPayable,
+      amount_paid: amountPaid,
+      cash_tx_id: cashTx.id,
+      staff_id: input.staffId,
+      staff_name: input.staffName,
+      payment_reference: input.paymentReference?.trim() || null,
+      notes: input.notes?.trim() || null,
+      created_by: authData.user?.id ?? null,
+    } as any)
+    .select()
+    .single();
+
+  if (setErr) {
+    await softDeleteCashTx(cashTx.id).catch(() => {});
+    throw setErr;
+  }
+  const settlement = settlementData as unknown as VendorSettlementRow;
+
+  const { error: linkErr } = await supabase
+    .from("food_order_kots" as any)
+    .update({ settlement_id: settlement.id, updated_at: new Date().toISOString() } as any)
+    .in("id", eligibleKots.map((k) => k.id))
+    .is("settlement_id", null);
+
+  if (linkErr) throw linkErr;
+
+  return { settlement, cashTxId: cashTx.id };
+}
+
+export async function markKotGuestNotified(
+  kotId: string,
+  stage: "preparing" | "ready",
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const patch: Record<string, string> = { updated_at: nowIso };
+  if (stage === "preparing") patch.guest_notified_preparing_at = nowIso;
+  if (stage === "ready") patch.guest_notified_ready_at = nowIso;
+  const { error } = await supabase
+    .from("food_order_kots" as any)
+    .update(patch as any)
+    .eq("id", kotId);
+  if (error) throw error;
 }

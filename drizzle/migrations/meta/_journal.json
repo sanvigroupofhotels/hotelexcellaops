@@ -358,6 +358,13 @@
       "when": 1797000000005,
       "tag": "0050_scope_staff_shift_reads",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1797000000007,
+      "tag": "0052_kitchen_vendor_settlements",
+      "breakpoints": true
     }
   ]
 }

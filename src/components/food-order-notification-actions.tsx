@@ -1,17 +1,20 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChefHat, CheckCircle2, Receipt, Send, Loader2 } from "lucide-react";
+import { ChefHat, CheckCircle2, MessageCircle, Receipt, Send, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { useUserRole } from "@/hooks/use-role";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import {
+  buildGuestOrderStatusWhatsAppLink,
+  buildGuestOrderStatusWhatsAppMessage,
   buildKitchenKotMessage,
   buildKitchenWhatsAppLink,
 } from "@/lib/food-ordering-core";
 import {
   getFoodOrderWithKots,
+  markKotGuestNotified,
   markKotSentToKitchen,
   postFoodOrderToFolio,
 } from "@/lib/food-ordering-api";
@@ -145,6 +148,37 @@ export function FoodOrderNotificationActions({
     }
   }
 
+  async function handleNotifyGuestStatus(e: React.MouseEvent, kotId: string) {
+    e.preventDefault();
+    e.stopPropagation();
+    const kot = order.kots.find((k) => k.id === kotId);
+    if (!kot || !order.phone) return;
+    const stage: "preparing" | "ready" = kot.status === "ready" ? "ready" : "preparing";
+    const summary = kot.items.map((it) => `${it.quantity}× ${it.item_name}`).slice(0, 5).join(", ");
+    const msg = buildGuestOrderStatusWhatsAppMessage({
+      hotelName,
+      orderReference: order.order_reference,
+      roomNumber: order.room_number,
+      guestName: order.guest_name,
+      status: stage,
+      itemSummary: summary,
+    });
+    const url = buildGuestOrderStatusWhatsAppLink(order.phone, msg);
+    if (!url) {
+      toast.error("Guest mobile number is missing or invalid.");
+      return;
+    }
+    try {
+      await markKotGuestNotified(kot.id, stage);
+      qc.invalidateQueries({ queryKey: ["food-order-detail", orderId] });
+      qc.invalidateQueries({ queryKey: ["food-orders"] });
+    } catch {
+      // non-fatal timestamp error
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+    toast.success(`Opened guest WhatsApp ${stage === "ready" ? "delivery" : "preparing"} update`);
+  }
+
   return (
     <div
       className={compact ? "mt-2 space-y-1.5" : "mt-2.5 space-y-2"}
@@ -207,6 +241,33 @@ export function FoodOrderNotificationActions({
             Post to Room Folio
           </button>
         )}
+
+        {order.phone &&
+          order.kots
+            .filter((k) => k.status === "preparing" || k.status === "ready")
+            .map((kot) => {
+              const stageReady = kot.status === "ready";
+              const notified = stageReady ? kot.guest_notified_ready_at : kot.guest_notified_preparing_at;
+              return (
+                <button
+                  key={`wa-${kot.id}`}
+                  type="button"
+                  onClick={(e) => handleNotifyGuestStatus(e, kot.id)}
+                  className={
+                    notified
+                      ? "inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-400 hover:bg-emerald-500/20"
+                      : "inline-flex items-center gap-1 rounded border border-gold/40 bg-card px-2 py-1 text-[10px] font-medium text-gold hover:bg-gold-soft"
+                  }
+                >
+                  <MessageCircle className="h-3 w-3" />
+                  {notified
+                    ? `Guest Notified (${stageReady ? "Delivery" : "Prep"})`
+                    : stageReady
+                      ? "Notify Guest (Out for Delivery)"
+                      : "Notify Guest (Preparing)"}
+                </button>
+              );
+            })}
       </div>
 
       {pickingBooking && !order.folio_charge_id && (

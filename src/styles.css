@@ -449,3 +449,22 @@
   }
   body.printing-invoice .invoice-print-portal .invoice-print-hide { display: none !important; }
 }
+
+/* Thermal 80mm / 58mm KOT receipt print mode */
+@media print {
+  body.printing-kot > *:not(.kot-print-portal) { display: none !important; }
+  body.printing-kot {
+    background: #fff !important;
+    color: #000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  body.printing-kot .kot-print-portal {
+    display: block !important;
+    position: static !important;
+    background: #fff !important;
+    color: #000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+}

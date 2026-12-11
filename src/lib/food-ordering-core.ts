@@ -65,6 +65,7 @@ export interface FoodOrderRow {
   folio_posted_at: string | null;
   folio_charge_id: string | null;
   source: string;
+  external_order_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -87,8 +88,45 @@ export interface FoodOrderKotRow {
   sent_to_kitchen_at: string | null;
   sent_by_name: string | null;
   ready_at: string | null;
+  settlement_id?: string | null;
+  guest_notified_preparing_at?: string | null;
+  guest_notified_ready_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface VendorSettlementRow {
+  id: string;
+  property_id: string;
+  kitchen_id: string;
+  period_from: string | null;
+  period_to: string | null;
+  kot_count: number;
+  gross_guest_sales: number;
+  hotel_margin_earned: number;
+  vendor_payable_amount: number;
+  amount_paid: number;
+  cash_tx_id: string | null;
+  staff_id: string | null;
+  staff_name: string | null;
+  payment_reference: string | null;
+  notes: string | null;
+  created_by?: string | null;
+  created_at: string;
+}
+
+export interface VendorSettlementSummary {
+  kitchen: KitchenRow;
+  totalOrders: number;
+  totalKots: number;
+  unsettledKots: FoodOrderKotRow[];
+  grossSales: number;
+  vendorPayableTotal: number;
+  hotelMarginEarned: number;
+  totalSettledPaid: number;
+  unsettledPayable: number;
+  unsettledGrossSales: number;
+  unsettledMargin: number;
 }
 
 export interface FoodOrderItemRow {
@@ -497,4 +535,101 @@ export function buildRoomFoodQrUrl(propertyId: string, roomNumber?: string | nul
   if (roomNumber?.trim()) params.set("room", roomNumber.trim());
   const qs = params.toString();
   return `${origin}/order-food${qs ? `?${qs}` : ""}`;
+}
+
+/**
+ * Format guest-facing WhatsApp status update when order transitions to Preparing or Out for Delivery.
+ */
+export function buildGuestOrderStatusWhatsAppMessage(input: {
+  hotelName: string;
+  orderReference: string;
+  roomNumber?: string | null;
+  guestName: string;
+  status: "preparing" | "ready" | "delivered";
+  itemSummary?: string | null;
+}): string {
+  const roomLabel = input.roomNumber?.trim() ? `Room ${input.roomNumber.trim()}` : "your table / reception";
+  if (input.status === "preparing") {
+    return [
+      `Hi ${input.guestName},`,
+      `Your food order *#${input.orderReference}* at *${input.hotelName}* (${roomLabel}) is now being *freshly prepared* in our kitchen.`,
+      input.itemSummary ? `Items: ${input.itemSummary}` : null,
+      "We will notify you once it is on the way to your room.",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+  if (input.status === "ready") {
+    return [
+      `Hi ${input.guestName},`,
+      `Great news! Your food order *#${input.orderReference}* at *${input.hotelName}* is *ready & out for delivery* to ${roomLabel}.`,
+      input.itemSummary ? `Items: ${input.itemSummary}` : null,
+      "Enjoy your meal!",
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
+  return [
+    `Hi ${input.guestName},`,
+    `Your food order *#${input.orderReference}* at *${input.hotelName}* has been delivered to ${roomLabel}.`,
+    "Please let front desk know if you need anything else!",
+  ].join("\n");
+}
+
+export function buildGuestOrderStatusWhatsAppLink(guestPhone: string, message: string): string {
+  const digits = phoneToWaDigits(guestPhone);
+  return digits ? `https://wa.me/${digits}?text=${encodeURIComponent(message)}` : "";
+}
+
+/**
+ * Aggregate per-kitchen revenue, hotel margin, and unsettled payables for Third-Party kitchens.
+ * Ignores cancelled KOTs and tracks unsettled KOTs separately to prevent double payouts.
+ */
+export function buildVendorSettlementSummary(
+  kitchens: ReadonlyArray<KitchenRow>,
+  kots: ReadonlyArray<FoodOrderKotRow>,
+  settlements: ReadonlyArray<VendorSettlementRow>,
+): VendorSettlementSummary[] {
+  const thirdPartyKitchens = kitchens.filter((k) => k.kitchen_type === "third_party");
+
+  return thirdPartyKitchens.map((kitchen) => {
+    const activeKots = kots.filter((k) => k.kitchen_id === kitchen.id && k.status !== "cancelled");
+    const uniqueOrders = new Set(activeKots.map((k) => k.order_id));
+    const unsettledKots = activeKots.filter((k) => !k.settlement_id);
+    const kitchenSettlements = settlements.filter((s) => s.kitchen_id === kitchen.id);
+
+    const grossSales = Math.round(
+      activeKots.reduce((s, k) => s + (Number(k.guest_subtotal) || 0), 0) * 100,
+    ) / 100;
+    const vendorPayableTotal = Math.round(
+      activeKots.reduce((s, k) => s + (Number(k.vendor_total) || 0), 0) * 100,
+    ) / 100;
+    const hotelMarginEarned = Math.round((grossSales - vendorPayableTotal) * 100) / 100;
+
+    const unsettledGrossSales = Math.round(
+      unsettledKots.reduce((s, k) => s + (Number(k.guest_subtotal) || 0), 0) * 100,
+    ) / 100;
+    const unsettledPayable = Math.round(
+      unsettledKots.reduce((s, k) => s + (Number(k.vendor_total) || 0), 0) * 100,
+    ) / 100;
+    const unsettledMargin = Math.round((unsettledGrossSales - unsettledPayable) * 100) / 100;
+
+    const totalSettledPaid = Math.round(
+      kitchenSettlements.reduce((s, st) => s + (Number(st.amount_paid) || 0), 0) * 100,
+    ) / 100;
+
+    return {
+      kitchen,
+      totalOrders: uniqueOrders.size,
+      totalKots: activeKots.length,
+      unsettledKots,
+      grossSales,
+      vendorPayableTotal,
+      hotelMarginEarned,
+      totalSettledPaid,
+      unsettledPayable,
+      unsettledGrossSales,
+      unsettledMargin,
+    };
+  });
 }

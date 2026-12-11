@@ -120,6 +120,8 @@ import { Route as AuthenticatedUtilitiesQuoteEstimatorRouteImport } from './rout
 import { Route as ApiPublicCleanupAuditLogsRouteImport } from './routes/api/public/cleanup-audit-logs'
 import { Route as ApiPublicCleanupDeletedBookingsRouteImport } from './routes/api/public/cleanup-deleted-bookings'
 import { Route as ApiPublicCleanupGuestDocumentsRouteImport } from './routes/api/public/cleanup-guest-documents'
+import { Route as ApiPublicFoodMenuRouteImport } from './routes/api/public/food-menu'
+import { Route as ApiPublicFoodOrdersRouteImport } from './routes/api/public/food-orders'
 import { Route as ApiPublicHotelzifyPollRouteImport } from './routes/api/public/hotelzify-poll'
 import { Route as ApiPublicNightAuditRouteImport } from './routes/api/public/night-audit'
 import { Route as ApiPublicNightAuditRunRouteImport } from './routes/api/public/night-audit-run'
@@ -749,6 +751,16 @@ const ApiPublicCleanupGuestDocumentsRoute =
     path: '/api/public/cleanup-guest-documents',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicFoodMenuRoute = ApiPublicFoodMenuRouteImport.update({
+  id: '/api/public/food-menu',
+  path: '/api/public/food-menu',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPublicFoodOrdersRoute = ApiPublicFoodOrdersRouteImport.update({
+  id: '/api/public/food-orders',
+  path: '/api/public/food-orders',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicHotelzifyPollRoute = ApiPublicHotelzifyPollRouteImport.update({
   id: '/api/public/hotelzify-poll',
   path: '/api/public/hotelzify-poll',
@@ -933,6 +945,8 @@ export interface FileRoutesByFullPath {
   '/api/public/cleanup-audit-logs': typeof ApiPublicCleanupAuditLogsRoute
   '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
+  '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
+  '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
   '/api/public/hotelzify-poll': typeof ApiPublicHotelzifyPollRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
@@ -1053,6 +1067,8 @@ export interface FileRoutesByTo {
   '/api/public/cleanup-audit-logs': typeof ApiPublicCleanupAuditLogsRoute
   '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
+  '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
+  '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
   '/api/public/hotelzify-poll': typeof ApiPublicHotelzifyPollRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
@@ -1180,6 +1196,8 @@ export interface FileRoutesById {
   '/api/public/cleanup-audit-logs': typeof ApiPublicCleanupAuditLogsRoute
   '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
+  '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
+  '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
   '/api/public/hotelzify-poll': typeof ApiPublicHotelzifyPollRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
@@ -1307,6 +1325,8 @@ export interface FileRouteTypes {
     | '/api/public/cleanup-audit-logs'
     | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
+    | '/api/public/food-menu'
+    | '/api/public/food-orders'
     | '/api/public/hotelzify-poll'
     | '/api/public/night-audit'
     | '/api/public/night-audit-run'
@@ -1427,6 +1447,8 @@ export interface FileRouteTypes {
     | '/api/public/cleanup-audit-logs'
     | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
+    | '/api/public/food-menu'
+    | '/api/public/food-orders'
     | '/api/public/hotelzify-poll'
     | '/api/public/night-audit'
     | '/api/public/night-audit-run'
@@ -1553,6 +1575,8 @@ export interface FileRouteTypes {
     | '/api/public/cleanup-audit-logs'
     | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
+    | '/api/public/food-menu'
+    | '/api/public/food-orders'
     | '/api/public/hotelzify-poll'
     | '/api/public/night-audit'
     | '/api/public/night-audit-run'
@@ -1591,6 +1615,8 @@ export interface RootRouteChildren {
   ApiPublicCleanupAuditLogsRoute: typeof ApiPublicCleanupAuditLogsRoute
   ApiPublicCleanupDeletedBookingsRoute: typeof ApiPublicCleanupDeletedBookingsRoute
   ApiPublicCleanupGuestDocumentsRoute: typeof ApiPublicCleanupGuestDocumentsRoute
+  ApiPublicFoodMenuRoute: typeof ApiPublicFoodMenuRoute
+  ApiPublicFoodOrdersRoute: typeof ApiPublicFoodOrdersRoute
   ApiPublicHotelzifyPollRoute: typeof ApiPublicHotelzifyPollRoute
   ApiPublicNightAuditRoute: typeof ApiPublicNightAuditRoute
   ApiPublicNightAuditRunRoute: typeof ApiPublicNightAuditRunRoute
@@ -2380,6 +2406,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicCleanupGuestDocumentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/food-menu': {
+      id: '/api/public/food-menu'
+      path: '/api/public/food-menu'
+      fullPath: '/api/public/food-menu'
+      preLoaderRoute: typeof ApiPublicFoodMenuRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/food-orders': {
+      id: '/api/public/food-orders'
+      path: '/api/public/food-orders'
+      fullPath: '/api/public/food-orders'
+      preLoaderRoute: typeof ApiPublicFoodOrdersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/hotelzify-poll': {
       id: '/api/public/hotelzify-poll'
       path: '/api/public/hotelzify-poll'
@@ -2825,6 +2865,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicCleanupAuditLogsRoute: ApiPublicCleanupAuditLogsRoute,
   ApiPublicCleanupDeletedBookingsRoute: ApiPublicCleanupDeletedBookingsRoute,
   ApiPublicCleanupGuestDocumentsRoute: ApiPublicCleanupGuestDocumentsRoute,
+  ApiPublicFoodMenuRoute: ApiPublicFoodMenuRoute,
+  ApiPublicFoodOrdersRoute: ApiPublicFoodOrdersRoute,
   ApiPublicHotelzifyPollRoute: ApiPublicHotelzifyPollRoute,
   ApiPublicNightAuditRoute: ApiPublicNightAuditRoute,
   ApiPublicNightAuditRunRoute: ApiPublicNightAuditRunRoute,
@@ -2839,13 +2881,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}
