@@ -6,7 +6,7 @@ import {
   Home, FileBarChart, UserCog, Settings as SettingsIcon, ChevronDown,
   Cog, Palette, ShieldCheck, Plug, Building2 as Building2Alt,
   BarChart3, IndianRupee, Receipt, UsersRound, CreditCard, KeyRound, Moon, AlertTriangle, TrendingUp, CalendarDays,
-  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2,
+  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck,
 } from "lucide-react";
 import { useNightAuditStatus } from "@/hooks/use-night-audit-status";
 
@@ -39,7 +39,8 @@ const nav: NavItem[] = [
   { to: "/cash", label: "CashBook", icon: Wallet, permission: "cash.view" },
   { to: "/complaints", label: "Complaints", icon: MessageSquareWarning, permission: "complaints.view" },
   { to: "/customers", label: "Customers", icon: Users, permission: "customers.view" },
-  { to: "/staff-management", label: "Staff Management", icon: UserCog, anyOf: ["staff.master", "staff.attendance", "staff.salary"] },
+  { to: "/staff-management", label: "Staff Management", icon: UserCog, anyOf: ["staff.master", "staff.attendance", "staff.salary", "staff.kiosk"] },
+  { to: "/my-hr", label: "My HR", icon: UserCheck, permission: "staff.self_service" },
   { to: "/master-data", label: "Master Data", icon: Database, anyOf: ["master.rooms", "master.rates", "master.others"] },
 ];
 
@@ -266,9 +267,10 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
   });
   const liveLeads = liveLeadsQ.data ?? 0;
 
-  // Housekeeping role: sidebar collapses to a single "Today's Tasks" entry.
+  // Housekeeping role: sidebar shows "Today's Tasks" + "My HR" self-service (if granted).
   if (isHousekeeping) {
     const active = pathname === "/housekeeping" || pathname.startsWith("/housekeeping/");
+    const myHrActive = pathname === "/my-hr" || pathname.startsWith("/my-hr/");
     return (
       <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
         <Link
@@ -286,6 +288,23 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
           <ListChecks className={cn("relative h-4 w-4 shrink-0", active && "text-gold")} />
           <span className="relative flex-1">Today's Tasks</span>
         </Link>
+        {has("staff.self_service") && (
+          <Link
+            to="/my-hr"
+            onClick={onNavigate}
+            className={cn(
+              "relative flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-all duration-200",
+              myHrActive ? "text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent/60",
+            )}
+          >
+            {myHrActive && (
+              <motion.div layoutId="sidebar-active" className="absolute inset-0 rounded-md bg-gold-soft border border-gold/30"
+                transition={{ type: "spring", stiffness: 380, damping: 30 }} />
+            )}
+            <UserCheck className={cn("relative h-4 w-4 shrink-0", myHrActive && "text-gold")} />
+            <span className="relative flex-1">My HR & Payslips</span>
+          </Link>
+        )}
       </nav>
     );
   }

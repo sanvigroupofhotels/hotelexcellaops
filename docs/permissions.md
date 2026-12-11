@@ -101,11 +101,13 @@ cleanup (Shipment 3 + Master Data restore).
 
 ### Staff
 
-| Key                 | Description        | O | A | F | H |
-|---------------------|--------------------|---|---|---|---|
-| `staff.master`      | Staff master       | ✓ | ✓ |   |   |
-| `staff.attendance`  | Attendance         | ✓ | ✓ | ✓ |   |
-| `staff.salary`      | Salary / advances  | ✓ | ✓ |   |   |
+| Key                   | Description          | O | A | F | H |
+|-----------------------|----------------------|---|---|---|---|
+| `staff.master`        | Staff master         | ✓ | ✓ |   |   |
+| `staff.attendance`    | Attendance           | ✓ | ✓ | ✓ |   |
+| `staff.salary`        | Salary / advances    | ✓ | ✓ |   |   |
+| `staff.kiosk`         | Attendance Kiosk     | ✓ | ✓ | ✓ |   |
+| `staff.self_service`  | Staff Self-Service   | ✓ | ✓ | ✓ | ✓ |
 
 ### Reporting
 

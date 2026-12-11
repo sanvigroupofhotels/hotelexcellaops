@@ -6,26 +6,36 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { IndianRupee, Calculator, ChevronLeft, ChevronRight, Printer, Plus, Trash2 } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import {
+  IndianRupee, Calculator, ChevronLeft, ChevronRight, FileDown, MessageCircle, Plus, Trash2, CheckCheck, FileSpreadsheet,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
-  listStaffHr, listAttendance, listAdvances, listSalaryPayments, upsertSalaryPayment,
-  getSalaryBasis, setSalaryBasis, createAdvance, deleteAdvance, markAdvanceRecovered,
-  monthKey, monthRange, computeSalary,
-  type ComputedSalary, type SalaryStatus,
+  listStaffHr, listStaffShifts, listAttendance, listAdvances, listSalaryPayments,
+  listLeaveRequests, upsertSalaryPayment, getSalaryBasis, setSalaryBasis,
+  createAdvance, updateAdvanceCashTx, deleteAdvance, applyPartialAdvanceRecovery,
+  remainingAdvanceBalance, buildMusterRollMap, monthKey, monthRange, daysInMonth, computeSalary,
+  type ComputedSalary, type SalaryStatus, type StaffHrRow, type SalaryPaymentRow,
 } from "@/lib/staff-hr-api";
+import { getHrSettings, DEFAULT_HR_SETTINGS } from "@/lib/app-settings-api";
+import { syncStaffPayoutToCashbook } from "@/lib/staff-cashbook-sync";
+import {
+  downloadSalarySlipPdf, shareSalarySlipWhatsApp, downloadWageRegisterPdf, downloadMusterRollPdf,
+} from "@/lib/salary-slip-pdf";
+import { downloadCSV } from "@/lib/csv";
 import { useUserRole } from "@/hooks/use-role";
 import { PermissionGate } from "@/components/permission-gate";
 import { usePropertyBranding } from "@/hooks/use-property-branding";
-import { useProperty } from "@/context/property-context";
+import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
+import { logActivity } from "@/lib/activity-log";
 
 export const Route = createFileRoute("/_authenticated/salary")({
   component: () => <PermissionGate permission="staff.salary"><SalaryPage /></PermissionGate>,
 });
 
 const inputCls = "w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
-
 function inr(n: number) { return `₹${(Number(n) || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`; }
 
 export function SalaryPage() {
@@ -39,7 +49,7 @@ export function SalaryPage() {
 
   return (
     <div className="min-h-screen">
-      <Topbar title="Salary" subtitle="Compute and pay monthly salaries" />
+      <Topbar title="Salary & Payroll" subtitle="Compute wages, statutory PF/ESI, partial advances, PDF/WhatsApp slips & Cashbook sync" />
       <main className="p-4 md:p-6 max-w-7xl mx-auto space-y-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
@@ -59,7 +69,7 @@ export function SalaryPage() {
           <TabsList>
             <TabsTrigger value="payroll">Payroll</TabsTrigger>
             <TabsTrigger value="advances">Advances</TabsTrigger>
-            <TabsTrigger value="reports">Reports</TabsTrigger>
+            <TabsTrigger value="reports">Reports & Registers</TabsTrigger>
           </TabsList>
           <TabsContent value="payroll">
             <PayrollTab month={month} canEdit={isAdmin} />
@@ -96,16 +106,30 @@ function BasisSwitcher({ disabled }: { disabled: boolean }) {
 
 function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
   const { activePropertyId, isAllPropertiesMode } = useProperty();
+  const concreteProp = resolveConcretePropertyId(activePropertyId);
   const branding = usePropertyBranding(isAllPropertiesMode ? undefined : activePropertyId);
   const qc = useQueryClient();
   const range = monthRange(month);
+
+  const { data: hrSettings = DEFAULT_HR_SETTINGS } = useQuery({
+    queryKey: ["hr-settings", concreteProp],
+    queryFn: () => getHrSettings(concreteProp),
+  });
   const { data: staff = [] } = useQuery({
     queryKey: ["staff-hr-active", activePropertyId],
     queryFn: () => listStaffHr(true, activePropertyId),
   });
+  const { data: shifts = [] } = useQuery({
+    queryKey: ["staff-shifts", activePropertyId],
+    queryFn: () => listStaffShifts({ propertyId: activePropertyId }),
+  });
   const { data: attendance = [] } = useQuery({
     queryKey: ["attendance", activePropertyId, range.from, range.to],
     queryFn: () => listAttendance({ from: range.from, to: range.to, propertyId: activePropertyId }),
+  });
+  const { data: approvedLeaves = [] } = useQuery({
+    queryKey: ["staff-leave-requests", activePropertyId, "Approved"],
+    queryFn: () => listLeaveRequests({ propertyId: activePropertyId, status: "Approved" }),
   });
   const { data: advances = [] } = useQuery({
     queryKey: ["advances", "unrecovered", activePropertyId],
@@ -117,40 +141,84 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
   });
   const { data: basisData } = useQuery({ queryKey: ["salary-basis"], queryFn: getSalaryBasis });
   const basis = basisData?.basis ?? "30";
-  const staffPropertyMap = useMemo(() => new Map(staff.map((s) => [s.id, s.property_id ?? null])), [staff]);
+
+  const staffById = useMemo(() => new Map(staff.map((s) => [s.id, s])), [staff]);
+  const shiftById = useMemo(() => new Map(shifts.map((s) => [s.id, s])), [shifts]);
 
   const rows: ComputedSalary[] = useMemo(() => {
     return staff.map((s) => {
       const existing = payments.find((p) => p.staff_id === s.id) ?? null;
-      const unrec = advances.filter((a) => a.staff_id === s.id).reduce((sum, a) => sum + Number(a.amount), 0);
-      return computeSalary({ staff: s, month, basis, attendance, unrecoveredAdvanceTotal: unrec, existing });
+      const unrec = advances
+        .filter((a) => a.staff_id === s.id)
+        .reduce((sum, a) => sum + remainingAdvanceBalance(a), 0);
+      return computeSalary({
+        staff: s,
+        month,
+        basis,
+        attendance,
+        shiftsById: shiftById,
+        approvedLeaves,
+        unrecoveredAdvanceTotal: unrec,
+        existing,
+      });
     });
-  }, [staff, attendance, advances, payments, month, basis]);
+  }, [staff, attendance, advances, payments, approvedLeaves, shiftById, month, basis]);
+
   const totalGroupNet = useMemo(() => rows.reduce((s, r) => s + Number(r.net || 0), 0), [rows]);
   const totalGroupPaid = useMemo(() => rows.reduce((s, r) => s + Number(r.payment?.paid_amount || 0), 0), [rows]);
 
   const [editing, setEditing] = useState<ComputedSalary | null>(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
+
+  async function handleShareWhatsApp(r: ComputedSalary) {
+    const staffRow = staffById.get(r.staff_id);
+    const res = await shareSalarySlipWhatsApp({
+      computed: r,
+      staff: staffRow,
+      payment: r.payment,
+      month,
+      periodFrom: range.from,
+      periodTo: range.to,
+      branding,
+    });
+    if (r.payment) {
+      await upsertSalaryPayment({
+        staff_id: r.staff_id,
+        month,
+        payslip_shared_at: new Date().toISOString(),
+      }).catch(() => {});
+    }
+    toast.success(res === "shared_file" ? "Payslip shared" : "Opened WhatsApp with salary slip summary");
+  }
 
   return (
     <div className="space-y-3">
-      {isAllPropertiesMode && (
-        <div className="rounded-md border border-gold/30 bg-gold-soft/20 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="font-medium text-gold">Consolidated Group Payroll ({rows.length} employees)</span>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="rounded-md border border-gold/30 bg-gold-soft/20 px-3 py-2 flex flex-wrap items-center gap-4 text-xs">
+          <span className="font-medium text-gold">
+            {isAllPropertiesMode ? "Consolidated Group Payroll" : "Monthly Payroll"} ({rows.length} staff)
+          </span>
           <span className="tabular-nums">
-            Total Net: <b className="text-foreground">{inr(totalGroupNet)}</b> · Paid: <b className="text-emerald-500">{inr(totalGroupPaid)}</b>
+            Total Net: <b className="text-foreground">{inr(totalGroupNet)}</b> · Paid: <b className="text-emerald-400">{inr(totalGroupPaid)}</b>
           </span>
         </div>
-      )}
+        {canEdit && rows.some((r) => (r.payment?.status ?? "Pending") !== "Paid" && r.net > 0) && (
+          <Button size="sm" onClick={() => setBulkOpen(true)}>
+            <CheckCheck className="h-4 w-4" /> Bulk Mark Paid
+          </Button>
+        )}
+      </div>
+
       <div className="rounded-md border border-border overflow-x-auto bg-card">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Employee</TableHead>
-              <TableHead className="text-right">Monthly</TableHead>
-              <TableHead className="text-center">P / A / H / L</TableHead>
-              <TableHead className="text-right">Per Day</TableHead>
-              <TableHead className="text-right">Deductions</TableHead>
-              <TableHead className="text-right">Bonus+Inc</TableHead>
+              <TableHead className="text-right">Base</TableHead>
+              <TableHead className="text-center">P/H/A/L/WO</TableHead>
+              <TableHead className="text-right">OT</TableHead>
+              <TableHead className="text-right">Abs/Late</TableHead>
+              <TableHead className="text-right">PF/ESI/PT/TDS</TableHead>
               <TableHead className="text-right">Adv. Rec.</TableHead>
               <TableHead className="text-right">Net</TableHead>
               <TableHead>Status</TableHead>
@@ -161,51 +229,86 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
             {rows.length === 0 && (
               <TableRow><TableCell colSpan={10} className="text-center text-muted-foreground py-8">No active staff</TableCell></TableRow>
             )}
-            {rows.map((r) => (
-              <TableRow key={r.staff_id}>
-                <TableCell className="font-medium">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span>{r.name}</span>
-                    {isAllPropertiesMode && staffPropertyMap.get(r.staff_id) && (
-                      <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
-                        {getPropertyDisplayName(staffPropertyMap.get(r.staff_id))}
+            {rows.map((r) => {
+              const st = staffById.get(r.staff_id);
+              const statDed = r.pf_deduction + r.esi_deduction + r.pt_deduction + r.tds_deduction;
+              const attDed = r.absent_deduction + r.halfday_deduction + r.late_fine_deduction + r.other_deductions;
+              return (
+                <TableRow key={r.staff_id}>
+                  <TableCell className="font-medium">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>{r.name}</span>
+                      <span className="text-[10px] uppercase px-1 rounded border border-border text-muted-foreground">
+                        {r.pay_type}
                       </span>
+                      {isAllPropertiesMode && st?.property_id && (
+                        <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                          {getPropertyDisplayName(st.property_id)}
+                        </span>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right tabular-nums">{inr(r.base_pay)}</TableCell>
+                  <TableCell className="text-center text-xs font-mono whitespace-nowrap">
+                    {r.present_days}/{r.halfday_count}/{r.absent_days}/{r.paid_leave_days}/{r.week_off_days}
+                  </TableCell>
+                  <TableCell className="text-right text-xs text-emerald-400">
+                    {r.overtime_pay > 0 ? `+${inr(r.overtime_pay)}` : "—"}
+                    {r.overtime_hours > 0 && <div className="text-[10px] text-muted-foreground">{r.overtime_hours}h</div>}
+                  </TableCell>
+                  <TableCell className="text-right text-red-400">
+                    {attDed > 0 ? `−${inr(attDed)}` : "—"}
+                  </TableCell>
+                  <TableCell className="text-right text-red-400">
+                    {statDed > 0 ? `−${inr(statDed)}` : "—"}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <div>{inr(r.advance_recovery)}</div>
+                    {r.unrecovered_advance_total > 0 && (
+                      <div className="text-[10px] text-amber-400">unrec: {inr(r.unrecovered_advance_total)}</div>
                     )}
-                  </div>
-                </TableCell>
-                <TableCell className="text-right">{inr(r.monthly_salary)}</TableCell>
-                <TableCell className="text-center text-xs font-mono">
-                  {r.present_days}/{r.absent_days}/{r.halfday_count}/{r.leave_days}
-                </TableCell>
-                <TableCell className="text-right text-xs">{inr(r.per_day)}</TableCell>
-                <TableCell className="text-right text-red-400">−{inr(r.absent_deduction + r.halfday_deduction + r.other_deductions)}</TableCell>
-                <TableCell className="text-right text-emerald-400">+{inr(r.bonus + r.incentives)}</TableCell>
-                <TableCell className="text-right">
-                  <div>{inr(r.advance_recovery)}</div>
-                  {r.unrecovered_advance_total > 0 && (
-                    <div className="text-[10px] text-amber-400">unrec: {inr(r.unrecovered_advance_total)}</div>
-                  )}
-                </TableCell>
-                <TableCell className="text-right font-semibold text-gold">{inr(r.net)}</TableCell>
-                <TableCell>
-                  <StatusPill s={r.payment?.status ?? "Pending"} />
-                </TableCell>
-                <TableCell className="text-right">
-                  <div className="flex gap-1 justify-end">
-                    {canEdit && (
-                      <Button size="sm" variant="outline" onClick={() => setEditing(r)}>
-                        <Calculator className="h-3.5 w-3.5" /> Process
+                  </TableCell>
+                  <TableCell className="text-right font-semibold text-gold tabular-nums">{inr(r.net)}</TableCell>
+                  <TableCell>
+                    <StatusPill s={r.payment?.status ?? "Pending"} />
+                    {r.payment?.cash_tx_id && <div className="text-[10px] text-emerald-400 mt-0.5">Cashbook ✓</div>}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <div className="flex gap-1 justify-end">
+                      {canEdit && (
+                        <Button size="sm" variant="outline" onClick={() => setEditing(r)}>
+                          <Calculator className="h-3.5 w-3.5" /> Process
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title="Download PDF Payslip"
+                        onClick={() => downloadSalarySlipPdf({
+                          computed: r,
+                          staff: st,
+                          payment: r.payment,
+                          month,
+                          periodFrom: range.from,
+                          periodTo: range.to,
+                          branding,
+                        })}
+                      >
+                        <FileDown className="h-3.5 w-3.5" />
                       </Button>
-                    )}
-                    {r.payment && (
-                      <Button size="sm" variant="ghost" onClick={() => printSlip(r, month, branding.name)}>
-                        <Printer className="h-3.5 w-3.5" />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title="Share on WhatsApp"
+                        onClick={() => void handleShareWhatsApp(r)}
+                      >
+                        <MessageCircle className="h-3.5 w-3.5 text-emerald-400" />
                       </Button>
-                    )}
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       </div>
@@ -213,12 +316,33 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
       {editing && (
         <ProcessSalaryDialog
           row={editing}
+          staff={staffById.get(editing.staff_id)}
           month={month}
+          basis={basis}
+          defaultPostCashbook={hrSettings.auto_post_cashbook_default}
           onClose={() => setEditing(null)}
           onSaved={() => {
             qc.invalidateQueries({ queryKey: ["salary-payments"] });
             qc.invalidateQueries({ queryKey: ["advances"] });
+            qc.invalidateQueries({ queryKey: ["cash-tx"] });
             setEditing(null);
+          }}
+        />
+      )}
+
+      {bulkOpen && (
+        <BulkPayDialog
+          rows={rows}
+          staffById={staffById}
+          month={month}
+          basis={basis}
+          defaultPostCashbook={hrSettings.auto_post_cashbook_default}
+          onClose={() => setBulkOpen(false)}
+          onSaved={() => {
+            qc.invalidateQueries({ queryKey: ["salary-payments"] });
+            qc.invalidateQueries({ queryKey: ["advances"] });
+            qc.invalidateQueries({ queryKey: ["cash-tx"] });
+            setBulkOpen(false);
           }}
         />
       )}
@@ -235,58 +359,122 @@ function StatusPill({ s }: { s: SalaryStatus }) {
   return <span className={`text-[10px] px-2 py-0.5 rounded border ${cls[s]}`}>{s}</span>;
 }
 
-function ProcessSalaryDialog({ row, month, onClose, onSaved }: { row: ComputedSalary; month: string; onClose: () => void; onSaved: () => void }) {
+function ProcessSalaryDialog({
+  row,
+  staff,
+  month,
+  basis,
+  defaultPostCashbook,
+  onClose,
+  onSaved,
+}: {
+  row: ComputedSalary;
+  staff?: StaffHrRow;
+  month: string;
+  basis: "30" | "calendar";
+  defaultPostCashbook: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const range = monthRange(month);
   const [bonus, setBonus] = useState(row.bonus);
   const [incentives, setIncentives] = useState(row.incentives);
   const [otherDed, setOtherDed] = useState(row.other_deductions);
-  const [advRec, setAdvRec] = useState(row.advance_recovery || Math.min(row.unrecovered_advance_total, row.net));
+  const alreadyRecoveredInRow = Number(row.payment?.advance_recovery ?? 0);
+  const maxRecoverable = Math.round((alreadyRecoveredInRow + row.unrecovered_advance_total) * 100) / 100;
+  const [advRec, setAdvRec] = useState(
+    row.advance_recovery || Math.min(row.unrecovered_advance_total, Math.max(0, row.net)),
+  );
   const [paidAmount, setPaidAmount] = useState<number>(row.payment?.paid_amount ?? 0);
   const [paymentMode, setPaymentMode] = useState<string>(row.payment?.payment_mode ?? "Cash");
+  const [postToCashbook, setPostToCashbook] = useState<boolean>(
+    defaultPostCashbook && !row.payment?.cash_tx_id,
+  );
   const [notes, setNotes] = useState(row.payment?.notes ?? "");
 
-  const gross = row.monthly_salary + bonus + incentives;
-  const net = +(gross - row.absent_deduction - row.halfday_deduction - advRec - otherDed).toFixed(2);
+  const gross = Math.round((row.base_pay + row.overtime_pay + bonus + incentives) * 100) / 100;
+  const statDed = row.pf_deduction + row.esi_deduction + row.pt_deduction + row.tds_deduction;
+  const totalDed = Math.round(
+    (row.absent_deduction + row.halfday_deduction + row.late_fine_deduction + statDed + advRec + otherDed) * 100,
+  ) / 100;
+  const net = Math.round((gross - totalDed) * 100) / 100;
   const status: SalaryStatus = paidAmount <= 0 ? "Pending" : paidAmount >= net ? "Paid" : "Partial";
 
   const save = useMutation({
     mutationFn: async () => {
-      await upsertSalaryPayment({
+      let cashTxId = row.payment?.cash_tx_id ?? null;
+      if (postToCashbook && paidAmount > 0 && !cashTxId) {
+        const res = await syncStaffPayoutToCashbook({
+          propertyId: staff?.property_id || "hotel-excella",
+          staffId: row.staff_id,
+          staffName: row.name,
+          amount: paidAmount,
+          occurredAt: new Date().toISOString(),
+          kind: "salary",
+          existingCashTxId: cashTxId,
+          description: `Salary ${month} (${paymentMode}) · ${row.name}`,
+          notes: notes.trim() || null,
+        });
+        cashTxId = res.cashTxId;
+      }
+
+      const saved = await upsertSalaryPayment({
         staff_id: row.staff_id,
         month,
         salary_period_from: range.from,
         salary_period_to: range.to,
+        working_days_basis: basis,
+        pay_type: row.pay_type,
+        basic_component: row.basic_component,
+        hra_component: row.hra_component,
+        allowance_component: row.allowance_component,
+        overtime_hours: row.overtime_hours,
+        overtime_pay: row.overtime_pay,
         gross,
-        bonus, incentives,
+        bonus,
+        incentives,
         present_days: row.present_days,
         absent_days: row.absent_days,
         halfday_count: row.halfday_count,
         leave_days: row.leave_days,
+        paid_leave_days: row.paid_leave_days,
+        week_off_days: row.week_off_days,
         absent_deduction: row.absent_deduction,
         halfday_deduction: row.halfday_deduction,
+        late_fine_deduction: row.late_fine_deduction,
+        pf_deduction: row.pf_deduction,
+        esi_deduction: row.esi_deduction,
+        pt_deduction: row.pt_deduction,
+        tds_deduction: row.tds_deduction,
         advance_recovery: advRec,
         other_deductions: otherDed,
         net,
         paid_amount: paidAmount,
         status,
         payment_mode: paidAmount > 0 ? paymentMode : null,
-        paid_at: paidAmount > 0 ? new Date().toISOString() : null,
+        cash_tx_id: cashTxId,
+        paid_at: paidAmount > 0 ? (row.payment?.paid_at ?? new Date().toISOString()) : null,
         notes: notes.trim() || null,
       });
-      // mark advances recovered up to advRec
-      if (advRec > 0) {
-        const unrec = await listAdvances({ staff_id: row.staff_id, unrecovered: true });
-        let remaining = advRec;
-        for (const a of unrec.sort((x, y) => x.advance_date.localeCompare(y.advance_date))) {
-          if (remaining <= 0) break;
-          if (Number(a.amount) <= remaining) {
-            await markAdvanceRecovered(a.id, month);
-            remaining -= Number(a.amount);
-          } else {
-            break; // partial recovery not supported per row; keep simple
-          }
-        }
+
+      const incrementalRecovery = Math.max(0, Math.round((advRec - alreadyRecoveredInRow) * 100) / 100);
+      if (incrementalRecovery > 0) {
+        await applyPartialAdvanceRecovery({
+          staffId: row.staff_id,
+          recoverAmount: incrementalRecovery,
+          month,
+          paymentId: saved.id,
+        });
       }
+
+      await logActivity({
+        page: "/staff-management/salary",
+        action: "staff_salary_processed",
+        entity_type: "salary_payment",
+        entity_id: saved.id,
+        summary: `Processed ${month} salary for ${row.name}: Net ${inr(net)}, Paid ${inr(paidAmount)}`,
+        property_id: staff?.property_id ?? undefined,
+      });
     },
     onSuccess: () => { toast.success("Salary processed"); onSaved(); },
     onError: (e: any) => toast.error(e.message ?? "Failed"),
@@ -294,43 +482,66 @@ function ProcessSalaryDialog({ row, month, onClose, onSaved }: { row: ComputedSa
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Process Salary — {row.name}</DialogTitle>
+          <DialogTitle>Process Salary — {row.name} ({month})</DialogTitle>
         </DialogHeader>
         <div className="space-y-3 text-sm">
           <div className="grid grid-cols-2 gap-2 text-xs">
             <Line label="Period">{range.from} → {range.to}</Line>
-            <Line label="Monthly">{inr(row.monthly_salary)}</Line>
-            <Line label="P / A / H / L">{row.present_days}/{row.absent_days}/{row.halfday_count}/{row.leave_days}</Line>
-            <Line label="Per Day">{inr(row.per_day)}</Line>
-            <Line label="Absent Ded.">−{inr(row.absent_deduction)}</Line>
-            <Line label="HalfDay Ded.">−{inr(row.halfday_deduction)}</Line>
+            <Line label={`Base Pay (${row.pay_type})`}>{inr(row.base_pay)}</Line>
+            <Line label="P/H/A/L/WO">{row.present_days}/{row.halfday_count}/{row.absent_days}/{row.paid_leave_days}/{row.week_off_days}</Line>
+            <Line label={`Overtime (${row.overtime_hours}h)`}>+{inr(row.overtime_pay)}</Line>
+            <Line label="Abs + Half + Late">−{inr(row.absent_deduction + row.halfday_deduction + row.late_fine_deduction)}</Line>
+            <Line label="PF + ESI + PT + TDS">−{inr(statDed)}</Line>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
             <Field label="Bonus (₹)"><input type="number" className={inputCls} value={bonus} onChange={(e) => setBonus(Number(e.target.value) || 0)} /></Field>
             <Field label="Incentives (₹)"><input type="number" className={inputCls} value={incentives} onChange={(e) => setIncentives(Number(e.target.value) || 0)} /></Field>
             <Field label={`Advance Recovery (₹) — unrec ${inr(row.unrecovered_advance_total)}`}>
-              <input type="number" className={inputCls} value={advRec} onChange={(e) => setAdvRec(Number(e.target.value) || 0)} />
+              <input
+                type="number"
+                max={maxRecoverable}
+                min={0}
+                className={inputCls}
+                value={advRec}
+                onChange={(e) => setAdvRec(Math.min(maxRecoverable, Math.max(0, Number(e.target.value) || 0)))}
+              />
             </Field>
             <Field label="Other Deductions (₹)"><input type="number" className={inputCls} value={otherDed} onChange={(e) => setOtherDed(Number(e.target.value) || 0)} /></Field>
           </div>
 
           <div className="rounded-md bg-card/50 border border-border p-3 grid grid-cols-2 gap-y-1 text-xs">
-            <span>Gross</span><span className="text-right">{inr(gross)}</span>
-            <span>Total Deductions</span><span className="text-right text-red-400">−{inr(row.absent_deduction + row.halfday_deduction + advRec + otherDed)}</span>
-            <span className="font-semibold pt-1 border-t border-border/40">Net Payable</span><span className="text-right font-semibold text-gold pt-1 border-t border-border/40">{inr(net)}</span>
+            <span>Gross Earnings</span><span className="text-right">{inr(gross)}</span>
+            <span>Total Deductions</span><span className="text-right text-red-400">−{inr(totalDed)}</span>
+            <span className="font-semibold pt-1 border-t border-border/40">Net Payable</span>
+            <span className="text-right font-semibold text-gold pt-1 border-t border-border/40">{inr(net)}</span>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
-            <Field label="Paid Amount (₹)"><input type="number" className={inputCls} value={paidAmount} onChange={(e) => setPaidAmount(Number(e.target.value) || 0)} /></Field>
+            <Field label="Paid Amount (₹)">
+              <div className="flex gap-1">
+                <input type="number" className={inputCls} value={paidAmount} onChange={(e) => setPaidAmount(Number(e.target.value) || 0)} />
+                <Button type="button" size="sm" variant="outline" onClick={() => setPaidAmount(Math.max(0, net))}>Full</Button>
+              </div>
+            </Field>
             <Field label="Payment Mode">
               <select className={inputCls} value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)}>
                 <option>Cash</option><option>UPI</option><option>Bank Transfer</option><option>Cheque</option>
               </select>
             </Field>
           </div>
+
+          {row.payment?.cash_tx_id ? (
+            <div className="text-xs text-emerald-400">Already posted to Cashbook (idempotent link preserved)</div>
+          ) : (
+            <label className="flex items-center gap-2 text-xs">
+              <Switch checked={postToCashbook} onCheckedChange={setPostToCashbook} />
+              Post payout as expense to hotel Cashbook
+            </label>
+          )}
+
           <Field label="Notes">
             <textarea className={inputCls} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
           </Field>
@@ -342,6 +553,164 @@ function ProcessSalaryDialog({ row, month, onClose, onSaved }: { row: ComputedSa
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button onClick={() => save.mutate()} disabled={save.isPending}>{save.isPending ? "Saving..." : "Save"}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function BulkPayDialog({
+  rows,
+  staffById,
+  month,
+  basis,
+  defaultPostCashbook,
+  onClose,
+  onSaved,
+}: {
+  rows: ComputedSalary[];
+  staffById: Map<string, StaffHrRow>;
+  month: string;
+  basis: "30" | "calendar";
+  defaultPostCashbook: boolean;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const range = monthRange(month);
+  const payableRows = rows.filter((r) => (r.payment?.status ?? "Pending") !== "Paid" && r.net > 0);
+  const [selected, setSelected] = useState<Set<string>>(() => new Set(payableRows.map((r) => r.staff_id)));
+  const [mode, setMode] = useState("Cash");
+  const [postCashbook, setPostCashbook] = useState(defaultPostCashbook);
+
+  const selectedTotal = payableRows
+    .filter((r) => selected.has(r.staff_id))
+    .reduce((sum, r) => sum + Math.max(0, r.net - Number(r.payment?.paid_amount ?? 0)), 0);
+
+  const runBulk = useMutation({
+    mutationFn: async () => {
+      const targets = payableRows.filter((r) => selected.has(r.staff_id));
+      if (targets.length === 0) throw new Error("Select at least one employee");
+      const nowIso = new Date().toISOString();
+
+      for (const r of targets) {
+        const st = staffById.get(r.staff_id);
+        const alreadyPaid = Number(r.payment?.paid_amount ?? 0);
+        const deltaPay = Math.max(0, Math.round((r.net - alreadyPaid) * 100) / 100);
+        let cashTxId = r.payment?.cash_tx_id ?? null;
+
+        if (postCashbook && deltaPay > 0 && !cashTxId) {
+          const res = await syncStaffPayoutToCashbook({
+            propertyId: st?.property_id || "hotel-excella",
+            staffId: r.staff_id,
+            staffName: r.name,
+            amount: r.net,
+            occurredAt: nowIso,
+            kind: "salary",
+            existingCashTxId: cashTxId,
+            description: `Bulk Salary ${month} (${mode}) · ${r.name}`,
+          });
+          cashTxId = res.cashTxId;
+        }
+
+        await upsertSalaryPayment({
+          staff_id: r.staff_id,
+          month,
+          salary_period_from: range.from,
+          salary_period_to: range.to,
+          working_days_basis: basis,
+          pay_type: r.pay_type,
+          basic_component: r.basic_component,
+          hra_component: r.hra_component,
+          allowance_component: r.allowance_component,
+          overtime_hours: r.overtime_hours,
+          overtime_pay: r.overtime_pay,
+          gross: r.gross,
+          bonus: r.bonus,
+          incentives: r.incentives,
+          present_days: r.present_days,
+          absent_days: r.absent_days,
+          halfday_count: r.halfday_count,
+          leave_days: r.leave_days,
+          paid_leave_days: r.paid_leave_days,
+          week_off_days: r.week_off_days,
+          absent_deduction: r.absent_deduction,
+          halfday_deduction: r.halfday_deduction,
+          late_fine_deduction: r.late_fine_deduction,
+          pf_deduction: r.pf_deduction,
+          esi_deduction: r.esi_deduction,
+          pt_deduction: r.pt_deduction,
+          tds_deduction: r.tds_deduction,
+          advance_recovery: r.advance_recovery,
+          other_deductions: r.other_deductions,
+          net: r.net,
+          paid_amount: r.net,
+          status: "Paid",
+          payment_mode: mode,
+          cash_tx_id: cashTxId,
+          paid_at: nowIso,
+        });
+      }
+
+      await logActivity({
+        page: "/staff-management/salary",
+        action: "staff_bulk_salary_paid",
+        entity_type: "salary_payment",
+        summary: `Bulk marked ${targets.length} salaries Paid for ${month} (${mode}, total ${inr(selectedTotal)})`,
+      });
+    },
+    onSuccess: () => { toast.success("Bulk salary payout completed"); onSaved(); },
+    onError: (e: any) => toast.error(e.message ?? "Bulk payout failed"),
+  });
+
+  function toggle(id: string) {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelected(next);
+  }
+
+  return (
+    <Dialog open onOpenChange={onClose}>
+      <DialogContent className="max-w-lg max-h-[85vh] flex flex-col">
+        <DialogHeader>
+          <DialogTitle>Bulk Mark Salaries Paid — {month}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3 flex-1 overflow-y-auto text-sm">
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Payment Mode">
+              <select className={inputCls} value={mode} onChange={(e) => setMode(e.target.value)}>
+                <option>Cash</option><option>UPI</option><option>Bank Transfer</option>
+              </select>
+            </Field>
+            <div className="flex items-end pb-2">
+              <label className="flex items-center gap-2 text-xs">
+                <Switch checked={postCashbook} onCheckedChange={setPostCashbook} /> Post to Cashbook
+              </label>
+            </div>
+          </div>
+
+          <div className="rounded-md border border-border divide-y divide-border/50 max-h-64 overflow-y-auto">
+            {payableRows.map((r) => (
+              <label key={r.staff_id} className="flex items-center justify-between px-3 py-2 text-xs cursor-pointer hover:bg-muted/30">
+                <span className="flex items-center gap-2">
+                  <input type="checkbox" checked={selected.has(r.staff_id)} onChange={() => toggle(r.staff_id)} />
+                  <span>{r.name}</span>
+                </span>
+                <span className="font-mono text-gold">{inr(r.net)}</span>
+              </label>
+            ))}
+          </div>
+
+          <div className="flex justify-between text-xs font-semibold pt-1">
+            <span>Selected ({selected.size} staff)</span>
+            <span className="text-gold">{inr(selectedTotal)}</span>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button onClick={() => runBulk.mutate()} disabled={runBulk.isPending || selected.size === 0}>
+            {runBulk.isPending ? "Processing..." : `Pay ${selected.size} Staff`}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -364,47 +733,16 @@ function Line({ label, children }: { label: string; children: React.ReactNode })
   );
 }
 
-function printSlip(r: ComputedSalary, month: string, hotelName = "Hotel Excella") {
-  const range = monthRange(month);
-  const html = `<!doctype html><html><head><title>${hotelName} · Salary Slip — ${r.name} ${month}</title>
-  <style>
-    body{font-family:system-ui,sans-serif;padding:32px;color:#222;max-width:640px;margin:0 auto;}
-    h1{margin:0 0 4px;font-size:22px;}
-    .muted{color:#666;font-size:12px;}
-    table{width:100%;border-collapse:collapse;margin-top:16px;font-size:13px;}
-    td{padding:6px 8px;border-bottom:1px solid #eee;}
-    td.r{text-align:right;}
-    .total{font-weight:700;font-size:15px;background:#f7f5ee;}
-    .head{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:16px;border-bottom:2px solid #b48a3a;padding-bottom:8px;}
-  </style></head><body>
-  <div class="head">
-    <div><h1>${hotelName}</h1><div class="muted">Salary Slip</div></div>
-    <div class="muted">Period: ${range.from} → ${range.to}</div>
-  </div>
-  <div><strong>${r.name}</strong></div>
-  <table>
-    <tr><td>Monthly Salary</td><td class="r">₹${r.monthly_salary.toLocaleString()}</td></tr>
-    <tr><td>Bonus</td><td class="r">₹${r.bonus.toLocaleString()}</td></tr>
-    <tr><td>Incentives</td><td class="r">₹${r.incentives.toLocaleString()}</td></tr>
-    <tr><td><strong>Gross</strong></td><td class="r"><strong>₹${(r.monthly_salary + r.bonus + r.incentives).toLocaleString()}</strong></td></tr>
-    <tr><td>Days — P/A/H/L</td><td class="r">${r.present_days}/${r.absent_days}/${r.halfday_count}/${r.leave_days}</td></tr>
-    <tr><td>Per Day Rate</td><td class="r">₹${r.per_day.toLocaleString()}</td></tr>
-    <tr><td>Absent Deduction</td><td class="r">−₹${r.absent_deduction.toLocaleString()}</td></tr>
-    <tr><td>Half-Day Deduction</td><td class="r">−₹${r.halfday_deduction.toLocaleString()}</td></tr>
-    <tr><td>Advance Recovery</td><td class="r">−₹${r.advance_recovery.toLocaleString()}</td></tr>
-    <tr><td>Other Deductions</td><td class="r">−₹${r.other_deductions.toLocaleString()}</td></tr>
-    <tr class="total"><td>Net Payable</td><td class="r">₹${r.net.toLocaleString()}</td></tr>
-  </table>
-  <p class="muted" style="margin-top:32px;">Generated on ${new Date().toLocaleDateString()}</p>
-  <script>window.print();</script>
-  </body></html>`;
-  const w = window.open("", "_blank"); if (w) { w.document.write(html); w.document.close(); }
-}
-
 // ---------- Advances tab ----------
-function AdvancesTab({ month, canEdit }: { month: string; canEdit: boolean }) {
+function AdvancesTab({ month: _month, canEdit }: { month: string; canEdit: boolean }) {
   const { activePropertyId } = useProperty();
+  const concreteProp = resolveConcretePropertyId(activePropertyId);
   const qc = useQueryClient();
+
+  const { data: hrSettings = DEFAULT_HR_SETTINGS } = useQuery({
+    queryKey: ["hr-settings", concreteProp],
+    queryFn: () => getHrSettings(concreteProp),
+  });
   const { data: staff = [] } = useQuery({
     queryKey: ["staff-hr-active", activePropertyId],
     queryFn: () => listStaffHr(true, activePropertyId),
@@ -418,17 +756,52 @@ function AdvancesTab({ month, canEdit }: { month: string; canEdit: boolean }) {
   const [staffId, setStaffId] = useState("");
   const [amount, setAmount] = useState<number>(0);
   const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [mode, setMode] = useState("Cash");
+  const [postCashbook, setPostCashbook] = useState(true);
   const [notes, setNotes] = useState("");
+
+  const staffById = new Map(staff.map((s) => [s.id, s]));
 
   const create = useMutation({
     mutationFn: async () => {
       if (!staffId) throw new Error("Select staff");
       if (!(amount > 0)) throw new Error("Amount must be > 0");
-      await createAdvance({ staff_id: staffId, amount, advance_date: date, notes: notes || null });
+      const st = staffById.get(staffId);
+      const adv = await createAdvance({
+        staff_id: staffId,
+        amount,
+        advance_date: date,
+        payment_mode: mode,
+        notes: notes || null,
+      });
+
+      if (postCashbook) {
+        try {
+          const res = await syncStaffPayoutToCashbook({
+            propertyId: st?.property_id || concreteProp,
+            staffId,
+            staffName: st?.name || "Staff",
+            amount,
+            occurredAt: date,
+            kind: "advance",
+            description: `Staff Advance (${mode}) · ${st?.name || "Staff"}`,
+            notes: notes || null,
+          });
+          if (res.cashTxId) await updateAdvanceCashTx(adv.id, res.cashTxId);
+        } catch (err: any) {
+          await deleteAdvance(adv.id).catch(() => {});
+          throw err;
+        }
+      }
     },
     onSuccess: () => {
-      toast.success("Advance recorded"); setOpen(false); setStaffId(""); setAmount(0); setNotes("");
+      toast.success("Advance recorded");
+      setOpen(false);
+      setStaffId("");
+      setAmount(0);
+      setNotes("");
       qc.invalidateQueries({ queryKey: ["advances"] });
+      qc.invalidateQueries({ queryKey: ["cash-tx"] });
     },
     onError: (e: any) => toast.error(e.message ?? "Failed"),
   });
@@ -438,55 +811,67 @@ function AdvancesTab({ month, canEdit }: { month: string; canEdit: boolean }) {
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["advances"] }); toast.success("Deleted"); },
   });
 
-  const nameById = new Map(staff.map((s) => [s.id, s.name]));
-  const unrec = advances.filter((a) => !a.recovered_in_month).reduce((s, a) => s + Number(a.amount), 0);
+  const totalOutstanding = advances.reduce((s, a) => s + remainingAdvanceBalance(a), 0);
 
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between flex-wrap gap-2">
         <div className="text-sm text-muted-foreground">
-          Total unrecovered: <span className="text-amber-400 font-semibold">{inr(unrec)}</span>
+          Total unrecovered balance: <span className="text-amber-400 font-semibold">{inr(totalOutstanding)}</span>
         </div>
         {canEdit && (
-          <Button onClick={() => setOpen(true)}><Plus className="h-4 w-4" /> Record Advance</Button>
+          <Button onClick={() => { setPostCashbook(hrSettings.auto_post_cashbook_default); setOpen(true); }}>
+            <Plus className="h-4 w-4" /> Record Advance
+          </Button>
         )}
       </div>
-      <div className="rounded-md border border-border overflow-hidden bg-card">
+      <div className="rounded-md border border-border overflow-x-auto bg-card">
         <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Date</TableHead>
               <TableHead>Employee</TableHead>
               <TableHead className="text-right">Amount</TableHead>
-              <TableHead>Recovered In</TableHead>
+              <TableHead className="text-right">Recovered</TableHead>
+              <TableHead className="text-right">Remaining</TableHead>
+              <TableHead>Status / Mode</TableHead>
               <TableHead>Notes</TableHead>
               <TableHead></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {advances.length === 0 && (
-              <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-8">No advances</TableCell></TableRow>
+              <TableRow><TableCell colSpan={8} className="text-center text-muted-foreground py-8">No advances</TableCell></TableRow>
             )}
-            {advances.map((a) => (
-              <TableRow key={a.id}>
-                <TableCell className="text-xs">{a.advance_date}</TableCell>
-                <TableCell>{nameById.get(a.staff_id) ?? "—"}</TableCell>
-                <TableCell className="text-right">{inr(Number(a.amount))}</TableCell>
-                <TableCell className="text-xs">
-                  {a.recovered_in_month
-                    ? <span className="text-emerald-400">{a.recovered_in_month}</span>
-                    : <span className="text-amber-400">Pending</span>}
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">{a.notes ?? "—"}</TableCell>
-                <TableCell className="text-right">
-                  {canEdit && !a.recovered_in_month && (
-                    <Button variant="ghost" size="icon" onClick={() => del.mutate(a.id)}>
-                      <Trash2 className="h-4 w-4 text-red-400" />
-                    </Button>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
+            {advances.map((a) => {
+              const rem = remainingAdvanceBalance(a);
+              const rec = Math.round((Number(a.amount) - rem) * 100) / 100;
+              return (
+                <TableRow key={a.id}>
+                  <TableCell className="text-xs">{a.advance_date}</TableCell>
+                  <TableCell>{staffById.get(a.staff_id)?.name ?? "—"}</TableCell>
+                  <TableCell className="text-right tabular-nums">{inr(Number(a.amount))}</TableCell>
+                  <TableCell className="text-right text-emerald-400 tabular-nums">{inr(rec)}</TableCell>
+                  <TableCell className="text-right text-amber-400 font-medium tabular-nums">{inr(rem)}</TableCell>
+                  <TableCell className="text-xs">
+                    {rem <= 0
+                      ? <span className="text-emerald-400">Recovered ({a.recovered_in_month ?? "Full"})</span>
+                      : rec > 0
+                        ? <span className="text-sky-400">Partial</span>
+                        : <span className="text-amber-400">Pending</span>}
+                    {a.cash_tx_id && <div className="text-[10px] text-muted-foreground">Cashbook ✓</div>}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">{a.notes ?? "—"}</TableCell>
+                  <TableCell className="text-right">
+                    {canEdit && rem >= Number(a.amount) && !a.cash_tx_id && (
+                      <Button variant="ghost" size="icon" onClick={() => del.mutate(a.id)}>
+                        <Trash2 className="h-4 w-4 text-red-400" />
+                      </Button>
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       </div>
@@ -501,12 +886,21 @@ function AdvancesTab({ month, canEdit }: { month: string; canEdit: boolean }) {
                 {staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </Field>
-            <Field label="Date">
-              <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
-            </Field>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label="Date"><input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+              <Field label="Payment Mode">
+                <select className={inputCls} value={mode} onChange={(e) => setMode(e.target.value)}>
+                  <option>Cash</option><option>UPI</option><option>Bank Transfer</option>
+                </select>
+              </Field>
+            </div>
             <Field label="Amount (₹) *">
               <input type="number" className={inputCls} value={amount} onChange={(e) => setAmount(Number(e.target.value) || 0)} />
             </Field>
+            <label className="flex items-center gap-2 text-xs">
+              <Switch checked={postCashbook} onCheckedChange={setPostCashbook} />
+              Post advance as expense in hotel Cashbook
+            </label>
             <Field label="Notes">
               <textarea className={inputCls} rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
             </Field>
@@ -524,14 +918,26 @@ function AdvancesTab({ month, canEdit }: { month: string; canEdit: boolean }) {
 // ---------- Reports tab ----------
 function ReportsTab({ month }: { month: string }) {
   const { activePropertyId, isAllPropertiesMode } = useProperty();
+  const branding = usePropertyBranding(isAllPropertiesMode ? undefined : activePropertyId);
   const range = monthRange(month);
+  const numDays = daysInMonth(month);
+  const days = Array.from({ length: numDays }, (_, i) => i + 1);
+
   const { data: staff = [] } = useQuery({
     queryKey: ["staff-hr", activePropertyId],
     queryFn: () => listStaffHr(false, activePropertyId),
   });
+  const { data: shifts = [] } = useQuery({
+    queryKey: ["staff-shifts", activePropertyId],
+    queryFn: () => listStaffShifts({ propertyId: activePropertyId }),
+  });
   const { data: attendance = [] } = useQuery({
     queryKey: ["attendance", activePropertyId, range.from, range.to],
     queryFn: () => listAttendance({ from: range.from, to: range.to, propertyId: activePropertyId }),
+  });
+  const { data: approvedLeaves = [] } = useQuery({
+    queryKey: ["staff-leave-requests", activePropertyId, "Approved"],
+    queryFn: () => listLeaveRequests({ propertyId: activePropertyId, status: "Approved" }),
   });
   const { data: advances = [] } = useQuery({
     queryKey: ["advances", "all", activePropertyId],
@@ -541,161 +947,192 @@ function ReportsTab({ month }: { month: string }) {
     queryKey: ["salary-payments", activePropertyId, month],
     queryFn: () => listSalaryPayments({ month, propertyId: activePropertyId }),
   });
+  const { data: basisData } = useQuery({ queryKey: ["salary-basis"], queryFn: getSalaryBasis });
+  const basis = basisData?.basis ?? "30";
 
+  const activeStaff = useMemo(() => staff.filter((s) => s.active), [staff]);
+  const shiftById = useMemo(() => new Map(shifts.map((s) => [s.id, s])), [shifts]);
+  const paymentsByStaffId = useMemo(() => new Map(payments.map((p) => [p.staff_id, p])), [payments]);
   const nameById = new Map(staff.map((s) => [s.id, s.name]));
-  const staffPropertyMap = useMemo(
-    () => new Map(staff.map((s) => [s.id, s.property_id ?? null])),
-    [staff],
+  const staffPropertyMap = useMemo(() => new Map(staff.map((s) => [s.id, s.property_id ?? null])), [staff]);
+
+  const computedRows = useMemo(() => {
+    return activeStaff.map((s) => {
+      const unrec = advances.filter((a) => a.staff_id === s.id).reduce((sum, a) => sum + remainingAdvanceBalance(a), 0);
+      return computeSalary({
+        staff: s,
+        month,
+        basis,
+        attendance,
+        shiftsById: shiftById,
+        approvedLeaves,
+        unrecoveredAdvanceTotal: unrec,
+        existing: paymentsByStaffId.get(s.id) ?? null,
+      });
+    });
+  }, [activeStaff, advances, month, basis, attendance, shiftById, approvedLeaves, paymentsByStaffId]);
+
+  const musterMap = useMemo(
+    () => buildMusterRollMap({ staff: activeStaff, attendance, month }),
+    [activeStaff, attendance, month],
   );
 
-  // Attendance Summary
-  const attRows = useMemo(() => staff.filter((s) => s.active).map((s) => {
-    const rows = attendance.filter((a) => a.staff_id === s.id);
-    return {
-      staff_id: s.id,
-      name: s.name,
-      present: rows.filter((r) => r.status === "Present").length,
-      absent: rows.filter((r) => r.status === "Absent").length,
-      half: rows.filter((r) => r.status === "HalfDay").length,
-      leave: rows.filter((r) => r.status === "Leave").length,
-    };
-  }), [staff, attendance]);
-
-  // Salary Summary
-  const salRows = useMemo(() => payments.map((p) => ({
-    staff_id: p.staff_id,
-    name: nameById.get(p.staff_id) ?? "—",
-    gross: Number(p.gross),
-    deductions: Number(p.absent_deduction) + Number(p.halfday_deduction) + Number(p.advance_recovery) + Number(p.other_deductions),
-    net: Number(p.net),
-    paid: Number(p.paid_amount),
-    status: p.status,
-  })), [payments, nameById]);
-
-  // Advance Register: compute running balance per staff (chronological)
-  const advRows = useMemo(() => {
-    const byStaff = new Map<string, typeof advances>();
-    for (const a of advances) {
-      if (!byStaff.has(a.staff_id)) byStaff.set(a.staff_id, [] as any);
-      (byStaff.get(a.staff_id) as any).push(a);
-    }
-    const out: Array<{ staff_id: string; date: string; name: string; amount: number; status: string; balance: number }> = [];
-    for (const [sid, list] of byStaff) {
-      const sorted = [...list].sort((a, b) => a.advance_date.localeCompare(b.advance_date));
-      let bal = 0;
-      for (const a of sorted) {
-        const recovered = !!a.recovered_in_month;
-        bal += recovered ? 0 : Number(a.amount);
-        out.push({
-          staff_id: sid,
-          date: a.advance_date,
-          name: nameById.get(sid) ?? "—",
-          amount: Number(a.amount),
-          status: recovered ? `Recovered (${a.recovered_in_month})` : "Outstanding",
-          balance: bal,
-        });
+  function exportMusterCsv() {
+    const csvRows = activeStaff.map((s) => {
+      const rec: Record<string, any> = { Employee: s.name, Code: s.employee_code ?? "", Designation: s.designation ?? "" };
+      for (const d of days) {
+        const dstr = `${month}-${String(d).padStart(2, "0")}`;
+        rec[String(d)] = musterMap.get(`${s.id}|${dstr}`) ?? "-";
       }
-    }
-    return out.sort((a, b) => b.date.localeCompare(a.date));
+      return rec;
+    });
+    downloadCSV(`Muster_Roll_${month}.csv`, csvRows);
+  }
+
+  function exportWageRegisterCsv() {
+    const csvRows = computedRows.map((r) => {
+      const p = paymentsByStaffId.get(r.staff_id);
+      return {
+        Employee: r.name,
+        PayType: r.pay_type,
+        Present: r.present_days,
+        HalfDay: r.halfday_count,
+        Absent: r.absent_days,
+        PaidLeave: r.paid_leave_days,
+        WeekOff: r.week_off_days,
+        BasePay: r.base_pay,
+        OTHours: r.overtime_hours,
+        OTPay: r.overtime_pay,
+        Bonus: r.bonus,
+        Incentives: r.incentives,
+        Gross: r.gross,
+        AbsentDed: r.absent_deduction,
+        HalfDed: r.halfday_deduction,
+        LateFine: r.late_fine_deduction,
+        PF: r.pf_deduction,
+        ESI: r.esi_deduction,
+        PT: r.pt_deduction,
+        TDS: r.tds_deduction,
+        AdvanceRecovery: r.advance_recovery,
+        NetPayable: r.net,
+        PaidAmount: p?.paid_amount ?? 0,
+        Status: p?.status ?? "Pending",
+        Mode: p?.payment_mode ?? "",
+      };
+    });
+    downloadCSV(`Wage_Register_${month}.csv`, csvRows);
+  }
+
+  function exportStatutoryCsv() {
+    const csvRows = computedRows
+      .filter((r) => r.pf_deduction > 0 || r.esi_deduction > 0 || r.pt_deduction > 0 || r.tds_deduction > 0)
+      .map((r) => ({
+        Employee: r.name,
+        Gross: r.gross,
+        PF_Employee: r.pf_deduction,
+        ESI_Employee: r.esi_deduction,
+        ProfessionalTax: r.pt_deduction,
+        TDS: r.tds_deduction,
+      }));
+    downloadCSV(`Statutory_PF_ESI_${month}.csv`, csvRows);
+  }
+
+  const advRows = useMemo(() => {
+    return advances.map((a) => {
+      const rem = remainingAdvanceBalance(a);
+      return {
+        staff_id: a.staff_id,
+        date: a.advance_date,
+        name: nameById.get(a.staff_id) ?? "—",
+        amount: Number(a.amount),
+        recovered: Math.round((Number(a.amount) - rem) * 100) / 100,
+        remaining: rem,
+        status: rem <= 0 ? `Recovered (${a.recovered_in_month ?? "Full"})` : rem < Number(a.amount) ? "Partial" : "Outstanding",
+      };
+    });
   }, [advances, nameById]);
 
   return (
     <div className="space-y-6">
-      <ReportCard title="Attendance Summary">
-        <Table>
-          <TableHeader><TableRow>
-            <TableHead>Employee</TableHead>
-            <TableHead className="text-center">Present</TableHead>
-            <TableHead className="text-center">Absent</TableHead>
-            <TableHead className="text-center">Half Day</TableHead>
-            <TableHead className="text-center">Leave</TableHead>
-          </TableRow></TableHeader>
-          <TableBody>
-            {attRows.length === 0 && <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-4">No data</TableCell></TableRow>}
-            {attRows.map((r) => (
-              <TableRow key={r.name}>
-                <TableCell className="font-medium">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span>{r.name}</span>
-                    {isAllPropertiesMode && staffPropertyMap.get(r.staff_id) && (
-                      <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
-                        {getPropertyDisplayName(staffPropertyMap.get(r.staff_id))}
-                      </span>
-                    )}
-                  </div>
-                </TableCell>
-                <TableCell className="text-center text-emerald-400">{r.present}</TableCell>
-                <TableCell className="text-center text-red-400">{r.absent}</TableCell>
-                <TableCell className="text-center text-amber-400">{r.half}</TableCell>
-                <TableCell className="text-center text-sky-400">{r.leave}</TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </ReportCard>
+      <div className="luxe-card rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="font-display text-base">Statutory & Compliance Exports ({month})</h3>
+          <p className="text-xs text-muted-foreground">Download PagarBook-ready Muster Rolls, Wage Registers & PF/ESI Summaries.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={exportMusterCsv}><FileSpreadsheet className="h-3.5 w-3.5" /> Muster CSV</Button>
+          <Button variant="outline" size="sm" onClick={() => downloadMusterRollPdf({ month, hotelName: branding.name, days, staffNames: activeStaff, cellMap: musterMap })}>
+            <FileDown className="h-3.5 w-3.5" /> Muster PDF
+          </Button>
+          <Button variant="outline" size="sm" onClick={exportWageRegisterCsv}><FileSpreadsheet className="h-3.5 w-3.5" /> Wage Register CSV</Button>
+          <Button variant="outline" size="sm" onClick={() => downloadWageRegisterPdf({ month, hotelName: branding.name, rows: computedRows, paymentsByStaffId })}>
+            <FileDown className="h-3.5 w-3.5" /> Wage Register PDF
+          </Button>
+          <Button variant="outline" size="sm" onClick={exportStatutoryCsv}><FileSpreadsheet className="h-3.5 w-3.5" /> PF/ESI/PT CSV</Button>
+        </div>
+      </div>
 
-      <ReportCard title="Salary Summary">
+      <ReportCard title="Wage Register Summary">
         <Table>
           <TableHeader><TableRow>
             <TableHead>Employee</TableHead>
             <TableHead className="text-right">Gross</TableHead>
-            <TableHead className="text-right">Deductions</TableHead>
+            <TableHead className="text-right">Statutory</TableHead>
+            <TableHead className="text-right">Other Ded.</TableHead>
             <TableHead className="text-right">Net</TableHead>
             <TableHead className="text-right">Paid</TableHead>
             <TableHead>Status</TableHead>
           </TableRow></TableHeader>
           <TableBody>
-            {salRows.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-4">No salaries processed for this month</TableCell></TableRow>}
-            {salRows.map((r) => (
-              <TableRow key={r.name}>
-                <TableCell className="font-medium">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span>{r.name}</span>
-                    {isAllPropertiesMode && staffPropertyMap.get(r.staff_id) && (
-                      <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
-                        {getPropertyDisplayName(staffPropertyMap.get(r.staff_id))}
-                      </span>
-                    )}
-                  </div>
-                </TableCell>
-                <TableCell className="text-right">{inr(r.gross)}</TableCell>
-                <TableCell className="text-right text-red-400">{inr(r.deductions)}</TableCell>
-                <TableCell className="text-right font-semibold text-gold">{inr(r.net)}</TableCell>
-                <TableCell className="text-right">{inr(r.paid)}</TableCell>
-                <TableCell><StatusPill s={r.status as SalaryStatus} /></TableCell>
-              </TableRow>
-            ))}
+            {computedRows.length === 0 && <TableRow><TableCell colSpan={7} className="text-center text-muted-foreground py-4">No staff</TableCell></TableRow>}
+            {computedRows.map((r) => {
+              const p = paymentsByStaffId.get(r.staff_id);
+              const stat = r.pf_deduction + r.esi_deduction + r.pt_deduction + r.tds_deduction;
+              return (
+                <TableRow key={r.staff_id}>
+                  <TableCell className="font-medium">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>{r.name}</span>
+                      {isAllPropertiesMode && staffPropertyMap.get(r.staff_id) && (
+                        <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                          {getPropertyDisplayName(staffPropertyMap.get(r.staff_id))}
+                        </span>
+                      )}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right">{inr(r.gross)}</TableCell>
+                  <TableCell className="text-right text-red-400">{inr(stat)}</TableCell>
+                  <TableCell className="text-right text-red-400">{inr(r.total_deductions - stat)}</TableCell>
+                  <TableCell className="text-right font-semibold text-gold">{inr(r.net)}</TableCell>
+                  <TableCell className="text-right">{inr(p?.paid_amount ?? 0)}</TableCell>
+                  <TableCell><StatusPill s={(p?.status ?? "Pending") as SalaryStatus} /></TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       </ReportCard>
 
-      <ReportCard title="Advance Register">
+      <ReportCard title="Advance Ledger Register">
         <Table>
           <TableHeader><TableRow>
             <TableHead>Date</TableHead>
             <TableHead>Employee</TableHead>
             <TableHead className="text-right">Amount</TableHead>
+            <TableHead className="text-right">Recovered</TableHead>
+            <TableHead className="text-right">Remaining</TableHead>
             <TableHead>Status</TableHead>
-            <TableHead className="text-right">Running Balance</TableHead>
           </TableRow></TableHeader>
           <TableBody>
-            {advRows.length === 0 && <TableRow><TableCell colSpan={5} className="text-center text-muted-foreground py-4">No advances recorded</TableCell></TableRow>}
+            {advRows.length === 0 && <TableRow><TableCell colSpan={6} className="text-center text-muted-foreground py-4">No advances recorded</TableCell></TableRow>}
             {advRows.map((r, i) => (
               <TableRow key={i}>
                 <TableCell className="text-xs">{r.date}</TableCell>
-                <TableCell className="font-medium">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span>{r.name}</span>
-                    {isAllPropertiesMode && staffPropertyMap.get(r.staff_id) && (
-                      <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
-                        {getPropertyDisplayName(staffPropertyMap.get(r.staff_id))}
-                      </span>
-                    )}
-                  </div>
-                </TableCell>
+                <TableCell className="font-medium">{r.name}</TableCell>
                 <TableCell className="text-right">{inr(r.amount)}</TableCell>
+                <TableCell className="text-right text-emerald-400">{inr(r.recovered)}</TableCell>
+                <TableCell className="text-right text-amber-400">{inr(r.remaining)}</TableCell>
                 <TableCell className="text-xs">{r.status}</TableCell>
-                <TableCell className="text-right tabular-nums">{inr(r.balance)}</TableCell>
               </TableRow>
             ))}
           </TableBody>

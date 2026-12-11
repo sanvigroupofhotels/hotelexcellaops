@@ -5,11 +5,44 @@ import {
   resolveConcretePropertyId,
   scopedPropertyFilter,
 } from "@/context/property-context";
+import { compressUploadImage } from "@/lib/compress-upload-image";
+import { logActivity } from "@/lib/activity-log";
+import {
+  allocateAdvanceRecoveries,
+  computeSalaryV2,
+  enumerateMonthDates,
+  evaluatePunchAgainstShift,
+  isScheduledWeekOff,
+  remainingAdvanceBalance,
+  type ComputedSalaryV2,
+  type LateFineType,
+  type LeaveRecordInput,
+  type LeaveType,
+  type PayType,
+  type ShiftRule,
+} from "@/lib/payroll-engine";
+
+export type {
+  ComputedSalaryV2,
+  LateFineType,
+  LeaveRecordInput,
+  LeaveType,
+  PayType,
+  ShiftRule,
+};
+export {
+  allocateAdvanceRecoveries,
+  computeSalaryV2,
+  evaluatePunchAgainstShift,
+  isScheduledWeekOff,
+  remainingAdvanceBalance,
+};
 
 // ---------- Staff (extended) ----------
 export interface StaffHrRow {
   id: string;
   user_id: string;
+  auth_user_id?: string | null;
   property_id?: string | null;
   name: string;
   mobile: string | null;
@@ -18,8 +51,33 @@ export interface StaffHrRow {
   designation: string | null;
   department: string | null;
   date_of_joining: string | null;
+  pay_type: PayType;
   basic_salary: number | null;
   monthly_salary: number | null;
+  daily_rate: number | null;
+  hourly_rate: number | null;
+  hra_amount: number;
+  other_allowance: number;
+  default_shift_id: string | null;
+  weekly_off_days: number[];
+  alternate_week_off: boolean;
+  pf_enabled: boolean;
+  pf_employee_pct: number;
+  pf_employer_pct: number;
+  esi_enabled: boolean;
+  esi_employee_pct: number;
+  esi_employer_pct: number;
+  pt_amount: number;
+  tds_amount: number;
+  bank_account_number: string | null;
+  ifsc_code: string | null;
+  upi_id: string | null;
+  leave_quota_cl: number;
+  leave_quota_sl: number;
+  leave_quota_el: number;
+  face_descriptor: number[] | null;
+  face_photo_path: string | null;
+  face_enrolled_at: string | null;
   food_provided: boolean;
   accommodation_provided: boolean;
   available_in_cashbook: boolean;
@@ -61,8 +119,121 @@ export async function updateStaffHr(id: string, patch: Partial<StaffHrRow>) {
   if (error) throw error;
 }
 
+// ---------- Shifts ----------
+export interface StaffShiftRow extends ShiftRule {
+  property_id: string;
+  code: string | null;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listStaffShifts(
+  opts?: { activeOnly?: boolean; propertyId?: string | null },
+  client: Db = supabase,
+): Promise<StaffShiftRow[]> {
+  const scoped = scopedPropertyFilter(opts?.propertyId);
+  let q = client.from("staff_shifts" as any).select("*").order("start_time");
+  if (opts?.activeOnly) q = q.eq("active", true);
+  if (scoped) q = q.eq("property_id", scoped);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data ?? []) as unknown as StaffShiftRow[];
+}
+
+export async function createStaffShift(input: Partial<StaffShiftRow> & { name: string; start_time: string; end_time: string }) {
+  const property_id = resolveConcretePropertyId(input.property_id ?? getRawActivePropertyIdSnapshot());
+  const { data, error } = await supabase
+    .from("staff_shifts" as any)
+    .insert({ ...input, property_id } as any)
+    .select()
+    .single();
+  if (error) throw error;
+  return data as unknown as StaffShiftRow;
+}
+
+export async function updateStaffShift(id: string, patch: Partial<StaffShiftRow>) {
+  const { error } = await supabase.from("staff_shifts" as any).update(patch as any).eq("id", id);
+  if (error) throw error;
+}
+
+export async function deleteStaffShift(id: string) {
+  const { error } = await supabase.from("staff_shifts" as any).delete().eq("id", id);
+  if (error) throw error;
+}
+
+// ---------- Face Enrollment & Kiosk Media ----------
+const FACE_BUCKET = "staff-documents";
+
+export async function enrollStaffFace(input: {
+  staffId: string;
+  staffName: string;
+  propertyId?: string | null;
+  photoFile: File;
+  descriptor: number[];
+}): Promise<{ face_photo_path: string; face_enrolled_at: string }> {
+  const compressed = await compressUploadImage(input.photoFile);
+  const safeName = compressed.name.replace(/[^A-Za-z0-9._-]/g, "_");
+  const path = `${input.staffId}/face_${Date.now()}_${safeName}`;
+  const { error: upErr } = await supabase.storage
+    .from(FACE_BUCKET)
+    .upload(path, compressed, { contentType: compressed.type || "image/jpeg", upsert: false });
+  if (upErr) throw upErr;
+
+  const enrolledAt = new Date().toISOString();
+  const { error } = await supabase
+    .from("staff" as any)
+    .update({
+      face_descriptor: input.descriptor,
+      face_photo_path: path,
+      face_enrolled_at: enrolledAt,
+    } as any)
+    .eq("id", input.staffId);
+
+  if (error) {
+    await supabase.storage.from(FACE_BUCKET).remove([path]).catch(() => {});
+    throw error;
+  }
+
+  await logActivity({
+    page: "/staff-management/master",
+    action: "staff_face_enrolled",
+    entity_type: "staff",
+    entity_id: input.staffId,
+    summary: `Enrolled Face ID for ${input.staffName}`,
+    property_id: input.propertyId ?? undefined,
+  });
+
+  return { face_photo_path: path, face_enrolled_at: enrolledAt };
+}
+
+export async function clearStaffFace(staffId: string, staffName: string, oldPath?: string | null) {
+  const { error } = await supabase
+    .from("staff" as any)
+    .update({ face_descriptor: null, face_photo_path: null, face_enrolled_at: null } as any)
+    .eq("id", staffId);
+  if (error) throw error;
+  if (oldPath) {
+    await supabase.storage.from(FACE_BUCKET).remove([oldPath]).catch(() => {});
+  }
+  await logActivity({
+    page: "/staff-management/master",
+    action: "staff_face_cleared",
+    entity_type: "staff",
+    entity_id: staffId,
+    summary: `Cleared Face ID for ${staffName}`,
+  });
+}
+
+export async function signedKioskMediaUrl(path: string): Promise<string> {
+  const { data, error } = await supabase.storage.from(FACE_BUCKET).createSignedUrl(path, 300);
+  if (error) throw error;
+  return data.signedUrl;
+}
+
 // ---------- Attendance ----------
 export type AttendanceStatus = "Present" | "Absent" | "HalfDay" | "Leave";
+export type PunchMethod = "manual" | "kiosk_face" | "self_kiosk";
 
 export interface AttendanceRow {
   id: string;
@@ -72,6 +243,18 @@ export interface AttendanceRow {
   status: AttendanceStatus;
   check_in_time: string | null;
   check_out_time: string | null;
+  shift_id: string | null;
+  late_minutes: number;
+  early_out_minutes: number;
+  overtime_minutes: number;
+  overtime_approved: boolean;
+  late_fine_amount: number;
+  punch_method: PunchMethod;
+  selfie_path: string | null;
+  punch_lat: number | null;
+  punch_lng: number | null;
+  geo_verified: boolean;
+  face_distance: number | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -92,7 +275,26 @@ export async function listAttendance(
   return (data ?? []) as unknown as AttendanceRow[];
 }
 
-export async function upsertAttendance(input: { staff_id: string; date: string; status: AttendanceStatus; notes?: string | null }) {
+export async function upsertAttendance(input: {
+  staff_id: string;
+  date: string;
+  status: AttendanceStatus;
+  check_in_time?: string | null;
+  check_out_time?: string | null;
+  shift_id?: string | null;
+  late_minutes?: number;
+  early_out_minutes?: number;
+  overtime_minutes?: number;
+  overtime_approved?: boolean;
+  late_fine_amount?: number;
+  punch_method?: PunchMethod;
+  selfie_path?: string | null;
+  punch_lat?: number | null;
+  punch_lng?: number | null;
+  geo_verified?: boolean;
+  face_distance?: number | null;
+  notes?: string | null;
+}) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
   const row: any = { user_id: user.id, ...input };
@@ -115,15 +317,235 @@ export async function deleteAttendance(staff_id: string, date: string) {
   if (error) throw error;
 }
 
+export async function recordKioskPunch(opts: {
+  staff: StaffHrRow;
+  shift?: ShiftRule | null;
+  existingToday?: AttendanceRow | null;
+  action?: "in" | "out" | "auto";
+  dateYmd: string;
+  timeHHMM: string; // HH:MM:SS or HH:MM
+  method: PunchMethod;
+  selfieFile?: File | null;
+  lat?: number | null;
+  lng?: number | null;
+  geoVerified?: boolean;
+  faceDistance?: number | null;
+  notes?: string | null;
+}): Promise<{ direction: "in" | "out"; status: AttendanceStatus; lateMinutes: number; overtimeMinutes: number }> {
+  const {
+    staff,
+    shift,
+    existingToday,
+    action = "auto",
+    dateYmd,
+    timeHHMM,
+    method,
+    selfieFile,
+    lat,
+    lng,
+    geoVerified = false,
+    faceDistance,
+    notes,
+  } = opts;
+
+  const direction: "in" | "out" =
+    action === "auto"
+      ? (existingToday?.check_in_time && !existingToday?.check_out_time ? "out" : "in")
+      : action;
+
+  let selfiePath = existingToday?.selfie_path ?? null;
+  if (selfieFile) {
+    try {
+      const compressed = await compressUploadImage(selfieFile);
+      const path = `kiosk-selfies/${staff.id}/${dateYmd}_${direction}_${Date.now()}.jpg`;
+      const { error: upErr } = await supabase.storage
+        .from(FACE_BUCKET)
+        .upload(path, compressed, { contentType: compressed.type || "image/jpeg", upsert: false });
+      if (!upErr) selfiePath = path;
+    } catch {
+      // Do not fail attendance punch if optional audit selfie compression/upload fails
+    }
+  }
+
+  const checkIn = direction === "in" ? (existingToday?.check_in_time ?? timeHHMM) : (existingToday?.check_in_time ?? timeHHMM);
+  const checkOut = direction === "out" ? timeHHMM : (existingToday?.check_out_time ?? null);
+  const evalRes = evaluatePunchAgainstShift({
+    checkInTime: checkIn,
+    checkOutTime: checkOut,
+    shift: shift ?? null,
+  });
+
+  const finalStatus: AttendanceStatus = direction === "out" && checkOut ? evalRes.suggestedStatus : "Present";
+
+  await upsertAttendance({
+    staff_id: staff.id,
+    date: dateYmd,
+    status: finalStatus,
+    check_in_time: checkIn,
+    check_out_time: checkOut,
+    shift_id: shift?.id ?? existingToday?.shift_id ?? staff.default_shift_id ?? null,
+    late_minutes: evalRes.lateMinutes,
+    early_out_minutes: evalRes.earlyOutMinutes,
+    overtime_minutes: evalRes.overtimeMinutes,
+    overtime_approved: existingToday?.overtime_approved ?? false,
+    late_fine_amount: evalRes.lateFineAmount,
+    punch_method: method,
+    selfie_path: selfiePath,
+    punch_lat: lat ?? existingToday?.punch_lat ?? null,
+    punch_lng: lng ?? existingToday?.punch_lng ?? null,
+    geo_verified: geoVerified || !!existingToday?.geo_verified,
+    face_distance: faceDistance ?? existingToday?.face_distance ?? null,
+    notes: notes ?? existingToday?.notes ?? null,
+  });
+
+  await logActivity({
+    page: "/staff-management/kiosk",
+    action: direction === "in" ? "staff_kiosk_check_in" : "staff_kiosk_check_out",
+    entity_type: "staff",
+    entity_id: staff.id,
+    summary: `${staff.name} punched ${direction.toUpperCase()} at ${timeHHMM} (${method})`,
+    property_id: staff.property_id ?? undefined,
+    metadata: { date: dateYmd, method, geo_verified: geoVerified, face_distance: faceDistance ?? null },
+  });
+
+  return {
+    direction,
+    status: finalStatus,
+    lateMinutes: evalRes.lateMinutes,
+    overtimeMinutes: evalRes.overtimeMinutes,
+  };
+}
+
+// ---------- Leave Requests ----------
+export type LeaveRequestStatus = "Pending" | "Approved" | "Rejected" | "Cancelled";
+
+export interface StaffLeaveRequestRow {
+  id: string;
+  property_id: string;
+  staff_id: string;
+  leave_type: LeaveType;
+  from_date: string;
+  to_date: string;
+  days_count: number;
+  reason: string | null;
+  status: LeaveRequestStatus;
+  requested_by: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  review_notes: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listLeaveRequests(
+  opts?: { propertyId?: string | null; staff_id?: string; status?: LeaveRequestStatus },
+  client: Db = supabase,
+): Promise<StaffLeaveRequestRow[]> {
+  const scoped = scopedPropertyFilter(opts?.propertyId);
+  let q = client.from("staff_leave_requests" as any).select("*").order("created_at", { ascending: false });
+  if (scoped) q = q.eq("property_id", scoped);
+  if (opts?.staff_id) q = q.eq("staff_id", opts.staff_id);
+  if (opts?.status) q = q.eq("status", opts.status);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data ?? []) as unknown as StaffLeaveRequestRow[];
+}
+
+export async function createLeaveRequest(input: {
+  staff_id: string;
+  property_id?: string | null;
+  leave_type: LeaveType;
+  from_date: string;
+  to_date: string;
+  days_count: number;
+  reason?: string | null;
+}): Promise<StaffLeaveRequestRow> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not signed in");
+  const property_id = resolveConcretePropertyId(input.property_id ?? getRawActivePropertyIdSnapshot());
+  const { data, error } = await supabase
+    .from("staff_leave_requests" as any)
+    .insert({
+      ...input,
+      property_id,
+      requested_by: user.id,
+      status: "Pending",
+    } as any)
+    .select()
+    .single();
+  if (error) throw error;
+  return data as unknown as StaffLeaveRequestRow;
+}
+
+export async function reviewLeaveRequest(opts: {
+  request: StaffLeaveRequestRow;
+  staff?: StaffHrRow | null;
+  decision: "Approved" | "Rejected";
+  reviewNotes?: string | null;
+}) {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not signed in");
+
+  const { error } = await supabase
+    .from("staff_leave_requests" as any)
+    .update({
+      status: opts.decision,
+      reviewed_by: user.id,
+      reviewed_at: new Date().toISOString(),
+      review_notes: opts.reviewNotes?.trim() || null,
+    } as any)
+    .eq("id", opts.request.id);
+  if (error) throw error;
+
+  if (opts.decision === "Approved") {
+    const start = new Date(`${opts.request.from_date}T00:00:00Z`);
+    const end = new Date(`${opts.request.to_date}T00:00:00Z`);
+    for (let d = new Date(start); d <= end; d.setUTCDate(d.getUTCDate() + 1)) {
+      const ymd = d.toISOString().slice(0, 10);
+      const isOff = opts.staff
+        ? isScheduledWeekOff(ymd, opts.staff.weekly_off_days, !!opts.staff.alternate_week_off)
+        : false;
+      if (!isOff) {
+        await upsertAttendance({
+          staff_id: opts.request.staff_id,
+          date: ymd,
+          status: "Leave",
+          notes: `${opts.request.leave_type}: ${opts.request.reason || "Approved leave"}`,
+        });
+      }
+    }
+  }
+
+  await logActivity({
+    page: "/staff-management/attendance",
+    action: opts.decision === "Approved" ? "staff_leave_approved" : "staff_leave_rejected",
+    entity_type: "staff_leave_request",
+    entity_id: opts.request.id,
+    summary: `${opts.decision} ${opts.request.leave_type} (${opts.request.from_date} → ${opts.request.to_date})`,
+    property_id: opts.request.property_id,
+  });
+}
+
 // ---------- Salary Advances ----------
+export interface AdvanceRecoveryEntry {
+  month: string;
+  amount: number;
+  payment_id?: string | null;
+  recovered_at?: string;
+}
+
 export interface AdvanceRow {
   id: string;
   user_id: string;
   staff_id: string;
   advance_date: string;
   amount: number;
-  notes: string | null;
+  recovered_amount: number;
   recovered_in_month: string | null;
+  recovery_history: AdvanceRecoveryEntry[];
+  payment_mode: string | null;
+  cash_tx_id: string | null;
+  notes: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -137,20 +559,44 @@ export async function listAdvances(
     ? client.from("salary_advances" as any).select("*, staff!inner(property_id)").eq("staff.property_id", scoped)
     : client.from("salary_advances" as any).select("*")).order("advance_date", { ascending: false });
   if (opts?.staff_id) q = q.eq("staff_id", opts.staff_id);
-  if (opts?.unrecovered) q = q.is("recovered_in_month", null);
   if (opts?.month) q = q.eq("recovered_in_month", opts.month);
   const { data, error } = await q;
   if (error) throw error;
-  return (data ?? []) as unknown as AdvanceRow[];
+  const rows = (data ?? []) as unknown as AdvanceRow[];
+  if (opts?.unrecovered) {
+    return rows.filter((a) => remainingAdvanceBalance(a) > 0);
+  }
+  return rows;
 }
 
-export async function createAdvance(input: { staff_id: string; amount: number; advance_date?: string; notes?: string | null }) {
+export async function createAdvance(input: {
+  staff_id: string;
+  amount: number;
+  advance_date?: string;
+  payment_mode?: string | null;
+  cash_tx_id?: string | null;
+  notes?: string | null;
+}) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
-  const row: any = { user_id: user.id, advance_date: input.advance_date ?? new Date().toISOString().slice(0,10), ...input };
+  const row: any = {
+    user_id: user.id,
+    advance_date: input.advance_date ?? new Date().toISOString().slice(0, 10),
+    recovered_amount: 0,
+    recovery_history: [],
+    ...input,
+  };
   const { data, error } = await supabase.from("salary_advances" as any).insert(row).select().single();
   if (error) throw error;
   return data as unknown as AdvanceRow;
+}
+
+export async function updateAdvanceCashTx(id: string, cashTxId: string) {
+  const { error } = await supabase
+    .from("salary_advances" as any)
+    .update({ cash_tx_id: cashTxId } as any)
+    .eq("id", id);
+  if (error) throw error;
 }
 
 export async function deleteAdvance(id: string) {
@@ -163,6 +609,28 @@ export async function markAdvanceRecovered(id: string, month: string | null) {
   if (error) throw error;
 }
 
+export async function applyPartialAdvanceRecovery(opts: {
+  staffId: string;
+  recoverAmount: number;
+  month: string;
+  paymentId?: string | null;
+}) {
+  if (!(opts.recoverAmount > 0)) return;
+  const unrec = await listAdvances({ staff_id: opts.staffId, unrecovered: true });
+  const allocations = allocateAdvanceRecoveries(unrec, opts.recoverAmount, opts.month, opts.paymentId);
+  for (const alloc of allocations) {
+    const { error } = await supabase
+      .from("salary_advances" as any)
+      .update({
+        recovered_amount: alloc.newRecoveredAmount,
+        recovered_in_month: alloc.recoveredInMonth,
+        recovery_history: alloc.recoveryHistory,
+      } as any)
+      .eq("id", alloc.id);
+    if (error) throw error;
+  }
+}
+
 // ---------- Salary Payments ----------
 export type SalaryStatus = "Pending" | "Partial" | "Paid";
 
@@ -173,6 +641,12 @@ export interface SalaryPaymentRow {
   month: string;
   salary_period_from: string | null;
   salary_period_to: string | null;
+  pay_type: PayType;
+  basic_component: number;
+  hra_component: number;
+  allowance_component: number;
+  overtime_hours: number;
+  overtime_pay: number;
   gross: number;
   bonus: number;
   incentives: number;
@@ -180,16 +654,25 @@ export interface SalaryPaymentRow {
   absent_days: number;
   halfday_count: number;
   leave_days: number;
+  paid_leave_days: number;
+  week_off_days: number;
   working_days_basis: string;
   absent_deduction: number;
   halfday_deduction: number;
+  late_fine_deduction: number;
+  pf_deduction: number;
+  esi_deduction: number;
+  pt_deduction: number;
+  tds_deduction: number;
   advance_recovery: number;
   other_deductions: number;
   net: number;
   paid_amount: number;
   status: SalaryStatus;
   payment_mode: string | null;
+  cash_tx_id: string | null;
   paid_at: string | null;
+  payslip_shared_at: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -258,24 +741,7 @@ export function monthRange(month: string): { from: string; to: string } {
   return { from: `${y}-${mm}-01`, to: `${y}-${mm}-${String(last).padStart(2, "0")}` };
 }
 
-export interface ComputedSalary {
-  staff_id: string;
-  name: string;
-  monthly_salary: number;
-  per_day: number;
-  present_days: number;
-  absent_days: number;
-  halfday_count: number;
-  leave_days: number;
-  absent_deduction: number;
-  halfday_deduction: number;
-  advance_recovery: number;
-  bonus: number;
-  incentives: number;
-  other_deductions: number;
-  gross: number;
-  net: number;
-  unrecovered_advance_total: number;
+export interface ComputedSalary extends ComputedSalaryV2 {
   payment?: SalaryPaymentRow | null;
 }
 
@@ -284,35 +750,54 @@ export function computeSalary(opts: {
   month: string;
   basis: "30" | "calendar";
   attendance: AttendanceRow[];
+  shiftsById?: Map<string, ShiftRule>;
+  approvedLeaves?: LeaveRecordInput[];
   unrecoveredAdvanceTotal: number;
   existing?: SalaryPaymentRow | null;
 }): ComputedSalary {
-  const { staff, month, basis, attendance, unrecoveredAdvanceTotal, existing } = opts;
-  const monthly = Number(staff.monthly_salary ?? 0);
-  const denom = basis === "30" ? 30 : daysInMonth(month);
-  const per_day = denom > 0 ? monthly / denom : 0;
-  const rows = attendance.filter((a) => a.staff_id === staff.id);
-  const present_days = rows.filter((r) => r.status === "Present").length;
-  const absent_days = rows.filter((r) => r.status === "Absent").length;
-  const halfday_count = rows.filter((r) => r.status === "HalfDay").length;
-  const leave_days = rows.filter((r) => r.status === "Leave").length;
-  const absent_deduction = +(per_day * absent_days).toFixed(2);
-  const halfday_deduction = +(per_day * 0.5 * halfday_count).toFixed(2);
-  const bonus = Number(existing?.bonus ?? 0);
-  const incentives = Number(existing?.incentives ?? 0);
-  const other_deductions = Number(existing?.other_deductions ?? 0);
-  const advance_recovery = Number(existing?.advance_recovery ?? 0);
-  const gross = monthly + bonus + incentives;
-  const net = +(gross - absent_deduction - halfday_deduction - advance_recovery - other_deductions).toFixed(2);
+  const staffAttendance = opts.attendance.filter((a) => a.staff_id === opts.staff.id);
+  const staffLeaves = (opts.approvedLeaves ?? []).filter((l) => l.staff_id === opts.staff.id);
+  const v2 = computeSalaryV2({
+    staff: opts.staff,
+    month: opts.month,
+    basis: opts.basis,
+    attendance: staffAttendance,
+    shiftsById: opts.shiftsById,
+    approvedLeaves: staffLeaves,
+    unrecoveredAdvanceTotal: opts.unrecoveredAdvanceTotal,
+    existing: opts.existing ?? null,
+  });
   return {
-    staff_id: staff.id,
-    name: staff.name,
-    monthly_salary: monthly,
-    per_day: +per_day.toFixed(2),
-    present_days, absent_days, halfday_count, leave_days,
-    absent_deduction, halfday_deduction, advance_recovery,
-    bonus, incentives, other_deductions, gross, net,
-    unrecovered_advance_total: unrecoveredAdvanceTotal,
-    payment: existing ?? null,
+    ...v2,
+    payment: opts.existing ?? null,
   };
+}
+
+export function buildMusterRollMap(opts: {
+  staff: StaffHrRow[];
+  attendance: AttendanceRow[];
+  month: string;
+}): Map<string, string> {
+  const glyph: Record<AttendanceStatus, string> = {
+    Present: "P",
+    Absent: "A",
+    HalfDay: "H",
+    Leave: "L",
+  };
+  const attMap = new Map(opts.attendance.map((a) => [`${a.staff_id}|${a.date}`, glyph[a.status]]));
+  const dates = enumerateMonthDates(opts.month);
+  const out = new Map<string, string>();
+  for (const s of opts.staff) {
+    for (const dstr of dates) {
+      const cell = attMap.get(`${s.id}|${dstr}`);
+      if (cell) {
+        out.set(`${s.id}|${dstr}`, cell);
+      } else if (isScheduledWeekOff(dstr, s.weekly_off_days, !!s.alternate_week_off)) {
+        out.set(`${s.id}|${dstr}`, "WO");
+      } else {
+        out.set(`${s.id}|${dstr}`, "-");
+      }
+    }
+  }
+  return out;
 }

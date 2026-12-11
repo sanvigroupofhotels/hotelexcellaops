@@ -36,6 +36,7 @@ import { Route as AuthenticatedHouseViewRouteImport } from './routes/_authentica
 import { Route as AuthenticatedHousekeepingRouteImport } from './routes/_authenticated/housekeeping'
 import { Route as AuthenticatedLaundryRouteImport } from './routes/_authenticated/laundry'
 import { Route as AuthenticatedMasterDataRouteImport } from './routes/_authenticated/master-data'
+import { Route as AuthenticatedMyHrRouteImport } from './routes/_authenticated/my-hr'
 import { Route as AuthenticatedNightAuditRouteImport } from './routes/_authenticated/night-audit'
 import { Route as AuthenticatedNotificationsRouteImport } from './routes/_authenticated/notifications'
 import { Route as AuthenticatedOperationsRouteImport } from './routes/_authenticated/operations'
@@ -100,8 +101,10 @@ import { Route as AuthenticatedSettingsOperationsRouteImport } from './routes/_a
 import { Route as AuthenticatedSettingsPaymentSettingsRouteImport } from './routes/_authenticated/settings.payment-settings'
 import { Route as AuthenticatedSettingsRecycleBinRouteImport } from './routes/_authenticated/settings.recycle-bin'
 import { Route as AuthenticatedStaffManagementAttendanceRouteImport } from './routes/_authenticated/staff-management.attendance'
+import { Route as AuthenticatedStaffManagementKioskRouteImport } from './routes/_authenticated/staff-management.kiosk'
 import { Route as AuthenticatedStaffManagementMasterRouteImport } from './routes/_authenticated/staff-management.master'
 import { Route as AuthenticatedStaffManagementSalaryRouteImport } from './routes/_authenticated/staff-management.salary'
+import { Route as AuthenticatedStaffManagementShiftsRouteImport } from './routes/_authenticated/staff-management.shifts'
 import { Route as AuthenticatedUsersAccessRouteImport } from './routes/_authenticated/users.access'
 import { Route as AuthenticatedUsersManagementRouteImport } from './routes/_authenticated/users.management'
 import { Route as AuthenticatedUsersRolesRouteImport } from './routes/_authenticated/users.roles'
@@ -264,6 +267,11 @@ const AuthenticatedLaundryRoute = AuthenticatedLaundryRouteImport.update({
 const AuthenticatedMasterDataRoute = AuthenticatedMasterDataRouteImport.update({
   id: '/master-data',
   path: '/master-data',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedMyHrRoute = AuthenticatedMyHrRouteImport.update({
+  id: '/my-hr',
+  path: '/my-hr',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
 const AuthenticatedNightAuditRoute = AuthenticatedNightAuditRouteImport.update({
@@ -627,6 +635,12 @@ const AuthenticatedStaffManagementAttendanceRoute =
     path: '/attendance',
     getParentRoute: () => AuthenticatedStaffManagementRoute,
   } as any)
+const AuthenticatedStaffManagementKioskRoute =
+  AuthenticatedStaffManagementKioskRouteImport.update({
+    id: '/kiosk',
+    path: '/kiosk',
+    getParentRoute: () => AuthenticatedStaffManagementRoute,
+  } as any)
 const AuthenticatedStaffManagementMasterRoute =
   AuthenticatedStaffManagementMasterRouteImport.update({
     id: '/master',
@@ -637,6 +651,12 @@ const AuthenticatedStaffManagementSalaryRoute =
   AuthenticatedStaffManagementSalaryRouteImport.update({
     id: '/salary',
     path: '/salary',
+    getParentRoute: () => AuthenticatedStaffManagementRoute,
+  } as any)
+const AuthenticatedStaffManagementShiftsRoute =
+  AuthenticatedStaffManagementShiftsRouteImport.update({
+    id: '/shifts',
+    path: '/shifts',
     getParentRoute: () => AuthenticatedStaffManagementRoute,
   } as any)
 const AuthenticatedUsersAccessRoute =
@@ -808,6 +828,7 @@ export interface FileRoutesByFullPath {
   '/housekeeping': typeof AuthenticatedHousekeepingRoute
   '/laundry': typeof AuthenticatedLaundryRoute
   '/master-data': typeof AuthenticatedMasterDataRoute
+  '/my-hr': typeof AuthenticatedMyHrRoute
   '/night-audit': typeof AuthenticatedNightAuditRouteWithChildren
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/operations': typeof AuthenticatedOperationsRouteWithChildren
@@ -869,8 +890,10 @@ export interface FileRoutesByFullPath {
   '/settings/payment-settings': typeof AuthenticatedSettingsPaymentSettingsRoute
   '/settings/recycle-bin': typeof AuthenticatedSettingsRecycleBinRoute
   '/staff-management/attendance': typeof AuthenticatedStaffManagementAttendanceRoute
+  '/staff-management/kiosk': typeof AuthenticatedStaffManagementKioskRoute
   '/staff-management/master': typeof AuthenticatedStaffManagementMasterRoute
   '/staff-management/salary': typeof AuthenticatedStaffManagementSalaryRoute
+  '/staff-management/shifts': typeof AuthenticatedStaffManagementShiftsRoute
   '/users/access': typeof AuthenticatedUsersAccessRoute
   '/users/management': typeof AuthenticatedUsersManagementRoute
   '/users/roles': typeof AuthenticatedUsersRolesRoute
@@ -923,6 +946,7 @@ export interface FileRoutesByTo {
   '/housekeeping': typeof AuthenticatedHousekeepingRoute
   '/laundry': typeof AuthenticatedLaundryRoute
   '/master-data': typeof AuthenticatedMasterDataRoute
+  '/my-hr': typeof AuthenticatedMyHrRoute
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/payments-reports': typeof AuthenticatedPaymentsReportsRoute
   '/rates': typeof AuthenticatedRatesRoute
@@ -982,8 +1006,10 @@ export interface FileRoutesByTo {
   '/settings/payment-settings': typeof AuthenticatedSettingsPaymentSettingsRoute
   '/settings/recycle-bin': typeof AuthenticatedSettingsRecycleBinRoute
   '/staff-management/attendance': typeof AuthenticatedStaffManagementAttendanceRoute
+  '/staff-management/kiosk': typeof AuthenticatedStaffManagementKioskRoute
   '/staff-management/master': typeof AuthenticatedStaffManagementMasterRoute
   '/staff-management/salary': typeof AuthenticatedStaffManagementSalaryRoute
+  '/staff-management/shifts': typeof AuthenticatedStaffManagementShiftsRoute
   '/users/access': typeof AuthenticatedUsersAccessRoute
   '/users/management': typeof AuthenticatedUsersManagementRoute
   '/users/roles': typeof AuthenticatedUsersRolesRoute
@@ -1040,6 +1066,7 @@ export interface FileRoutesById {
   '/_authenticated/housekeeping': typeof AuthenticatedHousekeepingRoute
   '/_authenticated/laundry': typeof AuthenticatedLaundryRoute
   '/_authenticated/master-data': typeof AuthenticatedMasterDataRoute
+  '/_authenticated/my-hr': typeof AuthenticatedMyHrRoute
   '/_authenticated/night-audit': typeof AuthenticatedNightAuditRouteWithChildren
   '/_authenticated/notifications': typeof AuthenticatedNotificationsRoute
   '/_authenticated/operations': typeof AuthenticatedOperationsRouteWithChildren
@@ -1102,8 +1129,10 @@ export interface FileRoutesById {
   '/_authenticated/settings/payment-settings': typeof AuthenticatedSettingsPaymentSettingsRoute
   '/_authenticated/settings/recycle-bin': typeof AuthenticatedSettingsRecycleBinRoute
   '/_authenticated/staff-management/attendance': typeof AuthenticatedStaffManagementAttendanceRoute
+  '/_authenticated/staff-management/kiosk': typeof AuthenticatedStaffManagementKioskRoute
   '/_authenticated/staff-management/master': typeof AuthenticatedStaffManagementMasterRoute
   '/_authenticated/staff-management/salary': typeof AuthenticatedStaffManagementSalaryRoute
+  '/_authenticated/staff-management/shifts': typeof AuthenticatedStaffManagementShiftsRoute
   '/_authenticated/users/access': typeof AuthenticatedUsersAccessRoute
   '/_authenticated/users/management': typeof AuthenticatedUsersManagementRoute
   '/_authenticated/users/roles': typeof AuthenticatedUsersRolesRoute
@@ -1161,6 +1190,7 @@ export interface FileRouteTypes {
     | '/housekeeping'
     | '/laundry'
     | '/master-data'
+    | '/my-hr'
     | '/night-audit'
     | '/notifications'
     | '/operations'
@@ -1222,8 +1252,10 @@ export interface FileRouteTypes {
     | '/settings/payment-settings'
     | '/settings/recycle-bin'
     | '/staff-management/attendance'
+    | '/staff-management/kiosk'
     | '/staff-management/master'
     | '/staff-management/salary'
+    | '/staff-management/shifts'
     | '/users/access'
     | '/users/management'
     | '/users/roles'
@@ -1276,6 +1308,7 @@ export interface FileRouteTypes {
     | '/housekeeping'
     | '/laundry'
     | '/master-data'
+    | '/my-hr'
     | '/notifications'
     | '/payments-reports'
     | '/rates'
@@ -1335,8 +1368,10 @@ export interface FileRouteTypes {
     | '/settings/payment-settings'
     | '/settings/recycle-bin'
     | '/staff-management/attendance'
+    | '/staff-management/kiosk'
     | '/staff-management/master'
     | '/staff-management/salary'
+    | '/staff-management/shifts'
     | '/users/access'
     | '/users/management'
     | '/users/roles'
@@ -1392,6 +1427,7 @@ export interface FileRouteTypes {
     | '/_authenticated/housekeeping'
     | '/_authenticated/laundry'
     | '/_authenticated/master-data'
+    | '/_authenticated/my-hr'
     | '/_authenticated/night-audit'
     | '/_authenticated/notifications'
     | '/_authenticated/operations'
@@ -1454,8 +1490,10 @@ export interface FileRouteTypes {
     | '/_authenticated/settings/payment-settings'
     | '/_authenticated/settings/recycle-bin'
     | '/_authenticated/staff-management/attendance'
+    | '/_authenticated/staff-management/kiosk'
     | '/_authenticated/staff-management/master'
     | '/_authenticated/staff-management/salary'
+    | '/_authenticated/staff-management/shifts'
     | '/_authenticated/users/access'
     | '/_authenticated/users/management'
     | '/_authenticated/users/roles'
@@ -1702,6 +1740,13 @@ declare module '@tanstack/react-router' {
       path: '/master-data'
       fullPath: '/master-data'
       preLoaderRoute: typeof AuthenticatedMasterDataRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/my-hr': {
+      id: '/_authenticated/my-hr'
+      path: '/my-hr'
+      fullPath: '/my-hr'
+      preLoaderRoute: typeof AuthenticatedMyHrRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/night-audit': {
@@ -2152,6 +2197,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedStaffManagementAttendanceRouteImport
       parentRoute: typeof AuthenticatedStaffManagementRoute
     }
+    '/_authenticated/staff-management/kiosk': {
+      id: '/_authenticated/staff-management/kiosk'
+      path: '/kiosk'
+      fullPath: '/staff-management/kiosk'
+      preLoaderRoute: typeof AuthenticatedStaffManagementKioskRouteImport
+      parentRoute: typeof AuthenticatedStaffManagementRoute
+    }
     '/_authenticated/staff-management/master': {
       id: '/_authenticated/staff-management/master'
       path: '/master'
@@ -2164,6 +2216,13 @@ declare module '@tanstack/react-router' {
       path: '/salary'
       fullPath: '/staff-management/salary'
       preLoaderRoute: typeof AuthenticatedStaffManagementSalaryRouteImport
+      parentRoute: typeof AuthenticatedStaffManagementRoute
+    }
+    '/_authenticated/staff-management/shifts': {
+      id: '/_authenticated/staff-management/shifts'
+      path: '/shifts'
+      fullPath: '/staff-management/shifts'
+      preLoaderRoute: typeof AuthenticatedStaffManagementShiftsRouteImport
       parentRoute: typeof AuthenticatedStaffManagementRoute
     }
     '/_authenticated/users/access': {
@@ -2454,18 +2513,24 @@ const AuthenticatedSettingsRouteWithChildren =
 
 interface AuthenticatedStaffManagementRouteChildren {
   AuthenticatedStaffManagementAttendanceRoute: typeof AuthenticatedStaffManagementAttendanceRoute
+  AuthenticatedStaffManagementKioskRoute: typeof AuthenticatedStaffManagementKioskRoute
   AuthenticatedStaffManagementMasterRoute: typeof AuthenticatedStaffManagementMasterRoute
   AuthenticatedStaffManagementSalaryRoute: typeof AuthenticatedStaffManagementSalaryRoute
+  AuthenticatedStaffManagementShiftsRoute: typeof AuthenticatedStaffManagementShiftsRoute
 }
 
 const AuthenticatedStaffManagementRouteChildren: AuthenticatedStaffManagementRouteChildren =
   {
     AuthenticatedStaffManagementAttendanceRoute:
       AuthenticatedStaffManagementAttendanceRoute,
+    AuthenticatedStaffManagementKioskRoute:
+      AuthenticatedStaffManagementKioskRoute,
     AuthenticatedStaffManagementMasterRoute:
       AuthenticatedStaffManagementMasterRoute,
     AuthenticatedStaffManagementSalaryRoute:
       AuthenticatedStaffManagementSalaryRoute,
+    AuthenticatedStaffManagementShiftsRoute:
+      AuthenticatedStaffManagementShiftsRoute,
   }
 
 const AuthenticatedStaffManagementRouteWithChildren =
@@ -2507,6 +2572,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedHousekeepingRoute: typeof AuthenticatedHousekeepingRoute
   AuthenticatedLaundryRoute: typeof AuthenticatedLaundryRoute
   AuthenticatedMasterDataRoute: typeof AuthenticatedMasterDataRoute
+  AuthenticatedMyHrRoute: typeof AuthenticatedMyHrRoute
   AuthenticatedNightAuditRoute: typeof AuthenticatedNightAuditRouteWithChildren
   AuthenticatedNotificationsRoute: typeof AuthenticatedNotificationsRoute
   AuthenticatedOperationsRoute: typeof AuthenticatedOperationsRouteWithChildren
@@ -2560,6 +2626,7 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedHousekeepingRoute: AuthenticatedHousekeepingRoute,
   AuthenticatedLaundryRoute: AuthenticatedLaundryRoute,
   AuthenticatedMasterDataRoute: AuthenticatedMasterDataRoute,
+  AuthenticatedMyHrRoute: AuthenticatedMyHrRoute,
   AuthenticatedNightAuditRoute: AuthenticatedNightAuditRouteWithChildren,
   AuthenticatedNotificationsRoute: AuthenticatedNotificationsRoute,
   AuthenticatedOperationsRoute: AuthenticatedOperationsRouteWithChildren,

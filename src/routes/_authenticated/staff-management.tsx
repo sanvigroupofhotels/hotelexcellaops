@@ -1,5 +1,5 @@
 import { createFileRoute, Link, Outlet, Navigate, useRouterState } from "@tanstack/react-router";
-import { UserCog, ClipboardCheck, IndianRupee } from "lucide-react";
+import { UserCog, ClipboardCheck, IndianRupee, Clock, ScanFace } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePermissions } from "@/hooks/use-permissions";
 
@@ -9,8 +9,10 @@ export const Route = createFileRoute("/_authenticated/staff-management")({
 
 const TABS = [
   { to: "/staff-management/master", label: "Staff Master", icon: UserCog, permission: "staff.master" },
+  { to: "/staff-management/shifts", label: "Shifts & Roster", icon: Clock, permission: "staff.attendance" },
   { to: "/staff-management/attendance", label: "Attendance", icon: ClipboardCheck, permission: "staff.attendance" },
-  { to: "/staff-management/salary", label: "Salary", icon: IndianRupee, permission: "staff.salary" },
+  { to: "/staff-management/kiosk", label: "Face Kiosk", icon: ScanFace, permission: "staff.kiosk" },
+  { to: "/staff-management/salary", label: "Salary & Payroll", icon: IndianRupee, permission: "staff.salary" },
 ] as const;
 
 function StaffManagementLayout() {

@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { Button } from "@/components/ui/button";
@@ -7,31 +7,48 @@ import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
-import { Plus, Pencil, Search, Users as UsersIcon, BookOpen, FileText } from "lucide-react";
+import {
+  Plus, Pencil, Search, Users as UsersIcon, BookOpen, FileText, ScanFace, Upload, Camera, Trash2, CheckCircle2,
+} from "lucide-react";
 import { toast } from "sonner";
 import {
-  listStaffHr, createStaffHr, updateStaffHr, type StaffHrRow,
+  listStaffHr, createStaffHr, updateStaffHr, listStaffShifts, enrollStaffFace, clearStaffFace, signedKioskMediaUrl,
+  type StaffHrRow, type PayType,
 } from "@/lib/staff-hr-api";
+import { listUsers } from "@/lib/users-admin-api";
 import { useUserRole } from "@/hooks/use-role";
 import { useProperty, resolveConcretePropertyId } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { PermissionGate } from "@/components/permission-gate";
 import { StaffDocumentsSection } from "@/components/staff-documents-section";
+import { extractFaceDescriptorFromImageFile, captureVideoFrameAsFile } from "@/lib/face-recognition";
 
 export const Route = createFileRoute("/_authenticated/staff-management/master")({
   component: () => <PermissionGate permission="staff.master"><StaffPage /></PermissionGate>,
 });
 
 const inputCls = "w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
 type FormState = Partial<StaffHrRow> & { name: string };
 
 const empty: FormState = {
   name: "", mobile: "", employee_code: "", designation: "", department: "",
-  date_of_joining: null, basic_salary: null, monthly_salary: null,
+  date_of_joining: null, pay_type: "monthly",
+  basic_salary: null, monthly_salary: null, daily_rate: null, hourly_rate: null,
+  hra_amount: 0, other_allowance: 0,
+  default_shift_id: null, weekly_off_days: [0], alternate_week_off: false,
+  pf_enabled: false, pf_employee_pct: 12, pf_employer_pct: 12,
+  esi_enabled: false, esi_employee_pct: 0.75, esi_employer_pct: 3.25,
+  pt_amount: 0, tds_amount: 0,
+  bank_account_number: "", ifsc_code: "", upi_id: "",
+  leave_quota_cl: 6, leave_quota_sl: 6, leave_quota_el: 12,
+  auth_user_id: null,
   food_provided: false, accommodation_provided: false, active: true,
   available_in_cashbook: true, available_in_dues: true, available_in_complaints: true,
 };
+
+type ModalTab = "profile" | "statutory" | "shifts" | "face" | "documents";
 
 function StaffPage() {
   const qc = useQueryClient();
@@ -42,12 +59,25 @@ function StaffPage() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<StaffHrRow | null>(null);
   const [form, setForm] = useState<FormState>(empty);
-  const [activeTab, setActiveTab] = useState<"profile" | "documents">("profile");
+  const [activeTab, setActiveTab] = useState<ModalTab>("profile");
 
   const { data: staff = [] } = useQuery({
     queryKey: ["staff-hr", activePropertyId],
     queryFn: () => listStaffHr(false, activePropertyId),
   });
+
+  const { data: shifts = [] } = useQuery({
+    queryKey: ["staff-shifts", activePropertyId],
+    queryFn: () => listStaffShifts({ activeOnly: true, propertyId: activePropertyId }),
+  });
+
+  const { data: appUsers = [] } = useQuery({
+    queryKey: ["admin-users-for-staff-link"],
+    enabled: isAdmin,
+    queryFn: listUsers,
+  });
+
+  const shiftById = useMemo(() => new Map(shifts.map((s) => [s.id, s])), [shifts]);
 
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -72,7 +102,11 @@ function StaffPage() {
   }
   function openEdit(s: StaffHrRow) {
     setEditing(s);
-    setForm({ ...s });
+    setForm({
+      ...empty,
+      ...s,
+      weekly_off_days: Array.isArray(s.weekly_off_days) ? s.weekly_off_days : [0],
+    });
     setActiveTab("profile");
     setOpen(true);
   }
@@ -80,6 +114,8 @@ function StaffPage() {
   const save = useMutation({
     mutationFn: async () => {
       if (!form.name?.trim()) throw new Error("Name is required");
+      const numOrNull = (v: any) => (v !== null && v !== undefined && v !== "" ? Number(v) : null);
+      const numOrZero = (v: any) => (v !== null && v !== undefined && v !== "" ? Number(v) : 0);
       const payload: any = {
         name: form.name.trim(),
         mobile: form.mobile?.trim() || null,
@@ -87,8 +123,31 @@ function StaffPage() {
         designation: form.designation?.trim() || null,
         department: form.department?.trim() || null,
         date_of_joining: form.date_of_joining || null,
-        basic_salary: form.basic_salary !== null && form.basic_salary !== undefined && (form.basic_salary as any) !== "" ? Number(form.basic_salary) : null,
-        monthly_salary: form.monthly_salary !== null && form.monthly_salary !== undefined && (form.monthly_salary as any) !== "" ? Number(form.monthly_salary) : null,
+        pay_type: (form.pay_type as PayType) || "monthly",
+        basic_salary: numOrNull(form.basic_salary),
+        monthly_salary: numOrNull(form.monthly_salary),
+        daily_rate: numOrNull(form.daily_rate),
+        hourly_rate: numOrNull(form.hourly_rate),
+        hra_amount: numOrZero(form.hra_amount),
+        other_allowance: numOrZero(form.other_allowance),
+        default_shift_id: form.default_shift_id || null,
+        weekly_off_days: Array.isArray(form.weekly_off_days) ? form.weekly_off_days : [0],
+        alternate_week_off: !!form.alternate_week_off,
+        pf_enabled: !!form.pf_enabled,
+        pf_employee_pct: numOrZero(form.pf_employee_pct ?? 12),
+        pf_employer_pct: numOrZero(form.pf_employer_pct ?? 12),
+        esi_enabled: !!form.esi_enabled,
+        esi_employee_pct: numOrZero(form.esi_employee_pct ?? 0.75),
+        esi_employer_pct: numOrZero(form.esi_employer_pct ?? 3.25),
+        pt_amount: numOrZero(form.pt_amount),
+        tds_amount: numOrZero(form.tds_amount),
+        bank_account_number: form.bank_account_number?.trim() || null,
+        ifsc_code: form.ifsc_code?.trim().toUpperCase() || null,
+        upi_id: form.upi_id?.trim() || null,
+        leave_quota_cl: numOrZero(form.leave_quota_cl ?? 6),
+        leave_quota_sl: numOrZero(form.leave_quota_sl ?? 6),
+        leave_quota_el: numOrZero(form.leave_quota_el ?? 12),
+        auth_user_id: form.auth_user_id || null,
         food_provided: !!form.food_provided,
         accommodation_provided: !!form.accommodation_provided,
         active: form.active ?? true,
@@ -103,14 +162,24 @@ function StaffPage() {
     onSuccess: () => {
       toast.success(editing ? "Staff updated" : "Staff added");
       qc.invalidateQueries({ queryKey: ["staff-hr"] });
+      qc.invalidateQueries({ queryKey: ["staff-hr-active"] });
       setOpen(false);
     },
     onError: (e: any) => toast.error(e.message ?? "Failed to save"),
   });
 
+  function toggleFormWeekOff(dayIdx: number) {
+    const curr = Array.isArray(form.weekly_off_days) ? form.weekly_off_days : [0];
+    const next = curr.includes(dayIdx) ? curr.filter((d) => d !== dayIdx) : [...curr, dayIdx].sort();
+    setForm({ ...form, weekly_off_days: next });
+  }
+
+  const formPropId = resolveConcretePropertyId(form.property_id ?? activePropertyId);
+  const propShifts = shifts.filter((sh) => sh.property_id === formPropId);
+
   return (
     <div className="min-h-screen">
-      <Topbar title="Staff Master" subtitle="Manage employees, salaries and HR fields" />
+      <Topbar title="Staff Master" subtitle="Manage employees, pay models, statutory PF/ESI, shifts & Face ID" />
       <main className="p-4 md:p-6 max-w-7xl mx-auto space-y-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
@@ -134,17 +203,17 @@ function StaffPage() {
           </label>
         </div>
 
-        <div className="rounded-md border border-border overflow-hidden bg-card">
+        <div className="rounded-md border border-border overflow-x-auto bg-card">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Code</TableHead>
                 <TableHead>Name</TableHead>
                 <TableHead>Designation</TableHead>
-                <TableHead>Department</TableHead>
-                <TableHead>Mobile</TableHead>
-                <TableHead className="text-right">Monthly</TableHead>
-                <TableHead>Joined</TableHead>
+                <TableHead>Shift</TableHead>
+                <TableHead>Pay Basis</TableHead>
+                <TableHead className="text-right">Rate / Salary</TableHead>
+                <TableHead className="text-center">Face ID</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead></TableHead>
               </TableRow>
@@ -153,77 +222,112 @@ function StaffPage() {
               {filtered.length === 0 && (
                 <TableRow><TableCell colSpan={9} className="text-center text-muted-foreground py-8">No staff</TableCell></TableRow>
               )}
-              {filtered.map((s) => (
-                <TableRow key={s.id}>
-                  <TableCell className="font-mono text-xs">{s.employee_code ?? "—"}</TableCell>
-                  <TableCell className="font-medium">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span>{s.name}</span>
-                      {isAllPropertiesMode && s.property_id && (
-                        <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
-                          {getPropertyDisplayName(s.property_id)}
+              {filtered.map((s) => {
+                const shift = s.default_shift_id ? shiftById.get(s.default_shift_id) : undefined;
+                const payAmount = s.pay_type === "daily"
+                  ? (s.daily_rate != null ? `₹${Number(s.daily_rate).toLocaleString()}/d` : "—")
+                  : s.pay_type === "hourly"
+                    ? (s.hourly_rate != null ? `₹${Number(s.hourly_rate).toLocaleString()}/h` : "—")
+                    : (s.monthly_salary != null ? `₹${Number(s.monthly_salary).toLocaleString()}/m` : "—");
+                return (
+                  <TableRow key={s.id}>
+                    <TableCell className="font-mono text-xs">{s.employee_code ?? "—"}</TableCell>
+                    <TableCell className="font-medium">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span>{s.name}</span>
+                        {isAllPropertiesMode && s.property_id && (
+                          <span className="inline-flex items-center rounded border border-gold/30 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] font-medium text-gold">
+                            {getPropertyDisplayName(s.property_id)}
+                          </span>
+                        )}
+                        {s.auth_user_id && (
+                          <span className="inline-flex items-center rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-300">
+                            ESS
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">{s.mobile ?? ""}</div>
+                    </TableCell>
+                    <TableCell>
+                      <div>{s.designation ?? "—"}</div>
+                      <div className="text-[11px] text-muted-foreground">{s.department ?? ""}</div>
+                    </TableCell>
+                    <TableCell className="text-xs">{shift?.name ?? "Default"}</TableCell>
+                    <TableCell className="text-xs uppercase">{s.pay_type ?? "monthly"}</TableCell>
+                    <TableCell className="text-right font-mono text-xs">{payAmount}</TableCell>
+                    <TableCell className="text-center">
+                      {Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0 ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400">
+                          <CheckCircle2 className="h-3 w-3" /> Enrolled
                         </span>
+                      ) : (
+                        <span className="text-[10px] text-muted-foreground">—</span>
                       )}
-                    </div>
-                  </TableCell>
-                  <TableCell>{s.designation ?? "—"}</TableCell>
-                  <TableCell>{s.department ?? "—"}</TableCell>
-                  <TableCell>{s.mobile ?? "—"}</TableCell>
-                  <TableCell className="text-right">{s.monthly_salary != null ? `₹${Number(s.monthly_salary).toLocaleString()}` : "—"}</TableCell>
-                  <TableCell className="text-xs">{s.date_of_joining ?? "—"}</TableCell>
-                  <TableCell>
-                    <span className={s.active ? "text-emerald-500 text-xs" : "text-muted-foreground text-xs"}>
-                      {s.active ? "Active" : "Inactive"}
-                    </span>
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <div className="flex justify-end gap-1">
-                      <Link to="/staff/$id/ledger" params={{ id: s.id }}>
-                        <Button variant="ghost" size="icon" title="Ledger"><BookOpen className="h-4 w-4" /></Button>
-                      </Link>
-                      {isAdmin && (
-                        <Button variant="ghost" size="icon" onClick={() => openEdit(s)} title="Edit">
-                          <Pencil className="h-4 w-4" />
-                        </Button>
-                      )}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
+                    </TableCell>
+                    <TableCell>
+                      <span className={s.active ? "text-emerald-500 text-xs" : "text-muted-foreground text-xs"}>
+                        {s.active ? "Active" : "Inactive"}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="flex justify-end gap-1">
+                        <Link to="/staff/$id/ledger" params={{ id: s.id }}>
+                          <Button variant="ghost" size="icon" title="Ledger"><BookOpen className="h-4 w-4" /></Button>
+                        </Link>
+                        {isAdmin && (
+                          <Button variant="ghost" size="icon" onClick={() => openEdit(s)} title="Edit">
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </div>
       </main>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent
-          className="max-w-2xl w-[calc(100vw-1rem)] sm:w-full max-h-[92vh] p-0 gap-0 flex flex-col"
-        >
+        <DialogContent className="max-w-3xl w-[calc(100vw-1rem)] sm:w-full max-h-[92vh] p-0 gap-0 flex flex-col">
           <DialogHeader className="px-4 sm:px-6 py-4 border-b border-border flex-shrink-0">
-            <DialogTitle>{editing ? "Edit Staff" : "Add Staff"}</DialogTitle>
+            <DialogTitle>{editing ? `Edit Staff — ${editing.name}` : "Add Staff"}</DialogTitle>
           </DialogHeader>
 
-          {editing && isAdmin && (
-            <div className="px-4 sm:px-6 pt-3 flex gap-1 border-b border-border">
-              {(["profile", "documents"] as const).map((t) => (
+          <div className="px-4 sm:px-6 pt-3 flex gap-1 border-b border-border overflow-x-auto flex-shrink-0">
+            {([
+              { id: "profile", label: "Profile & Pay" },
+              { id: "statutory", label: "Salary & Statutory" },
+              { id: "shifts", label: "Shift & Week-Offs" },
+              ...(editing && isAdmin
+                ? [
+                    { id: "face", label: "Face ID", icon: ScanFace },
+                    { id: "documents", label: "Documents", icon: FileText },
+                  ]
+                : []),
+            ] as Array<{ id: ModalTab; label: string; icon?: any }>).map((t) => {
+              const Icon = t.icon;
+              return (
                 <button
-                  key={t}
-                  onClick={() => setActiveTab(t)}
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveTab(t.id)}
                   className={
-                    "px-3 py-2 text-xs uppercase tracking-wider rounded-t-md border-b-2 transition " +
-                    (activeTab === t
+                    "px-3 py-2 text-xs uppercase tracking-wider rounded-t-md border-b-2 transition whitespace-nowrap inline-flex items-center gap-1 " +
+                    (activeTab === t.id
                       ? "border-gold text-gold"
                       : "border-transparent text-muted-foreground hover:text-foreground")
                   }
                 >
-                  {t === "profile" ? "Profile" : <span className="inline-flex items-center gap-1"><FileText className="h-3 w-3" /> Documents</span>}
+                  {Icon && <Icon className="h-3 w-3" />} {t.label}
                 </button>
-              ))}
-            </div>
-          )}
+              );
+            })}
+          </div>
 
           <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4">
-            {activeTab === "profile" || !editing ? (
+            {activeTab === "profile" && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <Field label="Employee Code">
@@ -231,14 +335,8 @@ function StaffPage() {
                   </Field>
                   {(isAllPropertiesMode || !!editing) && properties.length > 0 && (
                     <Field label="Property *">
-                      <select
-                        className={inputCls}
-                        value={resolveConcretePropertyId(form.property_id ?? activePropertyId)}
-                        onChange={(e) => setForm({ ...form, property_id: e.target.value })}
-                      >
-                        {properties.map((p) => (
-                          <option key={p.id} value={p.id}>{p.name}</option>
-                        ))}
+                      <select className={inputCls} value={formPropId} onChange={(e) => setForm({ ...form, property_id: e.target.value })}>
+                        {properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                       </select>
                     </Field>
                   )}
@@ -257,11 +355,46 @@ function StaffPage() {
                   <Field label="Date of Joining">
                     <input type="date" className={inputCls} value={form.date_of_joining ?? ""} onChange={(e) => setForm({ ...form, date_of_joining: e.target.value || null })} />
                   </Field>
-                  <Field label="Basic Salary (₹)">
-                    <input type="number" inputMode="decimal" className={inputCls} value={form.basic_salary as any ?? ""} onChange={(e) => setForm({ ...form, basic_salary: e.target.value === "" ? null : Number(e.target.value) })} />
+                  <Field label="Pay Basis">
+                    <select className={inputCls} value={form.pay_type ?? "monthly"} onChange={(e) => setForm({ ...form, pay_type: e.target.value as PayType })}>
+                      <option value="monthly">Monthly Salaried</option>
+                      <option value="daily">Daily Wage</option>
+                      <option value="hourly">Hourly Rate</option>
+                    </select>
                   </Field>
-                  <Field label="Monthly Salary (₹)">
-                    <input type="number" inputMode="decimal" className={inputCls} value={form.monthly_salary as any ?? ""} onChange={(e) => setForm({ ...form, monthly_salary: e.target.value === "" ? null : Number(e.target.value) })} />
+                  {(form.pay_type ?? "monthly") === "monthly" && (
+                    <Field label="Monthly Salary (₹)">
+                      <input type="number" inputMode="decimal" className={inputCls} value={form.monthly_salary as any ?? ""} onChange={(e) => setForm({ ...form, monthly_salary: e.target.value === "" ? null : Number(e.target.value) })} />
+                    </Field>
+                  )}
+                  {form.pay_type === "daily" && (
+                    <Field label="Daily Wage Rate (₹ / day)">
+                      <input type="number" inputMode="decimal" className={inputCls} value={form.daily_rate as any ?? ""} onChange={(e) => setForm({ ...form, daily_rate: e.target.value === "" ? null : Number(e.target.value) })} />
+                    </Field>
+                  )}
+                  {form.pay_type === "hourly" && (
+                    <Field label="Hourly Rate (₹ / hr)">
+                      <input type="number" inputMode="decimal" className={inputCls} value={form.hourly_rate as any ?? ""} onChange={(e) => setForm({ ...form, hourly_rate: e.target.value === "" ? null : Number(e.target.value) })} />
+                    </Field>
+                  )}
+                  <Field label="Link HEOS Login (Self-Service / My HR)">
+                    <select className={inputCls} value={form.auth_user_id ?? ""} onChange={(e) => setForm({ ...form, auth_user_id: e.target.value || null })}>
+                      <option value="">Not linked</option>
+                      {appUsers.map((u) => (
+                        <option key={u.id} value={u.id}>
+                          {u.display_name || u.email || u.username} ({u.role})
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                  <Field label="Bank Account Number">
+                    <input className={inputCls} value={form.bank_account_number ?? ""} onChange={(e) => setForm({ ...form, bank_account_number: e.target.value })} />
+                  </Field>
+                  <Field label="IFSC Code">
+                    <input className={inputCls} value={form.ifsc_code ?? ""} onChange={(e) => setForm({ ...form, ifsc_code: e.target.value })} />
+                  </Field>
+                  <Field label="UPI ID">
+                    <input className={inputCls} value={form.upi_id ?? ""} onChange={(e) => setForm({ ...form, upi_id: e.target.value })} />
                   </Field>
                   <label className="flex items-center gap-2 text-sm">
                     <Switch checked={!!form.food_provided} onCheckedChange={(v) => setForm({ ...form, food_provided: v })} /> Food provided
@@ -288,23 +421,269 @@ function StaffPage() {
                   </div>
                 </div>
               </>
-            ) : (
-              editing && <StaffDocumentsSection staffId={editing.id} />
             )}
+
+            {activeTab === "statutory" && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Field label="Basic Salary Component (₹)">
+                  <input type="number" className={inputCls} value={form.basic_salary as any ?? ""} onChange={(e) => setForm({ ...form, basic_salary: e.target.value === "" ? null : Number(e.target.value) })} />
+                </Field>
+                <Field label="HRA Component (₹)">
+                  <input type="number" className={inputCls} value={form.hra_amount ?? 0} onChange={(e) => setForm({ ...form, hra_amount: Number(e.target.value) || 0 })} />
+                </Field>
+                <Field label="Other Allowances (₹)">
+                  <input type="number" className={inputCls} value={form.other_allowance ?? 0} onChange={(e) => setForm({ ...form, other_allowance: Number(e.target.value) || 0 })} />
+                </Field>
+                <Field label="Professional Tax / PT (₹ / mo)">
+                  <input type="number" className={inputCls} value={form.pt_amount ?? 0} onChange={(e) => setForm({ ...form, pt_amount: Number(e.target.value) || 0 })} />
+                </Field>
+                <Field label="Monthly TDS (₹ / mo)">
+                  <input type="number" className={inputCls} value={form.tds_amount ?? 0} onChange={(e) => setForm({ ...form, tds_amount: Number(e.target.value) || 0 })} />
+                </Field>
+                <div className="sm:col-span-2 border-t border-border/50 pt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="flex items-center gap-2 text-sm sm:col-span-3">
+                    <Switch checked={!!form.pf_enabled} onCheckedChange={(v) => setForm({ ...form, pf_enabled: v })} /> Enable Provident Fund (PF)
+                  </label>
+                  {form.pf_enabled && (
+                    <>
+                      <Field label="Employee PF (%)"><input type="number" step="0.1" className={inputCls} value={form.pf_employee_pct ?? 12} onChange={(e) => setForm({ ...form, pf_employee_pct: Number(e.target.value) || 0 })} /></Field>
+                      <Field label="Employer PF (%)"><input type="number" step="0.1" className={inputCls} value={form.pf_employer_pct ?? 12} onChange={(e) => setForm({ ...form, pf_employer_pct: Number(e.target.value) || 0 })} /></Field>
+                    </>
+                  )}
+                </div>
+                <div className="sm:col-span-2 border-t border-border/50 pt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <label className="flex items-center gap-2 text-sm sm:col-span-3">
+                    <Switch checked={!!form.esi_enabled} onCheckedChange={(v) => setForm({ ...form, esi_enabled: v })} /> Enable ESI Deduction
+                  </label>
+                  {form.esi_enabled && (
+                    <>
+                      <Field label="Employee ESI (%)"><input type="number" step="0.05" className={inputCls} value={form.esi_employee_pct ?? 0.75} onChange={(e) => setForm({ ...form, esi_employee_pct: Number(e.target.value) || 0 })} /></Field>
+                      <Field label="Employer ESI (%)"><input type="number" step="0.05" className={inputCls} value={form.esi_employer_pct ?? 3.25} onChange={(e) => setForm({ ...form, esi_employer_pct: Number(e.target.value) || 0 })} /></Field>
+                    </>
+                  )}
+                </div>
+                <div className="sm:col-span-2 border-t border-border/50 pt-3 grid grid-cols-3 gap-3">
+                  <Field label="Annual Casual Leave (CL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_cl ?? 6} onChange={(e) => setForm({ ...form, leave_quota_cl: Number(e.target.value) || 0 })} /></Field>
+                  <Field label="Annual Sick Leave (SL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_sl ?? 6} onChange={(e) => setForm({ ...form, leave_quota_sl: Number(e.target.value) || 0 })} /></Field>
+                  <Field label="Annual Earned Leave (EL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_el ?? 12} onChange={(e) => setForm({ ...form, leave_quota_el: Number(e.target.value) || 0 })} /></Field>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "shifts" && (
+              <div className="space-y-4">
+                <Field label="Default Assigned Shift">
+                  <select className={inputCls} value={form.default_shift_id ?? ""} onChange={(e) => setForm({ ...form, default_shift_id: e.target.value || null })}>
+                    <option value="">Unassigned (8h standard)</option>
+                    {propShifts.map((sh) => (
+                      <option key={sh.id} value={sh.id}>
+                        {sh.name} ({sh.start_time.slice(0, 5)} – {sh.end_time.slice(0, 5)}{sh.is_overnight ? ", Overnight" : ""})
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <div className="space-y-2">
+                  <div className="text-xs uppercase tracking-wider text-muted-foreground">Scheduled Weekly Off Days (No Absent Deduction)</div>
+                  <div className="flex flex-wrap gap-2">
+                    {WEEKDAYS.map((lbl, idx) => {
+                      const active = (form.weekly_off_days ?? [0]).includes(idx);
+                      return (
+                        <button
+                          key={lbl}
+                          type="button"
+                          onClick={() => toggleFormWeekOff(idx)}
+                          className={
+                            "px-3 py-1.5 rounded-md text-xs border transition " +
+                            (active ? "bg-gold/20 border-gold/40 text-gold font-medium" : "border-border text-muted-foreground")
+                          }
+                        >
+                          {lbl}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-sm pt-2">
+                  <Switch checked={!!form.alternate_week_off} onCheckedChange={(v) => setForm({ ...form, alternate_week_off: v })} />
+                  Alternate Saturdays Off (2nd & 4th Saturday)
+                </label>
+              </div>
+            )}
+
+            {activeTab === "face" && editing && (
+              <FaceEnrollmentPanel
+                staff={editing}
+                onChanged={(updated) => {
+                  setEditing(updated);
+                  qc.invalidateQueries({ queryKey: ["staff-hr"] });
+                  qc.invalidateQueries({ queryKey: ["staff-hr-active"] });
+                }}
+              />
+            )}
+
+            {activeTab === "documents" && editing && <StaffDocumentsSection staffId={editing.id} />}
           </div>
 
           <DialogFooter className="px-4 sm:px-6 py-3 border-t border-border bg-background flex-shrink-0 sticky bottom-0 gap-2">
             <Button variant="outline" onClick={() => setOpen(false)} className="flex-1 sm:flex-none">Cancel</Button>
-            <Button
-              onClick={() => save.mutate()}
-              disabled={save.isPending || activeTab === "documents"}
-              className="flex-1 sm:flex-none"
-            >
-              {save.isPending ? "Saving..." : (editing ? "Update" : "Add")}
-            </Button>
+            {activeTab !== "documents" && activeTab !== "face" && (
+              <Button onClick={() => save.mutate()} disabled={save.isPending} className="flex-1 sm:flex-none">
+                {save.isPending ? "Saving..." : (editing ? "Update" : "Add")}
+              </Button>
+            )}
           </DialogFooter>
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+function FaceEnrollmentPanel({ staff, onChanged }: { staff: StaffHrRow; onChanged: (s: StaffHrRow) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [camActive, setCamActive] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+
+  const isEnrolled = Array.isArray(staff.face_descriptor) && staff.face_descriptor.length > 0;
+
+  async function loadExistingPreview() {
+    if (!staff.face_photo_path) return;
+    try {
+      const url = await signedKioskMediaUrl(staff.face_photo_path);
+      setPreviewUrl(url);
+    } catch { /* ignore */ }
+  }
+
+  async function handleFileEnroll(file: File) {
+    setBusy(true);
+    try {
+      const descriptor = await extractFaceDescriptorFromImageFile(file, "/models/face-api");
+      const res = await enrollStaffFace({
+        staffId: staff.id,
+        staffName: staff.name,
+        propertyId: staff.property_id,
+        photoFile: file,
+        descriptor,
+      });
+      toast.success(`Face ID enrolled for ${staff.name}`);
+      onChanged({ ...staff, face_descriptor: descriptor, ...res });
+    } catch (e: any) {
+      toast.error(e?.message ?? "Face enrollment failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startCamera() {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast.error("Camera not supported in this browser");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
+      streamRef.current = stream;
+      setCamActive(true);
+      setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play();
+        }
+      }, 50);
+    } catch (e: any) {
+      toast.error(e?.message ?? "Camera permission denied");
+    }
+  }
+
+  function stopCamera() {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    setCamActive(false);
+  }
+
+  async function captureAndEnroll() {
+    if (!videoRef.current) return;
+    const file = await captureVideoFrameAsFile(videoRef.current, `enroll_${staff.id}.jpg`);
+    if (!file) return;
+    stopCamera();
+    await handleFileEnroll(file);
+  }
+
+  async function handleClear() {
+    setBusy(true);
+    try {
+      await clearStaffFace(staff.id, staff.name, staff.face_photo_path);
+      setPreviewUrl(null);
+      toast.success("Cleared Face ID");
+      onChanged({ ...staff, face_descriptor: null, face_photo_path: null, face_enrolled_at: null });
+    } catch (e: any) {
+      toast.error(e?.message ?? "Failed to clear");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-lg border border-border bg-muted/30 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="font-medium text-sm flex items-center gap-2">
+            <ScanFace className="h-4 w-4 text-gold" />
+            {isEnrolled ? "Face ID Enrolled" : "Face ID Not Enrolled"}
+          </div>
+          <div className="text-xs text-muted-foreground mt-0.5">
+            {isEnrolled
+              ? `Enrolled ${staff.face_enrolled_at ? new Date(staff.face_enrolled_at).toLocaleString() : ""} · Ready for PagarBook Lens Kiosk`
+              : "Upload a front-facing portrait photo or capture from webcam."}
+          </div>
+        </div>
+        <div className="flex gap-2">
+          {staff.face_photo_path && !previewUrl && (
+            <Button variant="outline" size="sm" onClick={() => void loadExistingPreview()}>View Photo</Button>
+          )}
+          {isEnrolled && (
+            <Button variant="outline" size="sm" onClick={() => void handleClear()} disabled={busy}>
+              <Trash2 className="h-3.5 w-3.5 text-red-400" /> Clear
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {previewUrl && (
+        <img src={previewUrl} alt="Enrolled reference" className="w-36 h-36 object-cover rounded-lg border border-border" />
+      )}
+
+      {camActive ? (
+        <div className="space-y-2">
+          <video ref={videoRef} playsInline muted className="w-full max-w-sm rounded-lg border border-border scale-x-[-1]" />
+          <div className="flex gap-2">
+            <Button onClick={() => void captureAndEnroll()} disabled={busy}>
+              {busy ? "Processing..." : "Capture & Enroll Face"}
+            </Button>
+            <Button variant="outline" onClick={stopCamera}>Cancel</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap gap-3">
+          <Button type="button" variant="outline" onClick={() => void startCamera()} disabled={busy}>
+            <Camera className="h-4 w-4" /> Capture via Camera
+          </Button>
+          <label className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm cursor-pointer hover:border-gold/50">
+            <Upload className="h-4 w-4 text-gold" />
+            <span>{busy ? "Detecting Face..." : "Upload Portrait Photo"}</span>
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              disabled={busy}
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void handleFileEnroll(f);
+              }}
+            />
+          </label>
+        </div>
+      )}
     </div>
   );
 }

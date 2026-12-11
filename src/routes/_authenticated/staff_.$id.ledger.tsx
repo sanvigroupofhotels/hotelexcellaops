@@ -97,7 +97,7 @@ function LedgerPage() {
       <Topbar title={staff ? `${staff.name} · Ledger` : "Employee Ledger"} subtitle={staff?.designation ?? ""} />
       <main className="p-4 md:p-6 max-w-5xl mx-auto space-y-4">
         <div className="flex flex-wrap items-center gap-2 justify-between">
-          <Link to="/staff"><Button variant="ghost" size="sm"><ChevronLeft className="h-4 w-4" /> Back to Staff</Button></Link>
+          <Link to="/staff-management/master"><Button variant="ghost" size="sm"><ChevronLeft className="h-4 w-4" /> Back to Staff Master</Button></Link>
           <div className="flex items-center gap-2 text-xs">
             <label className="flex items-center gap-1">From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} className="bg-input/60 border border-border rounded-md px-2 py-1" /></label>
             <label className="flex items-center gap-1">To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} className="bg-input/60 border border-border rounded-md px-2 py-1" /></label>
