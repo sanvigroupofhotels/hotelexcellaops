@@ -320,6 +320,11 @@ function QuickBookingPage() {
   const [advanceAmount, setAdvanceAmount] = useState(0);
   const { modes: paymentModes } = usePaymentModes();
   const [paymentMode, setPaymentMode] = useState("Cash");
+  useEffect(() => {
+    if (paymentModes.length > 0 && !paymentModes.includes(paymentMode)) {
+      setPaymentMode(paymentModes[0]);
+    }
+  }, [paymentModes, paymentMode]);
 
   // ---- Validation guard rails ----
   const errors = useMemo(() => {

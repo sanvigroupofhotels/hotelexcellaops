@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { AdminOnly } from "@/components/admin-only";
 import { listMasterData, createMasterData, updateMasterData, deleteMasterData, type MasterDataRow } from "@/lib/master-data-api";
+import { PAYMENT_MODE_ROLE_OPTIONS } from "@/lib/payment-mode-policy";
 import { getPaymentSettings, setPaymentSettings, DEFAULT_PAYMENT_SETTINGS, type PaymentSettings } from "@/lib/app-settings-api";
 import { listExpenseTypes, createExpenseType, updateExpenseType } from "@/lib/cash-api";
 import { listComplaintCategories, createComplaintCategory, updateComplaintCategory } from "@/lib/complaints-api";
@@ -207,9 +208,18 @@ function CategoryEditor({ category, title, placeholder }: { category: string; ti
     onError: (e: any) => toast.error(e.message),
   });
 
+  const isPaymentMethod = category === "payment_method";
+
   return (
     <div className="luxe-card rounded-xl p-4 md:p-5 space-y-4">
-      <h3 className="font-display text-lg md:text-xl">{title}</h3>
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 className="font-display text-lg md:text-xl">{title}</h3>
+        {isPaymentMethod && (
+          <span className="text-[11px] text-muted-foreground">
+            Super Admin (<span className="text-gold">shobhan.india@gmail.com</span>) always has access to all modes.
+          </span>
+        )}
+      </div>
 
       <div className="flex flex-col sm:flex-row gap-2">
         <input className={inputCls} placeholder={placeholder ?? "New entry"} value={newLabel}
@@ -226,22 +236,77 @@ function CategoryEditor({ category, title, placeholder }: { category: string; ti
       ) : (
         <div className="rounded-md border border-border divide-y divide-border">
           {rows.length === 0 && <div className="p-4 text-xs text-muted-foreground text-center">No entries yet.</div>}
-          {rows.map((r) => (
-            <div key={r.id} className="p-2.5 flex flex-wrap items-center gap-2">
-              <input className="flex-1 min-w-[180px] bg-input/60 border border-border rounded-md px-2 py-1.5 text-sm" defaultValue={r.label}
-                onBlur={(e) => { if (e.target.value !== r.label) update.mutate({ id: r.id, patch: { label: e.target.value } }); }} />
-              <input type="text" inputMode="numeric" pattern="[0-9]*" className="w-16 bg-input/60 border border-border rounded-md px-2 py-1.5 text-xs" defaultValue={r.sort_order}
-                onBlur={(e) => { const raw = e.target.value.replace(/[^0-9]/g, ""); const v = raw === "" ? 0 : Number(raw); e.target.value = String(v); if (v !== r.sort_order) update.mutate({ id: r.id, patch: { sort_order: v } }); }} title="Sort order" />
-              <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <input type="checkbox" className="h-4 w-4 accent-gold" checked={r.active} onChange={(e) => update.mutate({ id: r.id, patch: { active: e.target.checked } })} />
-                Active
-              </label>
-              <button onClick={() => { if (confirm("Delete this entry?")) del.mutate(r.id); }}
-                className="p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive">
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ))}
+          {rows.map((r) => {
+            const currentRoles = r.allowed_roles ?? [];
+            return (
+              <div key={r.id} className="p-2.5 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input className="flex-1 min-w-[180px] bg-input/60 border border-border rounded-md px-2 py-1.5 text-sm" defaultValue={r.label}
+                    onBlur={(e) => { if (e.target.value !== r.label) update.mutate({ id: r.id, patch: { label: e.target.value } }); }} />
+                  <input type="text" inputMode="numeric" pattern="[0-9]*" className="w-16 bg-input/60 border border-border rounded-md px-2 py-1.5 text-xs" defaultValue={r.sort_order}
+                    onBlur={(e) => { const raw = e.target.value.replace(/[^0-9]/g, ""); const v = raw === "" ? 0 : Number(raw); e.target.value = String(v); if (v !== r.sort_order) update.mutate({ id: r.id, patch: { sort_order: v } }); }} title="Sort order" />
+                  <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                    <input type="checkbox" className="h-4 w-4 accent-gold" checked={r.active} onChange={(e) => update.mutate({ id: r.id, patch: { active: e.target.checked } })} />
+                    Active
+                  </label>
+                  <button onClick={() => { if (confirm("Delete this entry?")) del.mutate(r.id); }}
+                    className="p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive">
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {isPaymentMethod && (
+                  <div className="pl-1 pt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="text-muted-foreground uppercase tracking-wider text-[10px]">Allowed Roles:</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {PAYMENT_MODE_ROLE_OPTIONS.map((opt) => {
+                        const enabled = currentRoles.includes(opt.value);
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => {
+                              const next = enabled
+                                ? currentRoles.filter((role) => role !== opt.value)
+                                : [...currentRoles, opt.value];
+                              update.mutate({ id: r.id, patch: { allowed_roles: next } });
+                            }}
+                            className={cn(
+                              "rounded-full border px-2.5 py-0.5 text-[11px] transition",
+                              enabled
+                                ? "border-gold/60 bg-gold-soft text-gold font-medium"
+                                : "border-border bg-card text-muted-foreground hover:text-foreground",
+                            )}
+                          >
+                            {opt.label} ({opt.value})
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <input
+                      type="text"
+                      defaultValue={(r.allowed_user_emails ?? []).join(", ")}
+                      placeholder="Allowed user emails (comma-separated)"
+                      onBlur={(e) => {
+                        const nextEmails = e.target.value
+                          .split(",")
+                          .map((s) => s.trim().toLowerCase())
+                          .filter(Boolean);
+                        const prev = (r.allowed_user_emails ?? []).join(", ");
+                        if (nextEmails.join(", ") !== prev) {
+                          update.mutate({
+                            id: r.id,
+                            patch: { allowed_user_emails: nextEmails.length > 0 ? nextEmails : null },
+                          });
+                        }
+                      }}
+                      className="flex-1 min-w-[210px] bg-input/40 border border-border rounded px-2 py-1 text-[11px]"
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

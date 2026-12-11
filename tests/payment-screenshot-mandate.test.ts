@@ -28,6 +28,20 @@ vi.mock("@/integrations/supabase/client", () => ({
           },
         };
       }
+      if (table === "user_roles") {
+        return {
+          select: () => ({
+            eq: async () => ({ data: [{ role: "fo_staff" }], error: null }),
+          }),
+        };
+      }
+      if (table === "master_data") {
+        return {
+          select: () => ({
+            eq: async () => ({ data: [], error: null }),
+          }),
+        };
+      }
       return {
         select: () => ({
           eq: () => ({

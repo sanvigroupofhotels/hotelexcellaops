@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listStaff } from "@/lib/cash-api";
 import { supabase } from "@/integrations/supabase/client";
@@ -43,10 +43,15 @@ export function AddBookingPaymentModal({
   const activeUser = fetchedUser ?? authCtxUser;
   const isSuperAdmin = isSuperAdminPaymentExempt(activeUser?.email);
   const currentStaff = useCurrentStaff();
-  const { modes: paymentModes } = usePaymentModes();
+  const { modes: paymentModes } = usePaymentModes({ purpose: isEdit ? "reporting" : "collection" });
 
   const [amount, setAmount] = useState<number>(payment ? Number(payment.amount) : Math.max(0, maxAmount));
   const [mode, setMode] = useState<string>(payment?.payment_mode ?? paymentModes[0] ?? PAYMENT_MODES[0]);
+  useEffect(() => {
+    if (!isEdit && paymentModes.length > 0 && !paymentModes.includes(mode)) {
+      setMode(paymentModes[0]);
+    }
+  }, [isEdit, paymentModes, mode]);
   void currentStaff;
   // Collector must be explicitly chosen (staff or owner who physically received it).
   const [collectedBy, setCollectedBy] = useState<string>(payment?.collected_by ?? "");

@@ -9,6 +9,8 @@ export interface MasterDataRow {
   label: string;
   sort_order: number;
   active: boolean;
+  allowed_roles?: string[] | null;
+  allowed_user_emails?: string[] | null;
   created_at: string;
   updated_at: string;
 }
@@ -21,12 +23,23 @@ export async function listMasterData(category?: MasterCategory | string): Promis
   return (data ?? []) as unknown as MasterDataRow[];
 }
 
-export async function createMasterData(input: { category: string; value: string; label: string; sort_order?: number; active?: boolean }) {
+export async function createMasterData(input: {
+  category: string;
+  value: string;
+  label: string;
+  sort_order?: number;
+  active?: boolean;
+  allowed_roles?: string[] | null;
+  allowed_user_emails?: string[] | null;
+}) {
   const { error } = await supabase.from("master_data" as any).insert(input as any);
   if (error) throw error;
 }
 
-export async function updateMasterData(id: string, patch: Partial<Pick<MasterDataRow, "label" | "sort_order" | "active">>) {
+export async function updateMasterData(
+  id: string,
+  patch: Partial<Pick<MasterDataRow, "label" | "sort_order" | "active" | "allowed_roles" | "allowed_user_emails">>,
+) {
   const { error } = await supabase.from("master_data" as any).update(patch as any).eq("id", id);
   if (error) throw error;
 }
