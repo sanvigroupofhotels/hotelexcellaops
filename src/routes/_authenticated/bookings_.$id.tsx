@@ -129,7 +129,7 @@ function BookingDetail() {
   const currentStaff = useCurrentStaff();
   // UAT-028: Payment Mode dropdowns everywhere read from the same shared
   // hook (Master Data → Finance → Payment Modes).
-  const { modes: paymentModes } = usePaymentModes();
+  const { modes: paymentModes } = usePaymentModes({ purpose: "reporting" });
   useRealtimeInvalidate(["bookings"], [["booking", id], "bookings"], `booking-${id}`);
 
   const { data: b, isLoading } = useQuery({ queryKey: ["booking", id], queryFn: () => getBooking(id) });

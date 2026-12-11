@@ -2,6 +2,9 @@ import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
 import { logActivity } from "@/lib/activity-log";
 import { compressUploadImage } from "@/lib/compress-upload-image";
+import { isAuditSuperAdminEmail } from "@/lib/audit-admin-policy";
+import { isPaymentModePermittedForUser } from "@/lib/payment-mode-policy";
+import type { MasterDataRow } from "@/lib/master-data-api";
 
 
 export const PAYMENT_MODES = ["Cash", "UPI", "Bank Transfer", "Card", "Hotelzify", "OTA"] as const;
@@ -89,6 +92,26 @@ export async function createBookingPayment(input: BookingPaymentInput) {
       ocrImagePath: input.ocr_image_path,
       isRefund: input.is_refund,
     });
+  }
+  if (!input.is_refund && !isAuditSuperAdminEmail(user.email)) {
+    const [{ data: roleRows }, { data: modeRows }] = await Promise.all([
+      supabase.from("user_roles").select("role").eq("user_id", user.id),
+      supabase
+        .from("master_data" as any)
+        .select("label,value,active,allowed_roles,allowed_user_emails")
+        .eq("category", "payment_method"),
+    ]);
+    const userRoles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => r.role);
+    const permitted = isPaymentModePermittedForUser({
+      mode: input.payment_mode,
+      rows: (modeRows ?? []) as unknown as MasterDataRow[],
+      fallbackModes: PAYMENT_MODES,
+      userEmail: user.email ?? null,
+      userRoles,
+    });
+    if (!permitted) {
+      throw new Error(`Payment mode "${input.payment_mode}" is not permitted for your role.`);
+    }
   }
   const row: any = {
     booking_id: input.booking_id,

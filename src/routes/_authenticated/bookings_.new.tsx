@@ -96,6 +96,11 @@ function NewBooking() {
   const [advancePaid, setAdvancePaid] = useState<number>(0);
   const { modes: paymentModes } = usePaymentModes();
   const [paymentMethod, setPaymentMethod] = useState<string>("Cash");
+  useEffect(() => {
+    if (paymentModes.length > 0 && !paymentModes.includes(paymentMethod)) {
+      setPaymentMethod(paymentModes[0]);
+    }
+  }, [paymentModes, paymentMethod]);
   const [linkedCustomerId, setLinkedCustomerId] = useState<string | null>(customerId ?? null);
   const [matchedCustomer, setMatchedCustomer] = useState<CustomerRow | null>(null);
   const [forceNew, setForceNew] = useState(false);
