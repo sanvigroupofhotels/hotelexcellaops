@@ -29,6 +29,9 @@ export function resolveNotificationRoute(n: NotificationLike): string {
   if (m.unverified === true) {
     return "/reporting/payments?filter=unverified";
   }
+  if (typeof m.url === "string" && m.url.startsWith("/")) {
+    return m.url;
+  }
   if (m.source_channel === "WhatsApp" && NULLISH(m.lead_id) && !NULLISH(m.booking_id) && !NULLISH(m.draft_booking_id)) {
     return "/whatsapp-inbox";
   }
@@ -64,6 +67,10 @@ export function resolveNotificationRoute(n: NotificationLike): string {
       return "/operations/food-orders";
     case "food_kot":
       return "/kitchen";
+    case "kitchen":
+      return NULLISH(n.entity_id)
+        ? `/menu?kitchen=${n.entity_id}&status=pending`
+        : "/menu";
   }
 
   // 4. Customer profile via metadata (e.g. abandoned lead with customer)

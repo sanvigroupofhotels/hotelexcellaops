@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -73,12 +73,18 @@ function MenuMasterPage() {
   const { activeProperty } = useProperty();
   const { isAdmin, isKitchen } = useUserRole();
   const { data: assignedKitchenId } = useAssignedKitchenId();
+  const searchParams = useSearch({ strict: false }) as { kitchen?: string; status?: string } | undefined;
 
   const effectivePropertyId = propertyId === "all" ? "hotel-excella" : propertyId;
-  const [selectedKitchenId, setSelectedKitchenId] = useState<string>("");
+  const [selectedKitchenId, setSelectedKitchenId] = useState<string>(searchParams?.kitchen ?? "");
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState("All");
-  const [pendingOnly, setPendingOnly] = useState(false);
+  const [pendingOnly, setPendingOnly] = useState(searchParams?.status === "pending");
+
+  useEffect(() => {
+    if (searchParams?.kitchen) setSelectedKitchenId(searchParams.kitchen);
+    if (searchParams?.status === "pending") setPendingOnly(true);
+  }, [searchParams?.kitchen, searchParams?.status]);
 
   const [kitchenModalOpen, setKitchenModalOpen] = useState(false);
   const [editingKitchen, setEditingKitchen] = useState<KitchenRow | null>(null);
@@ -812,6 +818,7 @@ function DishModal({
         id: initial?.id,
         property_id: propertyId,
         kitchen_id: kitchen.id,
+        kitchen_name: kitchen.name,
         name,
         category,
         dietary_type: dietary,

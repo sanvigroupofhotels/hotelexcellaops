@@ -238,7 +238,7 @@ export function FoodOrderNotificationActions({
             ) : (
               <Receipt className="h-3 w-3 text-gold" />
             )}
-            Post to Room Folio
+            {order.booking_id ? "Post to Room Folio" : "Link to Room Folio"}
           </button>
         )}
 

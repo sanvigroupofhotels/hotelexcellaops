@@ -292,6 +292,11 @@ function FoodOrdersOperationsPage() {
                             <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase text-muted-foreground">
                               {o.source}
                             </span>
+                            {o.booking_id === null && o.folio_charge_id === null && o.status !== "cancelled" && (
+                              <span className="rounded-full border border-amber-500/50 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                ⚠️ Collect on Delivery (Unbilled)
+                              </span>
+                            )}
                             {propertyId === "all" && (
                               <span className="rounded-full border border-gold/30 bg-gold-soft/30 px-2 py-0.5 text-[10px] text-gold">
                                 {propName}
