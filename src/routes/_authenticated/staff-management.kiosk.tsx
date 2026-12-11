@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { Camera, CheckCircle2, MapPin, ScanFace, ShieldAlert, UserCheck } from "lucide-react";
+import { Camera, CheckCircle2, Eye, MapPin, ScanFace, ShieldAlert, ShieldCheck, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { PermissionGate } from "@/components/permission-gate";
 import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
@@ -21,10 +21,13 @@ import {
   captureVideoFrameAsFile,
   DEFAULT_FACE_MATCH_THRESHOLD,
   ensureFaceModelsLoaded,
-  extractFaceDescriptorFromVideo,
+  evaluateLivenessSession,
+  extractFaceFrameWithLandmarksFromVideo,
   findBestFaceMatch,
   type FaceCandidate,
   type FaceMatchResult,
+  type LivenessEvaluation,
+  type LivenessSample,
 } from "@/lib/face-recognition";
 
 export const Route = createFileRoute("/_authenticated/staff-management/kiosk")({
@@ -48,6 +51,8 @@ function FaceKioskPage() {
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const livenessSamplesRef = useRef<LivenessSample[]>([]);
+  const lastMatchedIdRef = useRef<string | null>(null);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [modelsReady, setModelsReady] = useState(false);
@@ -55,6 +60,7 @@ function FaceKioskPage() {
   const [autoScan, setAutoScan] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [matched, setMatched] = useState<FaceMatchResult | null>(null);
+  const [liveness, setLiveness] = useState<LivenessEvaluation | null>(null);
   const [gps, setGps] = useState<{ lat: number; lng: number; distanceMeters: number | null; verified: boolean } | null>(null);
   const [manualStaffId, setManualStaffId] = useState("");
   const [lastConfirmation, setLastConfirmation] = useState<{
@@ -166,18 +172,48 @@ function FaceKioskPage() {
     );
   }, [hrSettings.geo_fence_enabled, hrSettings.property_lat, hrSettings.property_lng, hrSettings.geo_radius_meters]);
 
+  const livenessRequired = hrSettings.liveness_required ?? true;
+  const matchThreshold = hrSettings.face_match_threshold || DEFAULT_FACE_MATCH_THRESHOLD;
+
   async function scanOnce() {
     if (!videoRef.current || !cameraReady || !modelsReady || candidates.length === 0 || scanning) return;
     setScanning(true);
     try {
-      const desc = await extractFaceDescriptorFromVideo(videoRef.current);
-      if (!desc) {
+      const frame = await extractFaceFrameWithLandmarksFromVideo(videoRef.current);
+      if (!frame) {
         setMatched(null);
+        livenessSamplesRef.current = [];
+        lastMatchedIdRef.current = null;
+        setLiveness(null);
         return;
       }
-      const threshold = hrSettings.face_match_threshold || DEFAULT_FACE_MATCH_THRESHOLD;
-      const best = findBestFaceMatch(desc, candidates, threshold);
+
+      const best = findBestFaceMatch(frame.descriptor, candidates, matchThreshold);
       setMatched(best);
+
+      if (!best) {
+        livenessSamplesRef.current = [];
+        lastMatchedIdRef.current = null;
+        setLiveness(null);
+        return;
+      }
+
+      if (lastMatchedIdRef.current !== best.staffId) {
+        livenessSamplesRef.current = [];
+        lastMatchedIdRef.current = best.staffId;
+      }
+
+      const now = Date.now();
+      const recent = livenessSamplesRef.current.filter((s) => now - s.timestamp <= 4500);
+      recent.push({ ear: frame.ear, landmarks: frame.landmarks, timestamp: now });
+      livenessSamplesRef.current = recent.slice(-8);
+
+      const liveEval = evaluateLivenessSession(livenessSamplesRef.current, {
+        earThreshold: hrSettings.liveness_ear_threshold ?? 0.21,
+        motionMin: hrSettings.liveness_motion_min ?? 0.015,
+        minFrames: 3,
+      });
+      setLiveness(liveEval);
     } catch {
       // ignore transient frame read errors
     } finally {
@@ -189,12 +225,15 @@ function FaceKioskPage() {
     if (!autoScan || !cameraReady || !modelsReady || candidates.length === 0) return;
     const timer = setInterval(() => {
       void scanOnce();
-    }, 1100);
+    }, 650);
     return () => clearInterval(timer);
   });
 
   const confirmPunch = useMutation({
     mutationFn: async (opts: { staffRow: StaffHrRow; method: "kiosk_face" | "manual"; distance?: number | null }) => {
+      if (opts.method === "kiosk_face" && livenessRequired && !liveness?.passed) {
+        throw new Error("Liveness check not yet passed — blink once or move slightly in front of camera");
+      }
       if (hrSettings.geo_fence_enabled && gps && !gps.verified) {
         throw new Error(`Outside property geo-fence (${gps.distanceMeters}m > ${hrSettings.geo_radius_meters}m allowed)`);
       }
@@ -228,6 +267,9 @@ function FaceKioskPage() {
       setLastConfirmation({ name: res.name, direction: res.direction, time: res.time, lateMinutes: res.lateMinutes });
       toast.success(`${res.name} clocked ${res.direction.toUpperCase()} at ${res.time}`);
       setMatched(null);
+      setLiveness(null);
+      livenessSamplesRef.current = [];
+      lastMatchedIdRef.current = null;
       setManualStaffId("");
       qc.invalidateQueries({ queryKey: ["attendance"] });
     },
@@ -237,10 +279,11 @@ function FaceKioskPage() {
   const matchedStaff = matched ? staffById.get(matched.staffId) : null;
   const matchedExisting = matchedStaff ? attByStaffId.get(matchedStaff.id) : null;
   const nextDirection = matchedExisting?.check_in_time && !matchedExisting?.check_out_time ? "Clock Out" : "Clock In";
+  const canConfirmFace = !!matchedStaff && (!livenessRequired || !!liveness?.passed);
 
   return (
     <div className="min-h-screen">
-      <Topbar title="Face Attendance Kiosk" subtitle="PagarBook Lens style contactless AI check-in & check-out" />
+      <Topbar title="Face Attendance Kiosk" subtitle="PagarBook Lens contactless AI check-in with live anti-spoofing" />
       <main className="p-4 md:p-6 max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Live Camera Scanner */}
         <div className="lg:col-span-7 space-y-4">
@@ -250,7 +293,11 @@ function FaceKioskPage() {
                 <ScanFace className="h-5 w-5 text-gold" />
                 <span className="font-display text-lg">Live Recognition Terminal</span>
               </div>
-              <div className="flex items-center gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border">
+                  <Eye className="h-3 w-3 text-gold" />
+                  {livenessRequired ? "Liveness ON" : "Liveness OFF"} · Tol {matchThreshold.toFixed(2)}
+                </span>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border">
                   <MapPin className="h-3 w-3 text-gold" />
                   {gps
@@ -278,8 +325,21 @@ function FaceKioskPage() {
               {matched && matchedStaff && (
                 <div className="absolute bottom-3 left-3 right-3 rounded-lg bg-background/90 backdrop-blur border border-gold/50 p-3 flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs text-emerald-400 font-medium flex items-center gap-1">
-                      <CheckCircle2 className="h-3.5 w-3.5" /> Face Matched ({matched.confidencePct}% match)
+                    <div className="text-xs text-emerald-400 font-medium flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center gap-1">
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Face Matched ({matched.confidencePct}%)
+                      </span>
+                      {livenessRequired && (
+                        liveness?.passed ? (
+                          <span className="inline-flex items-center gap-1 text-emerald-300 bg-emerald-500/20 px-1.5 py-0.5 rounded text-[10px]">
+                            <ShieldCheck className="h-3 w-3" /> Live ({liveness.reason})
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-amber-300 bg-amber-500/20 px-1.5 py-0.5 rounded text-[10px]">
+                            Blink or move slightly ({livenessSamplesRef.current.length}/3 frames)
+                          </span>
+                        )
+                      )}
                     </div>
                     <div className="font-display text-lg">{matchedStaff.name}</div>
                     <div className="text-[11px] text-muted-foreground">
@@ -289,7 +349,7 @@ function FaceKioskPage() {
                   </div>
                   <Button
                     onClick={() => confirmPunch.mutate({ staffRow: matchedStaff, method: "kiosk_face", distance: matched.distance })}
-                    disabled={confirmPunch.isPending}
+                    disabled={!canConfirmFace || confirmPunch.isPending}
                   >
                     <UserCheck className="h-4 w-4" /> Confirm {nextDirection}
                   </Button>

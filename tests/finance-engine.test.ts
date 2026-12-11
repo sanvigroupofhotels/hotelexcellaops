@@ -506,8 +506,10 @@ describe("Finance Engine — Migration & Permissions Contract", () => {
     const journal = JSON.parse(
       readFileSync(resolve(root, "drizzle/migrations/meta/_journal.json"), "utf8"),
     );
-    const lastEntry = journal.entries[journal.entries.length - 1];
-    expect(lastEntry.tag).toBe("0051_finance_engine_phase_1");
+    const entry = journal.entries.find(
+      (e: { tag: string }) => e.tag === "0051_finance_engine_phase_1",
+    );
+    expect(entry?.tag).toBe("0051_finance_engine_phase_1");
 
     const sql = readFileSync(
       resolve(root, "drizzle/migrations/0051_finance_engine_phase_1.sql"),

@@ -801,3 +801,228 @@ export function buildMusterRollMap(opts: {
   }
   return out;
 }
+
+// ---------- Month-End Payroll Finalization & Locks ----------
+export interface PayrollMonthLockRow {
+  id: string;
+  property_id: string;
+  month: string;
+  status: "open" | "locked";
+  locked_by: string | null;
+  locked_by_name: string | null;
+  locked_at: string;
+  reopened_by: string | null;
+  reopened_by_name: string | null;
+  reopened_at: string | null;
+  reopen_reason: string | null;
+  snapshot_totals: Record<string, any>;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function getPayrollMonthLock(
+  propertyId: string | null | undefined,
+  month: string,
+  client: Db = supabase,
+): Promise<PayrollMonthLockRow | null> {
+  const concrete = resolveConcretePropertyId(propertyId);
+  const { data, error } = await client
+    .from("payroll_month_locks" as any)
+    .select("*")
+    .eq("property_id", concrete)
+    .eq("month", month)
+    .maybeSingle();
+  if (error) throw error;
+  return (data ?? null) as unknown as PayrollMonthLockRow | null;
+}
+
+export async function finalizePayrollMonth(opts: {
+  propertyId: string;
+  month: string;
+  snapshotTotals: Record<string, any>;
+}): Promise<PayrollMonthLockRow> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not signed in");
+  const concrete = resolveConcretePropertyId(opts.propertyId);
+  const actorName = (user.user_metadata as any)?.display_name || user.email || null;
+  const nowIso = new Date().toISOString();
+
+  const { data, error } = await supabase
+    .from("payroll_month_locks" as any)
+    .upsert(
+      {
+        property_id: concrete,
+        month: opts.month,
+        status: "locked",
+        locked_by: user.id,
+        locked_by_name: actorName,
+        locked_at: nowIso,
+        reopen_reason: null,
+        snapshot_totals: opts.snapshotTotals,
+      } as any,
+      { onConflict: "property_id,month" } as any,
+    )
+    .select()
+    .single();
+  if (error) throw error;
+
+  await logActivity({
+    page: "/staff-management/salary",
+    action: "staff_payroll_month_locked",
+    entity_type: "payroll_month_lock",
+    entity_id: (data as any)?.id ?? null,
+    summary: `Finalized & locked payroll for ${opts.month}`,
+    property_id: concrete,
+    metadata: opts.snapshotTotals,
+  });
+
+  return data as unknown as PayrollMonthLockRow;
+}
+
+export async function reopenPayrollMonth(opts: {
+  lockId: string;
+  propertyId: string;
+  month: string;
+  reason: string;
+}): Promise<PayrollMonthLockRow> {
+  if (!opts.reason.trim()) throw new Error("A reopen reason is required");
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not signed in");
+  const actorName = (user.user_metadata as any)?.display_name || user.email || null;
+
+  const { data, error } = await supabase
+    .from("payroll_month_locks" as any)
+    .update({
+      status: "open",
+      reopened_by: user.id,
+      reopened_by_name: actorName,
+      reopened_at: new Date().toISOString(),
+      reopen_reason: opts.reason.trim(),
+    } as any)
+    .eq("id", opts.lockId)
+    .select()
+    .single();
+  if (error) throw error;
+
+  await logActivity({
+    page: "/staff-management/salary",
+    action: "staff_payroll_month_reopened",
+    entity_type: "payroll_month_lock",
+    entity_id: opts.lockId,
+    summary: `Reopened payroll for ${opts.month}: ${opts.reason.trim()}`,
+    property_id: opts.propertyId,
+  });
+
+  return data as unknown as PayrollMonthLockRow;
+}
+
+export async function markPayslipSharedAt(staffId: string, month: string): Promise<void> {
+  const { error } = await supabase
+    .from("salary_payments" as any)
+    .update({ payslip_shared_at: new Date().toISOString() } as any)
+    .eq("staff_id", staffId)
+    .eq("month", month);
+  if (error) throw error;
+}
+
+// ---------- PagarBook CSV Bulk Migration ----------
+export interface PagarBookImportRowInput {
+  action: "create" | "update" | "error";
+  matchedStaffId: string | null;
+  employee_code: string | null;
+  name: string;
+  mobile: string | null;
+  designation: string | null;
+  department: string | null;
+  date_of_joining: string | null;
+  pay_type: PayType;
+  basic_salary: number | null;
+  monthly_salary: number | null;
+  daily_rate: number | null;
+  hourly_rate: number | null;
+  hra_amount: number;
+  other_allowance: number;
+  opening_advance: number;
+  bank_account_number: string | null;
+  ifsc_code: string | null;
+  upi_id: string | null;
+}
+
+export async function importPagarBookStaffBatch(opts: {
+  propertyId: string;
+  rows: PagarBookImportRowInput[];
+  importOpeningAdvances: boolean;
+}): Promise<{ created: number; updated: number; advancesCreated: number }> {
+  const concrete = resolveConcretePropertyId(opts.propertyId);
+  const validRows = opts.rows.filter((r) => r.action === "create" || r.action === "update");
+  let created = 0;
+  let updated = 0;
+  let advancesCreated = 0;
+
+  const existingAdvances = opts.importOpeningAdvances
+    ? await listAdvances({ propertyId: concrete })
+    : [];
+  const staffWithOpeningAdv = new Set(
+    existingAdvances
+      .filter((a) => (a.notes ?? "").toLowerCase().includes("pagarbook"))
+      .map((a) => a.staff_id),
+  );
+
+  for (const r of validRows) {
+    const payload = {
+      property_id: concrete,
+      employee_code: r.employee_code,
+      name: r.name,
+      mobile: r.mobile,
+      designation: r.designation,
+      department: r.department,
+      date_of_joining: r.date_of_joining,
+      pay_type: r.pay_type,
+      basic_salary: r.basic_salary,
+      monthly_salary: r.monthly_salary,
+      daily_rate: r.daily_rate,
+      hourly_rate: r.hourly_rate,
+      hra_amount: r.hra_amount,
+      other_allowance: r.other_allowance,
+      bank_account_number: r.bank_account_number,
+      ifsc_code: r.ifsc_code,
+      upi_id: r.upi_id,
+      active: true,
+    };
+
+    let targetId = r.matchedStaffId;
+    if (r.action === "update" && targetId) {
+      await updateStaffHr(targetId, payload);
+      updated++;
+    } else {
+      const inserted = await createStaffHr(payload);
+      targetId = inserted.id;
+      created++;
+    }
+
+    if (
+      opts.importOpeningAdvances &&
+      targetId &&
+      r.opening_advance > 0 &&
+      !staffWithOpeningAdv.has(targetId)
+    ) {
+      await createAdvance({
+        staff_id: targetId,
+        amount: r.opening_advance,
+        notes: "Opening balance imported from PagarBook",
+      });
+      staffWithOpeningAdv.add(targetId);
+      advancesCreated++;
+    }
+  }
+
+  await logActivity({
+    page: "/staff-management/master",
+    action: "staff_pagarbook_csv_imported",
+    entity_type: "staff",
+    summary: `Imported PagarBook CSV: ${created} created, ${updated} updated, ${advancesCreated} opening advances`,
+    property_id: concrete,
+  });
+
+  return { created, updated, advancesCreated };
+}

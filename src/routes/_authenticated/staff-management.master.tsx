@@ -21,6 +21,7 @@ import { useProperty, resolveConcretePropertyId } from "@/context/property-conte
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { PermissionGate } from "@/components/permission-gate";
 import { StaffDocumentsSection } from "@/components/staff-documents-section";
+import { PagarBookImportDialog } from "@/components/pagarbook-import-dialog";
 import { extractFaceDescriptorFromImageFile, captureVideoFrameAsFile } from "@/lib/face-recognition";
 
 export const Route = createFileRoute("/_authenticated/staff-management/master")({
@@ -57,6 +58,7 @@ function StaffPage() {
   const [search, setSearch] = useState("");
   const [showInactive, setShowInactive] = useState(false);
   const [open, setOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState<StaffHrRow | null>(null);
   const [form, setForm] = useState<FormState>(empty);
   const [activeTab, setActiveTab] = useState<ModalTab>("profile");
@@ -187,9 +189,14 @@ function StaffPage() {
             <h1 className="font-display text-2xl">Staff Master</h1>
           </div>
           {isAdmin && (
-            <Button onClick={openCreate}>
-              <Plus className="h-4 w-4" /> Add Staff
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => setImportOpen(true)}>
+                <Upload className="h-4 w-4" /> Import from PagarBook
+              </Button>
+              <Button onClick={openCreate}>
+                <Plus className="h-4 w-4" /> Add Staff
+              </Button>
+            </div>
           )}
         </div>
 
@@ -534,6 +541,21 @@ function StaffPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {importOpen && (
+        <PagarBookImportDialog
+          propertyId={resolveConcretePropertyId(activePropertyId)}
+          propertyName={getPropertyDisplayName(resolveConcretePropertyId(activePropertyId))}
+          existingStaff={staff.filter((s) => s.property_id === resolveConcretePropertyId(activePropertyId))}
+          onClose={() => setImportOpen(false)}
+          onImported={() => {
+            qc.invalidateQueries({ queryKey: ["staff-hr"] });
+            qc.invalidateQueries({ queryKey: ["staff-hr-active"] });
+            qc.invalidateQueries({ queryKey: ["advances"] });
+            setImportOpen(false);
+          }}
+        />
+      )}
     </div>
   );
 }
