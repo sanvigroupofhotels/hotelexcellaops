@@ -7,17 +7,15 @@ import { Switch } from "@/components/ui/switch";
 import { Camera, CheckCircle2, Eye, MapPin, ScanFace, ShieldAlert, ShieldCheck, UserCheck } from "lucide-react";
 import { toast } from "sonner";
 import { PermissionGate } from "@/components/permission-gate";
-import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
-import { getHrSettings, DEFAULT_HR_SETTINGS } from "@/lib/app-settings-api";
+import { useCanAccessFaceKiosk } from "@/components/floating-face-kiosk-button";
+import { useProperty } from "@/context/property-context";
+import { DEFAULT_HR_SETTINGS } from "@/lib/app-settings-api";
+import { compressUploadImage } from "@/lib/compress-upload-image";
 import { haversineDistanceMeters } from "@/lib/payroll-engine";
+import { getUniversalKioskDataFn, recordUniversalKioskPunchFn } from "@/lib/my-hr.functions";
+import { fileToBase64 } from "@/lib/my-hr-helpers";
 import { assertStaffKioskGeofence } from "@/lib/staff-geofence";
-import {
-  listAttendance,
-  listStaffHr,
-  listStaffShifts,
-  recordKioskPunch,
-  type StaffHrRow,
-} from "@/lib/staff-hr-api";
+import type { AttendanceRow, StaffHrRow, StaffShiftRow } from "@/lib/staff-hr-api";
 import {
   captureVideoFrameAsFile,
   DEFAULT_FACE_MATCH_THRESHOLD,
@@ -33,11 +31,40 @@ import {
 
 export const Route = createFileRoute("/_authenticated/staff-management/kiosk")({
   component: () => (
-    <PermissionGate permission="staff.kiosk">
-      <FaceKioskPage />
+    <PermissionGate anyOf={["staff.kiosk", "staff.self_service"]}>
+      <FaceKioskGate />
     </PermissionGate>
   ),
 });
+
+function FaceKioskGate() {
+  const { allowed, isLoading } = useCanAccessFaceKiosk();
+  if (isLoading) {
+    return (
+      <div className="min-h-screen">
+        <Topbar title="Face Attendance Kiosk" subtitle="Universal contactless AI check-in terminal" />
+        <div className="p-20 text-center text-sm text-muted-foreground">Verifying kiosk access…</div>
+      </div>
+    );
+  }
+  if (!allowed) {
+    return (
+      <div className="min-h-screen">
+        <Topbar title="Face Attendance Kiosk" subtitle="Universal contactless AI check-in terminal" />
+        <main className="p-6 max-w-xl mx-auto">
+          <div className="luxe-card rounded-xl p-6 text-center space-y-2">
+            <ShieldAlert className="h-8 w-8 text-amber-400 mx-auto" />
+            <h2 className="font-display text-lg">Kiosk Restricted</h2>
+            <p className="text-xs text-muted-foreground">
+              Face Attendance Kiosk is enabled only for internal hotel staff (Owner, Admin, Front Desk, Housekeeping, and In-House Kitchen).
+            </p>
+          </div>
+        </main>
+      </div>
+    );
+  }
+  return <FaceKioskPage />;
+}
 
 function nowHHMMSS() {
   const d = new Date();
@@ -47,7 +74,6 @@ function nowHHMMSS() {
 function FaceKioskPage() {
   const qc = useQueryClient();
   const { activePropertyId } = useProperty();
-  const concreteProp = resolveConcretePropertyId(activePropertyId);
   const today = new Date().toISOString().slice(0, 10);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -71,27 +97,16 @@ function FaceKioskPage() {
     lateMinutes: number;
   } | null>(null);
 
-  const { data: hrSettings = DEFAULT_HR_SETTINGS } = useQuery({
-    queryKey: ["hr-settings", concreteProp],
-    queryFn: () => getHrSettings(concreteProp),
+  const kioskQ = useQuery({
+    queryKey: ["universal-kiosk-data", activePropertyId, today],
+    queryFn: () => getUniversalKioskDataFn({ data: { propertyId: activePropertyId, date: today } }),
   });
 
-  const { data: staff = [] } = useQuery({
-    queryKey: ["staff-hr-active", concreteProp],
-    queryFn: () => listStaffHr(true, concreteProp),
-  });
+  const hrSettings = kioskQ.data?.hrSettings ?? DEFAULT_HR_SETTINGS;
+  const staff = (kioskQ.data?.staff ?? []) as StaffHrRow[];
+  const shifts = (kioskQ.data?.shifts ?? []) as StaffShiftRow[];
+  const todayAttendance = (kioskQ.data?.todayAttendance ?? []) as AttendanceRow[];
 
-  const { data: shifts = [] } = useQuery({
-    queryKey: ["staff-shifts", concreteProp],
-    queryFn: () => listStaffShifts({ activeOnly: true, propertyId: concreteProp }),
-  });
-
-  const { data: todayAttendance = [] } = useQuery({
-    queryKey: ["attendance", concreteProp, today, today],
-    queryFn: () => listAttendance({ from: today, to: today, propertyId: concreteProp }),
-  });
-
-  const shiftById = useMemo(() => new Map(shifts.map((s) => [s.id, s])), [shifts]);
   const attByStaffId = useMemo(() => new Map(todayAttendance.map((a) => [a.staff_id, a])), [todayAttendance]);
   const staffById = useMemo(() => new Map(staff.map((s) => [s.id, s])), [staff]);
 
@@ -245,23 +260,31 @@ function FaceKioskPage() {
       });
 
       const selfieFile = videoRef.current && cameraReady ? await captureVideoFrameAsFile(videoRef.current) : null;
-      const existing = attByStaffId.get(opts.staffRow.id) ?? null;
-      const shift = opts.staffRow.default_shift_id ? shiftById.get(opts.staffRow.default_shift_id) : undefined;
-      const timeNow = nowHHMMSS();
+      let selfieBase64: string | null = null;
+      if (selfieFile) {
+        try {
+          const compressed = await compressUploadImage(selfieFile);
+          selfieBase64 = await fileToBase64(compressed);
+        } catch {
+          selfieBase64 = null;
+        }
+      }
 
-      const res = await recordKioskPunch({
-        staff: opts.staffRow,
-        shift,
-        existingToday: existing,
-        action: "auto",
-        dateYmd: today,
-        timeHHMM: timeNow,
-        method: opts.method,
-        selfieFile,
-        lat: gps?.lat ?? null,
-        lng: gps?.lng ?? null,
-        geoVerified: needsGeofence ? (gps?.verified ?? false) : true,
-        faceDistance: opts.distance ?? null,
+      const timeNow = nowHHMMSS();
+      const res = await recordUniversalKioskPunchFn({
+        data: {
+          staffId: opts.staffRow.id,
+          dateYmd: today,
+          timeHHMM: timeNow,
+          method: opts.method,
+          action: "auto",
+          selfieBase64,
+          lat: gps?.lat ?? null,
+          lng: gps?.lng ?? null,
+          gpsVerified: gps?.verified ?? false,
+          distanceMeters: gps?.distanceMeters ?? null,
+          faceDistance: opts.distance ?? null,
+        },
       });
 
       return { name: opts.staffRow.name, time: timeNow.slice(0, 5), ...res };
@@ -274,7 +297,9 @@ function FaceKioskPage() {
       livenessSamplesRef.current = [];
       lastMatchedIdRef.current = null;
       setManualStaffId("");
+      qc.invalidateQueries({ queryKey: ["universal-kiosk-data"] });
       qc.invalidateQueries({ queryKey: ["attendance"] });
+      qc.invalidateQueries({ queryKey: ["my-hr-bundle"] });
     },
     onError: (e: any) => toast.error(e.message ?? "Punch failed"),
   });
@@ -286,7 +311,7 @@ function FaceKioskPage() {
 
   return (
     <div className="min-h-screen">
-      <Topbar title="Face Attendance Kiosk" subtitle="PagarBook Lens contactless AI check-in with live anti-spoofing" />
+      <Topbar title="Face Attendance Kiosk" subtitle="Universal contactless AI check-in with live anti-spoofing" />
       <main className="p-4 md:p-6 max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Live Camera Scanner */}
         <div className="lg:col-span-7 space-y-4">
@@ -364,6 +389,7 @@ function FaceKioskPage() {
               <span>
                 Enrolled Staff Faces: <b className="text-foreground">{candidates.length}</b> / {staff.length}
                 {!modelsReady && " · Loading AI models..."}
+                {shifts.length > 0 && ` · ${shifts.length} shifts active`}
               </span>
               <Button variant="outline" size="sm" onClick={() => void scanOnce()} disabled={!cameraReady || !modelsReady || scanning}>
                 {scanning ? "Scanning..." : "Scan Face Now"}
@@ -373,7 +399,7 @@ function FaceKioskPage() {
             {candidates.length === 0 && (
               <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4 shrink-0" />
-                No staff faces enrolled yet for this hotel. Enroll reference photos under Staff Master → Edit Staff → Face ID.
+                No staff faces enrolled yet for this hotel. Enroll your Face ID under My HR → Face ID or Staff Master.
               </div>
             )}
 

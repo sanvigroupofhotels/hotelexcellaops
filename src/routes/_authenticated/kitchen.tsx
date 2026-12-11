@@ -40,6 +40,7 @@ import {
   type ThermalPaperWidth,
 } from "@/components/kitchen/kot-thermal-receipt";
 import { cn } from "@/lib/utils";
+import { FloatingFaceKioskButton } from "@/components/floating-face-kiosk-button";
 
 export const Route = createFileRoute("/_authenticated/kitchen")({
   component: KitchenQueuePage,
@@ -547,6 +548,7 @@ function KitchenQueuePage() {
       </div>
 
       <KotThermalPrintPortal payload={printPayload} onDone={() => setPrintPayload(null)} />
+      <FloatingFaceKioskButton />
     </div>
   );
 }

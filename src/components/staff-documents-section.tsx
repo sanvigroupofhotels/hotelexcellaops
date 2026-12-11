@@ -2,6 +2,9 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileText, Upload, Trash2, Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
+import { compressUploadImage } from "@/lib/compress-upload-image";
+import { deleteMyDocumentFn, getMyDocumentUrlFn, uploadMyDocumentFn } from "@/lib/my-hr.functions";
+import { fileToBase64 } from "@/lib/my-hr-helpers";
 import {
   listStaffDocuments, uploadStaffDocument, signedStaffDocumentUrl, deleteStaffDocument,
   STAFF_DOC_TYPES, type StaffDocType, type StaffDocumentRow,
@@ -10,17 +13,28 @@ import { useUserRole } from "@/hooks/use-role";
 
 const ACCEPT = "application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png";
 
-export function StaffDocumentsSection({ staffId }: { staffId: string }) {
+export function StaffDocumentsSection({
+  staffId,
+  selfService = false,
+  initialDocs,
+}: {
+  staffId: string;
+  selfService?: boolean;
+  initialDocs?: StaffDocumentRow[];
+}) {
   const { isAdmin } = useUserRole();
   const qc = useQueryClient();
   const [docType, setDocType] = useState<StaffDocType>(STAFF_DOC_TYPES[0]);
   const [notes, setNotes] = useState("");
+  const canViewAndManage = selfService || isAdmin;
 
-  const { data: docs = [], isLoading } = useQuery({
+  const { data: queriedDocs = [], isLoading } = useQuery({
     queryKey: ["staff-documents", staffId],
     queryFn: () => listStaffDocuments(staffId),
-    enabled: !!staffId && isAdmin,
+    enabled: !!staffId && isAdmin && !selfService,
   });
+
+  const docs = selfService ? (initialDocs ?? []) : queriedDocs;
 
   const upload = useMutation({
     mutationFn: async (file: File) => {
@@ -28,35 +42,68 @@ export function StaffDocumentsSection({ staffId }: { staffId: string }) {
         throw new Error("Only PDF, JPG, PNG files are allowed");
       }
       if (file.size > 10 * 1024 * 1024) throw new Error("File must be 10 MB or smaller");
+
+      if (selfService) {
+        const processed = await compressUploadImage(file);
+        const base64Data = await fileToBase64(processed);
+        const mimeType =
+          processed.type === "application/pdf" || processed.type === "image/png" || processed.type === "image/jpeg"
+            ? processed.type
+            : (file.type as "application/pdf" | "image/jpeg" | "image/png");
+        return uploadMyDocumentFn({
+          data: {
+            doc_type: docType,
+            fileName: file.name,
+            mimeType,
+            fileSizeBytes: processed.size || file.size,
+            base64Data,
+            notes: notes || undefined,
+          },
+        });
+      }
+
       return uploadStaffDocument({ staff_id: staffId, doc_type: docType, file, notes: notes || undefined });
     },
     onSuccess: () => {
       toast.success("Document uploaded");
       setNotes("");
       qc.invalidateQueries({ queryKey: ["staff-documents", staffId] });
+      qc.invalidateQueries({ queryKey: ["my-hr-bundle"] });
     },
     onError: (e: any) => toast.error(e?.message ?? "Upload failed"),
   });
 
   const del = useMutation({
-    mutationFn: deleteStaffDocument,
+    mutationFn: async (row: StaffDocumentRow): Promise<void> => {
+      if (selfService) {
+        await deleteMyDocumentFn({ data: { documentId: row.id } });
+      } else {
+        await deleteStaffDocument(row);
+      }
+    },
     onSuccess: () => {
       toast.success("Document deleted");
       qc.invalidateQueries({ queryKey: ["staff-documents", staffId] });
+      qc.invalidateQueries({ queryKey: ["my-hr-bundle"] });
     },
     onError: (e: any) => toast.error(e?.message ?? "Delete failed"),
   });
 
   async function openSigned(row: StaffDocumentRow) {
     try {
-      const url = await signedStaffDocumentUrl(row.file_path);
-      window.open(url, "_blank");
+      if (selfService) {
+        const res = await getMyDocumentUrlFn({ data: { documentId: row.id } });
+        window.open(res.url, "_blank");
+      } else {
+        const url = await signedStaffDocumentUrl(row.file_path);
+        window.open(url, "_blank");
+      }
     } catch (e: any) {
       toast.error(e?.message ?? "Failed to open");
     }
   }
 
-  if (!isAdmin) {
+  if (!canViewAndManage) {
     return (
       <div className="text-xs text-muted-foreground italic">
         Only Owners or Admins may view or manage staff documents.
@@ -105,7 +152,7 @@ export function StaffDocumentsSection({ staffId }: { staffId: string }) {
           <span>Documents on file</span>
           <span>{docs.length}</span>
         </div>
-        {isLoading ? (
+        {!selfService && isLoading ? (
           <div className="p-6 text-center text-xs text-muted-foreground">
             <Loader2 className="h-4 w-4 animate-spin inline mr-2" /> Loading…
           </div>
@@ -127,6 +174,7 @@ export function StaffDocumentsSection({ staffId }: { staffId: string }) {
                   </div>
                 </div>
                 <button
+                  type="button"
                   onClick={() => openSigned(d)}
                   className="p-1.5 rounded hover:bg-muted text-muted-foreground hover:text-foreground"
                   title="Open / Download"
@@ -134,6 +182,7 @@ export function StaffDocumentsSection({ staffId }: { staffId: string }) {
                   <Download className="h-3.5 w-3.5" />
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     if (confirm(`Delete ${d.doc_type} — ${d.file_name}?`)) del.mutate(d);
                   }}
@@ -147,9 +196,6 @@ export function StaffDocumentsSection({ staffId }: { staffId: string }) {
           </ul>
         )}
       </div>
-      <p className="text-[10px] text-muted-foreground italic">
-        Staff documents are permanently retained while the staff record exists. Deleting a staff record also deletes all associated documents from storage.
-      </p>
     </div>
   );
 }

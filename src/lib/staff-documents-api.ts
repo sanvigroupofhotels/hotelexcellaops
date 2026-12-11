@@ -30,6 +30,19 @@ export interface StaffDocumentRow {
 
 const BUCKET = "staff-documents";
 
+export async function isOwnStaffProfile(staffId: string): Promise<boolean> {
+  const { data: userRes } = await supabase.auth.getUser();
+  const userId = userRes?.user?.id;
+  if (!userId || !staffId) return false;
+  const { data } = await supabase
+    .from("staff" as any)
+    .select("id")
+    .eq("id", staffId)
+    .eq("auth_user_id", userId)
+    .maybeSingle();
+  return Boolean(data);
+}
+
 export async function listStaffDocuments(staffId: string): Promise<StaffDocumentRow[]> {
   const { data, error } = await supabase
     .from("staff_documents" as any)
