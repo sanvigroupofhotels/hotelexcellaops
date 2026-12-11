@@ -8,6 +8,8 @@ import { normalizeOrThrow, phoneToWaDigits } from "@/lib/phone";
 import { resolvePropertyBranding } from "@/lib/branding";
 import { mergePropertyBranding, type PropertyBrandingRecord } from "@/lib/invoice-data";
 import { canAccessFrontdeskData } from "@/lib/access-policy";
+import { buildBookingChargeRow } from "@/lib/booking-charge-row";
+import { applyTaxes } from "@/lib/pricing";
 import {
   DEFAULT_PROPERTY_ID,
   DEFAULT_RECEPTION_PHONE,
@@ -19,9 +21,12 @@ import {
   buildGuestOrderStatusWhatsAppLink,
   buildGuestOrderStatusWhatsAppMessage,
   DEFAULT_FOOD_GST_PERCENT,
+  DEFAULT_FOOD_GST_RATE,
   FOOD_SAC_CODE,
+  recalculateKotAndOrderTotals,
   resolveMenuImageUrl,
   splitOrderByKitchen,
+  validateFoodOrderCancellation,
   type FoodOrderItemRow,
   type FoodOrderKotRow,
   type FoodOrderRow,
@@ -227,15 +232,19 @@ export async function createCanonicalFoodOrderServer(rawData: CreatePublicFoodOr
 
   // Best-effort link to an active Checked-In stay (by booking ref, room number, or phone)
   let matchedBookingId: string | null = null;
+  let matchedBookingUserId: string | null = null;
+  let matchedBookingStatus: string | null = null;
   if (data.booking_reference) {
     const { data: bByRef } = await supabaseAdmin
       .from("bookings")
-      .select("id")
+      .select("id,user_id,status")
       .eq("property_id", propertyId)
       .eq("booking_reference", data.booking_reference)
       .is("deleted_at", null)
       .maybeSingle();
     matchedBookingId = bByRef?.id ?? null;
+    matchedBookingUserId = (bByRef as any)?.user_id ?? null;
+    matchedBookingStatus = (bByRef as any)?.status ?? null;
   }
   if (!matchedBookingId && data.room_number?.trim()) {
     const { data: roomRow } = await supabaseAdmin
@@ -247,7 +256,7 @@ export async function createCanonicalFoodOrderServer(rawData: CreatePublicFoodOr
     if (roomRow?.id) {
       const { data: itemMatch } = await supabaseAdmin
         .from("booking_items")
-        .select("booking_id, bookings!inner(id,status,property_id,deleted_at)")
+        .select("booking_id, bookings!inner(id,user_id,status,property_id,deleted_at)")
         .eq("assigned_room_id", roomRow.id)
         .eq("item_status", "Checked-In")
         .eq("bookings.property_id", propertyId)
@@ -255,6 +264,8 @@ export async function createCanonicalFoodOrderServer(rawData: CreatePublicFoodOr
         .limit(1)
         .maybeSingle();
       matchedBookingId = (itemMatch as any)?.booking_id ?? null;
+      matchedBookingUserId = (itemMatch as any)?.bookings?.user_id ?? null;
+      matchedBookingStatus = (itemMatch as any)?.bookings?.status ?? "Checked-In";
     }
   }
   if (!matchedBookingId) {
@@ -262,12 +273,14 @@ export async function createCanonicalFoodOrderServer(rawData: CreatePublicFoodOr
     if (last10.length === 10) {
       const { data: phoneBookings } = await supabaseAdmin
         .from("bookings")
-        .select("id,phone")
+        .select("id,user_id,status,phone")
         .eq("property_id", propertyId)
         .eq("status", "Checked-In")
         .is("deleted_at", null)
         .ilike("phone", `%${last10}`);
       matchedBookingId = phoneBookings?.[0]?.id ?? null;
+      matchedBookingUserId = (phoneBookings?.[0] as any)?.user_id ?? null;
+      matchedBookingStatus = (phoneBookings?.[0] as any)?.status ?? null;
     }
   }
 
@@ -293,7 +306,15 @@ export async function createCanonicalFoodOrderServer(rawData: CreatePublicFoodOr
     .select()
     .single();
   if (orderErr) throw new Error(orderErr.message);
-  const order = createdOrder as unknown as FoodOrderRow;
+  let order = createdOrder as unknown as FoodOrderRow;
+
+  // Immediate Folio Auto-Posting when order matches a Checked-In stay
+  if (matchedBookingId && matchedBookingStatus === "Checked-In") {
+    order = await autoPostCheckedInOrderToFolioServer(supabaseAdmin, order, {
+      bookingId: matchedBookingId,
+      bookingUserId: matchedBookingUserId,
+    });
+  }
 
   const createdKots: FoodOrderKotRow[] = [];
   for (let idx = 0; idx < split.kots.length; idx++) {
@@ -496,4 +517,499 @@ export function isWebsiteBridgeAuthorized(request: Request, env: Record<string, 
     .map((v) => (v ?? "").trim())
     .filter(Boolean);
   return candidates.includes(provided);
+}
+
+/**
+ * Shared auto-posting helper for Checked-In stays: inserts a Room Service SAC 996331
+ * charge into `booking_charges` and saves `folio_charge_id` + `folio_posted_at` onto `food_orders`.
+ */
+export async function autoPostCheckedInOrderToFolioServer(
+  db: any,
+  order: FoodOrderRow,
+  match: { bookingId: string; bookingUserId?: string | null },
+): Promise<FoodOrderRow> {
+  if (order.folio_charge_id) return order;
+
+  let chargeUserId = match.bookingUserId ?? null;
+  if (!chargeUserId) {
+    const { data: adminRole } = await db
+      .from("user_roles")
+      .select("user_id")
+      .in("role", ["admin", "owner"])
+      .limit(1)
+      .maybeSingle();
+    chargeUserId = adminRole?.user_id ?? null;
+  }
+  if (!chargeUserId) return order;
+
+  const pct = Math.round((Number(order.tax_rate) || DEFAULT_FOOD_GST_RATE) * 100);
+  const roomTag = order.room_number?.trim() ? ` · Room ${order.room_number.trim()}` : "";
+  const chargeRow = buildBookingChargeRow(
+    {
+      booking_id: match.bookingId,
+      category: "Food",
+      other_description: `Room Service · #${order.order_reference}`,
+      quantity: 1,
+      unit_price: Number(order.total),
+      sac_code: FOOD_SAC_CODE,
+      tax_rate: Number(order.tax_rate) || DEFAULT_FOOD_GST_RATE,
+      taxable_amount: Number(order.subtotal),
+      tax_amount: Number(order.taxes),
+      added_by: "Room Service Engine",
+      notes: `SAC ${FOOD_SAC_CODE} · Order #${order.order_reference}${roomTag} · Subtotal ₹${Math.round(order.subtotal)} + Food GST (${pct}%) ₹${Math.round(order.taxes)}`,
+    },
+    chargeUserId,
+  );
+
+  const { data: insertedCharge, error: chargeErr } = await db
+    .from("booking_charges")
+    .insert(chargeRow)
+    .select("id")
+    .single();
+  if (chargeErr || !insertedCharge?.id) {
+    throw new Error(chargeErr?.message || "Failed to post automatic room service folio charge.");
+  }
+
+  const nowIso = new Date().toISOString();
+  const { data: updatedOrder, error: updErr } = await db
+    .from("food_orders")
+    .update({
+      booking_id: match.bookingId,
+      folio_charge_id: insertedCharge.id,
+      folio_posted_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq("id", order.id)
+    .select()
+    .single();
+  if (updErr) throw new Error(updErr.message);
+
+  await db
+    .from("booking_activities")
+    .insert({
+      booking_id: match.bookingId,
+      actor_name: "Room Service Engine",
+      actor_role: "system",
+      action: "booking_updated",
+      notes: `Room service order #${order.order_reference} auto-posted to folio (₹${Math.round(order.total)} · SAC ${FOOD_SAC_CODE})`,
+      metadata: { food_order_id: order.id, charge_id: insertedCharge.id, amount: order.total },
+    })
+    .catch(() => {});
+
+  return (updatedOrder as FoodOrderRow) ?? {
+    ...order,
+    booking_id: match.bookingId,
+    folio_charge_id: insertedCharge.id,
+    folio_posted_at: nowIso,
+  };
+}
+
+/**
+ * Clones active approved menu items from a source property (e.g. Hotel Excella)
+ * into a target kitchen at another property (e.g. Hotel The Sunrise Inn), preserving
+ * category, description, dietary type, vendor_price, guest_price, and images without duplicates.
+ */
+export async function cloneMenuFromPropertyServer(
+  input: {
+    sourcePropertyId?: string;
+    targetPropertyId: string;
+    targetKitchenId: string;
+  },
+  db?: any,
+): Promise<{ cloned: number; skippedExisting: number }> {
+  const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+  const sourcePropertyId = (input.sourcePropertyId || DEFAULT_PROPERTY_ID).trim();
+  const targetPropertyId = input.targetPropertyId.trim();
+  if (!targetPropertyId) throw new Error("Target property is required.");
+  if (sourcePropertyId === targetPropertyId) {
+    throw new Error("Source and target properties must be different.");
+  }
+
+  const [{ data: sourceItems, error: srcErr }, { data: existingTarget }, { data: targetKitchen }] =
+    await Promise.all([
+      client
+        .from("menu_items")
+        .select("sort_order,dietary_type,category,name,description,image_url,in_stock,vendor_price,guest_price,pricing_status")
+        .eq("property_id", sourcePropertyId)
+        .eq("pricing_status", "approved")
+        .not("guest_price", "is", null)
+        .order("sort_order", { ascending: true })
+        .order("category", { ascending: true }),
+      client
+        .from("menu_items")
+        .select("name")
+        .eq("property_id", targetPropertyId)
+        .eq("kitchen_id", input.targetKitchenId),
+      client
+        .from("kitchens")
+        .select("id,property_id,kitchen_type")
+        .eq("id", input.targetKitchenId)
+        .eq("property_id", targetPropertyId)
+        .single(),
+    ]);
+
+  if (srcErr) throw new Error(srcErr.message);
+  if (!targetKitchen) throw new Error("Target kitchen does not belong to the selected property.");
+
+  const srcRows = (sourceItems ?? []) as Array<Partial<MenuItemRow>>;
+  if (srcRows.length === 0) {
+    throw new Error(`No approved menu items found in ${getPropertyDisplayName(sourcePropertyId)}.`);
+  }
+
+  const existingNames = new Set(
+    ((existingTarget ?? []) as Array<{ name: string }>).map((r) => r.name.trim().toLowerCase()),
+  );
+  const toInsert = srcRows
+    .filter((r) => r.name && !existingNames.has(r.name.trim().toLowerCase()))
+    .map((r) => ({
+      property_id: targetPropertyId,
+      kitchen_id: input.targetKitchenId,
+      sort_order: Math.max(1, Number(r.sort_order) || 1),
+      dietary_type: r.dietary_type || "General",
+      category: r.category || "General",
+      name: r.name!.trim(),
+      description: r.description || "",
+      image_url: r.image_url || "",
+      in_stock: r.in_stock ?? true,
+      vendor_price: Math.max(0, Number(r.vendor_price) || 0),
+      guest_price: Math.max(0, Number(r.guest_price ?? r.vendor_price) || 0),
+      pricing_status: "approved",
+    }));
+
+  const chunkSize = 100;
+  for (let i = 0; i < toInsert.length; i += chunkSize) {
+    const { error: insErr } = await client.from("menu_items").insert(toInsert.slice(i, i + chunkSize));
+    if (insErr) throw new Error(insErr.message);
+  }
+
+  return {
+    cloned: toInsert.length,
+    skippedExisting: srcRows.length - toInsert.length,
+  };
+}
+
+/**
+ * Cancels a food order atomically and rolls back any linked `booking_charges` folio charge.
+ * Enforces 120-second grace period when called anonymously by a guest; Front Desk / Admin can
+ * cancel with a mandatory reason at any time prior to delivery.
+ */
+export async function cancelFoodOrderServer(
+  input: {
+    orderId: string;
+    orderReference?: string | null;
+    reason?: string | null;
+    isStaffOrAdmin: boolean;
+    actorName?: string | null;
+    nowMs?: number;
+  },
+  db?: any,
+): Promise<{
+  order: FoodOrderRow;
+  rolledBackChargeId: string | null;
+}> {
+  const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+  const { data: orderRow, error: oErr } = await client
+    .from("food_orders")
+    .select("*")
+    .eq("id", input.orderId)
+    .single();
+  if (oErr || !orderRow) throw new Error("Food order not found.");
+  const order = orderRow as FoodOrderRow;
+
+  if (!input.isStaffOrAdmin) {
+    const refMatches =
+      Boolean(input.orderReference?.trim()) &&
+      input.orderReference!.trim().toUpperCase() === order.order_reference.trim().toUpperCase();
+    if (!refMatches) {
+      throw new Error("Order reference verification failed.");
+    }
+  }
+
+  const { data: kotsRows, error: kErr } = await client
+    .from("food_order_kots")
+    .select("id,status,kitchen_id")
+    .eq("order_id", order.id);
+  if (kErr) throw new Error(kErr.message);
+  const kots = (kotsRows ?? []) as Array<{ id: string; status: string; kitchen_id: string }>;
+
+  const validation = validateFoodOrderCancellation({
+    orderStatus: order.status,
+    kotStatuses: kots.map((k) => k.status),
+    createdAtIso: order.created_at,
+    isStaffOrAdmin: input.isStaffOrAdmin,
+    reason: input.reason,
+    nowMs: input.nowMs,
+  });
+  if (!validation.allowed) {
+    throw new Error(validation.message);
+  }
+
+  const rolledBackChargeId = order.folio_charge_id ?? null;
+  if (rolledBackChargeId) {
+    const { error: delChargeErr } = await client
+      .from("booking_charges")
+      .delete()
+      .eq("id", rolledBackChargeId);
+    if (delChargeErr) throw new Error(delChargeErr.message);
+  }
+
+  const effectiveReason = input.isStaffOrAdmin
+    ? input.reason!.trim()
+    : input.reason?.trim() || "Cancelled by guest within 2-minute window";
+  const cancelNote = `Cancelled (${input.actorName || (input.isStaffOrAdmin ? "Front Desk" : "Guest")}): ${effectiveReason}`;
+  const updatedNotes = [order.notes?.trim(), cancelNote].filter(Boolean).join(" · ");
+  const nowIso = new Date(input.nowMs ?? Date.now()).toISOString();
+
+  const { data: updatedOrder, error: updOrderErr } = await client
+    .from("food_orders")
+    .update({
+      status: "cancelled",
+      folio_charge_id: null,
+      folio_posted_at: null,
+      notes: updatedNotes,
+      updated_at: nowIso,
+    })
+    .eq("id", order.id)
+    .select()
+    .single();
+  if (updOrderErr) throw new Error(updOrderErr.message);
+
+  const { error: updKotErr } = await client
+    .from("food_order_kots")
+    .update({ status: "cancelled", updated_at: nowIso })
+    .eq("order_id", order.id);
+  if (updKotErr) throw new Error(updKotErr.message);
+
+  if (order.booking_id) {
+    await client
+      .from("booking_activities")
+      .insert({
+        booking_id: order.booking_id,
+        actor_name: input.actorName || (input.isStaffOrAdmin ? "Front Desk" : "Guest"),
+        actor_role: input.isStaffOrAdmin ? "staff" : "guest",
+        action: "booking_updated",
+        notes: `Food order #${order.order_reference} cancelled (${effectiveReason})${rolledBackChargeId ? " · Folio charge rolled back" : ""}`,
+        metadata: {
+          food_order_id: order.id,
+          rolled_back_charge_id: rolledBackChargeId,
+          reason: effectiveReason,
+        },
+      })
+      .catch(() => {});
+  }
+
+  await client
+    .from("notifications")
+    .insert({
+      type: "food_order_cancelled",
+      title: `Order Cancelled · ${order.room_number ? `Room ${order.room_number}` : order.guest_name} (#${order.order_reference})`,
+      body: `${cancelNote}${rolledBackChargeId ? "\nRoom folio charge was automatically removed." : ""}`,
+      entity_type: "food_order",
+      entity_id: order.id,
+      entity_reference: order.order_reference,
+      priority: "high",
+      audience_role: "operations",
+      property_id: order.property_id,
+      status: "unread",
+      metadata: {
+        order_id: order.id,
+        order_reference: order.order_reference,
+        rolled_back_charge_id: rolledBackChargeId,
+        kitchen_ids: kots.map((k) => k.kitchen_id),
+      },
+    })
+    .catch(() => {});
+
+  return {
+    order: (updatedOrder as FoodOrderRow) ?? { ...order, status: "cancelled", folio_charge_id: null, folio_posted_at: null },
+    rolledBackChargeId,
+  };
+}
+
+/**
+ * Kitchen-only item quantity adjustment / removal for out-of-stock dishes.
+ * Recalculates KOT vendor/guest totals, order subtotal/GST/total, and syncs any linked `booking_charges` row.
+ */
+export async function adjustKotItemsServer(
+  input: {
+    kotId: string;
+    updates: ReadonlyArray<{ item_id: string; quantity: number }>;
+    callerRoles: ReadonlyArray<string>;
+    assignedKitchenId?: string | null;
+    actorName?: string | null;
+  },
+  db?: any,
+): Promise<{
+  kot: FoodOrderKotRow;
+  order: FoodOrderRow;
+  updatedChargeId: string | null;
+}> {
+  const canOperateKitchen = input.callerRoles.some((r) =>
+    ["kitchen", "admin", "owner", "fo_staff", "reception"].includes(r),
+  );
+  if (!canOperateKitchen) {
+    throw new Error("Only Kitchen or authorized Operations staff on the Kitchen Console can adjust items.");
+  }
+
+  const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+  const { data: kotRow, error: kotErr } = await client
+    .from("food_order_kots")
+    .select("*")
+    .eq("id", input.kotId)
+    .single();
+  if (kotErr || !kotRow) throw new Error("KOT ticket not found.");
+  const kot = kotRow as FoodOrderKotRow;
+
+  if (
+    input.callerRoles.includes("kitchen") &&
+    !canAccessFrontdeskData(input.callerRoles) &&
+    input.assignedKitchenId &&
+    input.assignedKitchenId !== kot.kitchen_id
+  ) {
+    throw new Error("Forbidden: You can only adjust items for your assigned kitchen.");
+  }
+
+  if (kot.status === "delivered" || kot.status === "cancelled") {
+    throw new Error(`Cannot adjust items once ticket is ${kot.status}.`);
+  }
+
+  const [{ data: kitchenRow }, { data: orderRow }, { data: kotItems }, { data: siblingKots }] =
+    await Promise.all([
+      client.from("kitchens").select("*").eq("id", kot.kitchen_id).single(),
+      client.from("food_orders").select("*").eq("id", kot.order_id).single(),
+      client.from("food_order_items").select("*").eq("kot_id", kot.id),
+      client.from("food_order_kots").select("id,guest_subtotal,status").eq("order_id", kot.order_id).neq("id", kot.id),
+    ]);
+
+  const kitchen = kitchenRow as KitchenRow;
+  const order = orderRow as FoodOrderRow;
+  const currentItems = (kotItems ?? []) as FoodOrderItemRow[];
+  const updateMap = new Map(input.updates.map((u) => [u.item_id, Math.max(0, Math.floor(Number(u.quantity) || 0))]));
+
+  const nextItems: FoodOrderItemRow[] = [];
+  const toDeleteIds: string[] = [];
+  const toUpdateRows: Array<{ id: string; quantity: number; vendor_line_total: number; guest_line_total: number }> = [];
+
+  for (const item of currentItems) {
+    const targetQty = updateMap.has(item.id) ? updateMap.get(item.id)! : item.quantity;
+    if (targetQty <= 0) {
+      toDeleteIds.push(item.id);
+      continue;
+    }
+    const vendorLine = Math.round(Number(item.vendor_unit_price) * targetQty * 100) / 100;
+    const guestLine = Math.round(Number(item.guest_unit_price) * targetQty * 100) / 100;
+    if (targetQty !== item.quantity) {
+      toUpdateRows.push({
+        id: item.id,
+        quantity: targetQty,
+        vendor_line_total: vendorLine,
+        guest_line_total: guestLine,
+      });
+    }
+    nextItems.push({
+      ...item,
+      quantity: targetQty,
+      vendor_line_total: vendorLine,
+      guest_line_total: guestLine,
+    });
+  }
+
+  const otherOrderGuestSubtotal = ((siblingKots ?? []) as Array<{ id: string; guest_subtotal: number; status: string }>)
+    .filter((k) => k.status !== "cancelled")
+    .reduce((s, k) => s + (Number(k.guest_subtotal) || 0), 0);
+
+  if (nextItems.length === 0 && otherOrderGuestSubtotal <= 0) {
+    throw new Error("Cannot remove every dish — cancel the order instead so folio charges roll back cleanly.");
+  }
+
+  for (const id of toDeleteIds) {
+    const { error } = await client.from("food_order_items").delete().eq("id", id);
+    if (error) throw new Error(error.message);
+  }
+  for (const u of toUpdateRows) {
+    const { error } = await client
+      .from("food_order_items")
+      .update({
+        quantity: u.quantity,
+        vendor_line_total: u.vendor_line_total,
+        guest_line_total: u.guest_line_total,
+      })
+      .eq("id", u.id);
+    if (error) throw new Error(error.message);
+  }
+
+  const taxRate = Number(order.tax_rate) || applyTaxes(100, DEFAULT_FOOD_GST_PERCENT / 100, false).taxRate;
+  const recalc = recalculateKotAndOrderTotals({
+    kotItems: nextItems,
+    kitchen,
+    otherOrderGuestSubtotal,
+    foodTaxRate: taxRate,
+  });
+
+  const nowIso = new Date().toISOString();
+  const nextKotStatus = nextItems.length === 0 ? "cancelled" : kot.status;
+  const { data: updatedKot, error: ukErr } = await client
+    .from("food_order_kots")
+    .update({
+      status: nextKotStatus,
+      vendor_subtotal: recalc.vendor_subtotal,
+      vendor_tax: recalc.vendor_tax,
+      vendor_total: recalc.vendor_total,
+      guest_subtotal: recalc.guest_subtotal,
+      updated_at: nowIso,
+    })
+    .eq("id", kot.id)
+    .select()
+    .single();
+  if (ukErr) throw new Error(ukErr.message);
+
+  const { data: updatedOrder, error: uoErr } = await client
+    .from("food_orders")
+    .update({
+      subtotal: recalc.orderSubtotal,
+      taxes: recalc.orderTaxes,
+      total: recalc.orderTotal,
+      updated_at: nowIso,
+    })
+    .eq("id", order.id)
+    .select()
+    .single();
+  if (uoErr) throw new Error(uoErr.message);
+
+  let updatedChargeId: string | null = order.folio_charge_id ?? null;
+  if (updatedChargeId) {
+    const pct = Math.round(taxRate * 100);
+    const roomTag = order.room_number?.trim() ? ` · Room ${order.room_number.trim()}` : "";
+    const { error: chUpdErr } = await client
+      .from("booking_charges")
+      .update({
+        unit_price: recalc.orderTotal,
+        amount: recalc.orderTotal,
+        taxable_amount: recalc.orderSubtotal,
+        tax_amount: recalc.orderTaxes,
+        notes: `SAC ${FOOD_SAC_CODE} · Order #${order.order_reference}${roomTag} · Subtotal ₹${Math.round(recalc.orderSubtotal)} + Food GST (${pct}%) ₹${Math.round(recalc.orderTaxes)} (Kitchen adjusted by ${input.actorName || "Kitchen"})`,
+      })
+      .eq("id", updatedChargeId);
+    if (chUpdErr) throw new Error(chUpdErr.message);
+
+    if (order.booking_id) {
+      await client
+        .from("booking_activities")
+        .insert({
+          booking_id: order.booking_id,
+          actor_name: input.actorName || "Kitchen",
+          actor_role: "kitchen",
+          action: "booking_updated",
+          notes: `Kitchen adjusted order #${order.order_reference} · Folio charge synced to ₹${Math.round(recalc.orderTotal)}`,
+          metadata: { food_order_id: order.id, charge_id: updatedChargeId, new_total: recalc.orderTotal },
+        })
+        .catch(() => {});
+    }
+  }
+
+  return {
+    kot: (updatedKot as FoodOrderKotRow) ?? kot,
+    order: (updatedOrder as FoodOrderRow) ?? order,
+    updatedChargeId,
+  };
 }

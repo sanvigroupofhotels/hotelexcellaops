@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
   CheckCircle2,
+  Clock,
   Loader2,
   Lock,
   MessageCircle,
@@ -13,6 +14,7 @@ import {
   ShoppingBag,
   UtensilsCrossed,
   X,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { setBrowserTabBranding } from "@/lib/dynamic-favicon";
@@ -21,10 +23,12 @@ import {
   computeGuestFoodTotals,
   DEFAULT_FOOD_GST_PERCENT,
   FOOD_SAC_CODE,
+  getGuestCancelRemainingSeconds,
   resolveMenuImageUrl,
   type MenuItemRow,
 } from "@/lib/food-ordering-core";
 import {
+  cancelFoodOrderFn,
   createPublicFoodOrderFn,
   getPublicFoodMenuFn,
 } from "@/lib/food-ordering.functions";
@@ -88,6 +92,7 @@ function PublicOrderFoodPage() {
 
   const fetchMenu = useServerFn(getPublicFoodMenuFn);
   const submitOrder = useServerFn(createPublicFoodOrderFn);
+  const cancelOrder = useServerFn(cancelFoodOrderFn);
 
   const menuQ = useQuery({
     queryKey: ["public-food-menu", propertyId],
@@ -105,14 +110,34 @@ function PublicOrderFoodPage() {
   const [roomNumber, setRoomNumber] = useState(lockedRoom);
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
+  const [cancelSecsLeft, setCancelSecsLeft] = useState(0);
   const [placedOrder, setPlacedOrder] = useState<{
+    id: string;
     order_reference: string;
+    created_at: string;
     total: number;
     subtotal: number;
     taxes: number;
     room_number: string | null;
+    folio_charge_id: string | null;
     guestWhatsappUrl: string | null;
+    cancelled: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    if (!placedOrder || placedOrder.cancelled) {
+      setCancelSecsLeft(0);
+      return;
+    }
+    const tick = () => {
+      setCancelSecsLeft(getGuestCancelRemainingSeconds(placedOrder.created_at));
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [placedOrder]);
 
   useEffect(() => {
     if (lockedRoom) setRoomNumber(lockedRoom);
@@ -232,13 +257,19 @@ function PublicOrderFoodPage() {
           })),
         },
       });
+      const created = (res as any).order;
+      setConfirmCancelOpen(false);
       setPlacedOrder({
-        order_reference: (res as any).order.order_reference,
-        total: (res as any).order.total,
-        subtotal: (res as any).order.subtotal,
-        taxes: (res as any).order.taxes,
-        room_number: (res as any).order.room_number,
+        id: created.id,
+        order_reference: created.order_reference,
+        created_at: created.created_at || new Date().toISOString(),
+        total: created.total,
+        subtotal: created.subtotal,
+        taxes: created.taxes,
+        room_number: created.room_number,
+        folio_charge_id: created.folio_charge_id ?? null,
         guestWhatsappUrl: (res as any).guestWhatsappUrl ?? null,
+        cancelled: created.status === "cancelled",
       });
       setCart({});
       setCheckoutOpen(false);
@@ -250,6 +281,26 @@ function PublicOrderFoodPage() {
       toast.error(err?.message || "Could not place food order");
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleGuestCancelOrder() {
+    if (!placedOrder || placedOrder.cancelled) return;
+    setCancelling(true);
+    try {
+      await cancelOrder({
+        data: {
+          order_id: placedOrder.id,
+          order_reference: placedOrder.order_reference,
+        },
+      });
+      setPlacedOrder((prev) => (prev ? { ...prev, cancelled: true, folio_charge_id: null } : prev));
+      setConfirmCancelOpen(false);
+      toast.success("Order cancelled and any room folio charge has been removed.");
+    } catch (err: any) {
+      toast.error(err?.message || "Could not cancel order");
+    } finally {
+      setCancelling(false);
     }
   }
 
@@ -265,39 +316,113 @@ function PublicOrderFoodPage() {
   const prop = menuQ.data?.property;
 
   if (placedOrder) {
+    const mins = Math.floor(cancelSecsLeft / 60);
+    const secs = cancelSecsLeft % 60;
+    const countdownLabel = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+
     return (
       <div className="min-h-screen bg-background px-4 py-10 flex items-center justify-center">
         <div className="luxe-card rounded-2xl max-w-md w-full p-6 text-center space-y-4">
-          <div className="mx-auto h-14 w-14 rounded-full bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center">
-            <CheckCircle2 className="h-7 w-7 text-emerald-400" />
-          </div>
-          <div className="space-y-1">
-            <div className="text-[11px] uppercase tracking-[0.2em] text-gold">Order Confirmed</div>
-            <h1 className="font-display text-2xl">{prop?.name}</h1>
-            <p className="text-xs text-muted-foreground">
-              Order <span className="font-mono text-foreground">#{placedOrder.order_reference}</span>
-              {placedOrder.room_number ? ` · Room ${placedOrder.room_number}` : ""}
-            </p>
-          </div>
-          <div className="rounded-xl border border-border bg-card/60 p-4 text-xs space-y-1.5">
-            <div className="flex justify-between text-muted-foreground">
-              <span>Food Subtotal</span>
-              <span>{inr(placedOrder.subtotal)}</span>
-            </div>
-            <div className="flex justify-between text-muted-foreground">
-              <span>Food GST ({foodTaxPercent}%, SAC {FOOD_SAC_CODE})</span>
-              <span>{inr(placedOrder.taxes)}</span>
-            </div>
-            <div className="flex justify-between pt-2 border-t border-border/60 font-medium text-sm text-foreground">
-              <span>Grand Total</span>
-              <span className="text-gold">{inr(placedOrder.total)}</span>
-            </div>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Our kitchen & front desk have received your order immediately.
-          </p>
+          {placedOrder.cancelled ? (
+            <>
+              <div className="mx-auto h-14 w-14 rounded-full bg-rose-500/15 border border-rose-500/40 flex items-center justify-center">
+                <XCircle className="h-7 w-7 text-rose-400" />
+              </div>
+              <div className="space-y-1">
+                <div className="text-[11px] uppercase tracking-[0.2em] text-rose-400">Order Cancelled</div>
+                <h1 className="font-display text-2xl">{prop?.name}</h1>
+                <p className="text-xs text-muted-foreground">
+                  Order <span className="font-mono text-foreground">#{placedOrder.order_reference}</span> has been cancelled
+                  and any room folio charge has been reversed.
+                </p>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="mx-auto h-14 w-14 rounded-full bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center">
+                <CheckCircle2 className="h-7 w-7 text-emerald-400" />
+              </div>
+              <div className="space-y-1">
+                <div className="text-[11px] uppercase tracking-[0.2em] text-gold">Order Confirmed</div>
+                <h1 className="font-display text-2xl">{prop?.name}</h1>
+                <p className="text-xs text-muted-foreground">
+                  Order <span className="font-mono text-foreground">#{placedOrder.order_reference}</span>
+                  {placedOrder.room_number ? ` · Room ${placedOrder.room_number}` : ""}
+                </p>
+              </div>
+              <div className="rounded-xl border border-border bg-card/60 p-4 text-xs space-y-1.5">
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Food Subtotal</span>
+                  <span>{inr(placedOrder.subtotal)}</span>
+                </div>
+                <div className="flex justify-between text-muted-foreground">
+                  <span>Food GST ({foodTaxPercent}%, SAC {FOOD_SAC_CODE})</span>
+                  <span>{inr(placedOrder.taxes)}</span>
+                </div>
+                <div className="flex justify-between pt-2 border-t border-border/60 font-medium text-sm text-foreground">
+                  <span>Grand Total</span>
+                  <span className="text-gold">{inr(placedOrder.total)}</span>
+                </div>
+                {placedOrder.folio_charge_id && (
+                  <div className="pt-1.5 text-[11px] text-emerald-400">
+                    ✓ Posted to your room folio automatically
+                  </div>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Our kitchen & front desk have received your order immediately.
+              </p>
+
+              {/* Guest 2-Minute Cancellation Grace Period */}
+              {cancelSecsLeft > 0 ? (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between text-amber-300">
+                    <span className="inline-flex items-center gap-1 font-medium">
+                      <Clock className="h-3.5 w-3.5" /> Free cancellation window
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums">{countdownLabel}</span>
+                  </div>
+                  {!confirmCancelOpen ? (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmCancelOpen(true)}
+                      className="w-full rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-300 hover:bg-rose-500/25"
+                    >
+                      Cancel Order
+                    </button>
+                  ) : (
+                    <div className="space-y-2 pt-1">
+                      <p className="text-[11px] text-amber-200">Confirm cancelling order #{placedOrder.order_reference}?</p>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmCancelOpen(false)}
+                          className="flex-1 rounded-md border border-border bg-card px-2 py-1.5 text-[11px]"
+                        >
+                          Keep Order
+                        </button>
+                        <button
+                          type="button"
+                          disabled={cancelling}
+                          onClick={handleGuestCancelOrder}
+                          className="flex-1 rounded-md bg-rose-600 px-2 py-1.5 text-[11px] font-medium text-white disabled:opacity-50"
+                        >
+                          {cancelling ? "Cancelling…" : "Yes, Cancel"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-border bg-card/50 p-3 text-[11px] text-muted-foreground">
+                  Cancellation window closed (2 mins). Please call Reception for order modifications.
+                </div>
+              )}
+            </>
+          )}
+
           <div className="flex flex-col gap-2 pt-2">
-            {placedOrder.guestWhatsappUrl && (
+            {!placedOrder.cancelled && placedOrder.guestWhatsappUrl && (
               <a
                 href={placedOrder.guestWhatsappUrl}
                 target="_blank"
@@ -309,10 +434,13 @@ function PublicOrderFoodPage() {
             )}
             <button
               type="button"
-              onClick={() => setPlacedOrder(null)}
+              onClick={() => {
+                setConfirmCancelOpen(false);
+                setPlacedOrder(null);
+              }}
               className="w-full rounded-lg border border-border bg-card px-4 py-2.5 text-xs font-medium hover:bg-muted/50"
             >
-              Order More Items
+              {placedOrder.cancelled ? "Return to Menu" : "Order More Items"}
             </button>
           </div>
         </div>
