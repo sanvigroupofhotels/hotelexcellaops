@@ -80,6 +80,7 @@ export interface StaffHrRow {
   face_enrolled_at: string | null;
   food_provided: boolean;
   accommodation_provided: boolean;
+  geofence_required: boolean;
   available_in_cashbook: boolean;
   available_in_dues: boolean;
   available_in_complaints: boolean;
@@ -107,7 +108,12 @@ export async function createStaffHr(input: Partial<StaffHrRow> & { name: string 
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
   const property_id = resolveConcretePropertyId(input.property_id ?? getRawActivePropertyIdSnapshot());
-  const row: any = { user_id: user.id, property_id, ...input };
+  const row: any = {
+    user_id: user.id,
+    property_id,
+    ...input,
+    geofence_required: input.geofence_required ?? true,
+  };
   if (!row.property_id || row.property_id === "all") row.property_id = property_id;
   const { data, error } = await supabase.from("staff" as any).insert(row).select().single();
   if (error) throw error;
@@ -115,7 +121,11 @@ export async function createStaffHr(input: Partial<StaffHrRow> & { name: string 
 }
 
 export async function updateStaffHr(id: string, patch: Partial<StaffHrRow>) {
-  const { error } = await supabase.from("staff" as any).update(patch as any).eq("id", id);
+  const payload: Partial<StaffHrRow> =
+    patch.geofence_required !== undefined
+      ? { ...patch, geofence_required: Boolean(patch.geofence_required) }
+      : patch;
+  const { error } = await supabase.from("staff" as any).update(payload as any).eq("id", id);
   if (error) throw error;
 }
 

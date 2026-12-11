@@ -9,8 +9,9 @@ import { useServerFn } from "@tanstack/react-start";
 import {
   Loader2, CheckCircle2, User, Calendar, Phone, Mail, AlertTriangle, MessageSquare,
   Save, ChevronDown, FileCheck, UtensilsCrossed, MessageCircleWarning, Star, XCircle,
-  ExternalLink, CreditCard, MessageCircle, Plus, Trash2, FileText,
+  ExternalLink, CreditCard, MessageCircle, Plus, Trash2, FileText, RotateCw,
 } from "lucide-react";
+import { sanitizePortalError } from "@/lib/portal-error";
 import { toast } from "sonner";
 import { validatePhoneNumber, normalizePhoneNumber } from "@/lib/phone";
 import { PhoneField } from "@/components/phone-field";
@@ -59,17 +60,48 @@ export const Route = createFileRoute("/portal/$token")({
       { name: "twitter:card", content: "summary" },
     ],
   }),
-  errorComponent: ({ error }) => (
-    <div className="min-h-screen flex items-center justify-center p-6">
-      <div className="luxe-card rounded-xl p-6 max-w-md text-center space-y-2">
-        <h1 className="font-display text-xl">Link unavailable</h1>
-        <p className="text-sm text-muted-foreground">
-          {error instanceof Error ? error.message : "This booking link could not be loaded."}
-        </p>
+  errorComponent: ({ error }) => <PortalErrorFallback error={error} />,
+});
+
+function PortalErrorFallback({ error }: { error: unknown }) {
+  const friendlyMessage = sanitizePortalError(error);
+  return (
+    <div className="min-h-screen flex items-center justify-center p-6 bg-background">
+      <div className="luxe-card rounded-xl p-6 max-w-md w-full text-center space-y-4">
+        <div className="mx-auto h-12 w-12 rounded-full border border-amber-500/40 bg-amber-500/10 flex items-center justify-center">
+          <AlertTriangle className="h-6 w-6 text-gold" />
+        </div>
+        <div className="space-y-1.5">
+          <h1 className="font-display text-xl">Unable to Load Booking</h1>
+          <p className="text-sm text-muted-foreground">{friendlyMessage}</p>
+        </div>
+        <div className="space-y-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-gold text-black font-semibold hover:bg-gold-dark transition shadow"
+          >
+            <RotateCw className="h-4 w-4" /> Try Again / Reload
+          </button>
+          <a
+            href="tel:+919985908131"
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg border border-border bg-card hover:bg-muted text-foreground font-medium transition"
+          >
+            <Phone className="h-4 w-4 text-gold" /> Call Reception (+91 9985908131)
+          </a>
+          <a
+            href="https://wa.me/919985908131?text=Hi%20Hotel%20Excella%2C%20I%20am%20having%20trouble%20opening%20my%20booking%20portal%20link."
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full flex items-center justify-center gap-2 text-xs text-muted-foreground hover:text-foreground transition pt-1"
+          >
+            <MessageCircle className="h-3.5 w-3.5 text-emerald-500" /> WhatsApp Hotel Reception
+          </a>
+        </div>
       </div>
     </div>
-  ),
-});
+  );
+}
 
 const inr = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
 
@@ -120,7 +152,8 @@ function GuestPortal() {
   const q = useQuery({
     queryKey: ["portal-booking", token],
     queryFn: () => fetchBooking({ data: { token } }),
-    retry: false,
+    retry: 2,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 3000),
   });
 
   const docsQ = useQuery({

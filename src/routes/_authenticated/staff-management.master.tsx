@@ -45,7 +45,7 @@ const empty: FormState = {
   bank_account_number: "", ifsc_code: "", upi_id: "",
   leave_quota_cl: 6, leave_quota_sl: 6, leave_quota_el: 12,
   auth_user_id: null,
-  food_provided: false, accommodation_provided: false, active: true,
+  food_provided: false, accommodation_provided: false, geofence_required: true, active: true,
   available_in_cashbook: true, available_in_dues: true, available_in_complaints: true,
 };
 
@@ -107,6 +107,7 @@ function StaffPage() {
     setForm({
       ...empty,
       ...s,
+      geofence_required: s.geofence_required ?? true,
       weekly_off_days: Array.isArray(s.weekly_off_days) ? s.weekly_off_days : [0],
     });
     setActiveTab("profile");
@@ -152,6 +153,7 @@ function StaffPage() {
         auth_user_id: form.auth_user_id || null,
         food_provided: !!form.food_provided,
         accommodation_provided: !!form.accommodation_provided,
+        geofence_required: form.geofence_required ?? true,
         active: form.active ?? true,
         available_in_cashbook: form.available_in_cashbook ?? true,
         available_in_dues: form.available_in_dues ?? true,
@@ -411,6 +413,16 @@ function StaffPage() {
                   </label>
                   <label className="flex items-center gap-2 text-sm">
                     <Switch checked={form.active ?? true} onCheckedChange={(v) => setForm({ ...form, active: v })} /> Active
+                  </label>
+                  <label className="flex flex-wrap items-center gap-2 text-sm font-medium sm:col-span-2">
+                    <Switch
+                      checked={form.geofence_required ?? true}
+                      onCheckedChange={(v) => setForm({ ...form, geofence_required: v })}
+                    />
+                    <span>Require Geofencing for Attendance</span>
+                    <span className="text-[11px] text-muted-foreground font-normal">
+                      (If disabled, this staff member can punch attendance even outside property GPS radius)
+                    </span>
                   </label>
                 </div>
                 <div className="mt-3 rounded-md border border-border bg-muted/30 p-3 space-y-2">

@@ -5197,6 +5197,7 @@ export type Database = {
           face_enrolled_at: string | null
           face_photo_path: string | null
           food_provided: boolean
+          geofence_required: boolean
           hourly_rate: number | null
           hra_amount: number
           id: string
@@ -5245,6 +5246,7 @@ export type Database = {
           face_enrolled_at?: string | null
           face_photo_path?: string | null
           food_provided?: boolean
+          geofence_required?: boolean
           hourly_rate?: number | null
           hra_amount?: number
           id?: string
@@ -5292,6 +5294,7 @@ export type Database = {
           face_enrolled_at?: string | null
           face_photo_path?: string | null
           food_provided?: boolean
+          geofence_required?: boolean
           hourly_rate?: number | null
           hra_amount?: number
           id?: string
