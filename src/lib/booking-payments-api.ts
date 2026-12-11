@@ -7,6 +7,7 @@ import { isPaymentModePermittedForUser } from "@/lib/payment-mode-policy";
 import {
   assertSubmittedAmountMatchesVerifiedOcr,
   isSuperAdminPaymentEmail,
+  verifyPaymentPayee,
   type ValidatedPaymentOcrResult,
 } from "@/lib/payment-ocr-validation";
 import type { MasterDataRow } from "@/lib/master-data-api";
@@ -56,7 +57,11 @@ export interface BookingPaymentRow {
   ocr_data?: any;
   ocr_corrections?: any;
   ocr_amount_unverified?: boolean;
+  ocr_payee_unverified?: boolean;
+  ocr_extracted_payee?: string | null;
   ocr_verified_at?: string | null;
+  ocr_flag_cleared_at?: string | null;
+  ocr_flag_cleared_by?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -79,6 +84,8 @@ export interface BookingPaymentInput {
   ocr_data?: any;
   ocr_corrections?: any;
   ocr_amount_unverified?: boolean;
+  ocr_payee_unverified?: boolean;
+  ocr_extracted_payee?: string | null;
   ocr_verified_at?: string | null;
   skip_screenshot_check?: boolean;
 }
@@ -138,6 +145,19 @@ export async function createBookingPayment(input: BookingPaymentInput) {
     input.ocr_amount_unverified !== undefined
       ? Boolean(input.ocr_amount_unverified)
       : Boolean(ocrData && ocrData.amount_confidence !== "high");
+  const computedExtractedPayee =
+    input.ocr_extracted_payee?.trim() ||
+    (ocrData?.merchant_name ? String(ocrData.merchant_name).trim() : null) ||
+    null;
+  const computedOcrPayeeUnverified =
+    input.ocr_payee_unverified !== undefined
+      ? Boolean(input.ocr_payee_unverified)
+      : Boolean(
+          ocrData?.is_valid_payment === true &&
+            (ocrData.payee_match === false ||
+              (ocrData.payee_match === undefined &&
+                !verifyPaymentPayee(ocrData.merchant_name, { propertyId: input.property_id ?? null }).isMatch)),
+        );
   const computedOcrVerifiedAt =
     input.ocr_verified_at !== undefined
       ? input.ocr_verified_at
@@ -163,6 +183,12 @@ export async function createBookingPayment(input: BookingPaymentInput) {
     ...(input.ocr_corrections !== undefined ? { ocr_corrections: input.ocr_corrections } : {}),
     ...(input.ocr_data !== undefined || input.ocr_amount_unverified !== undefined
       ? { ocr_amount_unverified: computedOcrAmountUnverified }
+      : {}),
+    ...(input.ocr_data !== undefined || input.ocr_payee_unverified !== undefined
+      ? { ocr_payee_unverified: computedOcrPayeeUnverified }
+      : {}),
+    ...(computedExtractedPayee !== null || input.ocr_extracted_payee !== undefined
+      ? { ocr_extracted_payee: computedExtractedPayee }
       : {}),
     ...(computedOcrVerifiedAt !== null || input.ocr_verified_at !== undefined
       ? { ocr_verified_at: computedOcrVerifiedAt }
@@ -190,14 +216,22 @@ export async function createBookingPayment(input: BookingPaymentInput) {
     metadata: { booking_id: created.booking_id },
     source: "manual",
   });
-  void import("@/lib/booking-activities-api").then(({ logBookingActivity }) =>
-    logBookingActivity({
+  void import("@/lib/booking-activities-api").then(async ({ logBookingActivity }) => {
+    await logBookingActivity({
       booking_id: created.booking_id,
       action: created.is_refund ? "payment_refunded" : "payment_added",
       notes: `₹${created.amount} · ${created.payment_mode}${created.utr ? ` · Ref ${created.utr}` : ""} · by ${created.collected_by}`,
       metadata: { payment_id: created.id, amount: created.amount, payment_mode: created.payment_mode, utr: created.utr ?? null },
-    }),
-  ).catch(() => {});
+    });
+    if (created.ocr_payee_unverified) {
+      await logBookingActivity({
+        booking_id: created.booking_id,
+        action: "payment_advisory",
+        notes: `Advisory: Payment payee '${created.ocr_extracted_payee || "Unknown"}' does not match hotel account.`,
+        metadata: { payment_id: created.id, extracted_payee: created.ocr_extracted_payee ?? null },
+      });
+    }
+  }).catch(() => {});
   void (async () => {
     try {
       let propertyId: string | null = input.property_id ?? null;
@@ -211,7 +245,7 @@ export async function createBookingPayment(input: BookingPaymentInput) {
         propertyId = propertyId ?? (bookingMeta as any).property_id ?? null;
         bookingReference = (bookingMeta as any).booking_reference ?? null;
       }
-      const { emitPaymentReceived } = await import("@/lib/notification-engine");
+      const { emitPaymentReceived, emitUnverifiedPaymentAlert } = await import("@/lib/notification-engine");
       await emitPaymentReceived({
         payment_id: created.id,
         booking_id: created.booking_id,
@@ -222,6 +256,34 @@ export async function createBookingPayment(input: BookingPaymentInput) {
         is_refund: !!created.is_refund,
         property_id: propertyId,
       });
+
+      const isFlagged = Boolean(created.ocr_amount_unverified || created.ocr_payee_unverified);
+      if (isFlagged && !isSuperAdminPaymentEmail(user.email)) {
+        let superAdminUserId: string | null = null;
+        try {
+          const { data: superProfile } = await supabase
+            .from("profiles" as any)
+            .select("id")
+            .ilike("email", "shobhan.india@gmail.com")
+            .maybeSingle();
+          superAdminUserId = (superProfile as any)?.id ?? null;
+        } catch {
+          // best-effort recipient resolution
+        }
+        await emitUnverifiedPaymentAlert({
+          payment_id: created.id,
+          booking_id: created.booking_id,
+          booking_reference: bookingReference,
+          amount: created.amount,
+          payment_mode: String(created.payment_mode),
+          collected_by: created.collected_by,
+          ocr_amount_unverified: !!created.ocr_amount_unverified,
+          ocr_payee_unverified: !!created.ocr_payee_unverified,
+          ocr_extracted_payee: created.ocr_extracted_payee ?? null,
+          property_id: propertyId,
+          target_user_id: superAdminUserId,
+        });
+      }
     } catch { /* non-blocking */ }
   })();
   return created;

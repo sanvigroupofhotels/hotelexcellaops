@@ -1,24 +1,27 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState, useMemo } from "react";
+import { createFileRoute, Link, useSearch } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { Topbar } from "@/components/topbar";
 import { supabase } from "@/integrations/supabase/client";
 import { listBookings } from "@/lib/bookings-api";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useActivePropertyId } from "@/context/property-context";
+import { useAuth } from "@/lib/auth";
 import { downloadCSV } from "@/lib/csv";
-import { PAYMENT_MODES, deleteBookingPayment, type BookingPaymentRow } from "@/lib/booking-payments-api";
+import { PAYMENT_MODES, deleteBookingPayment, signedAttachmentUrl, type BookingPaymentRow } from "@/lib/booking-payments-api";
+import { isPaymentAuditFlagged, isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
+import { clearPaymentAuditFlag } from "@/lib/payment-audit.functions";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Loader2, Download, Search, IndianRupee, Wallet, CreditCard, Globe, Banknote, Pencil, Trash2, Paperclip } from "lucide-react";
+import { Loader2, Download, Search, IndianRupee, Wallet, CreditCard, Globe, Banknote, Pencil, Trash2, Paperclip, AlertTriangle, ShieldCheck, X } from "lucide-react";
 import { cn, toLocalYMD } from "@/lib/utils";
 import { toast } from "sonner";
 import { MetricCard, Money } from "@/components/money";
-import { signedAttachmentUrl } from "@/lib/booking-payments-api";
 
 export const Route = createFileRoute("/_authenticated/payments-reports")({
   component: PaymentsReportsPage,
@@ -39,9 +42,13 @@ async function listAllBookingPayments(propertyId?: string) {
 export function PaymentsReportsPage() {
   const { has, isLoading: permissionsLoading } = usePermissions();
   const activePropertyId = useActivePropertyId();
+  const { user } = useAuth();
+  const isSuperAdmin = isSuperAdminPaymentEmail(user?.email);
   const canView = has("reporting.payments.view");
   const canExport = has("reporting.payments.export");
   const qc = useQueryClient();
+  const searchParams = useSearch({ strict: false }) as { filter?: string } | undefined;
+  const clearFlagFn = useServerFn(clearPaymentAuditFlag);
 
   const today = toLocalYMD();
   // Default range is wide (last 12 months) so payments dated via OCR / back-dated
@@ -52,10 +59,37 @@ export function PaymentsReportsPage() {
   const [guest, setGuest] = useState("");
   const [bookingRef, setBookingRef] = useState("");
   const [mode, setMode] = useState("All");
+  const [flaggedOnly, setFlaggedOnly] = useState<boolean>(searchParams?.filter === "unverified");
+  useEffect(() => {
+    if (searchParams?.filter === "unverified") setFlaggedOnly(true);
+  }, [searchParams?.filter]);
   const { modes: paymentModes } = usePaymentModes({ purpose: "reporting" });
   const [collectedBy, setCollectedBy] = useState("");
   const [editPayment, setEditPayment] = useState<BookingPaymentRow | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [reviewPayment, setReviewPayment] = useState<any | null>(null);
+  const [reviewSignedUrl, setReviewSignedUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setReviewSignedUrl(null);
+    if (reviewPayment?.ocr_image_path) {
+      void signedAttachmentUrl(reviewPayment.ocr_image_path, 300).then((url) => {
+        if (!cancelled) setReviewSignedUrl(url);
+      });
+    }
+    return () => { cancelled = true; };
+  }, [reviewPayment]);
+
+  const clearAuditFlag = useMutation({
+    mutationFn: (paymentId: string) => clearFlagFn({ data: { paymentId } }),
+    onSuccess: () => {
+      toast.success("Audit flag approved and cleared");
+      setReviewPayment(null);
+      qc.invalidateQueries({ queryKey: ["all-booking-payments"] });
+      qc.invalidateQueries({ queryKey: ["unverified-payments-count"] });
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Failed to clear flag"),
+  });
 
   const { data: payments = [], isLoading: lp } = useQuery({
     queryKey: ["all-booking-payments", activePropertyId],
@@ -96,6 +130,11 @@ export function PaymentsReportsPage() {
     };
   }), [payments, bookingById]);
 
+  const unverifiedCount = useMemo(
+    () => enriched.filter((p) => isPaymentAuditFlagged(p)).length,
+    [enriched],
+  );
+
   const filtered = useMemo(() => enriched.filter((p) => {
     const day = p.occurred_at.slice(0, 10);
     if (from && day < from) return false;
@@ -104,8 +143,9 @@ export function PaymentsReportsPage() {
     if (bookingRef.trim() && !p._bookingRef.toLowerCase().includes(bookingRef.trim().toLowerCase())) return false;
     if (mode !== "All" && p.payment_mode !== mode) return false;
     if (collectedBy.trim() && !(p.collected_by ?? "").toLowerCase().includes(collectedBy.trim().toLowerCase())) return false;
+    if (flaggedOnly && !isPaymentAuditFlagged(p)) return false;
     return true;
-  }), [enriched, from, to, guest, bookingRef, mode, collectedBy]);
+  }), [enriched, from, to, guest, bookingRef, mode, collectedBy, flaggedOnly]);
 
   const totals = useMemo(() => {
     const byMode: Record<string, number> = {};
@@ -221,6 +261,20 @@ export function PaymentsReportsPage() {
               className="rounded-full border border-border bg-card px-2 py-0.5 hover:border-gold/40">
               All time
             </button>
+            <button
+              type="button"
+              onClick={() => setFlaggedOnly((v) => !v)}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-medium transition",
+                flaggedOnly
+                  ? "border-amber-500 bg-amber-500/20 text-amber-300"
+                  : unverifiedCount > 0
+                    ? "border-amber-500/50 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                    : "border-border bg-card text-muted-foreground hover:border-gold/40",
+              )}
+            >
+              ⚠️ Flagged ({unverifiedCount})
+            </button>
             <span className="text-muted-foreground inline-flex items-center gap-1.5"><Search className="h-3 w-3" /> {filtered.length} payment{filtered.length === 1 ? "" : "s"}</span>
           </div>
           {canExport && (
@@ -256,13 +310,45 @@ export function PaymentsReportsPage() {
                 {!isLoading && filtered.length === 0 && (
                   <tr><td colSpan={11} className="p-12 text-center text-muted-foreground">No payments match these filters.</td></tr>
                 )}
-                {filtered.map((p) => (
-                  <tr key={p.id} className="border-t border-border/60 hover:bg-secondary/30">
+                {filtered.map((p) => {
+                  const isFlagged = isPaymentAuditFlagged(p);
+                  return (
+                  <tr
+                    key={p.id}
+                    className={cn(
+                      "border-t border-border/60 hover:bg-secondary/30",
+                      isFlagged && "bg-amber-500/5",
+                    )}
+                  >
                     <td className="px-4 py-2.5 text-xs">{new Date(p.occurred_at).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "2-digit", hour: "2-digit", minute: "2-digit" })}</td>
                     <td className="px-4 py-2.5">
                       <Link to="/bookings/$id" params={{ id: p.booking_id }} className="font-mono text-xs text-gold hover:underline">{p._bookingRef}</Link>
                     </td>
-                    <td className="px-4 py-2.5">{p._guestName}</td>
+                    <td className="px-4 py-2.5">
+                      <div>{p._guestName}</div>
+                      {(p.ocr_amount_unverified || p.ocr_payee_unverified) && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {p.ocr_flag_cleared_at ? (
+                            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400">
+                              <ShieldCheck className="h-3 w-3" /> Audit Cleared
+                            </span>
+                          ) : (
+                            <>
+                              {p.ocr_amount_unverified && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                                  ⚠️ Unverified Amount
+                                </span>
+                              )}
+                              {p.ocr_payee_unverified && (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                                  ⚠️ Mismatched Payee: {p.ocr_extracted_payee || "Unknown"}
+                                </span>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </td>
                     <td className={cn("px-4 py-2.5 text-right tabular-nums font-medium", p.is_refund ? "text-destructive" : "")}>
                       {p.is_refund ? "−" : ""}₹{Number(p.amount).toLocaleString("en-IN")}
                     </td>
@@ -280,6 +366,16 @@ export function PaymentsReportsPage() {
                     </td>
                     <td className="px-4 py-2.5 text-right">
                       <div className="inline-flex items-center gap-0.5">
+                        {isSuperAdmin && isFlagged && (
+                          <button
+                            type="button"
+                            onClick={() => setReviewPayment(p)}
+                            className="mr-1 inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-medium text-emerald-300 hover:bg-emerald-500/25"
+                            title="Review & Clear Audit Flag"
+                          >
+                            <ShieldCheck className="h-3 w-3" /> Review
+                          </button>
+                        )}
                         {p.ocr_image_path && (
                           <button onClick={() => openAttachment(p.ocr_image_path)}
                             className="p-1 text-muted-foreground hover:text-gold" title="View attachment">
@@ -297,12 +393,82 @@ export function PaymentsReportsPage() {
                       </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         </div>
       </div>
+
+      {reviewPayment && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+          onClick={() => setReviewPayment(null)}
+        >
+          <div
+            className="luxe-card rounded-xl w-full max-w-lg p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-display text-lg">Audit Unverified Payment</h3>
+                <p className="text-xs text-muted-foreground">
+                  {reviewPayment._bookingRef} · {reviewPayment._guestName} · Recorded by {reviewPayment.collected_by}
+                </p>
+              </div>
+              <button type="button" onClick={() => setReviewPayment(null)} className="p-1 rounded hover:bg-accent">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300 space-y-1">
+              {reviewPayment.ocr_amount_unverified && (
+                <div>• <AlertTriangle className="inline h-3.5 w-3.5 mr-1" />Unverified Amount: AI could not confirm amount with high confidence.</div>
+              )}
+              {reviewPayment.ocr_payee_unverified && (
+                <div>• <AlertTriangle className="inline h-3.5 w-3.5 mr-1" />Mismatched Payee: Extracted payee &ldquo;{reviewPayment.ocr_extracted_payee || "Unknown"}&rdquo; does not match hotel account.</div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs rounded-lg border border-border bg-secondary/20 p-3">
+              <div><span className="text-muted-foreground">Recorded Amount:</span> <b>₹{Number(reviewPayment.amount).toLocaleString("en-IN")}</b></div>
+              <div><span className="text-muted-foreground">Mode:</span> <b>{reviewPayment.payment_mode}</b></div>
+              <div><span className="text-muted-foreground">UTR:</span> <span className="font-mono">{reviewPayment.utr ?? "—"}</span></div>
+              <div><span className="text-muted-foreground">Paid To:</span> {reviewPayment.paid_to ?? reviewPayment.ocr_extracted_payee ?? "—"}</div>
+            </div>
+
+            {reviewSignedUrl ? (
+              <div className="rounded-lg border border-border overflow-hidden bg-black/40 flex justify-center">
+                <img src={reviewSignedUrl} alt="Payment receipt" className="max-h-72 object-contain" />
+              </div>
+            ) : reviewPayment.ocr_image_path ? (
+              <div className="text-xs text-muted-foreground italic">Loading receipt preview…</div>
+            ) : (
+              <div className="text-xs text-muted-foreground italic">No screenshot uploaded.</div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setReviewPayment(null)}
+                className="rounded-md border border-border bg-card px-3 py-2 text-xs"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={clearAuditFlag.isPending}
+                onClick={() => clearAuditFlag.mutate(reviewPayment.id)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {clearAuditFlag.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ShieldCheck className="h-3.5 w-3.5" />}
+                Approve & Clear Flag
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {editPayment && (
         <AddBookingPaymentModal

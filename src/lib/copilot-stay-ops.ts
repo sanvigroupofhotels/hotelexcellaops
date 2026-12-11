@@ -47,6 +47,15 @@ import { phoneToWaDigits } from "@/lib/phone";
 import { createPaymentLink } from "@/lib/payment-links.functions";
 import { getActivePropertyIdSnapshot } from "@/context/property-context";
 import { supabase } from "@/integrations/supabase/client";
+import {
+  verifyCopilotPaymentScreenshot,
+  type CopilotPaymentVerificationResult,
+} from "@/lib/copilot-payment-verification";
+import {
+  SCREENSHOT_AMOUNT_MISMATCH_ERROR,
+  isSuperAdminPaymentEmail,
+  type ValidatedPaymentOcrResult,
+} from "@/lib/payment-ocr-validation";
 
 export type CopilotRoomOpt = { id: string; room_number: string };
 export type CopilotShiftRoomOpt = {
@@ -67,7 +76,22 @@ export type CopilotStayItem = {
 export type CopilotStayOp =
   | { kind: "check_in"; bookingId: string; label: string; guest_name: string; items: CopilotStayItem[]; docsPending: boolean }
   | { kind: "check_out"; bookingId: string; label: string; guest_name: string; itemIds: string[]; rooms: string[]; balance: number; blocker: string | null }
-  | { kind: "payment"; bookingId: string; label: string; guest_name: string; customer_id: string | null; amount: number; mode: string; utr: string; balance: number; imageData?: string | null }
+  | {
+      kind: "payment";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      customer_id: string | null;
+      propertyId?: string | null;
+      amount: number;
+      mode: string;
+      utr: string;
+      balance: number;
+      imageData?: string | null;
+      ocrVerification?: CopilotPaymentVerificationResult | null;
+      needsScreenshot?: boolean;
+      advisoryWarning?: string | null;
+    }
   | {
       kind: "guest_id_doc";
       bookingId: string;
@@ -283,21 +307,33 @@ export async function buildPaymentPreview(
   mode: string | null,
   utr: string | null,
   imageData: string | null = null,
+  verification: CopilotPaymentVerificationResult | null = null,
 ): Promise<CopilotStayOp> {
   const { b } = await base(bookingId);
   const v = await validateCheckout(bookingId);
   const balance = Math.max(0, Math.round(v.balance));
+  const resolvedAmount =
+    amount && amount > 0
+      ? amount
+      : verification?.ocrData?.amount && verification.ocrData.amount > 0
+        ? verification.ocrData.amount
+        : balance;
+  const resolvedUtr = utr ?? verification?.ocrData?.txn_id ?? "";
   return {
     kind: "payment",
     bookingId,
     label: bookingLabel(b),
     guest_name: b.guest_name,
     customer_id: b.customer_id ?? null,
-    amount: amount && amount > 0 ? amount : balance,
+    propertyId: b.property_id ?? null,
+    amount: resolvedAmount,
     mode: mode || "Cash",
-    utr: utr ?? "",
+    utr: resolvedUtr,
     balance,
     imageData: imageData ?? null,
+    ocrVerification: verification ?? null,
+    needsScreenshot: verification?.needsScreenshot ?? false,
+    advisoryWarning: verification?.advisoryWarning ?? null,
   };
 }
 
@@ -714,6 +750,11 @@ export async function executeStayOp(
     guestName?: string;
     address?: string;
     side?: "front" | "back";
+    userEmail?: string | null;
+    extractOcr?: (input: { imageData: string }) => Promise<{
+      extracted: Partial<ValidatedPaymentOcrResult>;
+      raw_text?: string;
+    }>;
   },
   qc: QueryClient,
 ) {
@@ -740,17 +781,71 @@ export async function executeStayOp(
     }
     for (const id of op.itemIds) await checkOutBookingItem(id);
   } else if (op.kind === "payment") {
+    const paymentAmount = opts.amount && opts.amount > 0 ? opts.amount : op.amount;
+    const paymentMode = opts.mode || op.mode;
+    const isCash = paymentMode.trim().toLowerCase() === "cash";
+    const isSuperAdmin = isSuperAdminPaymentEmail(opts.userEmail);
+
+    let verification = op.ocrVerification ?? null;
+    if (!verification && (opts.extractOcr || (!op.imageData && !isCash && !isSuperAdmin && opts.userEmail !== undefined))) {
+      verification = await verifyCopilotPaymentScreenshot({
+        imageData: op.imageData ?? null,
+        paymentMode,
+        expectedAmount: paymentAmount,
+        propertyId: op.propertyId ?? null,
+        userEmail: opts.userEmail,
+        extractOcr: opts.extractOcr,
+      });
+    }
+
+    if (verification?.needsScreenshot) {
+      throw new Error(verification.promptMessage || "Please attach the payment screenshot to record this payment.");
+    }
+
+    if (
+      verification?.ocrData &&
+      !isSuperAdmin &&
+      typeof verification.ocrData.amount === "number" &&
+      verification.ocrData.amount > 0 &&
+      Math.abs(paymentAmount - verification.ocrData.amount) > 0.001
+    ) {
+      throw new Error(SCREENSHOT_AMOUNT_MISMATCH_ERROR);
+    }
+
+    let uploadedPath: string | null = null;
+    if (op.imageData && (supabase as any)?.storage?.from) {
+      try {
+        const file = dataUrlToFile(op.imageData, "copilot-upi-receipt.jpg");
+        const path = `${op.bookingId}/${crypto.randomUUID()}.jpg`;
+        const up = await (supabase as any).storage
+          .from("payment-screenshots")
+          .upload(path, file, { cacheControl: "3600", upsert: false, contentType: file.type || "image/jpeg" });
+        if (!up.error) uploadedPath = path;
+      } catch {
+        // Fallback below if storage upload is unavailable
+      }
+    }
+
     const payment = await createBookingPayment({
       booking_id: op.bookingId,
       customer_id: op.customer_id,
-      amount: opts.amount && opts.amount > 0 ? opts.amount : op.amount,
-      payment_mode: opts.mode || op.mode,
+      property_id: op.propertyId ?? null,
+      amount: paymentAmount,
+      payment_mode: paymentMode,
       collected_by: opts.collectedBy,
       utr: (opts.utr ?? op.utr) || null,
+      paid_to: verification?.ocrData?.merchant_name ?? null,
       notes: op.imageData ? "Recorded via Copilot with screenshot" : "Recorded via Copilot",
-      skip_screenshot_check: true,
+      ...(uploadedPath ? { ocr_image_path: uploadedPath } : {}),
+      ...(verification?.ocrRawText ? { ocr_extracted_text: verification.ocrRawText } : {}),
+      ...(verification?.ocrData ? { ocr_data: verification.ocrData } : {}),
+      ...(verification ? {
+        ocr_amount_unverified: verification.ocrAmountUnverified,
+        ocr_payee_unverified: verification.ocrPayeeUnverified,
+        ocr_extracted_payee: verification.ocrExtractedPayee,
+      } : {}),
     });
-    if (op.imageData && payment?.id) {
+    if (op.imageData && !uploadedPath && payment?.id) {
       const file = dataUrlToFile(op.imageData, "copilot-upi-receipt.jpg");
       await replacePaymentAttachment(payment.id, op.bookingId, file);
     }
