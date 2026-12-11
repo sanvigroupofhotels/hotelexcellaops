@@ -6,14 +6,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import {
-  ClipboardCheck, ChevronLeft, ChevronRight, CheckCheck, ScanFace, CalendarClock, Check, X, MapPin,
+  ClipboardCheck, ChevronLeft, ChevronRight, CheckCheck, ScanFace, CalendarClock, Check, X, MapPin, Lock,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
   listAttendance, upsertAttendance, bulkMarkPresent, deleteAttendance,
   listStaffHr, listStaffShifts, listLeaveRequests, reviewLeaveRequest, signedKioskMediaUrl,
-  evaluatePunchAgainstShift, isScheduledWeekOff, monthRange, monthKey,
+  getPayrollMonthLock, evaluatePunchAgainstShift, isScheduledWeekOff, monthRange, monthKey,
   type AttendanceRow, type AttendanceStatus, type StaffHrRow,
 } from "@/lib/staff-hr-api";
 import { useUserRole } from "@/hooks/use-role";
@@ -37,7 +37,7 @@ const STATUS_COLOR: Record<AttendanceStatus, string> = {
 export function AttendancePage() {
   const qc = useQueryClient();
   const { isAdmin } = useUserRole();
-  const { activePropertyId } = useProperty();
+  const { activePropertyId, isAllPropertiesMode } = useProperty();
   const [monthDate, setMonthDate] = useState(() => { const d = new Date(); d.setDate(1); return d; });
   const [quickCycle, setQuickCycle] = useState(false);
   const [selectedCell, setSelectedCell] = useState<{ staff: StaffHrRow; date: string; existing: AttendanceRow | null } | null>(null);
@@ -47,6 +47,13 @@ export function AttendancePage() {
   const range = monthRange(month);
   const numDays = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate();
   const today = new Date().toISOString().slice(0, 10);
+
+  const { data: monthLock } = useQuery({
+    queryKey: ["payroll-month-lock", activePropertyId, month],
+    enabled: !isAllPropertiesMode,
+    queryFn: () => getPayrollMonthLock(activePropertyId, month),
+  });
+  const isMonthLocked = monthLock?.status === "locked";
 
   const { data: staff = [] } = useQuery({
     queryKey: ["staff-hr-active", activePropertyId],
@@ -143,12 +150,21 @@ export function AttendancePage() {
               <Button variant="outline" size="sm"><ScanFace className="h-4 w-4" /> Face Kiosk</Button>
             </Link>
             {isAdmin && (
-              <Button size="sm" onClick={() => markAllToday.mutate()} disabled={markAllToday.isPending}>
+              <Button size="sm" onClick={() => markAllToday.mutate()} disabled={markAllToday.isPending || isMonthLocked}>
                 <CheckCheck className="h-4 w-4" /> Mark all Present (today)
               </Button>
             )}
           </div>
         </div>
+
+        {isMonthLocked && (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <Lock className="h-4 w-4 text-amber-400" />
+              <b>Payroll Month {month} is Finalized & Locked.</b> Attendance edits are blocked — reopen the month in Salary & Payroll to make changes.
+            </span>
+          </div>
+        )}
 
         <div className="flex gap-3 text-xs text-muted-foreground flex-wrap">
           {(["Present", "Absent", "HalfDay", "Leave"] as AttendanceStatus[]).map((s) => (
@@ -197,7 +213,7 @@ export function AttendancePage() {
                       return (
                         <td key={d} className="text-center p-0.5 min-w-[34px] sm:min-w-[40px]">
                           <button
-                            disabled={!isAdmin || isFuture}
+                            disabled={!isAdmin || isFuture || isMonthLocked}
                             onClick={() => {
                               if (quickCycle) {
                                 cycleStatus.mutate({ staff_id: s.id, date: dstr, current: status });
@@ -267,7 +283,7 @@ export function AttendancePage() {
         <LeaveRequestsDialog
           requests={leaveRequests}
           staffById={staffById}
-          canEdit={isAdmin}
+          canEdit={isAdmin && !isMonthLocked}
           onClose={() => setLeaveDrawerOpen(false)}
           onReviewed={() => {
             qc.invalidateQueries({ queryKey: ["staff-leave-requests"] });

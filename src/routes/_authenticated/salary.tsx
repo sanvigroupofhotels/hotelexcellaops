@@ -8,16 +8,19 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Switch } from "@/components/ui/switch";
 import {
-  IndianRupee, Calculator, ChevronLeft, ChevronRight, FileDown, MessageCircle, Plus, Trash2, CheckCheck, FileSpreadsheet,
+  IndianRupee, Calculator, ChevronLeft, ChevronRight, FileDown, MessageCircle, Plus, Trash2, CheckCheck, FileSpreadsheet, Lock, Unlock, Building2,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
   listStaffHr, listStaffShifts, listAttendance, listAdvances, listSalaryPayments,
   listLeaveRequests, upsertSalaryPayment, getSalaryBasis, setSalaryBasis,
   createAdvance, updateAdvanceCashTx, deleteAdvance, applyPartialAdvanceRecovery,
+  getPayrollMonthLock, finalizePayrollMonth, reopenPayrollMonth, markPayslipSharedAt,
   remainingAdvanceBalance, buildMusterRollMap, monthKey, monthRange, daysInMonth, computeSalary,
   type ComputedSalary, type SalaryStatus, type StaffHrRow, type SalaryPaymentRow,
 } from "@/lib/staff-hr-api";
+import { BankExportDialog } from "@/components/bank-export-dialog";
+import { BulkWhatsAppSlipsDialog } from "@/components/bulk-whatsapp-slips-dialog";
 import { getHrSettings, DEFAULT_HR_SETTINGS } from "@/lib/app-settings-api";
 import { syncStaffPayoutToCashbook } from "@/lib/staff-cashbook-sync";
 import {
@@ -142,6 +145,13 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
   const { data: basisData } = useQuery({ queryKey: ["salary-basis"], queryFn: getSalaryBasis });
   const basis = basisData?.basis ?? "30";
 
+  const { data: monthLock } = useQuery({
+    queryKey: ["payroll-month-lock", activePropertyId, month],
+    enabled: !isAllPropertiesMode,
+    queryFn: () => getPayrollMonthLock(activePropertyId, month),
+  });
+  const isMonthLocked = !isAllPropertiesMode && monthLock?.status === "locked";
+
   const staffById = useMemo(() => new Map(staff.map((s) => [s.id, s])), [staff]);
   const shiftById = useMemo(() => new Map(shifts.map((s) => [s.id, s])), [shifts]);
 
@@ -169,6 +179,49 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
 
   const [editing, setEditing] = useState<ComputedSalary | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [bankExportOpen, setBankExportOpen] = useState(false);
+  const [bulkWaOpen, setBulkWaOpen] = useState(false);
+  const [reopenOpen, setReopenOpen] = useState(false);
+  const [reopenReason, setReopenReason] = useState("");
+
+  const paymentsByStaffId = useMemo(() => new Map(payments.map((p) => [p.staff_id, p])), [payments]);
+
+  const lockMonth = useMutation({
+    mutationFn: () =>
+      finalizePayrollMonth({
+        propertyId: concreteProp,
+        month,
+        snapshotTotals: {
+          staff_count: rows.length,
+          total_net: totalGroupNet,
+          total_paid: totalGroupPaid,
+        },
+      }),
+    onSuccess: () => {
+      toast.success(`Payroll finalized and locked for ${month}`);
+      qc.invalidateQueries({ queryKey: ["payroll-month-lock"] });
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Failed to lock month"),
+  });
+
+  const unlockMonth = useMutation({
+    mutationFn: () => {
+      if (!monthLock?.id) throw new Error("Lock record not found");
+      return reopenPayrollMonth({
+        lockId: monthLock.id,
+        propertyId: concreteProp,
+        month,
+        reason: reopenReason,
+      });
+    },
+    onSuccess: () => {
+      toast.success(`Payroll reopened for ${month}`);
+      setReopenOpen(false);
+      setReopenReason("");
+      qc.invalidateQueries({ queryKey: ["payroll-month-lock"] });
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Failed to reopen month"),
+  });
 
   async function handleShareWhatsApp(r: ComputedSalary) {
     const staffRow = staffById.get(r.staff_id);
@@ -182,17 +235,32 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
       branding,
     });
     if (r.payment) {
-      await upsertSalaryPayment({
-        staff_id: r.staff_id,
-        month,
-        payslip_shared_at: new Date().toISOString(),
-      }).catch(() => {});
+      await markPayslipSharedAt(r.staff_id, month).catch(() => {});
+      qc.invalidateQueries({ queryKey: ["salary-payments"] });
     }
     toast.success(res === "shared_file" ? "Payslip shared" : "Opened WhatsApp with salary slip summary");
   }
 
   return (
     <div className="space-y-3">
+      {isMonthLocked && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200">
+          <span className="flex items-center gap-2">
+            <Lock className="h-4 w-4 text-amber-400" />
+            <span>
+              <b>Month {month} Finalized & Locked</b>
+              {monthLock?.locked_by_name ? ` by ${monthLock.locked_by_name}` : ""}
+              {monthLock?.locked_at ? ` on ${new Date(monthLock.locked_at).toLocaleDateString()}` : ""}. Attendance and salary edits are frozen.
+            </span>
+          </span>
+          {canEdit && (
+            <Button size="sm" variant="outline" onClick={() => setReopenOpen(true)}>
+              <Unlock className="h-3.5 w-3.5" /> Reopen Month
+            </Button>
+          )}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="rounded-md border border-gold/30 bg-gold-soft/20 px-3 py-2 flex flex-wrap items-center gap-4 text-xs">
           <span className="font-medium text-gold">
@@ -202,11 +270,24 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
             Total Net: <b className="text-foreground">{inr(totalGroupNet)}</b> · Paid: <b className="text-emerald-400">{inr(totalGroupPaid)}</b>
           </span>
         </div>
-        {canEdit && rows.some((r) => (r.payment?.status ?? "Pending") !== "Paid" && r.net > 0) && (
-          <Button size="sm" onClick={() => setBulkOpen(true)}>
-            <CheckCheck className="h-4 w-4" /> Bulk Mark Paid
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={() => setBankExportOpen(true)} disabled={rows.length === 0}>
+            <Building2 className="h-4 w-4" /> Bank NEFT/RTGS
           </Button>
-        )}
+          <Button size="sm" variant="outline" onClick={() => setBulkWaOpen(true)} disabled={rows.length === 0}>
+            <MessageCircle className="h-4 w-4 text-emerald-400" /> Bulk WhatsApp Slips
+          </Button>
+          {canEdit && !isMonthLocked && rows.some((r) => (r.payment?.status ?? "Pending") !== "Paid" && r.net > 0) && (
+            <Button size="sm" onClick={() => setBulkOpen(true)}>
+              <CheckCheck className="h-4 w-4" /> Bulk Mark Paid
+            </Button>
+          )}
+          {canEdit && !isAllPropertiesMode && !isMonthLocked && (
+            <Button size="sm" variant="outline" onClick={() => lockMonth.mutate()} disabled={lockMonth.isPending || rows.length === 0}>
+              <Lock className="h-3.5 w-3.5" /> {lockMonth.isPending ? "Locking..." : "Finalize & Lock Month"}
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="rounded-md border border-border overflow-x-auto bg-card">
@@ -275,7 +356,7 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex gap-1 justify-end">
-                      {canEdit && (
+                      {canEdit && !isMonthLocked && (
                         <Button size="sm" variant="outline" onClick={() => setEditing(r)}>
                           <Calculator className="h-3.5 w-3.5" /> Process
                         </Button>
@@ -345,6 +426,54 @@ function PayrollTab({ month, canEdit }: { month: string; canEdit: boolean }) {
             setBulkOpen(false);
           }}
         />
+      )}
+
+      {bankExportOpen && (
+        <BankExportDialog
+          month={month}
+          hotelName={branding.name}
+          computedRows={rows}
+          staffById={staffById}
+          paymentsByStaffId={paymentsByStaffId}
+          onClose={() => setBankExportOpen(false)}
+        />
+      )}
+
+      {bulkWaOpen && (
+        <BulkWhatsAppSlipsDialog
+          month={month}
+          rows={rows}
+          staffById={staffById}
+          branding={branding}
+          onClose={() => setBulkWaOpen(false)}
+          onShared={() => qc.invalidateQueries({ queryKey: ["salary-payments"] })}
+        />
+      )}
+
+      {reopenOpen && (
+        <Dialog open onOpenChange={setReopenOpen}>
+          <DialogContent className="max-w-md">
+            <DialogHeader><DialogTitle>Reopen Locked Payroll — {month}</DialogTitle></DialogHeader>
+            <div className="space-y-3 text-sm">
+              <p className="text-xs text-muted-foreground">
+                Provide an audit reason for unlocking {month} attendance and salary records.
+              </p>
+              <textarea
+                className={inputCls}
+                rows={3}
+                placeholder="Reason for reopening payroll..."
+                value={reopenReason}
+                onChange={(e) => setReopenReason(e.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setReopenOpen(false)}>Cancel</Button>
+              <Button onClick={() => unlockMonth.mutate()} disabled={!reopenReason.trim() || unlockMonth.isPending}>
+                {unlockMonth.isPending ? "Reopening..." : "Reopen Month"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );
