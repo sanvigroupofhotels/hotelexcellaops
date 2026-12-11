@@ -1,0 +1,1 @@
+COMMENT ON COLUMN public.staff.geofence_required IS 'Whether property GPS radius geofencing is required for this staff member attendance punches';

@@ -442,6 +442,13 @@
       "when": 1797100000009,
       "tag": "0062_staff_geofence_toggle",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1797100000010,
+      "tag": "0063_activate_unverified_payments_and_staff_geofence",
+      "breakpoints": true
     }
   ]
 }
