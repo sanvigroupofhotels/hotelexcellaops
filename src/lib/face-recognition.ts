@@ -1,5 +1,5 @@
 /**
- * Browser-only AI Face Recognition helpers (PagarBook Lens style) + pure vector matching.
+ * Browser-only AI Face Recognition helpers (PagarBook Lens style) + pure vector & liveness math.
  *
  * SSR SAFETY: `@vladmandic/face-api` is NEVER imported statically at top level,
  * so Cloudflare Worker / Nitro server builds stay completely clean.
@@ -18,7 +18,28 @@ export interface FaceMatchResult {
   confidencePct: number;
 }
 
-export const DEFAULT_FACE_MATCH_THRESHOLD = 0.48;
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface LivenessSample {
+  ear: number;
+  landmarks: Point2D[];
+  timestamp: number;
+}
+
+export interface LivenessEvaluation {
+  passed: boolean;
+  reason: "blink" | "motion" | "insufficient_frames" | "static_spoof";
+  minEar: number;
+  maxEar: number;
+  motionDelta: number;
+}
+
+export const DEFAULT_FACE_MATCH_THRESHOLD = 0.45;
+export const DEFAULT_LIVENESS_EAR_THRESHOLD = 0.21;
+export const DEFAULT_LIVENESS_MOTION_MIN = 0.015;
 
 export function euclideanDistance(a: readonly number[], b: readonly number[]): number {
   if (a.length === 0 || a.length !== b.length) return Number.POSITIVE_INFINITY;
@@ -28,6 +49,87 @@ export function euclideanDistance(a: readonly number[], b: readonly number[]): n
     sum += diff * diff;
   }
   return Math.sqrt(sum);
+}
+
+function dist2D(a: Point2D, b: Point2D): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+/**
+ * Compute Eye Aspect Ratio (EAR) from 6 ordered eye landmarks:
+ *   p0=outer, p1=top-outer, p2=top-inner, p3=inner, p4=bottom-inner, p5=bottom-outer
+ */
+export function computeEyeAspectRatio(eye6: readonly Point2D[]): number {
+  if (eye6.length !== 6) return 0.3;
+  const v1 = dist2D(eye6[1], eye6[5]);
+  const v2 = dist2D(eye6[2], eye6[4]);
+  const h = dist2D(eye6[0], eye6[3]);
+  if (h <= 1e-6) return 0.3;
+  return (v1 + v2) / (2 * h);
+}
+
+/**
+ * Compute mean per-landmark displacement across two normalized landmark frames.
+ */
+export function computeLandmarkMotionDelta(
+  prev: readonly Point2D[],
+  curr: readonly Point2D[],
+): number {
+  const n = Math.min(prev.length, curr.length);
+  if (n === 0) return 0;
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    total += dist2D(prev[i], curr[i]);
+  }
+  return total / n;
+}
+
+/**
+ * Evaluate consecutive video samples to distinguish a live human from a static photo.
+ */
+export function evaluateLivenessSession(
+  samples: readonly LivenessSample[],
+  opts?: { earThreshold?: number; motionMin?: number; minFrames?: number },
+): LivenessEvaluation {
+  const earThreshold = opts?.earThreshold ?? DEFAULT_LIVENESS_EAR_THRESHOLD;
+  const motionMin = opts?.motionMin ?? DEFAULT_LIVENESS_MOTION_MIN;
+  const minFrames = opts?.minFrames ?? 3;
+
+  if (samples.length < minFrames) {
+    return {
+      passed: false,
+      reason: "insufficient_frames",
+      minEar: samples[0]?.ear ?? 0,
+      maxEar: samples[0]?.ear ?? 0,
+      motionDelta: 0,
+    };
+  }
+
+  let minEar = Number.POSITIVE_INFINITY;
+  let maxEar = 0;
+  let maxMotion = 0;
+
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (s.ear < minEar) minEar = s.ear;
+    if (s.ear > maxEar) maxEar = s.ear;
+    if (i > 0) {
+      const delta = computeLandmarkMotionDelta(samples[i - 1].landmarks, s.landmarks);
+      if (delta > maxMotion) maxMotion = delta;
+    }
+  }
+
+  // Blink detected: eye closed below threshold and opened noticeably (>= 0.04 EAR swing)
+  if (minEar <= earThreshold && maxEar - minEar >= 0.04) {
+    return { passed: true, reason: "blink", minEar, maxEar, motionDelta: maxMotion };
+  }
+
+  // Natural head/facial micro-motion across frames
+  if (maxMotion >= motionMin) {
+    return { passed: true, reason: "motion", minEar, maxEar, motionDelta: maxMotion };
+  }
+
+  return { passed: false, reason: "static_spoof", minEar, maxEar, motionDelta: maxMotion };
 }
 
 /**
@@ -90,6 +192,14 @@ export async function extractFaceDescriptorFromVideo(
   videoEl: HTMLVideoElement,
   modelBaseUrl = "/models/face-api",
 ): Promise<number[] | null> {
+  const frame = await extractFaceFrameWithLandmarksFromVideo(videoEl, modelBaseUrl);
+  return frame?.descriptor ?? null;
+}
+
+export async function extractFaceFrameWithLandmarksFromVideo(
+  videoEl: HTMLVideoElement,
+  modelBaseUrl = "/models/face-api",
+): Promise<{ descriptor: number[]; ear: number; landmarks: Point2D[] } | null> {
   await ensureFaceModelsLoaded(modelBaseUrl);
   const faceapi = await getFaceApi();
   const det = await faceapi
@@ -97,7 +207,27 @@ export async function extractFaceDescriptorFromVideo(
     .withFaceLandmarks(true)
     .withFaceDescriptor();
   if (!det?.descriptor) return null;
-  return Array.from(det.descriptor);
+
+  const leftEye = det.landmarks.getLeftEye().map((p) => ({ x: p.x, y: p.y }));
+  const rightEye = det.landmarks.getRightEye().map((p) => ({ x: p.x, y: p.y }));
+  const ear = (computeEyeAspectRatio(leftEye) + computeEyeAspectRatio(rightEye)) / 2;
+
+  const boxW = Math.max(1, det.detection.box.width);
+  const boxX = det.detection.box.x;
+  const boxY = det.detection.box.y;
+  // Normalize key landmarks (nose, mouth, eyes) relative to face box so scale/position variance stays clean
+  const landmarks = [
+    ...det.landmarks.getNose(),
+    ...det.landmarks.getMouth().slice(0, 4),
+    ...leftEye,
+    ...rightEye,
+  ].map((p) => ({ x: (p.x - boxX) / boxW, y: (p.y - boxY) / boxW }));
+
+  return {
+    descriptor: Array.from(det.descriptor),
+    ear,
+    landmarks,
+  };
 }
 
 export async function extractFaceDescriptorFromImageFile(

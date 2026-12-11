@@ -207,6 +207,9 @@ export interface HrSettings {
   property_lng: number | null;
   geo_radius_meters: number;
   face_match_threshold: number;
+  liveness_required: boolean;
+  liveness_ear_threshold: number;
+  liveness_motion_min: number;
   auto_post_cashbook_default: boolean;
   salary_expense_type: string;
   advance_expense_type: string;
@@ -217,7 +220,10 @@ export const DEFAULT_HR_SETTINGS: HrSettings = {
   property_lat: null,
   property_lng: null,
   geo_radius_meters: 150,
-  face_match_threshold: 0.48,
+  face_match_threshold: 0.45,
+  liveness_required: true,
+  liveness_ear_threshold: 0.21,
+  liveness_motion_min: 0.015,
   auto_post_cashbook_default: true,
   salary_expense_type: "Staff Salary",
   advance_expense_type: "Staff Advance",
@@ -231,5 +237,7 @@ export const setHrSettings = (v: HrSettings, propertyId?: string): Promise<void>
     ...DEFAULT_HR_SETTINGS,
     ...v,
     geo_radius_meters: Math.max(25, Math.min(5000, Number(v.geo_radius_meters) || 150)),
-    face_match_threshold: Math.max(0.3, Math.min(0.65, Number(v.face_match_threshold) || 0.48)),
+    face_match_threshold: Math.max(0.3, Math.min(0.65, Number(v.face_match_threshold) || 0.45)),
+    liveness_ear_threshold: Math.max(0.12, Math.min(0.32, Number(v.liveness_ear_threshold) || 0.21)),
+    liveness_motion_min: Math.max(0.005, Math.min(0.1, Number(v.liveness_motion_min) || 0.015)),
   });

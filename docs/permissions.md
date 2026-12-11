@@ -48,6 +48,13 @@ cleanup (Shipment 3 + Master Data restore).
 |---------------|---------------|---|---|---|---|
 | `cash.view`   | CashBook view | ✓ | ✓ | ✓ |   |
 
+### Finance Engine
+
+| Key              | Description                                                      | O | A | F | H |
+|------------------|------------------------------------------------------------------|---|---|---|---|
+| `finance.view`   | View Finance Overview, Monthly GST Filing, Expenses, and ITR/P&L | ✓ | ✓ |   |   |
+| `finance.manage` | Record expenses/bills, reconcile ITC, and lock monthly GST periods | ✓ | ✓ |   |   |
+
 ### Complaints / CRM
 
 | Key                | Description         | O | A | F | H |

@@ -10,6 +10,9 @@ export interface VendorRow {
   address: string | null;
   maps_url: string | null;
   notes: string | null;
+  gstin?: string | null;
+  pan?: string | null;
+  state_code?: string | null;
   vendor_kind: string[];
   active: boolean;
   created_at: string;
@@ -24,6 +27,9 @@ export interface VendorInput {
   address?: string | null;
   maps_url?: string | null;
   notes?: string | null;
+  gstin?: string | null;
+  pan?: string | null;
+  state_code?: string | null;
   vendor_kind?: string[];
   active?: boolean;
 }
@@ -37,6 +43,9 @@ function clean(input: VendorInput) {
   const alt_phones = (input.alt_phones ?? [])
     .map((p) => normalizePhoneNumber(p))
     .filter((p) => /^\+91\d{10}$/.test(p));
+  const gstin = input.gstin?.trim().toUpperCase() || null;
+  const pan = input.pan?.trim().toUpperCase() || null;
+  const state_code = input.state_code?.trim() || (gstin && /^[0-9]{2}/.test(gstin) ? gstin.slice(0, 2) : null);
   const out: Record<string, unknown> = {
     name,
     contact_person,
@@ -45,6 +54,9 @@ function clean(input: VendorInput) {
     address: input.address?.trim() || null,
     maps_url: input.maps_url?.trim() || null,
     notes: input.notes?.trim() || null,
+    ...(input.gstin !== undefined ? { gstin } : {}),
+    ...(input.pan !== undefined ? { pan } : {}),
+    ...(input.state_code !== undefined || input.gstin !== undefined ? { state_code } : {}),
     active: input.active ?? true,
   };
   if (Array.isArray(input.vendor_kind)) {

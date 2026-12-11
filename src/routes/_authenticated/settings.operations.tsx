@@ -138,9 +138,28 @@ function HrOpsCard({ propertyId, propertyName }: { propertyId: string; propertyN
         <Field label="Geo-Fence Radius (meters)">
           <input type="number" min="25" max="5000" className={inputCls} value={draft.geo_radius_meters} onChange={(e) => setDraft({ ...draft, geo_radius_meters: Number(e.target.value) || 150 })} />
         </Field>
-        <Field label="Face Match Distance Threshold (0.35 strict – 0.55 loose)">
-          <input type="number" step="0.01" min="0.3" max="0.65" className={inputCls} value={draft.face_match_threshold} onChange={(e) => setDraft({ ...draft, face_match_threshold: Number(e.target.value) || 0.48 })} />
+        <Field label={`Face Match Tolerance (${(draft.face_match_threshold ?? 0.45).toFixed(2)} — lower is stricter)`}>
+          <div className="space-y-1">
+            <input
+              type="range"
+              min="0.30"
+              max="0.60"
+              step="0.01"
+              className="w-full accent-amber-400"
+              value={draft.face_match_threshold ?? 0.45}
+              onChange={(e) => setDraft({ ...draft, face_match_threshold: Number(e.target.value) || 0.45 })}
+            />
+            <div className="flex justify-between text-[10px] text-muted-foreground">
+              <span>0.30 Strict</span>
+              <span>0.45 Recommended</span>
+              <span>0.60 Loose</span>
+            </div>
+          </div>
         </Field>
+        <label className="flex items-center gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" checked={draft.liveness_required ?? true} onChange={(e) => setDraft({ ...draft, liveness_required: e.target.checked })} />
+          Require Kiosk Anti-Spoofing Liveness Check (Eye-Blink / Micro-Motion)
+        </label>
         <Field label="Salary Cashbook Expense Type">
           <input className={inputCls} value={draft.salary_expense_type} onChange={(e) => setDraft({ ...draft, salary_expense_type: e.target.value })} />
         </Field>
