@@ -217,9 +217,9 @@ CREATE TRIGGER gst_filing_periods_set_updated_at
 -- ============================================================================
 -- 7. Private Storage Bucket for Purchase Bills & Tax Invoices
 -- ============================================================================
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('finance-attachments', 'finance-attachments', false)
-ON CONFLICT (id) DO NOTHING;
+-- INSERT INTO storage.buckets (id, name, public)
+-- VALUES ('finance-attachments', 'finance-attachments', false)
+-- ON CONFLICT (id) DO NOTHING;
 
 DROP POLICY IF EXISTS "Finance attachments admin select" ON storage.objects;
 CREATE POLICY "Finance attachments admin select"
