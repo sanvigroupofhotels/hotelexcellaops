@@ -4,7 +4,7 @@ import { listStaff } from "@/lib/cash-api";
 import { supabase } from "@/integrations/supabase/client";
 import {
   createBookingPayment, updateBookingPayment, replacePaymentAttachment,
-  signedAttachmentUrl, isSuperAdminPaymentExempt, PAYMENT_MODES, type BookingPaymentRow,
+  signedAttachmentUrl, isSuperAdminPaymentExempt, isCashPaymentMode, PAYMENT_MODES, type BookingPaymentRow,
 } from "@/lib/booking-payments-api";
 import { useAuth } from "@/lib/auth";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
@@ -12,7 +12,7 @@ import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { toast } from "sonner";
 import { NumField } from "@/components/num-field";
 import { PaymentOcrPicker, type ExtractedPayment } from "@/components/payment-ocr-picker";
-import { Paperclip, Eye, Upload, Trash2, Loader2 } from "lucide-react";
+import { Paperclip, Eye, Upload, Trash2, Loader2, Lock, AlertTriangle } from "lucide-react";
 
 /**
  * Shared "Add / Edit Payment" modal used by the booking detail page and the
@@ -74,6 +74,28 @@ export function AddBookingPaymentModal({
   const [attachmentPath, setAttachmentPath] = useState<string | null>(payment?.ocr_image_path ?? null);
   const [attachmentBusy, setAttachmentBusy] = useState(false);
 
+  const isCashMode = isCashPaymentMode(mode);
+  const requiresScreenshot = !isEdit && !isSuperAdmin && !isCashMode;
+  const isHighConfidenceAmountLocked =
+    !isEdit &&
+    !isSuperAdmin &&
+    !!ocrImagePath &&
+    ocrOriginal?.is_valid_payment !== false &&
+    ocrOriginal?.amount_confidence === "high" &&
+    typeof ocrOriginal?.amount === "number" &&
+    ocrOriginal.amount > 0;
+  const isAmountUnverified =
+    !isEdit &&
+    !!ocrImagePath &&
+    !!ocrOriginal &&
+    ocrOriginal.amount_confidence !== "high";
+
+  const handleClearedOcr = () => {
+    setOcrImagePath(null);
+    setOcrRawText(null);
+    setOcrOriginal(null);
+  };
+
   const handleExtracted = (r: { extracted: ExtractedPayment; raw_text: string; image_path: string }) => {
     setOcrImagePath(r.image_path);
     setOcrRawText(r.raw_text);
@@ -122,6 +144,8 @@ export function AddBookingPaymentModal({
       ocr_extracted_text: ocrRawText,
       ocr_data: ocrOriginal as any,
       ocr_corrections: Object.keys(corrections).length ? corrections : null,
+      ocr_amount_unverified: isAmountUnverified,
+      ocr_verified_at: ocrOriginal?.is_valid_payment === true ? new Date().toISOString() : null,
     };
   };
 
@@ -134,7 +158,7 @@ export function AddBookingPaymentModal({
           notes: notes || null, utr: utr || null, paid_to: paidTo || null,
         });
       }
-      if (!isEdit && !isSuperAdmin && !ocrImagePath) {
+      if (!isEdit && requiresScreenshot && !ocrImagePath) {
         toast.error("Please upload the payment screenshot before saving.");
         throw new Error("Payment screenshot / receipt is mandatory to record this payment.");
       }
@@ -148,6 +172,8 @@ export function AddBookingPaymentModal({
         ocr_extracted_text: (extras as any).ocr_extracted_text,
         ocr_data: (extras as any).ocr_data,
         ocr_corrections: (extras as any).ocr_corrections,
+        ocr_amount_unverified: (extras as any).ocr_amount_unverified,
+        ocr_verified_at: (extras as any).ocr_verified_at,
       });
       return row;
     },
@@ -210,10 +236,19 @@ export function AddBookingPaymentModal({
 
         {!isEdit && (
           <div className="space-y-1.5">
-            <PaymentOcrPicker bookingId={bookingId} onExtracted={handleExtracted} />
-            {!isSuperAdmin && !ocrImagePath ? (
+            <PaymentOcrPicker
+              bookingId={bookingId}
+              required={requiresScreenshot}
+              onExtracted={handleExtracted}
+              onCleared={handleClearedOcr}
+            />
+            {requiresScreenshot && !ocrImagePath ? (
               <p className="text-[11px] font-medium text-amber-400">
                 Payment screenshot / receipt is mandatory to record this payment.
+              </p>
+            ) : !isSuperAdmin && isCashMode && !ocrImagePath ? (
+              <p className="text-[11px] text-muted-foreground">
+                Cash payment mode — screenshot upload is optional.
               </p>
             ) : isSuperAdmin && !ocrImagePath ? (
               <p className="text-[11px] text-muted-foreground">
@@ -224,7 +259,33 @@ export function AddBookingPaymentModal({
         )}
 
         <div className="grid grid-cols-2 gap-3 text-sm">
-          <NumField label="Amount *" value={amount} min={0} decimal onChange={setAmount} prefix="₹" />
+          <div className="col-span-2 sm:col-span-1 space-y-1">
+            <NumField
+              label="Amount *"
+              value={amount}
+              min={0}
+              decimal
+              onChange={setAmount}
+              prefix="₹"
+              disabled={isHighConfidenceAmountLocked}
+            />
+            {isHighConfidenceAmountLocked && (
+              <p className="flex items-center gap-1.5 text-[11px] font-medium text-emerald-400">
+                <Lock className="h-3 w-3 shrink-0" />
+                <span>
+                  Amount locked to verified receipt (₹{ocrOriginal!.amount}). Upload a matching screenshot to change.
+                </span>
+              </p>
+            )}
+            {isAmountUnverified && (
+              <p className="flex items-start gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-300">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                <span>
+                  Amount unverified by AI — please double-check. This payment will be flagged for audit review.
+                </span>
+              </p>
+            )}
+          </div>
           <label className="col-span-2 block">
             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Collected By *</span>
             <select value={collectedBy} onChange={(e) => setCollectedBy(e.target.value)}
@@ -301,7 +362,7 @@ export function AddBookingPaymentModal({
 
         <div className="flex justify-end gap-2 pt-1">
           <button onClick={onClose} className="rounded-md border border-border bg-card px-3 py-2 text-xs">Cancel</button>
-          <button onClick={() => save.mutate()} disabled={save.isPending || !collectedBy || !(amount > 0) || (!isEdit && !isSuperAdmin && !ocrImagePath)}
+          <button onClick={() => save.mutate()} disabled={save.isPending || !collectedBy || !(amount > 0) || (requiresScreenshot && !ocrImagePath)}
             className="rounded-md gold-gradient px-4 py-2 text-xs font-medium text-charcoal disabled:opacity-50">
             {save.isPending ? "Saving…" : isEdit ? "Save Changes" : "Save Payment"}
           </button>

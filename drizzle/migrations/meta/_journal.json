@@ -414,6 +414,13 @@
       "when": 1797100000005,
       "tag": "0058_payment_mode_role_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797100000006,
+      "tag": "0059_payment_screenshot_ai_verification",
+      "breakpoints": true
     }
   ]
 }
