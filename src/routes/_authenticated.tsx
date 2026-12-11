@@ -46,8 +46,12 @@ function AuthenticatedLayout() {
         <main className="md:pl-64 min-h-screen">
           <Outlet />
         </main>
-        <CopilotDrawer />
-        <WhatsAppPitchDialog />
+        {role !== "kitchen" && (
+          <>
+            <CopilotDrawer />
+            <WhatsAppPitchDialog />
+          </>
+        )}
       </div>
     </PropertyProvider>
   );

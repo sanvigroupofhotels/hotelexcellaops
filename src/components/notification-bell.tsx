@@ -14,6 +14,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { FoodOrderNotificationActions } from "@/components/food-order-notification-actions";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -249,6 +250,9 @@ function NotificationItem({
         <div className="text-[11px] text-muted-foreground whitespace-pre-line mt-0.5 line-clamp-3">
           {n.body}
         </div>
+        {n.entity_type === "food_order" && n.entity_id && (
+          <FoodOrderNotificationActions orderId={n.entity_id} propertyId={n.property_id} compact />
+        )}
         <div className="flex items-center gap-3 mt-1.5">
           {isUnread && (
             <button

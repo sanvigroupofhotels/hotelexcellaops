@@ -63,6 +63,7 @@ export interface OpsSettings {
   currency: string;
   timezone: string;
   tax_rate_percent: number;
+  food_tax_rate_percent?: number;
 }
 /**
  * Documents Retention setting.
@@ -78,6 +79,7 @@ export const DEFAULT_OPS: OpsSettings = {
   currency: "INR",
   timezone: "Asia/Kolkata",
   tax_rate_percent: 5,
+  food_tax_rate_percent: 5,
 };
 export const DEFAULT_DOCUMENTS_RETENTION: DocumentsRetentionSettings = {
   retention_days: 60,
@@ -125,6 +127,13 @@ export const setOpsSettings = (v: OpsSettings, propertyId?: string) =>
 export async function getPropertyTaxRate(propertyIdOrCtx?: unknown): Promise<{ percent: number; rate: number }> {
   const ops = await getOpsSettings(propertyIdOrCtx);
   const value = Number(ops.tax_rate_percent);
+  const percent = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 5;
+  return { percent, rate: percent / 100 };
+}
+
+export async function getPropertyFoodTaxRate(propertyIdOrCtx?: unknown): Promise<{ percent: number; rate: number }> {
+  const ops = await getOpsSettings(propertyIdOrCtx);
+  const value = Number(ops.food_tax_rate_percent ?? 5);
   const percent = Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : 5;
   return { percent, rate: percent / 100 };
 }

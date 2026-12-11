@@ -6,7 +6,7 @@ import {
   Home, FileBarChart, UserCog, Settings as SettingsIcon, ChevronDown,
   Cog, Palette, ShieldCheck, Plug, Building2 as Building2Alt,
   BarChart3, IndianRupee, Receipt, UsersRound, CreditCard, KeyRound, Moon, AlertTriangle, TrendingUp, CalendarDays,
-  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck,
+  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat,
 } from "lucide-react";
 import { useNightAuditStatus } from "@/hooks/use-night-audit-status";
 
@@ -70,6 +70,12 @@ const housekeepingChildren = [
   { to: "/reporting/housekeeping",       label: "Work History",          icon: ListChecks, permission: "reporting.housekeeping.view" },
   { to: "/operations/linen-types",       label: "Linen Types",           icon: ListChecks, adminOnly: true },
   { to: "/operations/hk-issue-types",    label: "Housekeeping Issues",   icon: ListChecks, adminOnly: true },
+] as const;
+
+const foodKitchenChildren = [
+  { to: "/operations/food-orders", label: "Food Orders",   icon: UtensilsCrossed, permission: "house_view.view" },
+  { to: "/kitchen",                label: "Kitchen Queue", icon: ChefHat,         permission: "house_view.view" },
+  { to: "/menu",                   label: "Menu Master",   icon: UtensilsCrossed, adminOnly: true },
 ] as const;
 
 const utilitiesChildren = [
@@ -253,12 +259,12 @@ function ExpandableGroup({
 
 function NavItems({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { isAdmin, canManage, isHousekeeping } = useUserRole();
+  const { isAdmin, canManage, isHousekeeping, isKitchen } = useUserRole();
   const { has, hasAny, isLoading } = usePermissions();
   const naStatus = useNightAuditStatus();
   const liveLeadsQ = useQuery({
     queryKey: ["leads-live-count"],
-    enabled: !isHousekeeping && has("customers.view"),
+    enabled: !isHousekeeping && !isKitchen && has("customers.view"),
     refetchInterval: 60_000,
     queryFn: async () => {
       const { count } = await supabase.from("leads").select("id", { count: "exact", head: true }).eq("status", "Interested");
@@ -266,6 +272,41 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
     },
   });
   const liveLeads = liveLeadsQ.data ?? 0;
+
+  // Kitchen role: isolated portal showing Kitchen Queue, Menu Items, and My HR (if granted).
+  if (isKitchen) {
+    const kitchenNav = [
+      { to: "/kitchen", label: "Kitchen Queue", icon: ChefHat },
+      { to: "/menu", label: "Menu Items", icon: UtensilsCrossed },
+      ...(has("staff.self_service") ? [{ to: "/my-hr" as const, label: "My HR & Payslips", icon: UserCheck }] : []),
+    ];
+    return (
+      <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
+        {kitchenNav.map((item) => {
+          const active = pathname === item.to || pathname.startsWith(item.to + "/");
+          const Icon = item.icon;
+          return (
+            <Link
+              key={item.to}
+              to={item.to}
+              onClick={onNavigate}
+              className={cn(
+                "relative flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-all duration-200",
+                active ? "text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent/60",
+              )}
+            >
+              {active && (
+                <motion.div layoutId="sidebar-active" className="absolute inset-0 rounded-md bg-gold-soft border border-gold/30"
+                  transition={{ type: "spring", stiffness: 380, damping: 30 }} />
+              )}
+              <Icon className={cn("relative h-4 w-4 shrink-0", active && "text-gold")} />
+              <span className="relative flex-1">{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+    );
+  }
 
   // Housekeeping role: sidebar shows "Today's Tasks" + "My HR" self-service (if granted).
   if (isHousekeeping) {
@@ -399,6 +440,10 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
       <ExpandableGroup
         label="Inventory" icon={Boxes} prefix="/operations"
         children={inventoryChildren} onNavigate={onNavigate} pathname={pathname}
+      />
+      <ExpandableGroup
+        label="Food & Kitchen" icon={UtensilsCrossed} prefix="/operations/food-orders"
+        children={foodKitchenChildren} onNavigate={onNavigate} pathname={pathname}
       />
       <ExpandableGroup
         label="Utilities" icon={Wrench} prefix="/utilities"
