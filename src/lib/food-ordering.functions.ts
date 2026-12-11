@@ -3,11 +3,16 @@
  * Delegates canonical catalog & order execution to `food-ordering-server.ts`.
  */
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { canAccessFrontdeskData, hasAdministratorAccess } from "@/lib/access-policy";
 import { DEFAULT_PROPERTY_ID } from "@/lib/property-domain";
 import type { FoodOrderRow } from "@/lib/food-ordering-core";
 import {
+  adjustKotItemsServer,
+  cancelFoodOrderServer,
+  cloneMenuFromPropertyServer,
   createCanonicalFoodOrderServer,
   createPublicFoodOrderSchema,
   fetchPublicFoodMenuServer,
@@ -26,6 +31,127 @@ export const createPublicFoodOrderFn = createServerFn({ method: "POST" })
   .inputValidator((input) => createPublicFoodOrderSchema.parse(input))
   .handler(async ({ data }) => {
     return createCanonicalFoodOrderServer(data);
+  });
+
+/**
+ * Clones approved menu items from a source property (e.g. Hotel Excella) into
+ * another property's kitchen (e.g. Hotel The Sunrise Inn). Admin/Owner only.
+ */
+export const cloneMenuFromPropertyFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        sourcePropertyId: z.string().trim().min(1).default(DEFAULT_PROPERTY_ID),
+        targetPropertyId: z.string().trim().min(1),
+        targetKitchenId: z.string().uuid(),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { data: roleRows, error: roleErr } = await context.supabase
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", context.userId);
+    if (roleErr) throw new Error(roleErr.message);
+    const roles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => r.role);
+    if (!hasAdministratorAccess(roles)) {
+      throw new Error("Forbidden: Only Owner or Admin can clone menus across properties.");
+    }
+    return cloneMenuFromPropertyServer(data);
+  });
+
+/**
+ * Cancels a food order and atomically rolls back any linked `booking_charges` row.
+ * - Authenticated Front Desk / Admin staff: allowed prior to physical delivery with a reason.
+ * - Guest / anonymous callers: allowed ONLY within 120 seconds of `created_at` with matching `order_reference`.
+ */
+export const cancelFoodOrderFn = createServerFn({ method: "POST" })
+  .inputValidator((input) =>
+    z
+      .object({
+        order_id: z.string().uuid(),
+        order_reference: z.string().trim().optional().nullable(),
+        reason: z.string().trim().max(300).optional().nullable(),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    let isStaffOrAdmin = false;
+    let actorName: string | null = null;
+
+    const req = getRequest();
+    const authHeader = req?.headers?.get("authorization") ?? "";
+    if (authHeader.startsWith("Bearer ")) {
+      const token = authHeader.slice(7).trim();
+      if (token) {
+        const { data: userRes } = await supabaseAdmin.auth.getUser(token);
+        if (userRes?.user?.id) {
+          const [{ data: roleRows }, { data: prof }] = await Promise.all([
+            supabaseAdmin.from("user_roles").select("role").eq("user_id", userRes.user.id),
+            supabaseAdmin.from("profiles").select("display_name,email").eq("id", userRes.user.id).maybeSingle(),
+          ]);
+          const roles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => r.role);
+          if (canAccessFrontdeskData(roles)) {
+            isStaffOrAdmin = true;
+            actorName = (prof as any)?.display_name || (prof as any)?.email || "Front Desk";
+          }
+        }
+      }
+    }
+
+    return cancelFoodOrderServer({
+      orderId: data.order_id,
+      orderReference: data.order_reference,
+      reason: data.reason,
+      isStaffOrAdmin,
+      actorName,
+    });
+  });
+
+/**
+ * Strict Kitchen-only item quantity adjustment & removal.
+ * Recalculates KOT + order totals and syncs linked `booking_charges` unit_price & notes.
+ */
+export const adjustKotItemsFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        kot_id: z.string().uuid(),
+        updates: z
+          .array(
+            z.object({
+              item_id: z.string().uuid(),
+              quantity: z.number().int().min(0).max(50),
+            }),
+          )
+          .min(1)
+          .max(60),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const [{ data: roleRows, error: roleErr }, { data: prof }] = await Promise.all([
+      context.supabase.from("user_roles").select("role").eq("user_id", context.userId),
+      supabaseAdmin
+        .from("profiles")
+        .select("display_name,email,assigned_kitchen_id")
+        .eq("id", context.userId)
+        .maybeSingle(),
+    ]);
+    if (roleErr) throw new Error(roleErr.message);
+    const callerRoles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => r.role);
+
+    return adjustKotItemsServer({
+      kotId: data.kot_id,
+      updates: data.updates,
+      callerRoles,
+      assignedKitchenId: (prof as any)?.assigned_kitchen_id ?? null,
+      actorName: (prof as any)?.display_name || (prof as any)?.email || "Kitchen",
+    });
   });
 
 /**

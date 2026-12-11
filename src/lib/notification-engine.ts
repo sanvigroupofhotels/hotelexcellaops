@@ -25,6 +25,7 @@ export type NotificationEventType =
   | "review_received"
   | "food_order_created"
   | "food_order_ready"
+  | "food_order_cancelled"
   | "test";
 
 export type NotificationPriority = "low" | "normal" | "high" | "urgent";

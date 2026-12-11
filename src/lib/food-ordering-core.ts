@@ -633,3 +633,124 @@ export function buildVendorSettlementSummary(
     };
   });
 }
+
+export const GUEST_CANCEL_WINDOW_SECONDS = 120;
+
+export function getGuestCancelRemainingSeconds(
+  createdAtIso: string,
+  nowMs: number = Date.now(),
+  windowSeconds: number = GUEST_CANCEL_WINDOW_SECONDS,
+): number {
+  const createdMs = new Date(createdAtIso).getTime();
+  if (!Number.isFinite(createdMs)) return 0;
+  const elapsedSec = Math.max(0, (nowMs - createdMs) / 1000);
+  return Math.max(0, Math.ceil(windowSeconds - elapsedSec));
+}
+
+export function isWithinGuestCancelWindow(
+  createdAtIso: string,
+  nowMs: number = Date.now(),
+  windowSeconds: number = GUEST_CANCEL_WINDOW_SECONDS,
+): boolean {
+  const createdMs = new Date(createdAtIso).getTime();
+  if (!Number.isFinite(createdMs)) return false;
+  return nowMs - createdMs <= windowSeconds * 1000;
+}
+
+export type FoodCancellationValidationResult =
+  | { allowed: true }
+  | {
+      allowed: false;
+      code: "ALREADY_CANCELLED" | "ALREADY_DELIVERED" | "WINDOW_CLOSED" | "REASON_REQUIRED";
+      message: string;
+    };
+
+/**
+ * Pure cancellation business rule guard shared between client countdown UX,
+ * server RPC execution, and automated Vitest verification.
+ */
+export function validateFoodOrderCancellation(input: {
+  orderStatus: string;
+  kotStatuses: ReadonlyArray<string>;
+  createdAtIso: string;
+  isStaffOrAdmin: boolean;
+  reason?: string | null;
+  nowMs?: number;
+}): FoodCancellationValidationResult {
+  if (input.orderStatus === "cancelled") {
+    return { allowed: false, code: "ALREADY_CANCELLED", message: "This order has already been cancelled." };
+  }
+  const hasDeliveredKot = input.kotStatuses.some((s) => s === "delivered");
+  if (input.orderStatus === "delivered" || hasDeliveredKot) {
+    return {
+      allowed: false,
+      code: "ALREADY_DELIVERED",
+      message: "Delivered orders cannot be cancelled.",
+    };
+  }
+  if (input.isStaffOrAdmin) {
+    if (!input.reason || input.reason.trim().length < 2) {
+      return {
+        allowed: false,
+        code: "REASON_REQUIRED",
+        message: "Please provide a cancellation reason.",
+      };
+    }
+    return { allowed: true };
+  }
+  if (!isWithinGuestCancelWindow(input.createdAtIso, input.nowMs ?? Date.now())) {
+    return {
+      allowed: false,
+      code: "WINDOW_CLOSED",
+      message: "Cancellation window closed (2 mins). Please call Reception for order modifications.",
+    };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Recalculates KOT vendor/guest totals and parent order subtotal/GST/grand total
+ * when kitchen staff adjust item quantities or remove out-of-stock dishes.
+ */
+export function recalculateKotAndOrderTotals(input: {
+  kotItems: ReadonlyArray<{ quantity: number; vendor_unit_price: number; guest_unit_price: number }>;
+  kitchen: Pick<KitchenRow, "vendor_tax_percent" | "vendor_tax_included">;
+  otherOrderGuestSubtotal: number;
+  foodTaxRate: number;
+}) {
+  const vendor_subtotal =
+    Math.round(
+      input.kotItems.reduce(
+        (s, it) => s + Math.max(0, Number(it.vendor_unit_price) || 0) * Math.max(0, Math.floor(Number(it.quantity) || 0)),
+        0,
+      ) * 100,
+    ) / 100;
+  const landed = computeVendorLandedCost(
+    vendor_subtotal,
+    input.kitchen.vendor_tax_percent,
+    input.kitchen.vendor_tax_included,
+  );
+  const guest_subtotal =
+    Math.round(
+      input.kotItems.reduce(
+        (s, it) => s + Math.max(0, Number(it.guest_unit_price) || 0) * Math.max(0, Math.floor(Number(it.quantity) || 0)),
+        0,
+      ) * 100,
+    ) / 100;
+
+  const orderPricing = applyTaxes(
+    Math.round(Math.max(0, Number(input.otherOrderGuestSubtotal) || 0) + guest_subtotal),
+    input.foodTaxRate,
+    false,
+  );
+
+  return {
+    vendor_subtotal,
+    vendor_tax: landed.tax,
+    vendor_total: landed.fullCost,
+    guest_subtotal,
+    orderSubtotal: orderPricing.subtotal,
+    orderTaxes: orderPricing.taxes,
+    orderTotal: orderPricing.total,
+  };
+}

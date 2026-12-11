@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import {
   Banknote,
   CheckCircle2,
@@ -13,6 +14,7 @@ import {
   UtensilsCrossed,
   Wallet,
   X,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Topbar } from "@/components/topbar";
@@ -41,6 +43,7 @@ import {
   type FoodOrderWithKots,
   type KitchenKotWithItems,
 } from "@/lib/food-ordering-api";
+import { cancelFoodOrderFn } from "@/lib/food-ordering.functions";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
 
@@ -69,6 +72,7 @@ function FoodOrdersOperationsPage() {
   const [paperWidth, setPaperWidth] = useState<ThermalPaperWidth>(() => readPreferredThermalWidth());
   const [printPayload, setPrintPayload] = useState<KotThermalPrintPayload | null>(null);
   const [payoutTarget, setPayoutTarget] = useState<VendorSettlementSummary | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<FoodOrderWithKots | null>(null);
 
   const ordersQ = useQuery({
     queryKey: ["food-orders", propertyId],
@@ -408,11 +412,30 @@ function FoodOrdersOperationsPage() {
 
                       {/* Action Bar */}
                       <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
-                        <FoodOrderNotificationActions orderId={o.id} propertyId={o.property_id} />
-                        {o.folio_charge_id && (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
-                            <Receipt className="h-3.5 w-3.5" /> Billed to room folio
+                        {o.status === "cancelled" ? (
+                          <span className="inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-medium text-rose-400">
+                            <XCircle className="h-3.5 w-3.5" /> Cancelled (Folio Rolled Back)
                           </span>
+                        ) : (
+                          <>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <FoodOrderNotificationActions orderId={o.id} propertyId={o.property_id} />
+                              {!o.kots.some((k) => k.status === "delivered") && (
+                                <button
+                                  type="button"
+                                  onClick={() => setCancelTarget(o)}
+                                  className="mt-2.5 inline-flex items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[10px] font-medium text-rose-400 hover:bg-rose-500/20"
+                                >
+                                  <XCircle className="h-3 w-3" /> Cancel Order
+                                </button>
+                              )}
+                            </div>
+                            {o.folio_charge_id && (
+                              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
+                                <Receipt className="h-3.5 w-3.5" /> Billed to room folio
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
@@ -567,7 +590,131 @@ function FoodOrdersOperationsPage() {
         />
       )}
 
+      {cancelTarget && (
+        <CancelFoodOrderModal
+          order={cancelTarget}
+          onClose={() => setCancelTarget(null)}
+          onCancelled={() => {
+            setCancelTarget(null);
+            qc.invalidateQueries({ queryKey: ["food-orders"] });
+            qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
+            qc.invalidateQueries({ queryKey: ["vendor-settlements"] });
+            qc.invalidateQueries({ queryKey: ["bookings"] });
+            qc.invalidateQueries({ queryKey: ["food-order-detail", cancelTarget.id] });
+          }}
+        />
+      )}
+
       <KotThermalPrintPortal payload={printPayload} onDone={() => setPrintPayload(null)} />
+    </div>
+  );
+}
+
+const CANCEL_PRESETS = [
+  "Guest requested",
+  "Kitchen unavailable",
+  "Dish out of stock",
+  "Duplicate order",
+];
+
+function CancelFoodOrderModal({
+  order,
+  onClose,
+  onCancelled,
+}: {
+  order: FoodOrderWithKots;
+  onClose: () => void;
+  onCancelled: () => void;
+}) {
+  const [reason, setReason] = useState("");
+  const runCancel = useServerFn(cancelFoodOrderFn);
+  const mut = useMutation({
+    mutationFn: () =>
+      runCancel({
+        data: {
+          order_id: order.id,
+          reason: reason.trim(),
+        },
+      }),
+    onSuccess: () => {
+      toast.success(
+        order.folio_charge_id
+          ? `Order #${order.order_reference} cancelled & room folio charge removed`
+          : `Order #${order.order_reference} cancelled`,
+      );
+      onCancelled();
+    },
+    onError: (e: any) => toast.error(e?.message || "Could not cancel food order"),
+  });
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          mut.mutate();
+        }}
+        className="luxe-card rounded-xl w-full max-w-md p-5 space-y-3"
+      >
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="font-display text-lg text-rose-400">Cancel Food Order</h3>
+            <p className="text-[11px] text-muted-foreground">
+              #{order.order_reference} · {order.guest_name} {order.room_number ? `· Room ${order.room_number}` : ""}
+            </p>
+          </div>
+          <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
+        </div>
+
+        {order.folio_charge_id && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300">
+            This order is linked to the guest's folio ({inr(order.total)}). Cancelling will automatically delete the room folio charge and cancel all kitchen KOTs.
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Cancellation Reason *</div>
+          <div className="flex flex-wrap gap-1.5">
+            {CANCEL_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setReason(preset)}
+                className={cn(
+                  "rounded-full border px-2.5 py-1 text-[11px]",
+                  reason === preset
+                    ? "border-gold/60 bg-gold-soft text-gold"
+                    : "border-border bg-card text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+          <textarea
+            required
+            rows={2}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="Enter reason for cancellation…"
+            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs"
+          />
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-1.5 text-xs">
+            Keep Order
+          </button>
+          <button
+            type="submit"
+            disabled={mut.isPending || reason.trim().length < 2}
+            className="inline-flex items-center gap-1.5 rounded-md bg-rose-600 px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+          >
+            {mut.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            Confirm Cancel & Rollback
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

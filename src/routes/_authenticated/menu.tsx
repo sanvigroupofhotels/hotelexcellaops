@@ -1,10 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import {
   AlertTriangle,
   Check,
   ChefHat,
+  Copy,
   Download,
   ExternalLink,
   Loader2,
@@ -35,6 +37,7 @@ import {
   type KitchenType,
   type MenuItemRow,
 } from "@/lib/food-ordering-core";
+import { cloneMenuFromPropertyFn } from "@/lib/food-ordering.functions";
 import {
   approveMenuItemsBulk,
   deleteKitchen,
@@ -180,6 +183,25 @@ function MenuMasterPage() {
       toast.success(`Imported ${res.imported} dishes from Excella default menu`);
     },
     onError: (e: any) => toast.error(e?.message || "CSV import failed"),
+  });
+
+  const cloneFromExcella = useServerFn(cloneMenuFromPropertyFn);
+  const cloneExcellaMut = useMutation({
+    mutationFn: async () => {
+      if (!activeKitchen) throw new Error("Create or select a kitchen first.");
+      return cloneFromExcella({
+        data: {
+          sourcePropertyId: "hotel-excella",
+          targetPropertyId: effectivePropertyId,
+          targetKitchenId: activeKitchen.id,
+        },
+      });
+    },
+    onSuccess: (res: any) => {
+      invalidateAll();
+      toast.success(`Copied ${res?.cloned ?? 0} dishes from Hotel Excella into ${activeKitchen?.name}`);
+    },
+    onError: (e: any) => toast.error(e?.message || "Could not copy menu from Hotel Excella"),
   });
 
   const bulkApproveMut = useMutation({
@@ -419,6 +441,17 @@ function MenuMasterPage() {
             >
               <Download className="h-3.5 w-3.5" /> Export CSV
             </button>
+            {isAdmin && items.length === 0 && activeKitchen && effectivePropertyId !== "hotel-excella" && (
+              <button
+                type="button"
+                disabled={cloneExcellaMut.isPending}
+                onClick={() => cloneExcellaMut.mutate()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gold/50 bg-gold-soft px-3 py-2 text-xs font-medium text-gold disabled:opacity-50"
+              >
+                {cloneExcellaMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Copy className="h-3.5 w-3.5" />}
+                Copy Menu from Hotel Excella
+              </button>
+            )}
             {isAdmin && items.length === 0 && activeKitchen && (
               <button
                 type="button"

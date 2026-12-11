@@ -9,7 +9,11 @@ import {
   Flame,
   Loader2,
   MessageCircle,
+  Minus,
+  Pencil,
+  Plus,
   Printer,
+  Trash2,
   UtensilsCrossed,
   Volume2,
   VolumeX,
@@ -21,7 +25,7 @@ import { useAssignedKitchenId, useUserRole } from "@/hooks/use-role";
 import { supabase } from "@/integrations/supabase/client";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import type { KotStatus } from "@/lib/food-ordering-core";
-import { getKotGuestWhatsAppLinkFn } from "@/lib/food-ordering.functions";
+import { adjustKotItemsFn, getKotGuestWhatsAppLinkFn } from "@/lib/food-ordering.functions";
 import {
   listKitchenKots,
   listKitchens,
@@ -99,7 +103,24 @@ function KitchenQueuePage() {
   const [paperWidth, setPaperWidth] = useState<ThermalPaperWidth>(() => readPreferredThermalWidth());
   const [printPayload, setPrintPayload] = useState<KotThermalPrintPayload | null>(null);
   const [notifyingKotId, setNotifyingKotId] = useState<string | null>(null);
+  const [editingKotId, setEditingKotId] = useState<string | null>(null);
+  const [itemQtyDraft, setItemQtyDraft] = useState<Record<string, number>>({});
   const getGuestWaLink = useServerFn(getKotGuestWhatsAppLinkFn);
+  const adjustKotItems = useServerFn(adjustKotItemsFn);
+
+  const adjustMut = useMutation({
+    mutationFn: ({ kotId, updates }: { kotId: string; updates: Array<{ item_id: string; quantity: number }> }) =>
+      adjustKotItems({ data: { kot_id: kotId, updates } }),
+    onSuccess: () => {
+      setEditingKotId(null);
+      setItemQtyDraft({});
+      qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
+      qc.invalidateQueries({ queryKey: ["food-orders"] });
+      qc.invalidateQueries({ queryKey: ["bookings"] });
+      toast.success("KOT quantities updated & folio charge synced");
+    },
+    onError: (e: any) => toast.error(e?.message || "Could not adjust KOT items"),
+  });
   const soundRef = useRef(soundEnabled);
   soundRef.current = soundEnabled;
 
@@ -320,22 +341,100 @@ function KitchenQueuePage() {
 
                     {/* Dish Lines — strictly vendor-side pricing ONLY (no guest markup exposed!) */}
                     <div className="rounded-lg border border-border/70 bg-background/40 p-3 space-y-2">
-                      {kot.items.map((it) => (
-                        <div key={it.id} className="flex items-start justify-between gap-2 text-sm">
-                          <div className="min-w-0">
-                            <span className="font-semibold text-gold mr-1.5">{it.quantity}×</span>
-                            <span className="font-medium">{it.item_name}</span>
-                            {it.notes && (
-                              <div className="text-[11px] text-amber-400 mt-0.5">Note: {it.notes}</div>
+                      {kot.items.map((it) => {
+                        const isEditing = editingKotId === kot.id;
+                        const draftQty = isEditing ? (itemQtyDraft[it.id] ?? it.quantity) : it.quantity;
+                        return (
+                          <div key={it.id} className="flex items-center justify-between gap-2 text-sm">
+                            <div className="min-w-0 flex-1">
+                              {!isEditing && <span className="font-semibold text-gold mr-1.5">{it.quantity}×</span>}
+                              <span className={cn("font-medium", isEditing && draftQty === 0 && "line-through text-muted-foreground")}>
+                                {it.item_name}
+                              </span>
+                              {it.notes && (
+                                <div className="text-[11px] text-amber-400 mt-0.5">Note: {it.notes}</div>
+                              )}
+                            </div>
+
+                            {isEditing ? (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setItemQtyDraft((prev) => ({
+                                      ...prev,
+                                      [it.id]: Math.max(0, (prev[it.id] ?? it.quantity) - 1),
+                                    }))
+                                  }
+                                  className="rounded border border-border p-1 hover:border-gold/50"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <span className="w-5 text-center text-xs font-mono tabular-nums">{draftQty}</span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setItemQtyDraft((prev) => ({
+                                      ...prev,
+                                      [it.id]: Math.min(50, (prev[it.id] ?? it.quantity) + 1),
+                                    }))
+                                  }
+                                  className="rounded border border-border p-1 hover:border-gold/50"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Remove out-of-stock item"
+                                  onClick={() => setItemQtyDraft((prev) => ({ ...prev, [it.id]: 0 }))}
+                                  className="rounded border border-rose-500/40 p-1 text-rose-400 hover:bg-rose-500/15"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ) : (
+                              isThirdParty && (
+                                <span className="text-xs text-muted-foreground tabular-nums shrink-0">
+                                  {inr(it.vendor_line_total)}
+                                </span>
+                              )
                             )}
                           </div>
-                          {isThirdParty && (
-                            <span className="text-xs text-muted-foreground tabular-nums shrink-0">
-                              {inr(it.vendor_line_total)}
-                            </span>
-                          )}
+                        );
+                      })}
+
+                      {editingKotId === kot.id && (
+                        <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/50">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingKotId(null);
+                              setItemQtyDraft({});
+                            }}
+                            className="rounded border border-border px-2.5 py-1 text-[11px]"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={adjustMut.isPending}
+                            onClick={() =>
+                              adjustMut.mutate({
+                                kotId: kot.id,
+                                updates: kot.items.map((it) => ({
+                                  item_id: it.id,
+                                  quantity: itemQtyDraft[it.id] ?? it.quantity,
+                                })),
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded gold-gradient px-3 py-1 text-[11px] font-semibold text-charcoal disabled:opacity-50"
+                          >
+                            {adjustMut.isPending && <Loader2 className="h-3 w-3 animate-spin" />}
+                            Save Adjustments
+                          </button>
                         </div>
-                      ))}
+                      )}
+
                       {kot.order_notes && (
                         <div className="pt-2 border-t border-border/50 text-xs text-amber-400">
                           Special Note: {kot.order_notes}
@@ -348,6 +447,22 @@ function KitchenQueuePage() {
                         </div>
                       )}
                     </div>
+
+                    {(kot.status === "new" || kot.status === "sent_to_kitchen" || kot.status === "preparing") &&
+                      editingKotId !== kot.id && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const init: Record<string, number> = {};
+                            kot.items.forEach((it) => { init[it.id] = it.quantity; });
+                            setItemQtyDraft(init);
+                            setEditingKotId(kot.id);
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] text-gold hover:underline"
+                        >
+                          <Pencil className="h-3 w-3" /> Adjust out-of-stock / quantities
+                        </button>
+                      )}
                   </div>
 
                   {/* High-Contrast Tablet Action Buttons */}
