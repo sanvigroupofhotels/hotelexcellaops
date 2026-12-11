@@ -13,6 +13,7 @@ import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as BookingEngineRouteImport } from './routes/booking-engine'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as McpRouteImport } from './routes/mcp'
+import { Route as OrderFoodRouteImport } from './routes/order-food'
 import { Route as PortalRouteImport } from './routes/portal'
 import { Route as WhatsappBookingRouteImport } from './routes/whatsapp-booking'
 import { Route as Char91DotmcpChar93ListToolsRouteImport } from './routes/[.mcp]/list-tools'
@@ -34,8 +35,10 @@ import { Route as AuthenticatedGroupDashboardRouteImport } from './routes/_authe
 import { Route as AuthenticatedHistoryRouteImport } from './routes/_authenticated/history'
 import { Route as AuthenticatedHouseViewRouteImport } from './routes/_authenticated/house-view'
 import { Route as AuthenticatedHousekeepingRouteImport } from './routes/_authenticated/housekeeping'
+import { Route as AuthenticatedKitchenRouteImport } from './routes/_authenticated/kitchen'
 import { Route as AuthenticatedLaundryRouteImport } from './routes/_authenticated/laundry'
 import { Route as AuthenticatedMasterDataRouteImport } from './routes/_authenticated/master-data'
+import { Route as AuthenticatedMenuRouteImport } from './routes/_authenticated/menu'
 import { Route as AuthenticatedNightAuditRouteImport } from './routes/_authenticated/night-audit'
 import { Route as AuthenticatedNotificationsRouteImport } from './routes/_authenticated/notifications'
 import { Route as AuthenticatedOperationsRouteImport } from './routes/_authenticated/operations'
@@ -76,6 +79,7 @@ import { Route as AuthenticatedNightAuditEodReportRouteImport } from './routes/_
 import { Route as AuthenticatedNightAuditHistoryRouteImport } from './routes/_authenticated/night-audit.history'
 import { Route as AuthenticatedOperationsIndexRouteImport } from './routes/_authenticated/operations.index'
 import { Route as AuthenticatedOperationsChargeCatalogRouteImport } from './routes/_authenticated/operations.charge-catalog'
+import { Route as AuthenticatedOperationsFoodOrdersRouteImport } from './routes/_authenticated/operations.food-orders'
 import { Route as AuthenticatedOperationsHkIssueTypesRouteImport } from './routes/_authenticated/operations.hk-issue-types'
 import { Route as AuthenticatedOperationsInventoryRouteImport } from './routes/_authenticated/operations.inventory'
 import { Route as AuthenticatedOperationsLinenTypesRouteImport } from './routes/_authenticated/operations.linen-types'
@@ -144,6 +148,11 @@ const LoginRoute = LoginRouteImport.update({
 const McpRoute = McpRouteImport.update({
   id: '/mcp',
   path: '/mcp',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OrderFoodRoute = OrderFoodRouteImport.update({
+  id: '/order-food',
+  path: '/order-food',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PortalRoute = PortalRouteImport.update({
@@ -256,6 +265,11 @@ const AuthenticatedHousekeepingRoute =
     path: '/housekeeping',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
+const AuthenticatedKitchenRoute = AuthenticatedKitchenRouteImport.update({
+  id: '/kitchen',
+  path: '/kitchen',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
 const AuthenticatedLaundryRoute = AuthenticatedLaundryRouteImport.update({
   id: '/laundry',
   path: '/laundry',
@@ -264,6 +278,11 @@ const AuthenticatedLaundryRoute = AuthenticatedLaundryRouteImport.update({
 const AuthenticatedMasterDataRoute = AuthenticatedMasterDataRouteImport.update({
   id: '/master-data',
   path: '/master-data',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedMenuRoute = AuthenticatedMenuRouteImport.update({
+  id: '/menu',
+  path: '/menu',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
 const AuthenticatedNightAuditRoute = AuthenticatedNightAuditRouteImport.update({
@@ -482,6 +501,12 @@ const AuthenticatedOperationsChargeCatalogRoute =
   AuthenticatedOperationsChargeCatalogRouteImport.update({
     id: '/charge-catalog',
     path: '/charge-catalog',
+    getParentRoute: () => AuthenticatedOperationsRoute,
+  } as any)
+const AuthenticatedOperationsFoodOrdersRoute =
+  AuthenticatedOperationsFoodOrdersRouteImport.update({
+    id: '/food-orders',
+    path: '/food-orders',
     getParentRoute: () => AuthenticatedOperationsRoute,
   } as any)
 const AuthenticatedOperationsHkIssueTypesRoute =
@@ -786,6 +811,7 @@ export interface FileRoutesByFullPath {
   '/booking-engine': typeof BookingEngineRouteWithChildren
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
+  '/order-food': typeof OrderFoodRoute
   '/portal': typeof PortalRouteWithChildren
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
@@ -806,8 +832,10 @@ export interface FileRoutesByFullPath {
   '/history': typeof AuthenticatedHistoryRoute
   '/house-view': typeof AuthenticatedHouseViewRoute
   '/housekeeping': typeof AuthenticatedHousekeepingRoute
+  '/kitchen': typeof AuthenticatedKitchenRoute
   '/laundry': typeof AuthenticatedLaundryRoute
   '/master-data': typeof AuthenticatedMasterDataRoute
+  '/menu': typeof AuthenticatedMenuRoute
   '/night-audit': typeof AuthenticatedNightAuditRouteWithChildren
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/operations': typeof AuthenticatedOperationsRouteWithChildren
@@ -846,6 +874,7 @@ export interface FileRoutesByFullPath {
   '/night-audit/eod-report': typeof AuthenticatedNightAuditEodReportRoute
   '/night-audit/history': typeof AuthenticatedNightAuditHistoryRoute
   '/operations/charge-catalog': typeof AuthenticatedOperationsChargeCatalogRoute
+  '/operations/food-orders': typeof AuthenticatedOperationsFoodOrdersRoute
   '/operations/hk-issue-types': typeof AuthenticatedOperationsHkIssueTypesRoute
   '/operations/inventory': typeof AuthenticatedOperationsInventoryRoute
   '/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
@@ -902,6 +931,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
+  '/order-food': typeof OrderFoodRoute
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -921,8 +951,10 @@ export interface FileRoutesByTo {
   '/history': typeof AuthenticatedHistoryRoute
   '/house-view': typeof AuthenticatedHouseViewRoute
   '/housekeeping': typeof AuthenticatedHousekeepingRoute
+  '/kitchen': typeof AuthenticatedKitchenRoute
   '/laundry': typeof AuthenticatedLaundryRoute
   '/master-data': typeof AuthenticatedMasterDataRoute
+  '/menu': typeof AuthenticatedMenuRoute
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/payments-reports': typeof AuthenticatedPaymentsReportsRoute
   '/rates': typeof AuthenticatedRatesRoute
@@ -959,6 +991,7 @@ export interface FileRoutesByTo {
   '/night-audit/eod-report': typeof AuthenticatedNightAuditEodReportRoute
   '/night-audit/history': typeof AuthenticatedNightAuditHistoryRoute
   '/operations/charge-catalog': typeof AuthenticatedOperationsChargeCatalogRoute
+  '/operations/food-orders': typeof AuthenticatedOperationsFoodOrdersRoute
   '/operations/hk-issue-types': typeof AuthenticatedOperationsHkIssueTypesRoute
   '/operations/inventory': typeof AuthenticatedOperationsInventoryRoute
   '/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
@@ -1018,6 +1051,7 @@ export interface FileRoutesById {
   '/booking-engine': typeof BookingEngineRouteWithChildren
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
+  '/order-food': typeof OrderFoodRoute
   '/portal': typeof PortalRouteWithChildren
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
@@ -1038,8 +1072,10 @@ export interface FileRoutesById {
   '/_authenticated/history': typeof AuthenticatedHistoryRoute
   '/_authenticated/house-view': typeof AuthenticatedHouseViewRoute
   '/_authenticated/housekeeping': typeof AuthenticatedHousekeepingRoute
+  '/_authenticated/kitchen': typeof AuthenticatedKitchenRoute
   '/_authenticated/laundry': typeof AuthenticatedLaundryRoute
   '/_authenticated/master-data': typeof AuthenticatedMasterDataRoute
+  '/_authenticated/menu': typeof AuthenticatedMenuRoute
   '/_authenticated/night-audit': typeof AuthenticatedNightAuditRouteWithChildren
   '/_authenticated/notifications': typeof AuthenticatedNotificationsRoute
   '/_authenticated/operations': typeof AuthenticatedOperationsRouteWithChildren
@@ -1079,6 +1115,7 @@ export interface FileRoutesById {
   '/_authenticated/night-audit/eod-report': typeof AuthenticatedNightAuditEodReportRoute
   '/_authenticated/night-audit/history': typeof AuthenticatedNightAuditHistoryRoute
   '/_authenticated/operations/charge-catalog': typeof AuthenticatedOperationsChargeCatalogRoute
+  '/_authenticated/operations/food-orders': typeof AuthenticatedOperationsFoodOrdersRoute
   '/_authenticated/operations/hk-issue-types': typeof AuthenticatedOperationsHkIssueTypesRoute
   '/_authenticated/operations/inventory': typeof AuthenticatedOperationsInventoryRoute
   '/_authenticated/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
@@ -1139,6 +1176,7 @@ export interface FileRouteTypes {
     | '/booking-engine'
     | '/login'
     | '/mcp'
+    | '/order-food'
     | '/portal'
     | '/whatsapp-booking'
     | '/.mcp/list-tools'
@@ -1159,8 +1197,10 @@ export interface FileRouteTypes {
     | '/history'
     | '/house-view'
     | '/housekeeping'
+    | '/kitchen'
     | '/laundry'
     | '/master-data'
+    | '/menu'
     | '/night-audit'
     | '/notifications'
     | '/operations'
@@ -1199,6 +1239,7 @@ export interface FileRouteTypes {
     | '/night-audit/eod-report'
     | '/night-audit/history'
     | '/operations/charge-catalog'
+    | '/operations/food-orders'
     | '/operations/hk-issue-types'
     | '/operations/inventory'
     | '/operations/linen-types'
@@ -1255,6 +1296,7 @@ export interface FileRouteTypes {
   to:
     | '/login'
     | '/mcp'
+    | '/order-food'
     | '/whatsapp-booking'
     | '/.mcp/list-tools'
     | '/.well-known/oauth-protected-resource'
@@ -1274,8 +1316,10 @@ export interface FileRouteTypes {
     | '/history'
     | '/house-view'
     | '/housekeeping'
+    | '/kitchen'
     | '/laundry'
     | '/master-data'
+    | '/menu'
     | '/notifications'
     | '/payments-reports'
     | '/rates'
@@ -1312,6 +1356,7 @@ export interface FileRouteTypes {
     | '/night-audit/eod-report'
     | '/night-audit/history'
     | '/operations/charge-catalog'
+    | '/operations/food-orders'
     | '/operations/hk-issue-types'
     | '/operations/inventory'
     | '/operations/linen-types'
@@ -1370,6 +1415,7 @@ export interface FileRouteTypes {
     | '/booking-engine'
     | '/login'
     | '/mcp'
+    | '/order-food'
     | '/portal'
     | '/whatsapp-booking'
     | '/.mcp/list-tools'
@@ -1390,8 +1436,10 @@ export interface FileRouteTypes {
     | '/_authenticated/history'
     | '/_authenticated/house-view'
     | '/_authenticated/housekeeping'
+    | '/_authenticated/kitchen'
     | '/_authenticated/laundry'
     | '/_authenticated/master-data'
+    | '/_authenticated/menu'
     | '/_authenticated/night-audit'
     | '/_authenticated/notifications'
     | '/_authenticated/operations'
@@ -1431,6 +1479,7 @@ export interface FileRouteTypes {
     | '/_authenticated/night-audit/eod-report'
     | '/_authenticated/night-audit/history'
     | '/_authenticated/operations/charge-catalog'
+    | '/_authenticated/operations/food-orders'
     | '/_authenticated/operations/hk-issue-types'
     | '/_authenticated/operations/inventory'
     | '/_authenticated/operations/linen-types'
@@ -1490,6 +1539,7 @@ export interface RootRouteChildren {
   BookingEngineRoute: typeof BookingEngineRouteWithChildren
   LoginRoute: typeof LoginRoute
   McpRoute: typeof McpRoute
+  OrderFoodRoute: typeof OrderFoodRoute
   PortalRoute: typeof PortalRouteWithChildren
   WhatsappBookingRoute: typeof WhatsappBookingRoute
   Char91DotmcpChar93ListToolsRoute: typeof Char91DotmcpChar93ListToolsRoute
@@ -1541,6 +1591,13 @@ declare module '@tanstack/react-router' {
       path: '/mcp'
       fullPath: '/mcp'
       preLoaderRoute: typeof McpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/order-food': {
+      id: '/order-food'
+      path: '/order-food'
+      fullPath: '/order-food'
+      preLoaderRoute: typeof OrderFoodRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/portal': {
@@ -1690,6 +1747,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedHousekeepingRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/kitchen': {
+      id: '/_authenticated/kitchen'
+      path: '/kitchen'
+      fullPath: '/kitchen'
+      preLoaderRoute: typeof AuthenticatedKitchenRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
     '/_authenticated/laundry': {
       id: '/_authenticated/laundry'
       path: '/laundry'
@@ -1702,6 +1766,13 @@ declare module '@tanstack/react-router' {
       path: '/master-data'
       fullPath: '/master-data'
       preLoaderRoute: typeof AuthenticatedMasterDataRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/menu': {
+      id: '/_authenticated/menu'
+      path: '/menu'
+      fullPath: '/menu'
+      preLoaderRoute: typeof AuthenticatedMenuRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/night-audit': {
@@ -1982,6 +2053,13 @@ declare module '@tanstack/react-router' {
       path: '/charge-catalog'
       fullPath: '/operations/charge-catalog'
       preLoaderRoute: typeof AuthenticatedOperationsChargeCatalogRouteImport
+      parentRoute: typeof AuthenticatedOperationsRoute
+    }
+    '/_authenticated/operations/food-orders': {
+      id: '/_authenticated/operations/food-orders'
+      path: '/food-orders'
+      fullPath: '/operations/food-orders'
+      preLoaderRoute: typeof AuthenticatedOperationsFoodOrdersRouteImport
       parentRoute: typeof AuthenticatedOperationsRoute
     }
     '/_authenticated/operations/hk-issue-types': {
@@ -2361,6 +2439,7 @@ const AuthenticatedNightAuditRouteWithChildren =
 
 interface AuthenticatedOperationsRouteChildren {
   AuthenticatedOperationsChargeCatalogRoute: typeof AuthenticatedOperationsChargeCatalogRoute
+  AuthenticatedOperationsFoodOrdersRoute: typeof AuthenticatedOperationsFoodOrdersRoute
   AuthenticatedOperationsHkIssueTypesRoute: typeof AuthenticatedOperationsHkIssueTypesRoute
   AuthenticatedOperationsInventoryRoute: typeof AuthenticatedOperationsInventoryRoute
   AuthenticatedOperationsLinenTypesRoute: typeof AuthenticatedOperationsLinenTypesRoute
@@ -2372,6 +2451,8 @@ const AuthenticatedOperationsRouteChildren: AuthenticatedOperationsRouteChildren
   {
     AuthenticatedOperationsChargeCatalogRoute:
       AuthenticatedOperationsChargeCatalogRoute,
+    AuthenticatedOperationsFoodOrdersRoute:
+      AuthenticatedOperationsFoodOrdersRoute,
     AuthenticatedOperationsHkIssueTypesRoute:
       AuthenticatedOperationsHkIssueTypesRoute,
     AuthenticatedOperationsInventoryRoute:
@@ -2505,8 +2586,10 @@ interface AuthenticatedRouteChildren {
   AuthenticatedHistoryRoute: typeof AuthenticatedHistoryRoute
   AuthenticatedHouseViewRoute: typeof AuthenticatedHouseViewRoute
   AuthenticatedHousekeepingRoute: typeof AuthenticatedHousekeepingRoute
+  AuthenticatedKitchenRoute: typeof AuthenticatedKitchenRoute
   AuthenticatedLaundryRoute: typeof AuthenticatedLaundryRoute
   AuthenticatedMasterDataRoute: typeof AuthenticatedMasterDataRoute
+  AuthenticatedMenuRoute: typeof AuthenticatedMenuRoute
   AuthenticatedNightAuditRoute: typeof AuthenticatedNightAuditRouteWithChildren
   AuthenticatedNotificationsRoute: typeof AuthenticatedNotificationsRoute
   AuthenticatedOperationsRoute: typeof AuthenticatedOperationsRouteWithChildren
@@ -2558,8 +2641,10 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedHistoryRoute: AuthenticatedHistoryRoute,
   AuthenticatedHouseViewRoute: AuthenticatedHouseViewRoute,
   AuthenticatedHousekeepingRoute: AuthenticatedHousekeepingRoute,
+  AuthenticatedKitchenRoute: AuthenticatedKitchenRoute,
   AuthenticatedLaundryRoute: AuthenticatedLaundryRoute,
   AuthenticatedMasterDataRoute: AuthenticatedMasterDataRoute,
+  AuthenticatedMenuRoute: AuthenticatedMenuRoute,
   AuthenticatedNightAuditRoute: AuthenticatedNightAuditRouteWithChildren,
   AuthenticatedNotificationsRoute: AuthenticatedNotificationsRoute,
   AuthenticatedOperationsRoute: AuthenticatedOperationsRouteWithChildren,
@@ -2657,6 +2742,7 @@ const rootRouteChildren: RootRouteChildren = {
   BookingEngineRoute: BookingEngineRouteWithChildren,
   LoginRoute: LoginRoute,
   McpRoute: McpRoute,
+  OrderFoodRoute: OrderFoodRoute,
   PortalRoute: PortalRouteWithChildren,
   WhatsappBookingRoute: WhatsappBookingRoute,
   Char91DotmcpChar93ListToolsRoute: Char91DotmcpChar93ListToolsRoute,
@@ -2686,13 +2772,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

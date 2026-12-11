@@ -309,6 +309,13 @@
       "when": 1796900000001,
       "tag": "0043_activate_universal_booking_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796950000000,
+      "tag": "0044_multi_kitchen_food_ordering",
+      "breakpoints": true
     }
   ]
 }

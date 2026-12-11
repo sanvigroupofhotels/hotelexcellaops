@@ -30,6 +30,7 @@ import {
   deletePortalPhone,
   getPortalInvoice,
 } from "@/lib/portal.functions";
+import { getPortalFoodOrdersFn } from "@/lib/food-ordering.functions";
 import { PortalPaymentOptions, type PortalPaymentChoice } from "@/components/portal/payment-options";
 import { GuestDocumentsDialog } from "@/components/guest-documents-dialog";
 import { InvoiceDialog } from "@/components/invoice-dialog";
@@ -402,6 +403,7 @@ function GuestPortal() {
         {/* 1. Order Food (Website dining link when configured, otherwise WhatsApp room dining request) */}
         {!isCancelled && (
           <OrderFoodCard
+            token={token}
             bookingReference={b.reference}
             guestName={b.guestName}
             roomNumber={b.roomNumber}
@@ -742,14 +744,15 @@ function DocumentsCard({ token, count, verified, onChanged }: { token: string; c
 }
 
 function OrderFoodCard({
+  token,
   bookingReference,
   guestName,
   roomNumber,
   phone,
   propertyId,
   propertyName,
-  propertyPhone,
 }: {
+  token: string;
   bookingReference?: string;
   guestName?: string;
   roomNumber?: string;
@@ -760,35 +763,88 @@ function OrderFoodCard({
 }) {
   const cfg = getPropertyDomainConfig(propertyId);
   const hotelLabel = propertyName || cfg.name;
+  const fetchOrders = useServerFn(getPortalFoodOrdersFn);
+  const ordersQ = useQuery({
+    queryKey: ["portal-food-orders", token],
+    queryFn: () => fetchOrders({ data: { token } }),
+    enabled: !!token,
+    refetchInterval: 30_000,
+  });
+
   const params = new URLSearchParams();
+  params.set("property", propertyId || cfg.id);
+  params.set("source", "portal");
   if (bookingReference) params.set("ref", bookingReference);
   if (guestName) params.set("name", guestName);
   if (roomNumber) params.set("room", roomNumber);
   if (phone) params.set("mobile", phone);
   const qs = params.toString();
+  const href = `/order-food?${qs}`;
 
-  const waDigits = formatPhoneForWa(propertyPhone, cfg.defaultPhone);
-  const orderMsg = `Hi ${hotelLabel}, I would like to place a room food order.${roomNumber ? ` Room: ${roomNumber}.` : ""}${bookingReference ? ` Ref: ${bookingReference}.` : ""}${guestName ? ` Guest: ${guestName}.` : ""}`;
-  const href = cfg.websiteUrl
-    ? `${cfg.websiteUrl.replace(/\/$/, "")}/orderfood${qs ? `?${qs}` : ""}`
-    : `https://wa.me/${waDigits}?text=${encodeURIComponent(orderMsg)}`;
+  const orders = (ordersQ.data ?? []) as Array<{
+    id: string;
+    order_reference: string;
+    status: string;
+    total: number;
+    folio_posted_at: string | null;
+    created_at: string;
+    items: Array<{ item_name: string; quantity: number }>;
+  }>;
 
   return (
     <div className="luxe-card rounded-xl p-5 space-y-3">
-      <h3 className="font-display text-base flex items-center gap-2">
-        <UtensilsCrossed className="h-4 w-4 text-gold" /> Order Food
-      </h3>
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="font-display text-base flex items-center gap-2">
+          <UtensilsCrossed className="h-4 w-4 text-gold" /> Order Food
+        </h3>
+        {roomNumber && (
+          <span className="rounded-full border border-gold/30 bg-gold-soft/40 px-2 py-0.5 text-[10px] font-medium text-gold">
+            Room {roomNumber}
+          </span>
+        )}
+      </div>
       <p className="text-xs text-muted-foreground">
-        Order food directly to your room at {hotelLabel}.
+        Order fresh meals directly to your room at {hotelLabel}.
       </p>
       <a
         href={href}
-        target={cfg.websiteUrl ? undefined : "_blank"}
-        rel={cfg.websiteUrl ? undefined : "noopener noreferrer"}
         className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal"
       >
-        Order Now <ExternalLink className="h-3.5 w-3.5" />
+        Order Room Service <ExternalLink className="h-3.5 w-3.5" />
       </a>
+
+      {orders.length > 0 && (
+        <div className="pt-2 border-t border-border/60 space-y-2">
+          <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+            Recent Room Service Orders
+          </div>
+          <div className="space-y-1.5">
+            {orders.slice(0, 4).map((o) => (
+              <div key={o.id} className="rounded-lg border border-border/70 bg-card/50 px-3 py-2 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium font-mono text-[11px]">{o.order_reference}</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="rounded-full border border-gold/30 bg-gold-soft/30 px-2 py-0.5 text-[10px] capitalize text-gold">
+                      {o.status.replace(/_/g, " ")}
+                    </span>
+                    {o.folio_posted_at && (
+                      <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-400">
+                        On Folio
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <span className="truncate pr-2">
+                    {o.items.map((it) => `${it.quantity}× ${it.item_name}`).join(", ")}
+                  </span>
+                  <span className="font-medium text-foreground shrink-0">{inr(o.total)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

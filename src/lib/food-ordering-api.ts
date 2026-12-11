@@ -1,0 +1,478 @@
+/**
+ * Authenticated Multi-Kitchen Food Ordering & Menu Master client API.
+ * Strictly property-scoped and role-enforced via Postgres RLS.
+ */
+import { supabase } from "@/integrations/supabase/client";
+import { createBookingCharge } from "@/lib/booking-charges-api";
+import { logBookingActivity } from "@/lib/booking-activities-api";
+import { emitNotification } from "@/lib/notification-engine";
+import {
+  DEFAULT_FOOD_GST_RATE,
+  FOOD_SAC_CODE,
+  parseMenuCsv,
+  suggestGuestPrice,
+  type FoodOrderItemRow,
+  type FoodOrderKotRow,
+  type FoodOrderRow,
+  type KitchenRow,
+  type KitchenType,
+  type KotStatus,
+  type MenuItemRow,
+  type MenuPricingStatus,
+} from "@/lib/food-ordering-core";
+import { resolveConcretePropertyId, scopedPropertyFilter } from "@/context/property-context";
+
+export interface FoodOrderWithKots extends FoodOrderRow {
+  kots: Array<FoodOrderKotRow & { items: FoodOrderItemRow[]; kitchen?: KitchenRow | null }>;
+}
+
+export interface KitchenKotWithItems extends FoodOrderKotRow {
+  items: FoodOrderItemRow[];
+  kitchen?: KitchenRow | null;
+}
+
+export async function listKitchens(propertyId?: string | null): Promise<KitchenRow[]> {
+  let q = supabase.from("kitchens" as any).select("*").order("created_at", { ascending: true });
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data ?? []) as unknown as KitchenRow[];
+}
+
+export async function upsertKitchen(input: {
+  id?: string;
+  property_id?: string | null;
+  name: string;
+  kitchen_type: KitchenType;
+  whatsapp_phone: string;
+  vendor_tax_percent?: number;
+  vendor_tax_included?: boolean;
+  default_margin_percent?: number;
+  active?: boolean;
+}): Promise<KitchenRow> {
+  const pid = resolveConcretePropertyId(input.property_id);
+  const row: any = {
+    property_id: pid,
+    name: input.name.trim(),
+    kitchen_type: input.kitchen_type,
+    whatsapp_phone: input.whatsapp_phone.trim(),
+    vendor_tax_percent: Math.max(0, Number(input.vendor_tax_percent) || 0),
+    vendor_tax_included: input.vendor_tax_included ?? true,
+    default_margin_percent: Math.max(0, Number(input.default_margin_percent ?? 25) || 0),
+    active: input.active ?? true,
+    updated_at: new Date().toISOString(),
+  };
+  if (input.id) {
+    const { data, error } = await supabase
+      .from("kitchens" as any)
+      .update(row)
+      .eq("id", input.id)
+      .select()
+      .single();
+    if (error) throw error;
+    return data as unknown as KitchenRow;
+  }
+  const { data, error } = await supabase.from("kitchens" as any).insert(row).select().single();
+  if (error) throw error;
+  return data as unknown as KitchenRow;
+}
+
+export async function deleteKitchen(id: string): Promise<void> {
+  const { error } = await supabase.from("kitchens" as any).delete().eq("id", id);
+  if (error) throw error;
+}
+
+export async function listMenuItems(opts: {
+  propertyId?: string | null;
+  kitchenId?: string | null;
+} = {}): Promise<MenuItemRow[]> {
+  let q = supabase
+    .from("menu_items" as any)
+    .select("*")
+    .order("sort_order", { ascending: true })
+    .order("category", { ascending: true })
+    .order("name", { ascending: true });
+  const scoped = scopedPropertyFilter(opts.propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
+  if (opts.kitchenId) q = q.eq("kitchen_id", opts.kitchenId);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data ?? []) as unknown as MenuItemRow[];
+}
+
+export async function upsertMenuItem(input: {
+  id?: string;
+  property_id?: string | null;
+  kitchen_id: string;
+  sort_order?: number;
+  dietary_type?: string;
+  category: string;
+  name: string;
+  description?: string;
+  image_url?: string;
+  in_stock?: boolean;
+  vendor_price: number;
+  guest_price?: number | null;
+  pricing_status?: MenuPricingStatus;
+}): Promise<MenuItemRow> {
+  const pid = resolveConcretePropertyId(input.property_id);
+  const row: any = {
+    property_id: pid,
+    kitchen_id: input.kitchen_id,
+    sort_order: Math.max(1, Math.round(Number(input.sort_order) || 1)),
+    dietary_type: (input.dietary_type || "General").trim(),
+    category: input.category.trim(),
+    name: input.name.trim(),
+    description: (input.description || "").trim(),
+    image_url: (input.image_url || "").trim(),
+    in_stock: input.in_stock ?? true,
+    vendor_price: Math.max(0, Number(input.vendor_price) || 0),
+    guest_price: input.guest_price === undefined ? undefined : input.guest_price,
+    pricing_status: input.pricing_status ?? "approved",
+    updated_at: new Date().toISOString(),
+  };
+  if (row.guest_price === undefined) delete row.guest_price;
+  if (input.id) {
+    const { data, error } = await supabase
+      .from("menu_items" as any)
+      .update(row)
+      .eq("id", input.id)
+      .select()
+      .single();
+    if (error) throw error;
+    return data as unknown as MenuItemRow;
+  }
+  const { data, error } = await supabase.from("menu_items" as any).insert(row).select().single();
+  if (error) throw error;
+  return data as unknown as MenuItemRow;
+}
+
+export async function toggleMenuItemStock(id: string, in_stock: boolean): Promise<void> {
+  const { error } = await supabase
+    .from("menu_items" as any)
+    .update({ in_stock, updated_at: new Date().toISOString() } as any)
+    .eq("id", id);
+  if (error) throw error;
+}
+
+export async function deleteMenuItem(id: string): Promise<void> {
+  const { error } = await supabase.from("menu_items" as any).delete().eq("id", id);
+  if (error) throw error;
+}
+
+export async function importMenuCsvToKitchen(opts: {
+  propertyId: string;
+  kitchen: KitchenRow;
+  csvText: string;
+  isThirdPartyUploader?: boolean;
+}): Promise<{ imported: number }> {
+  const parsed = parseMenuCsv(opts.csvText);
+  if (parsed.length === 0) throw new Error("No valid dishes found in CSV.");
+
+  const pid = resolveConcretePropertyId(opts.propertyId);
+  const rows = parsed.map((r) => {
+    const isThirdParty = opts.kitchen.kitchen_type === "third_party" || opts.isThirdPartyUploader;
+    return {
+      property_id: pid,
+      kitchen_id: opts.kitchen.id,
+      sort_order: r.sort_order,
+      dietary_type: r.dietary_type,
+      category: r.category,
+      name: r.name,
+      description: r.description,
+      image_url: r.image_url,
+      in_stock: r.in_stock,
+      vendor_price: r.vendor_price,
+      guest_price: isThirdParty && opts.isThirdPartyUploader ? null : r.guest_price,
+      pricing_status:
+        isThirdParty && (opts.isThirdPartyUploader || r.guest_price == null)
+          ? ("pending_review" as const)
+          : ("approved" as const),
+    };
+  });
+
+  const chunkSize = 100;
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    const { error } = await supabase.from("menu_items" as any).insert(rows.slice(i, i + chunkSize) as any);
+    if (error) throw error;
+  }
+  return { imported: rows.length };
+}
+
+export async function approveMenuItemsBulk(opts: {
+  items: MenuItemRow[];
+  kitchen: KitchenRow;
+  marginPercent: number;
+  roundTo?: number;
+}): Promise<number> {
+  let updated = 0;
+  for (const item of opts.items) {
+    const { suggestedGuestPrice } = suggestGuestPrice({
+      vendorPrice: item.vendor_price,
+      vendorTaxPercent: opts.kitchen.vendor_tax_percent,
+      vendorTaxIncluded: opts.kitchen.vendor_tax_included,
+      marginPercent: opts.marginPercent,
+      roundTo: opts.roundTo ?? 5,
+    });
+    const { error } = await supabase
+      .from("menu_items" as any)
+      .update({
+        guest_price: suggestedGuestPrice,
+        pricing_status: "approved",
+        updated_at: new Date().toISOString(),
+      } as any)
+      .eq("id", item.id);
+    if (error) throw error;
+    updated++;
+  }
+  return updated;
+}
+
+export async function listFoodOrders(propertyId?: string | null, limit = 100): Promise<FoodOrderWithKots[]> {
+  let q = supabase
+    .from("food_orders" as any)
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  const scoped = scopedPropertyFilter(propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
+  const { data: orders, error } = await q;
+  if (error) throw error;
+  const orderRows = (orders ?? []) as unknown as FoodOrderRow[];
+  if (orderRows.length === 0) return [];
+
+  const orderIds = orderRows.map((o) => o.id);
+  const [{ data: kots }, { data: items }, kitchens] = await Promise.all([
+    supabase.from("food_order_kots" as any).select("*").in("order_id", orderIds).order("created_at", { ascending: true }),
+    supabase.from("food_order_items" as any).select("*").in("order_id", orderIds),
+    listKitchens(propertyId),
+  ]);
+
+  const kitchenById = new Map(kitchens.map((k) => [k.id, k]));
+  const itemsByKot = new Map<string, FoodOrderItemRow[]>();
+  for (const it of (items ?? []) as unknown as FoodOrderItemRow[]) {
+    const arr = itemsByKot.get(it.kot_id) ?? [];
+    arr.push(it);
+    itemsByKot.set(it.kot_id, arr);
+  }
+  const kotsByOrder = new Map<string, FoodOrderWithKots["kots"]>();
+  for (const kot of (kots ?? []) as unknown as FoodOrderKotRow[]) {
+    const arr = kotsByOrder.get(kot.order_id) ?? [];
+    arr.push({
+      ...kot,
+      items: itemsByKot.get(kot.id) ?? [],
+      kitchen: kitchenById.get(kot.kitchen_id) ?? null,
+    });
+    kotsByOrder.set(kot.order_id, arr);
+  }
+
+  return orderRows.map((o) => ({
+    ...o,
+    kots: kotsByOrder.get(o.id) ?? [],
+  }));
+}
+
+export async function getFoodOrderWithKots(orderId: string): Promise<FoodOrderWithKots | null> {
+  const { data: order, error } = await supabase
+    .from("food_orders" as any)
+    .select("*")
+    .eq("id", orderId)
+    .maybeSingle();
+  if (error) throw error;
+  if (!order) return null;
+  const o = order as unknown as FoodOrderRow;
+  const [{ data: kots }, { data: items }, kitchens] = await Promise.all([
+    supabase.from("food_order_kots" as any).select("*").eq("order_id", o.id).order("created_at", { ascending: true }),
+    supabase.from("food_order_items" as any).select("*").eq("order_id", o.id),
+    listKitchens(o.property_id),
+  ]);
+  const kitchenById = new Map(kitchens.map((k) => [k.id, k]));
+  const itemsByKot = new Map<string, FoodOrderItemRow[]>();
+  for (const it of (items ?? []) as unknown as FoodOrderItemRow[]) {
+    const arr = itemsByKot.get(it.kot_id) ?? [];
+    arr.push(it);
+    itemsByKot.set(it.kot_id, arr);
+  }
+  return {
+    ...o,
+    kots: ((kots ?? []) as unknown as FoodOrderKotRow[]).map((k) => ({
+      ...k,
+      items: itemsByKot.get(k.id) ?? [],
+      kitchen: kitchenById.get(k.kitchen_id) ?? null,
+    })),
+  };
+}
+
+export async function listKitchenKots(opts: {
+  propertyId?: string | null;
+  kitchenId?: string | null;
+  limit?: number;
+} = {}): Promise<KitchenKotWithItems[]> {
+  let q = supabase
+    .from("food_order_kots" as any)
+    .select("*")
+    .order("created_at", { ascending: false })
+    .limit(opts.limit ?? 80);
+  const scoped = scopedPropertyFilter(opts.propertyId);
+  if (scoped) q = q.eq("property_id", scoped);
+  if (opts.kitchenId) q = q.eq("kitchen_id", opts.kitchenId);
+  const { data: kots, error } = await q;
+  if (error) throw error;
+  const kotRows = (kots ?? []) as unknown as FoodOrderKotRow[];
+  if (kotRows.length === 0) return [];
+
+  const kotIds = kotRows.map((k) => k.id);
+  const [{ data: items }, kitchens] = await Promise.all([
+    supabase.from("food_order_items" as any).select("*").in("kot_id", kotIds),
+    listKitchens(opts.propertyId),
+  ]);
+  const kitchenById = new Map(kitchens.map((k) => [k.id, k]));
+  const itemsByKot = new Map<string, FoodOrderItemRow[]>();
+  for (const it of (items ?? []) as unknown as FoodOrderItemRow[]) {
+    const arr = itemsByKot.get(it.kot_id) ?? [];
+    arr.push(it);
+    itemsByKot.set(it.kot_id, arr);
+  }
+  return kotRows.map((k) => ({
+    ...k,
+    items: itemsByKot.get(k.id) ?? [],
+    kitchen: kitchenById.get(k.kitchen_id) ?? null,
+  }));
+}
+
+export async function markKotSentToKitchen(kotId: string, actorName: string): Promise<FoodOrderKotRow> {
+  const { data: existing, error: fetchErr } = await supabase
+    .from("food_order_kots" as any)
+    .select("*")
+    .eq("id", kotId)
+    .single();
+  if (fetchErr) throw fetchErr;
+  const cur = existing as unknown as FoodOrderKotRow;
+  const nextStatus: KotStatus = cur.status === "new" ? "sent_to_kitchen" : cur.status;
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabase
+    .from("food_order_kots" as any)
+    .update({
+      status: nextStatus,
+      sent_to_kitchen_at: cur.sent_to_kitchen_at ?? nowIso,
+      sent_by_name: actorName.trim() || "Staff",
+      updated_at: nowIso,
+    } as any)
+    .eq("id", kotId)
+    .select()
+    .single();
+  if (error) throw error;
+
+  await supabase
+    .from("food_orders" as any)
+    .update({ status: "sent_to_kitchen", updated_at: nowIso } as any)
+    .eq("id", cur.order_id)
+    .eq("status", "new");
+
+  return data as unknown as FoodOrderKotRow;
+}
+
+export async function updateKotStatus(kotId: string, nextStatus: KotStatus): Promise<FoodOrderKotRow> {
+  const nowIso = new Date().toISOString();
+  const patch: any = { status: nextStatus, updated_at: nowIso };
+  if (nextStatus === "ready") patch.ready_at = nowIso;
+
+  const { data, error } = await supabase
+    .from("food_order_kots" as any)
+    .update(patch)
+    .eq("id", kotId)
+    .select()
+    .single();
+  if (error) throw error;
+  const kot = data as unknown as FoodOrderKotRow;
+
+  if (nextStatus === "ready") {
+    await emitNotification({
+      type: "food_order_ready",
+      title: `Order Ready · ${kot.room_number ? `Room ${kot.room_number}` : kot.guest_name} (#${kot.kot_reference})`,
+      body: `Kitchen marked order #${kot.order_reference} ready for pickup/delivery.`,
+      entity_type: "food_order",
+      entity_id: kot.order_id,
+      entity_reference: kot.order_reference,
+      priority: "high",
+      audience_role: "operations",
+      propertyId: kot.property_id,
+      metadata: {
+        order_id: kot.order_id,
+        kot_id: kot.id,
+        kot_reference: kot.kot_reference,
+        room_number: kot.room_number,
+        property_id: kot.property_id,
+      },
+    });
+  }
+  return kot;
+}
+
+export async function linkFoodOrderBooking(orderId: string, bookingId: string): Promise<void> {
+  const { error } = await supabase
+    .from("food_orders" as any)
+    .update({ booking_id: bookingId, updated_at: new Date().toISOString() } as any)
+    .eq("id", orderId);
+  if (error) throw error;
+}
+
+/**
+ * 1-click Post to Room Folio (`booking_charges` category "Food", SAC 996331).
+ * Idempotent: returns immediately if `folio_charge_id` is already recorded.
+ */
+export async function postFoodOrderToFolio(opts: {
+  orderId: string;
+  bookingId?: string | null;
+  addedBy?: string | null;
+}): Promise<{ chargeId: string; order: FoodOrderRow }> {
+  const { data: orderData, error: oErr } = await supabase
+    .from("food_orders" as any)
+    .select("*")
+    .eq("id", opts.orderId)
+    .single();
+  if (oErr) throw oErr;
+  const order = orderData as unknown as FoodOrderRow;
+  if (order.folio_charge_id) {
+    return { chargeId: order.folio_charge_id, order };
+  }
+  const targetBookingId = opts.bookingId || order.booking_id;
+  if (!targetBookingId) {
+    throw new Error("Select a checked-in booking before posting this food order to the folio.");
+  }
+
+  const pct = Math.round((Number(order.tax_rate) || DEFAULT_FOOD_GST_RATE) * 100);
+  const charge = await createBookingCharge({
+    booking_id: targetBookingId,
+    category: "Food",
+    other_description: `Room Service · #${order.order_reference}`,
+    quantity: 1,
+    unit_price: Number(order.total),
+    added_by: opts.addedBy?.trim() || "Front Desk",
+    notes: `SAC ${FOOD_SAC_CODE} · Order #${order.order_reference} · Subtotal ₹${Math.round(order.subtotal)} + Food GST (${pct}%) ₹${Math.round(order.taxes)}`,
+  });
+
+  const nowIso = new Date().toISOString();
+  const { data: updated, error: uErr } = await supabase
+    .from("food_orders" as any)
+    .update({
+      booking_id: targetBookingId,
+      folio_charge_id: charge.id,
+      folio_posted_at: nowIso,
+      updated_at: nowIso,
+    } as any)
+    .eq("id", order.id)
+    .select()
+    .single();
+  if (uErr) throw uErr;
+
+  void logBookingActivity({
+    booking_id: targetBookingId,
+    action: "booking_updated",
+    notes: `Food order #${order.order_reference} posted to folio (₹${Math.round(order.total)} · SAC ${FOOD_SAC_CODE})`,
+    metadata: { food_order_id: order.id, charge_id: charge.id, amount: order.total },
+  }).catch(() => {});
+
+  return { chargeId: charge.id, order: updated as unknown as FoodOrderRow };
+}

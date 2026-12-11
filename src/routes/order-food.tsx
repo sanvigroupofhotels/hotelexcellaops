@@ -1,0 +1,644 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import {
+  CheckCircle2,
+  Loader2,
+  Lock,
+  MessageCircle,
+  Minus,
+  Plus,
+  Search,
+  ShoppingBag,
+  UtensilsCrossed,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import { setBrowserTabBranding } from "@/lib/dynamic-favicon";
+import { DEFAULT_PROPERTY_ID } from "@/lib/property-domain";
+import {
+  computeGuestFoodTotals,
+  DEFAULT_FOOD_GST_PERCENT,
+  FOOD_SAC_CODE,
+  resolveMenuImageUrl,
+  type MenuItemRow,
+} from "@/lib/food-ordering-core";
+import {
+  createPublicFoodOrderFn,
+  getPublicFoodMenuFn,
+} from "@/lib/food-ordering.functions";
+import { PhoneField } from "@/components/phone-field";
+import { validatePhoneNumber } from "@/lib/phone";
+import { cn } from "@/lib/utils";
+
+type OrderFoodSearch = {
+  property?: string;
+  room?: string;
+  ref?: string;
+  name?: string;
+  mobile?: string;
+  source?: string;
+};
+
+export const Route = createFileRoute("/order-food")({
+  validateSearch: (search: Record<string, unknown>): OrderFoodSearch => ({
+    property: typeof search.property === "string" ? search.property : undefined,
+    room: typeof search.room === "string" ? search.room : undefined,
+    ref: typeof search.ref === "string" ? search.ref : undefined,
+    name: typeof search.name === "string" ? search.name : undefined,
+    mobile: typeof search.mobile === "string" ? search.mobile : undefined,
+    source: typeof search.source === "string" ? search.source : undefined,
+  }),
+  component: PublicOrderFoodPage,
+  head: () => ({
+    meta: [
+      { title: "Order Food — In-Room Dining" },
+      { name: "robots", content: "noindex, nofollow" },
+    ],
+  }),
+});
+
+type PublicMenuItem = Omit<MenuItemRow, "vendor_price">;
+
+function inr(n: number) {
+  return `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
+}
+
+function isVegType(t: string): boolean {
+  const s = (t || "").toLowerCase();
+  return s.includes("veg") && !s.includes("non");
+}
+
+function isNonVegType(t: string): boolean {
+  const s = (t || "").toLowerCase();
+  return s.includes("non") || s.includes("egg") || s.includes("chicken") || s.includes("fish");
+}
+
+function PublicOrderFoodPage() {
+  const search = Route.useSearch();
+  const propertyId = search.property?.trim() || DEFAULT_PROPERTY_ID;
+  const lockedRoom = search.room?.trim() || "";
+  const isRoomLocked = Boolean(lockedRoom);
+
+  const fetchMenu = useServerFn(getPublicFoodMenuFn);
+  const submitOrder = useServerFn(createPublicFoodOrderFn);
+
+  const menuQ = useQuery({
+    queryKey: ["public-food-menu", propertyId],
+    queryFn: () => fetchMenu({ data: { property_id: propertyId } }),
+  });
+
+  const [queryText, setQueryText] = useState("");
+  const [dietFilter, setDietFilter] = useState<"all" | "veg" | "non_veg">("all");
+  const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const [cart, setCart] = useState<Record<string, { item: PublicMenuItem; qty: number; notes?: string }>>({});
+  const [checkoutOpen, setCheckoutOpen] = useState(false);
+
+  const [guestName, setGuestName] = useState(search.name?.trim() || "");
+  const [phone, setPhone] = useState(search.mobile?.trim() || "");
+  const [roomNumber, setRoomNumber] = useState(lockedRoom);
+  const [notes, setNotes] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [placedOrder, setPlacedOrder] = useState<{
+    order_reference: string;
+    total: number;
+    subtotal: number;
+    taxes: number;
+    room_number: string | null;
+    guestWhatsappUrl: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (lockedRoom) setRoomNumber(lockedRoom);
+  }, [lockedRoom]);
+
+  useEffect(() => {
+    const p = menuQ.data?.property;
+    if (p) {
+      setBrowserTabBranding(p.id, `${p.name} · In-Room Dining`, p.logoUrl);
+    }
+  }, [menuQ.data?.property]);
+
+  const items = useMemo(() => (menuQ.data?.items ?? []) as PublicMenuItem[], [menuQ.data?.items]);
+  const categories = useMemo(() => {
+    const seen = new Map<string, number>();
+    for (const it of items) {
+      const prev = seen.get(it.category);
+      if (prev == null || it.sort_order < prev) seen.set(it.category, it.sort_order);
+    }
+    return ["All", ...Array.from(seen.entries()).sort((a, b) => a[1] - b[1]).map(([c]) => c)];
+  }, [items]);
+
+  const filteredItems = useMemo(() => {
+    const q = queryText.trim().toLowerCase();
+    return items.filter((it) => {
+      if (selectedCategory !== "All" && it.category !== selectedCategory) return false;
+      if (dietFilter === "veg" && !isVegType(it.dietary_type)) return false;
+      if (dietFilter === "non_veg" && !isNonVegType(it.dietary_type)) return false;
+      if (q) {
+        const hay = `${it.name} ${it.category} ${it.description}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [items, selectedCategory, dietFilter, queryText]);
+
+  const groupedByCategory = useMemo(() => {
+    const map = new Map<string, PublicMenuItem[]>();
+    for (const it of filteredItems) {
+      const arr = map.get(it.category) ?? [];
+      arr.push(it);
+      map.set(it.category, arr);
+    }
+    return Array.from(map.entries());
+  }, [filteredItems]);
+
+  const cartLines = Object.values(cart);
+  const totalCount = cartLines.reduce((s, c) => s + c.qty, 0);
+  const foodTaxRate = menuQ.data?.property?.foodTaxRate ?? DEFAULT_FOOD_GST_PERCENT / 100;
+  const foodTaxPercent = menuQ.data?.property?.foodTaxPercent ?? DEFAULT_FOOD_GST_PERCENT;
+
+  const totals = useMemo(
+    () =>
+      computeGuestFoodTotals(
+        cartLines.map((c) => ({ guest_unit_price: Number(c.item.guest_price ?? 0), quantity: c.qty })),
+        foodTaxRate,
+      ),
+    [cartLines, foodTaxRate],
+  );
+
+  function addItem(item: PublicMenuItem) {
+    setCart((prev) => {
+      const existing = prev[item.id];
+      return {
+        ...prev,
+        [item.id]: { item, qty: (existing?.qty ?? 0) + 1, notes: existing?.notes },
+      };
+    });
+  }
+
+  function updateQty(itemId: string, delta: number) {
+    setCart((prev) => {
+      const existing = prev[itemId];
+      if (!existing) return prev;
+      const next = existing.qty + delta;
+      if (next <= 0) {
+        const copy = { ...prev };
+        delete copy[itemId];
+        return copy;
+      }
+      return { ...prev, [itemId]: { ...existing, qty: next } };
+    });
+  }
+
+  async function handleSubmitOrder(e: React.FormEvent) {
+    e.preventDefault();
+    if (cartLines.length === 0) {
+      toast.error("Please add at least one item to your cart.");
+      return;
+    }
+    if (guestName.trim().length < 2) {
+      toast.error("Please enter your full name.");
+      return;
+    }
+    const phoneErr = validatePhoneNumber(phone);
+    if (phoneErr) {
+      toast.error(phoneErr);
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const src: "order_food" | "portal" | "qr" =
+        search.source === "portal" ? "portal" : isRoomLocked ? "qr" : "order_food";
+      const res = await submitOrder({
+        data: {
+          property_id: propertyId,
+          guest_name: guestName.trim(),
+          phone: phone.trim(),
+          room_number: (lockedRoom || roomNumber).trim() || null,
+          notes: notes.trim() || null,
+          source: src,
+          booking_reference: search.ref?.trim() || null,
+          items: cartLines.map((c) => ({
+            menu_item_id: c.item.id,
+            quantity: c.qty,
+            notes: c.notes?.trim() || null,
+          })),
+        },
+      });
+      setPlacedOrder({
+        order_reference: (res as any).order.order_reference,
+        total: (res as any).order.total,
+        subtotal: (res as any).order.subtotal,
+        taxes: (res as any).order.taxes,
+        room_number: (res as any).order.room_number,
+        guestWhatsappUrl: (res as any).guestWhatsappUrl ?? null,
+      });
+      setCart({});
+      setCheckoutOpen(false);
+      toast.success(`Order #${(res as any).order.order_reference} sent to reception & kitchen!`);
+      if ((res as any).guestWhatsappUrl) {
+        window.open((res as any).guestWhatsappUrl, "_blank", "noopener,noreferrer");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Could not place food order");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (menuQ.isLoading) {
+    return (
+      <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-3 p-6">
+        <Loader2 className="h-7 w-7 animate-spin text-gold" />
+        <p className="text-xs uppercase tracking-[0.22em] text-muted-foreground">Loading Dining Menu</p>
+      </div>
+    );
+  }
+
+  const prop = menuQ.data?.property;
+
+  if (placedOrder) {
+    return (
+      <div className="min-h-screen bg-background px-4 py-10 flex items-center justify-center">
+        <div className="luxe-card rounded-2xl max-w-md w-full p-6 text-center space-y-4">
+          <div className="mx-auto h-14 w-14 rounded-full bg-emerald-500/15 border border-emerald-500/40 flex items-center justify-center">
+            <CheckCircle2 className="h-7 w-7 text-emerald-400" />
+          </div>
+          <div className="space-y-1">
+            <div className="text-[11px] uppercase tracking-[0.2em] text-gold">Order Confirmed</div>
+            <h1 className="font-display text-2xl">{prop?.name}</h1>
+            <p className="text-xs text-muted-foreground">
+              Order <span className="font-mono text-foreground">#{placedOrder.order_reference}</span>
+              {placedOrder.room_number ? ` · Room ${placedOrder.room_number}` : ""}
+            </p>
+          </div>
+          <div className="rounded-xl border border-border bg-card/60 p-4 text-xs space-y-1.5">
+            <div className="flex justify-between text-muted-foreground">
+              <span>Food Subtotal</span>
+              <span>{inr(placedOrder.subtotal)}</span>
+            </div>
+            <div className="flex justify-between text-muted-foreground">
+              <span>Food GST ({foodTaxPercent}%, SAC {FOOD_SAC_CODE})</span>
+              <span>{inr(placedOrder.taxes)}</span>
+            </div>
+            <div className="flex justify-between pt-2 border-t border-border/60 font-medium text-sm text-foreground">
+              <span>Grand Total</span>
+              <span className="text-gold">{inr(placedOrder.total)}</span>
+            </div>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Our kitchen & front desk have received your order immediately.
+          </p>
+          <div className="flex flex-col gap-2 pt-2">
+            {placedOrder.guestWhatsappUrl && (
+              <a
+                href={placedOrder.guestWhatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal"
+              >
+                <MessageCircle className="h-4 w-4" /> Send Copy on WhatsApp
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setPlacedOrder(null)}
+              className="w-full rounded-lg border border-border bg-card px-4 py-2.5 text-xs font-medium hover:bg-muted/50"
+            >
+              Order More Items
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-background pb-28">
+      {/* Sticky Luxury Header */}
+      <header className="sticky top-0 z-30 border-b border-border/80 bg-background/90 backdrop-blur-md">
+        <div className="max-w-4xl mx-auto px-4 py-3 space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {prop?.logoUrl ? (
+                <img src={prop.logoUrl} alt={prop.name} className="h-9 w-auto max-w-[90px] object-contain" />
+              ) : (
+                <div className="h-9 w-9 rounded-lg gold-gradient flex items-center justify-center text-charcoal shrink-0">
+                  <UtensilsCrossed className="h-4 w-4" />
+                </div>
+              )}
+              <div className="min-w-0">
+                <h1 className="font-display text-base sm:text-lg truncate">{prop?.name || "In-Room Dining"}</h1>
+                <p className="text-[11px] text-muted-foreground">
+                  Freshly prepared room service · Prices excl. {foodTaxPercent}% GST (SAC {FOOD_SAC_CODE})
+                </p>
+              </div>
+            </div>
+            {(lockedRoom || roomNumber) && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-gold/40 bg-gold-soft px-2.5 py-1 text-xs font-medium text-gold shrink-0">
+                {isRoomLocked && <Lock className="h-3 w-3" />}
+                Room {lockedRoom || roomNumber}
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                value={queryText}
+                onChange={(e) => setQueryText(e.target.value)}
+                placeholder="Search biryani, dosa, starters, beverages…"
+                className="w-full rounded-lg border border-border bg-input/60 pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-gold/40"
+              />
+            </div>
+            <div className="inline-flex rounded-lg border border-border bg-card/70 p-0.5 text-[11px]">
+              {(["all", "veg", "non_veg"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setDietFilter(k)}
+                  className={cn(
+                    "px-2.5 py-1 rounded-md transition",
+                    dietFilter === k ? "bg-gold-soft text-gold font-medium" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {k === "all" ? "All" : k === "veg" ? "Veg" : "Non-Veg"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Horizontal Category Pills */}
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setSelectedCategory(cat)}
+                className={cn(
+                  "shrink-0 rounded-full px-3 py-1 text-xs border transition",
+                  selectedCategory === cat
+                    ? "border-gold/50 bg-gold-soft text-gold font-medium"
+                    : "border-border bg-card/60 text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      {/* Menu Grid */}
+      <main className="max-w-4xl mx-auto px-4 py-5 space-y-7">
+        {groupedByCategory.length === 0 ? (
+          <div className="luxe-card rounded-xl p-10 text-center space-y-2">
+            <UtensilsCrossed className="h-8 w-8 text-muted-foreground/40 mx-auto" />
+            <div className="text-sm font-medium">No dishes match your filter</div>
+            <p className="text-xs text-muted-foreground">Try clearing your search or switching back to All categories.</p>
+          </div>
+        ) : (
+          groupedByCategory.map(([cat, dishes]) => (
+            <section key={cat} className="space-y-3">
+              <div className="flex items-center justify-between border-b border-border/60 pb-1.5">
+                <h2 className="font-display text-lg text-foreground">{cat}</h2>
+                <span className="text-[11px] text-muted-foreground">{dishes.length} items</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {dishes.map((item) => {
+                  const inCartQty = cart[item.id]?.qty ?? 0;
+                  const imgSrc = resolveMenuImageUrl(item.image_url);
+                  const veg = isVegType(item.dietary_type);
+                  return (
+                    <div
+                      key={item.id}
+                      className="luxe-card rounded-xl p-3 flex gap-3 justify-between"
+                    >
+                      <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={cn(
+                                "h-3 w-3 rounded-[2px] border flex items-center justify-center shrink-0",
+                                veg ? "border-emerald-500" : "border-rose-500",
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  "h-1.5 w-1.5 rounded-full",
+                                  veg ? "bg-emerald-500" : "bg-rose-500",
+                                )}
+                              />
+                            </span>
+                            <h3 className="text-sm font-medium leading-snug truncate">{item.name}</h3>
+                          </div>
+                          {item.description && (
+                            <p className="text-[11px] text-muted-foreground line-clamp-2">{item.description}</p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1">
+                          <div className="text-sm font-semibold text-foreground">
+                            {inr(Number(item.guest_price ?? 0))}
+                          </div>
+                          {inCartQty === 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => addItem(item)}
+                              className="inline-flex items-center gap-1 rounded-md border border-gold/50 bg-gold-soft px-3 py-1 text-xs font-medium text-gold hover:bg-gold/20"
+                            >
+                              <Plus className="h-3 w-3" /> Add
+                            </button>
+                          ) : (
+                            <div className="inline-flex items-center gap-2 rounded-md border border-gold/60 bg-gold-soft px-2 py-0.5 text-xs font-medium text-gold">
+                              <button type="button" onClick={() => updateQty(item.id, -1)} className="p-0.5">
+                                <Minus className="h-3 w-3" />
+                              </button>
+                              <span className="tabular-nums min-w-[14px] text-center">{inCartQty}</span>
+                              <button type="button" onClick={() => updateQty(item.id, 1)} className="p-0.5">
+                                <Plus className="h-3 w-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {imgSrc && (
+                        <MenuDishThumb src={imgSrc} alt={item.name} />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))
+        )}
+      </main>
+
+      {/* Sticky Bottom Cart Bar */}
+      {totalCount > 0 && (
+        <div className="fixed bottom-0 inset-x-0 z-40 p-3 bg-gradient-to-t from-background via-background/95 to-transparent">
+          <div className="max-w-4xl mx-auto">
+            <button
+              type="button"
+              onClick={() => setCheckoutOpen(true)}
+              className="w-full rounded-xl gold-gradient px-4 py-3 flex items-center justify-between text-charcoal shadow-xl"
+            >
+              <div className="flex items-center gap-2.5 text-left">
+                <ShoppingBag className="h-5 w-5" />
+                <div>
+                  <div className="text-xs font-semibold">
+                    {totalCount} {totalCount === 1 ? "item" : "items"} · {inr(totals.subtotal)} + GST
+                  </div>
+                  <div className="text-[10px] opacity-80">
+                    Total incl. {foodTaxPercent}% GST: {inr(totals.total)}
+                  </div>
+                </div>
+              </div>
+              <span className="text-xs font-semibold uppercase tracking-wider">Review & Order →</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Checkout Drawer / Modal */}
+      {checkoutOpen && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <form
+            onSubmit={handleSubmitOrder}
+            className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border border-border bg-card p-5 max-h-[92vh] overflow-y-auto space-y-4"
+          >
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <div>
+                <h3 className="font-display text-lg">Confirm Room Order</h3>
+                <p className="text-[11px] text-muted-foreground">{prop?.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCheckoutOpen(false)}
+                className="rounded-md p-1.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+              {cartLines.map(({ item, qty }) => (
+                <div key={item.id} className="flex items-center justify-between gap-2 text-xs py-1 border-b border-border/40">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-medium truncate">{item.name}</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      {inr(Number(item.guest_price ?? 0))} × {qty}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="inline-flex items-center gap-1.5 rounded border border-border px-1.5 py-0.5">
+                      <button type="button" onClick={() => updateQty(item.id, -1)}><Minus className="h-3 w-3" /></button>
+                      <span className="tabular-nums">{qty}</span>
+                      <button type="button" onClick={() => updateQty(item.id, 1)}><Plus className="h-3 w-3" /></button>
+                    </div>
+                    <span className="font-medium w-16 text-right">
+                      {inr(Number(item.guest_price ?? 0) * qty)}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="rounded-lg border border-border bg-background/50 p-3 text-xs space-y-1">
+              <div className="flex justify-between text-muted-foreground">
+                <span>Menu Subtotal (Tax-Exclusive)</span>
+                <span>{inr(totals.subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-muted-foreground">
+                <span>Food GST ({foodTaxPercent}%, SAC {FOOD_SAC_CODE})</span>
+                <span>{inr(totals.taxes)}</span>
+              </div>
+              <div className="flex justify-between pt-1.5 border-t border-border/60 font-semibold text-sm">
+                <span>Payable Total</span>
+                <span className="text-gold">{inr(totals.total)}</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Guest Name *</span>
+                <input
+                  required
+                  value={guestName}
+                  onChange={(e) => setGuestName(e.target.value)}
+                  placeholder="Your full name"
+                  className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-[11px] uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                  Room Number {isRoomLocked && <Lock className="h-3 w-3 text-gold" />}
+                </span>
+                <input
+                  value={lockedRoom || roomNumber}
+                  readOnly={isRoomLocked}
+                  onChange={(e) => { if (!isRoomLocked) setRoomNumber(e.target.value); }}
+                  placeholder="e.g. 204 (or Walk-in)"
+                  className={cn(
+                    "w-full rounded-md border border-border px-3 py-2 text-sm",
+                    isRoomLocked ? "bg-muted/50 text-gold font-medium cursor-not-allowed" : "bg-input/60",
+                  )}
+                />
+              </label>
+            </div>
+
+            <div className="space-y-1">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Mobile Number *</span>
+              <PhoneField value={phone} onChange={setPhone} showError />
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Special Instructions</span>
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Spice preference, allergies, cutlery request…"
+                className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs"
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={submitting || cartLines.length === 0}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg gold-gradient px-4 py-3 text-sm font-semibold text-charcoal disabled:opacity-50"
+            >
+              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+              Place Order · {inr(totals.total)}
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MenuDishThumb({ src, alt }: { src: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className="h-20 w-20 rounded-lg border border-border/60 bg-muted/40 flex items-center justify-center shrink-0">
+        <UtensilsCrossed className="h-5 w-5 text-muted-foreground/50" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className="h-20 w-20 rounded-lg object-cover border border-border/60 shrink-0 bg-muted/30"
+    />
+  );
+}

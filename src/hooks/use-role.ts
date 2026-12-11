@@ -18,25 +18,26 @@ import { hasAdministratorAccess } from "@/lib/access-policy";
  * those values. The `roles` catalog and `user_roles` table only carry
  * the four active roles. There is no read-time coalescing anymore.
  */
-export type AppRole = "admin" | "owner" | "fo_staff" | "housekeeping";
+export type AppRole = "admin" | "owner" | "fo_staff" | "housekeeping" | "kitchen";
 
 export const ACTIVE_ROLES: readonly AppRole[] = [
-  "admin", "owner", "fo_staff", "housekeeping",
+  "admin", "owner", "fo_staff", "housekeeping", "kitchen",
 ] as const;
 
-const RANK: Record<AppRole, number> = { admin: 1, owner: 2, fo_staff: 3, housekeeping: 4 };
+const RANK: Record<AppRole, number> = { admin: 1, owner: 2, fo_staff: 3, housekeeping: 4, kitchen: 5 };
 
 export const ROLE_LABEL: Record<AppRole, string> = {
   admin: "Super Admin",
   owner: "Admin",
   fo_staff: "Front Office",
   housekeeping: "Housekeeping",
+  kitchen: "Kitchen",
 };
 
 /** Defensive normalizer for any wire value that ever surfaces (dead audit rows).
  *  Legacy values still map to safe active roles; no user will actually carry them. */
 function normalize(role: string | null | undefined): AppRole {
-  if (role === "admin" || role === "owner" || role === "fo_staff" || role === "housekeeping") return role;
+  if (role === "admin" || role === "owner" || role === "fo_staff" || role === "housekeeping" || role === "kitchen") return role;
   if (role === "reception") return "fo_staff";
   if (role === "staff") return "housekeeping";
   return "housekeeping";
@@ -70,7 +71,30 @@ export function useUserRole() {
     isOwner: role === "owner",
     isFoStaff: role === "fo_staff",
     isHousekeeping: role === "housekeeping",
+    isKitchen: role === "kitchen",
     canManage: role === "admin" || role === "owner",
     isLoading,
   };
+}
+
+/**
+ * Returns the current user's assigned kitchen ID (when scoped to a single kitchen).
+ * Null means the user can access all kitchens of their assigned property.
+ */
+export function useAssignedKitchenId() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ["user-assigned-kitchen", user?.id],
+    queryFn: async (): Promise<string | null> => {
+      if (!user) return null;
+      const { data } = await supabase
+        .from("profiles" as any)
+        .select("assigned_kitchen_id")
+        .eq("id", user.id)
+        .maybeSingle();
+      return ((data as any)?.assigned_kitchen_id as string | null) ?? null;
+    },
+    enabled: !!user,
+    staleTime: 5 * 60_000,
+  });
 }

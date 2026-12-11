@@ -12,6 +12,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
+import { listKitchens } from "@/lib/food-ordering-api";
 import {
   Loader2, ShieldCheck, User as UserIcon, UserPlus, KeyRound, Pencil, Trash2, Power, AtSign, Building2,
 } from "lucide-react";
@@ -28,6 +29,7 @@ interface Row {
   username: string | null;
   display_name: string | null;
   assigned_property_id: string | null;
+  assigned_kitchen_id?: string | null;
   role: AppRole;
   active: boolean;
   created_at: string;
@@ -39,6 +41,7 @@ function roleColor(r: AppRole) {
     case "owner": return "border-blue-500/40 bg-blue-500/10 text-blue-400";
     case "fo_staff": return "border-emerald-500/40 bg-emerald-500/10 text-emerald-400";
     case "housekeeping": return "border-cyan-500/40 bg-cyan-500/10 text-cyan-400";
+    case "kitchen": return "border-orange-500/40 bg-orange-500/10 text-orange-400";
   }
 }
 
@@ -238,7 +241,7 @@ function Field({ label, hint, ...props }: any) {
 function CreateUserModal({ properties, onClose, onSubmit }: {
   properties: { id: string; name: string }[];
   onClose: () => void;
-  onSubmit: (v: { username: string; email: string; password: string; display_name: string; role: AppRole; assigned_property_id: string | null }) => void;
+  onSubmit: (v: { username: string; email: string; password: string; display_name: string; role: AppRole; assigned_property_id: string | null; assigned_kitchen_id?: string | null }) => void;
 }) {
   const [v, setV] = useState({
     username: "",
@@ -247,8 +250,14 @@ function CreateUserModal({ properties, onClose, onSubmit }: {
     display_name: "",
     role: "housekeeping" as AppRole,
     assigned_property_id: (properties[0]?.id ?? "hotel-excella") as string | null,
+    assigned_kitchen_id: null as string | null,
   });
   const isGlobalRole = v.role === "admin" || v.role === "owner";
+  const kitchensQ = useQuery({
+    queryKey: ["kitchens-for-user", v.assigned_property_id],
+    queryFn: () => listKitchens(v.assigned_property_id || "hotel-excella"),
+    enabled: v.role === "kitchen",
+  });
   return (
     <Modal title="Create User" onClose={onClose}>
       <Field label="Display Name" value={v.display_name} onChange={(e: any) => setV({ ...v, display_name: e.target.value })} />
@@ -296,8 +305,26 @@ function CreateUserModal({ properties, onClose, onSubmit }: {
             <option key={p.id} value={p.id}>{p.name}</option>
           ))}
         </select>
-        {!isGlobalRole && <span className="block text-[10px] text-muted-foreground">Front Office & Housekeeping staff are restricted to their assigned property.</span>}
+        {!isGlobalRole && <span className="block text-[10px] text-muted-foreground">Front Office, Housekeeping & Kitchen staff are restricted to their assigned property.</span>}
       </label>
+      {v.role === "kitchen" && (
+        <label className="block space-y-1">
+          <span className="text-xs uppercase tracking-wider text-muted-foreground">Assigned Kitchen (optional)</span>
+          <select
+            value={v.assigned_kitchen_id ?? ""}
+            onChange={(e) => setV({ ...v, assigned_kitchen_id: e.target.value || null })}
+            className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+          >
+            <option value="">All Kitchens in Property</option>
+            {(kitchensQ.data ?? []).map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.name} ({k.kitchen_type === "third_party" ? "Third-Party" : "In-House"})
+              </option>
+            ))}
+          </select>
+          <span className="block text-[10px] text-muted-foreground">Lock a Third-Party vendor user to their own kitchen, or leave blank for all kitchens.</span>
+        </label>
+      )}
       <div className="flex justify-end gap-2 pt-2">
         <button onClick={onClose} className="text-xs rounded-md border border-border bg-card px-3 py-1.5">Cancel</button>
         <button onClick={() => onSubmit(v)} className="text-xs rounded-md gold-gradient px-3 py-1.5 font-medium text-charcoal">Create</button>
@@ -318,7 +345,7 @@ function EditUserModal({
   properties: { id: string; name: string }[];
   isSelf: boolean;
   onClose: () => void;
-  onSaveFields: (v: { display_name: string; email: string; username: string; assigned_property_id: string | null }) => Promise<boolean>;
+  onSaveFields: (v: { display_name: string; email: string; username: string; assigned_property_id: string | null; assigned_kitchen_id?: string | null }) => Promise<boolean>;
   onChangeRole: (r: AppRole) => Promise<void>;
   onToggleActive: (active: boolean) => Promise<void>;
   onDelete: () => Promise<void>;
@@ -328,12 +355,18 @@ function EditUserModal({
     email: user.email ?? "",
     username: user.username ?? "",
     assigned_property_id: user.assigned_property_id ?? (user.role === "admin" || user.role === "owner" ? null : "hotel-excella"),
+    assigned_kitchen_id: (user.assigned_kitchen_id ?? null) as string | null,
   });
   const [role, setRole] = useState<AppRole>(user.role);
   const [savingFields, setSavingFields] = useState(false);
   const [savingRole, setSavingRole] = useState(false);
   const [savingActive, setSavingActive] = useState(false);
   const isGlobalRole = role === "admin" || role === "owner";
+  const kitchensQ = useQuery({
+    queryKey: ["kitchens-for-user", v.assigned_property_id],
+    queryFn: () => listKitchens(v.assigned_property_id || "hotel-excella"),
+    enabled: role === "kitchen",
+  });
 
   async function saveFields() {
     setSavingFields(true);
@@ -382,6 +415,23 @@ function EditUserModal({
             ))}
           </select>
         </label>
+        {role === "kitchen" && (
+          <label className="block space-y-1">
+            <span className="text-xs uppercase tracking-wider text-muted-foreground">Assigned Kitchen (optional)</span>
+            <select
+              value={v.assigned_kitchen_id ?? ""}
+              onChange={(e) => setV({ ...v, assigned_kitchen_id: e.target.value || null })}
+              className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+            >
+              <option value="">All Kitchens in Property</option>
+              {(kitchensQ.data ?? []).map((k) => (
+                <option key={k.id} value={k.id}>
+                  {k.name} ({k.kitchen_type === "third_party" ? "Third-Party" : "In-House"})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="flex justify-end">
           <button onClick={saveFields} disabled={savingFields}
             className="text-xs rounded-md gold-gradient px-3 py-1.5 font-medium text-charcoal disabled:opacity-50">
