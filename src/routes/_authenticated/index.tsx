@@ -26,6 +26,7 @@ import { groupStayAssignments, groupStayItems } from "@/lib/stay-segments";
 import { useInHouseItems } from "@/lib/in-house";
 import { countOccupiedRoomsOnDate } from "@/lib/room-counts";
 import { useProperty } from "@/context/property-context";
+import { FloatingFaceKioskButton } from "@/components/floating-face-kiosk-button";
 
 import {
   BedDouble, Sunrise, LogIn, IndianRupee, MessageSquareWarning, Brush,
@@ -426,6 +427,7 @@ function HomePage() {
       </Dialog>
 
       {checkIn.dialogs}
+      <FloatingFaceKioskButton />
     </>
   );
 }

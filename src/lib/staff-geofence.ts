@@ -3,7 +3,7 @@ export interface KioskGeofenceCheckInput {
   geoRadiusMeters: number;
   staffGeofenceRequired?: boolean | null;
   gps: { lat: number; lng: number; distanceMeters: number | null; verified: boolean } | null;
-  method: "kiosk_face" | "manual";
+  method: "kiosk_face" | "self_kiosk" | "manual";
 }
 
 /**
@@ -19,7 +19,7 @@ export function assertStaffKioskGeofence(input: KioskGeofenceCheckInput): void {
       `Outside property geo-fence (${input.gps.distanceMeters}m > ${input.geoRadiusMeters}m allowed)`,
     );
   }
-  if (!input.gps && input.method === "kiosk_face") {
+  if (!input.gps && (input.method === "kiosk_face" || input.method === "self_kiosk")) {
     throw new Error("GPS location required for geo-fenced attendance");
   }
 }

@@ -24,6 +24,7 @@ import { useActivePropertyId } from "@/context/property-context";
 import { NumField } from "@/components/num-field";
 import { useHkTaskDraftAutoSave, loadHkDraft, clearHkDraft } from "@/hooks/use-hk-task-draft";
 import { cn } from "@/lib/utils";
+import { FloatingFaceKioskButton } from "@/components/floating-face-kiosk-button";
 
 export const Route = createFileRoute("/_authenticated/housekeeping")({
   component: HousekeepingPage,
@@ -253,6 +254,7 @@ function HousekeepingPage() {
           onCreated={() => { qc.invalidateQueries({ queryKey: ["hk-tasks"] }); setManualOpen(false); }}
         />
       )}
+      <FloatingFaceKioskButton />
     </div>
   );
 }

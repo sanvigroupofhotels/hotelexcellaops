@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { Button } from "@/components/ui/button";
@@ -8,21 +8,22 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import {
-  Plus, Pencil, Search, Users as UsersIcon, BookOpen, FileText, ScanFace, Upload, Camera, Trash2, CheckCircle2,
+  Plus, Pencil, Search, Users as UsersIcon, BookOpen, FileText, ScanFace, Upload, CheckCircle2,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
-  listStaffHr, createStaffHr, updateStaffHr, listStaffShifts, enrollStaffFace, clearStaffFace, signedKioskMediaUrl,
+  listStaffHr, createStaffHr, updateStaffHr, listStaffShifts,
   type StaffHrRow, type PayType,
 } from "@/lib/staff-hr-api";
+import { NEW_STAFF_LEAVE_QUOTA_DEFAULTS } from "@/lib/my-hr-helpers";
 import { listUsers } from "@/lib/users-admin-api";
 import { useUserRole } from "@/hooks/use-role";
 import { useProperty, resolveConcretePropertyId } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { PermissionGate } from "@/components/permission-gate";
 import { StaffDocumentsSection } from "@/components/staff-documents-section";
+import { FaceEnrollmentPanel } from "@/components/face-enrollment-panel";
 import { PagarBookImportDialog } from "@/components/pagarbook-import-dialog";
-import { extractFaceDescriptorFromImageFile, captureVideoFrameAsFile } from "@/lib/face-recognition";
 
 export const Route = createFileRoute("/_authenticated/staff-management/master")({
   component: () => <PermissionGate permission="staff.master"><StaffPage /></PermissionGate>,
@@ -43,7 +44,9 @@ const empty: FormState = {
   esi_enabled: false, esi_employee_pct: 0.75, esi_employer_pct: 3.25,
   pt_amount: 0, tds_amount: 0,
   bank_account_number: "", ifsc_code: "", upi_id: "",
-  leave_quota_cl: 6, leave_quota_sl: 6, leave_quota_el: 12,
+  leave_quota_cl: NEW_STAFF_LEAVE_QUOTA_DEFAULTS.leave_quota_cl,
+  leave_quota_sl: NEW_STAFF_LEAVE_QUOTA_DEFAULTS.leave_quota_sl,
+  leave_quota_el: NEW_STAFF_LEAVE_QUOTA_DEFAULTS.leave_quota_el,
   auth_user_id: null,
   food_provided: false, accommodation_provided: false, geofence_required: true, active: true,
   available_in_cashbook: true, available_in_dues: true, available_in_complaints: true,
@@ -147,9 +150,9 @@ function StaffPage() {
         bank_account_number: form.bank_account_number?.trim() || null,
         ifsc_code: form.ifsc_code?.trim().toUpperCase() || null,
         upi_id: form.upi_id?.trim() || null,
-        leave_quota_cl: numOrZero(form.leave_quota_cl ?? 6),
-        leave_quota_sl: numOrZero(form.leave_quota_sl ?? 6),
-        leave_quota_el: numOrZero(form.leave_quota_el ?? 12),
+        leave_quota_cl: numOrZero(form.leave_quota_cl ?? 0),
+        leave_quota_sl: numOrZero(form.leave_quota_sl ?? 0),
+        leave_quota_el: numOrZero(form.leave_quota_el ?? 0),
         auth_user_id: form.auth_user_id || null,
         food_provided: !!form.food_provided,
         accommodation_provided: !!form.accommodation_provided,
@@ -482,9 +485,9 @@ function StaffPage() {
                   )}
                 </div>
                 <div className="sm:col-span-2 border-t border-border/50 pt-3 grid grid-cols-3 gap-3">
-                  <Field label="Annual Casual Leave (CL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_cl ?? 6} onChange={(e) => setForm({ ...form, leave_quota_cl: Number(e.target.value) || 0 })} /></Field>
-                  <Field label="Annual Sick Leave (SL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_sl ?? 6} onChange={(e) => setForm({ ...form, leave_quota_sl: Number(e.target.value) || 0 })} /></Field>
-                  <Field label="Annual Earned Leave (EL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_el ?? 12} onChange={(e) => setForm({ ...form, leave_quota_el: Number(e.target.value) || 0 })} /></Field>
+                  <Field label="Annual Casual Leave (CL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_cl ?? 0} onChange={(e) => setForm({ ...form, leave_quota_cl: Number(e.target.value) || 0 })} /></Field>
+                  <Field label="Annual Sick Leave (SL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_sl ?? 0} onChange={(e) => setForm({ ...form, leave_quota_sl: Number(e.target.value) || 0 })} /></Field>
+                  <Field label="Annual Earned Leave (EL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_el ?? 0} onChange={(e) => setForm({ ...form, leave_quota_el: Number(e.target.value) || 0 })} /></Field>
                 </div>
               </div>
             )}
@@ -567,156 +570,6 @@ function StaffPage() {
             setImportOpen(false);
           }}
         />
-      )}
-    </div>
-  );
-}
-
-function FaceEnrollmentPanel({ staff, onChanged }: { staff: StaffHrRow; onChanged: (s: StaffHrRow) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [camActive, setCamActive] = useState(false);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-
-  const isEnrolled = Array.isArray(staff.face_descriptor) && staff.face_descriptor.length > 0;
-
-  async function loadExistingPreview() {
-    if (!staff.face_photo_path) return;
-    try {
-      const url = await signedKioskMediaUrl(staff.face_photo_path);
-      setPreviewUrl(url);
-    } catch { /* ignore */ }
-  }
-
-  async function handleFileEnroll(file: File) {
-    setBusy(true);
-    try {
-      const descriptor = await extractFaceDescriptorFromImageFile(file, "/models/face-api");
-      const res = await enrollStaffFace({
-        staffId: staff.id,
-        staffName: staff.name,
-        propertyId: staff.property_id,
-        photoFile: file,
-        descriptor,
-      });
-      toast.success(`Face ID enrolled for ${staff.name}`);
-      onChanged({ ...staff, face_descriptor: descriptor, ...res });
-    } catch (e: any) {
-      toast.error(e?.message ?? "Face enrollment failed");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function startCamera() {
-    if (!navigator.mediaDevices?.getUserMedia) {
-      toast.error("Camera not supported in this browser");
-      return;
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
-      streamRef.current = stream;
-      setCamActive(true);
-      setTimeout(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          void videoRef.current.play();
-        }
-      }, 50);
-    } catch (e: any) {
-      toast.error(e?.message ?? "Camera permission denied");
-    }
-  }
-
-  function stopCamera() {
-    streamRef.current?.getTracks().forEach((t) => t.stop());
-    streamRef.current = null;
-    setCamActive(false);
-  }
-
-  async function captureAndEnroll() {
-    if (!videoRef.current) return;
-    const file = await captureVideoFrameAsFile(videoRef.current, `enroll_${staff.id}.jpg`);
-    if (!file) return;
-    stopCamera();
-    await handleFileEnroll(file);
-  }
-
-  async function handleClear() {
-    setBusy(true);
-    try {
-      await clearStaffFace(staff.id, staff.name, staff.face_photo_path);
-      setPreviewUrl(null);
-      toast.success("Cleared Face ID");
-      onChanged({ ...staff, face_descriptor: null, face_photo_path: null, face_enrolled_at: null });
-    } catch (e: any) {
-      toast.error(e?.message ?? "Failed to clear");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <div className="space-y-4">
-      <div className="rounded-lg border border-border bg-muted/30 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="font-medium text-sm flex items-center gap-2">
-            <ScanFace className="h-4 w-4 text-gold" />
-            {isEnrolled ? "Face ID Enrolled" : "Face ID Not Enrolled"}
-          </div>
-          <div className="text-xs text-muted-foreground mt-0.5">
-            {isEnrolled
-              ? `Enrolled ${staff.face_enrolled_at ? new Date(staff.face_enrolled_at).toLocaleString() : ""} · Ready for PagarBook Lens Kiosk`
-              : "Upload a front-facing portrait photo or capture from webcam."}
-          </div>
-        </div>
-        <div className="flex gap-2">
-          {staff.face_photo_path && !previewUrl && (
-            <Button variant="outline" size="sm" onClick={() => void loadExistingPreview()}>View Photo</Button>
-          )}
-          {isEnrolled && (
-            <Button variant="outline" size="sm" onClick={() => void handleClear()} disabled={busy}>
-              <Trash2 className="h-3.5 w-3.5 text-red-400" /> Clear
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {previewUrl && (
-        <img src={previewUrl} alt="Enrolled reference" className="w-36 h-36 object-cover rounded-lg border border-border" />
-      )}
-
-      {camActive ? (
-        <div className="space-y-2">
-          <video ref={videoRef} playsInline muted className="w-full max-w-sm rounded-lg border border-border scale-x-[-1]" />
-          <div className="flex gap-2">
-            <Button onClick={() => void captureAndEnroll()} disabled={busy}>
-              {busy ? "Processing..." : "Capture & Enroll Face"}
-            </Button>
-            <Button variant="outline" onClick={stopCamera}>Cancel</Button>
-          </div>
-        </div>
-      ) : (
-        <div className="flex flex-wrap gap-3">
-          <Button type="button" variant="outline" onClick={() => void startCamera()} disabled={busy}>
-            <Camera className="h-4 w-4" /> Capture via Camera
-          </Button>
-          <label className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm cursor-pointer hover:border-gold/50">
-            <Upload className="h-4 w-4 text-gold" />
-            <span>{busy ? "Detecting Face..." : "Upload Portrait Photo"}</span>
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              disabled={busy}
-              onChange={(e) => {
-                const f = e.target.files?.[0];
-                if (f) void handleFileEnroll(f);
-              }}
-            />
-          </label>
-        </div>
       )}
     </div>
   );
