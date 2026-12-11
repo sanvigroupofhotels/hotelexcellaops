@@ -4,13 +4,19 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { Camera, CheckCircle2, Eye, MapPin, ScanFace, ShieldAlert, ShieldCheck, UserCheck } from "lucide-react";
+import { Camera, CheckCircle2, Eye, MapPin, RefreshCw, ScanFace, ShieldAlert, ShieldCheck, UserCheck, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { PermissionGate } from "@/components/permission-gate";
 import { useCanAccessFaceKiosk } from "@/components/floating-face-kiosk-button";
 import { useProperty } from "@/context/property-context";
 import { DEFAULT_HR_SETTINGS } from "@/lib/app-settings-api";
 import { compressUploadImage } from "@/lib/compress-upload-image";
+import {
+  enqueueOfflineKioskPunch,
+  flushOfflineKioskPunches,
+  isNetworkErrorForOfflineQueue,
+  readOfflineKioskPunches,
+} from "@/lib/kiosk-offline-queue";
 import { haversineDistanceMeters } from "@/lib/payroll-engine";
 import { getUniversalKioskDataFn, recordUniversalKioskPunchFn } from "@/lib/my-hr.functions";
 import { fileToBase64 } from "@/lib/my-hr-helpers";
@@ -90,12 +96,67 @@ function FaceKioskPage() {
   const [liveness, setLiveness] = useState<LivenessEvaluation | null>(null);
   const [gps, setGps] = useState<{ lat: number; lng: number; distanceMeters: number | null; verified: boolean } | null>(null);
   const [manualStaffId, setManualStaffId] = useState("");
+  const [queuedCount, setQueuedCount] = useState(() => readOfflineKioskPunches().length);
+  const [syncingOffline, setSyncingOffline] = useState(false);
   const [lastConfirmation, setLastConfirmation] = useState<{
     name: string;
-    direction: "in" | "out";
+    direction: "in" | "out" | "queued";
     time: string;
     lateMinutes: number;
   } | null>(null);
+
+  async function syncQueuedOfflinePunches(silentIfEmpty = true) {
+    if (syncingOffline) return;
+    const pending = readOfflineKioskPunches();
+    if (pending.length === 0) {
+      setQueuedCount(0);
+      if (!silentIfEmpty) toast.info("No offline punches waiting to sync.");
+      return;
+    }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      if (!silentIfEmpty) toast.error("Still offline — punches remain queued locally.");
+      return;
+    }
+    setSyncingOffline(true);
+    try {
+      const res = await flushOfflineKioskPunches(async (item) => {
+        await recordUniversalKioskPunchFn({
+          data: {
+            staffId: item.staffId,
+            dateYmd: item.dateYmd,
+            timeHHMM: item.timeHHMM,
+            method: item.method,
+            action: item.action,
+            selfieBase64: item.selfieBase64 ?? null,
+            lat: item.lat ?? null,
+            lng: item.lng ?? null,
+            gpsVerified: item.gpsVerified ?? false,
+            distanceMeters: item.distanceMeters ?? null,
+            faceDistance: item.faceDistance ?? null,
+          },
+        });
+      });
+      setQueuedCount(res.remainingCount);
+      if (res.syncedCount > 0) {
+        toast.success(`Synced ${res.syncedCount} offline attendance punches.`);
+        qc.invalidateQueries({ queryKey: ["universal-kiosk-data"] });
+        qc.invalidateQueries({ queryKey: ["attendance"] });
+        qc.invalidateQueries({ queryKey: ["my-hr-bundle"] });
+      }
+    } finally {
+      setSyncingOffline(false);
+    }
+  }
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    void syncQueuedOfflinePunches(true);
+    const onOnline = () => {
+      void syncQueuedOfflinePunches(true);
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
 
   const kioskQ = useQuery({
     queryKey: ["universal-kiosk-data", activePropertyId, today],
@@ -271,27 +332,68 @@ function FaceKioskPage() {
       }
 
       const timeNow = nowHHMMSS();
-      const res = await recordUniversalKioskPunchFn({
-        data: {
-          staffId: opts.staffRow.id,
-          dateYmd: today,
-          timeHHMM: timeNow,
-          method: opts.method,
-          action: "auto",
-          selfieBase64,
-          lat: gps?.lat ?? null,
-          lng: gps?.lng ?? null,
-          gpsVerified: gps?.verified ?? false,
-          distanceMeters: gps?.distanceMeters ?? null,
-          faceDistance: opts.distance ?? null,
-        },
-      });
+      const existing = attByStaffId.get(opts.staffRow.id);
+      const offlineAction: "in" | "out" =
+        existing?.check_in_time && !existing?.check_out_time ? "out" : "in";
 
-      return { name: opts.staffRow.name, time: timeNow.slice(0, 5), ...res };
+      const punchInput = {
+        staffId: opts.staffRow.id,
+        dateYmd: today,
+        timeHHMM: timeNow,
+        method: opts.method,
+        action: offlineAction,
+        selfieBase64,
+        lat: gps?.lat ?? null,
+        lng: gps?.lng ?? null,
+        gpsVerified: gps?.verified ?? false,
+        distanceMeters: gps?.distanceMeters ?? null,
+        faceDistance: opts.distance ?? null,
+      };
+
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        const nextQueue = enqueueOfflineKioskPunch({
+          ...punchInput,
+          staffName: opts.staffRow.name,
+        });
+        setQueuedCount(nextQueue.length);
+        return {
+          name: opts.staffRow.name,
+          time: timeNow.slice(0, 5),
+          direction: "queued" as const,
+          lateMinutes: 0,
+        };
+      }
+
+      try {
+        const res = await recordUniversalKioskPunchFn({ data: punchInput });
+        if (readOfflineKioskPunches().length > 0) {
+          void syncQueuedOfflinePunches(true);
+        }
+        return { name: opts.staffRow.name, time: timeNow.slice(0, 5), ...res };
+      } catch (err) {
+        if (isNetworkErrorForOfflineQueue(err)) {
+          const nextQueue = enqueueOfflineKioskPunch({
+            ...punchInput,
+            staffName: opts.staffRow.name,
+          });
+          setQueuedCount(nextQueue.length);
+          return {
+            name: opts.staffRow.name,
+            time: timeNow.slice(0, 5),
+            direction: "queued" as const,
+            lateMinutes: 0,
+          };
+        }
+        throw err;
+      }
     },
     onSuccess: (res) => {
       setLastConfirmation({ name: res.name, direction: res.direction, time: res.time, lateMinutes: res.lateMinutes });
-      toast.success(`${res.name} clocked ${res.direction.toUpperCase()} at ${res.time}`);
+      if (res.direction === "queued") {
+        toast.info(`${res.name} punch queued offline at ${res.time} — will sync automatically when Wi-Fi returns`);
+      } else {
+        toast.success(`${res.name} clocked ${res.direction.toUpperCase()} at ${res.time}`);
+      }
       setMatched(null);
       setLiveness(null);
       livenessSamplesRef.current = [];
@@ -326,6 +428,18 @@ function FaceKioskPage() {
                   <Eye className="h-3 w-3 text-gold" />
                   {livenessRequired ? "Liveness ON" : "Liveness OFF"} · Tol {matchThreshold.toFixed(2)}
                 </span>
+                {queuedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void syncQueuedOfflinePunches(false)}
+                    disabled={syncingOffline}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25"
+                    title="Sync offline punches now"
+                  >
+                    {syncingOffline ? <RefreshCw className="h-3 w-3 animate-spin" /> : <WifiOff className="h-3 w-3" />}
+                    {queuedCount} Offline Queued
+                  </button>
+                )}
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border">
                   <MapPin className="h-3 w-3 text-gold" />
                   {gps
@@ -406,8 +520,16 @@ function FaceKioskPage() {
             {lastConfirmation && (
               <div className="rounded-md border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-200 flex items-center justify-between">
                 <span>
-                  <b>{lastConfirmation.name}</b> punched <b>{lastConfirmation.direction.toUpperCase()}</b> at <b>{lastConfirmation.time}</b>
-                  {lastConfirmation.lateMinutes > 0 && ` · Late ${lastConfirmation.lateMinutes} mins`}
+                  {lastConfirmation.direction === "queued" ? (
+                    <>
+                      <b>{lastConfirmation.name}</b> punch saved offline at <b>{lastConfirmation.time}</b> (waiting for connection)
+                    </>
+                  ) : (
+                    <>
+                      <b>{lastConfirmation.name}</b> punched <b>{lastConfirmation.direction.toUpperCase()}</b> at <b>{lastConfirmation.time}</b>
+                      {lastConfirmation.lateMinutes > 0 && ` · Late ${lastConfirmation.lateMinutes} mins`}
+                    </>
+                  )}
                 </span>
                 <CheckCircle2 className="h-4 w-4 text-emerald-400" />
               </div>

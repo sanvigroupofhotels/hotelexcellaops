@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   Building2, CalendarDays, CalendarPlus, ChevronLeft, ChevronRight, Clock,
-  FileDown, FileText, Landmark, Loader2, Lock, Receipt, Save, ScanFace, Shield, UserCheck, X,
+  FileDown, FileText, Landmark, Loader2, Lock, LogIn, LogOut, MapPin, Receipt, Save, ScanFace, Shield, UserCheck, X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { PermissionGate } from "@/components/permission-gate";
@@ -16,14 +16,17 @@ import { StaffDocumentsSection } from "@/components/staff-documents-section";
 import {
   cancelMyLeaveRequest,
   getMyHrBundle,
+  recordUniversalKioskPunchFn,
   submitMyLeaveRequest,
   updateMyHrProfileFn,
 } from "@/lib/my-hr.functions";
 import { formatWeekOffDays } from "@/lib/my-hr-helpers";
 import { monthKey, monthRange } from "@/lib/staff-hr-api";
-import { computeSalaryV2, type LeaveType } from "@/lib/payroll-engine";
+import { computeSalaryV2, haversineDistanceMeters, type LeaveType } from "@/lib/payroll-engine";
+import { assertStaffKioskGeofence } from "@/lib/staff-geofence";
+import { DEFAULT_HR_SETTINGS } from "@/lib/app-settings-api";
 import { downloadSalarySlipPdf } from "@/lib/salary-slip-pdf";
-import { cn } from "@/lib/utils";
+import { cn, toLocalYMD } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/my-hr")({
   component: () => (
@@ -115,6 +118,76 @@ function MyHrPage() {
     onError: (e: any) => toast.error(e?.message ?? "Failed to cancel"),
   });
 
+  const todayYmd = toLocalYMD();
+
+  const selfPunch = useMutation({
+    mutationFn: async () => {
+      if (!staffRecord) throw new Error("Profile not linked");
+      const hrSettings = data?.hrSettings ?? DEFAULT_HR_SETTINGS;
+      const needsGeofence = staffRecord.geofence_required ?? true;
+      let gps: { lat: number; lng: number; distanceMeters: number | null; verified: boolean } | null = null;
+
+      if (needsGeofence) {
+        if (typeof navigator === "undefined" || !navigator.geolocation) {
+          throw new Error("GPS location required for geo-fenced attendance");
+        }
+        const pos = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: true,
+            timeout: 10000,
+          });
+        }).catch(() => {
+          throw new Error("Unable to read GPS location — allow location access to clock in/out");
+        });
+
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        let dist: number | null = null;
+        let verified = true;
+        if (hrSettings.geo_fence_enabled && hrSettings.property_lat != null && hrSettings.property_lng != null) {
+          dist = Math.round(haversineDistanceMeters(lat, lng, hrSettings.property_lat, hrSettings.property_lng));
+          verified = dist <= (hrSettings.geo_radius_meters || 150);
+        }
+        gps = { lat, lng, distanceMeters: dist, verified };
+      }
+
+      assertStaffKioskGeofence({
+        geoFenceEnabled: hrSettings.geo_fence_enabled,
+        geoRadiusMeters: hrSettings.geo_radius_meters,
+        staffGeofenceRequired: needsGeofence,
+        gps,
+        method: "self_kiosk",
+      });
+
+      const now = new Date();
+      const timeNow = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}:00`;
+      const todayAtt = (data?.attendance ?? []).find((a: any) => a.date === todayYmd);
+      const action: "in" | "out" = todayAtt?.check_in_time && !todayAtt?.check_out_time ? "out" : "in";
+
+      const res = await recordUniversalKioskPunchFn({
+        data: {
+          staffId: staffRecord.id,
+          dateYmd: todayYmd,
+          timeHHMM: timeNow,
+          method: "self_kiosk",
+          action,
+          lat: gps?.lat ?? null,
+          lng: gps?.lng ?? null,
+          gpsVerified: needsGeofence ? (gps?.verified ?? false) : true,
+          distanceMeters: gps?.distanceMeters ?? null,
+        },
+      });
+      return { ...res, time: timeNow.slice(0, 5) };
+    },
+    onSuccess: (res) => {
+      toast.success(`Clocked ${res.direction.toUpperCase()} at ${res.time}`);
+      qc.invalidateQueries({ queryKey: ["my-hr-bundle"] });
+      qc.invalidateQueries({ queryKey: ["universal-kiosk-data"] });
+      qc.invalidateQueries({ queryKey: ["attendance"] });
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Clock punch failed"),
+  });
+
   function shiftMonth(delta: number) {
     const d = new Date(monthDate);
     d.setMonth(d.getMonth() + delta);
@@ -158,10 +231,13 @@ function MyHrPage() {
     : "Standard / Unassigned";
   const weekOffLabel = formatWeekOffDays(st.weekly_off_days);
 
+  const todayAtt = (data.attendance ?? []).find((a: any) => a.date === todayYmd);
+  const isClockedInOnly = Boolean(todayAtt?.check_in_time && !todayAtt?.check_out_time);
+
   const tabs: Array<{ id: MyHrTab; label: string; icon: any }> = [
     { id: "profile", label: "My Profile & KYC", icon: UserCheck },
-    { id: "slips", label: "My Salary Slips", icon: Receipt },
     { id: "attendance", label: "Attendance & Leaves", icon: CalendarDays },
+    { id: "slips", label: "My Salary Slips", icon: Receipt },
   ];
 
   return (
@@ -452,6 +528,47 @@ function MyHrPage() {
         {/* Tab 3: Attendance & Leaves */}
         {activeTab === "attendance" && (
           <div className="space-y-4">
+            {/* Self Clock-In / Clock-Out Card */}
+            <div className="luxe-card rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 border border-gold/30">
+              <div className="space-y-1">
+                <div className="font-display text-base flex items-center gap-2">
+                  <Clock className="h-4 w-4 text-gold" />
+                  Today's Self Attendance ({todayYmd})
+                </div>
+                <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2">
+                  <span>
+                    In: <b className="text-foreground">{todayAtt?.check_in_time?.slice(0, 5) ?? "—"}</b>
+                    {" · "}
+                    Out: <b className="text-foreground">{todayAtt?.check_out_time?.slice(0, 5) ?? "—"}</b>
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border text-[11px]">
+                    <MapPin className="h-3 w-3 text-gold" />
+                    {(st.geofence_required ?? true)
+                      ? "GPS Geo-Fence Required"
+                      : "GPS Optional (Remote Enabled)"}
+                  </span>
+                </div>
+              </div>
+              <Button
+                onClick={() => selfPunch.mutate()}
+                disabled={selfPunch.isPending}
+                className={isClockedInOnly ? "bg-amber-500 hover:bg-amber-600 text-charcoal" : "gold-gradient text-charcoal"}
+              >
+                {selfPunch.isPending ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : isClockedInOnly ? (
+                  <LogOut className="h-4 w-4" />
+                ) : (
+                  <LogIn className="h-4 w-4" />
+                )}
+                {selfPunch.isPending
+                  ? "Recording..."
+                  : isClockedInOnly
+                    ? "Clock Out"
+                    : "Clock In"}
+              </Button>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Button variant="ghost" size="icon" onClick={() => shiftMonth(-1)}>
