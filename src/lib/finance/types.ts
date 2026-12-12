@@ -180,6 +180,7 @@ export interface Gstr1SacSummaryRow {
 }
 
 export interface Gstr3BSummary {
+  totalTurnover: number;
   outputTaxable: number;
   outputCgst: number;
   outputSgst: number;
@@ -190,6 +191,10 @@ export interface Gstr3BSummary {
   eligibleItcSgst: number;
   eligibleItcIgst: number;
   eligibleItcTotal: number;
+  blockedItcCgst: number;
+  blockedItcSgst: number;
+  blockedItcIgst: number;
+  blockedItcTotal: number;
   rcmCgst: number;
   rcmSgst: number;
   rcmIgst: number;
@@ -226,12 +231,14 @@ export interface GstPeriodSummary {
   status: GstPeriodStatus;
   finalizedBookingCount: number;
   pendingBookingCount: number;
+  paidDirectFoodCount: number;
   b2bInvoices: Gstr1B2BEntry[];
   b2cSummary: Gstr1B2CSummaryRow[];
   creditNotes: Gstr1CreditNoteEntry[];
   sacSummary: Gstr1SacSummaryRow[];
   inputExpensesCount: number;
   inputItcEligibleCount: number;
+  cashOver10kExpenses: FinanceExpenseRow[];
   nonGstSecurityDepositsHeld: number;
   nonGstSecurityDepositsRefunded: number;
   gstr3b: Gstr3BSummary;

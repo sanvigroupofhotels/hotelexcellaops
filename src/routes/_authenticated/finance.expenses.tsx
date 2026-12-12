@@ -281,6 +281,19 @@ function FinanceExpensesPage() {
           </div>
         </div>
 
+        {metrics.cashRiskCount > 0 && (
+          <div className="rounded-xl border border-amber-500/50 bg-amber-500/10 px-4 py-3 text-xs flex items-start gap-2.5 text-amber-200">
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <strong className="text-amber-100">
+                Cash Section 40A(3) Compliance Alert:
+              </strong>{" "}
+              {metrics.cashRiskCount} cash expense voucher(s) exceed ₹10,000 (highlighted in amber
+              below) and risk 100% disallowance under Income Tax Act Section 40A(3).
+            </div>
+          </div>
+        )}
+
         {/* Expenses Table */}
         <section className="luxe-card rounded-xl p-4">
           {expensesQuery.isLoading ? (
@@ -314,7 +327,14 @@ function FinanceExpensesPage() {
                   {filtered.map((exp: FinanceExpenseRow) => {
                     const cashRisk = isCashSection40A3Risk(exp.payment_mode, exp.total_amount);
                     return (
-                      <tr key={exp.id} className="hover:bg-muted/20">
+                      <tr
+                        key={exp.id}
+                        className={cn(
+                          "hover:bg-muted/20",
+                          cashRisk &&
+                            "bg-amber-500/15 hover:bg-amber-500/20 border-l-2 border-l-amber-500",
+                        )}
+                      >
                         <td className="py-2.5 pr-3 whitespace-nowrap">{exp.expense_date}</td>
                         <td className="py-2.5 pr-3">
                           <div className="font-medium">{exp.vendor_name || "—"}</div>

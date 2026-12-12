@@ -3,7 +3,7 @@ import type { BookingChargeRow } from "@/lib/booking-charges-api";
 import type { BookingPaymentRow } from "@/lib/booking-payments-api";
 import { ACCOMMODATION_SAC, formatInvoiceNumber, splitInvoiceGst } from "@/lib/invoice-document";
 import { FOOD_SAC_CODE } from "@/lib/food-ordering-core";
-import { roundMoney } from "@/lib/finance/expenses-core";
+import { isCashSection40A3Risk, roundMoney } from "@/lib/finance/expenses-core";
 import {
   extractStateCodeFromGstin,
   getPropertyTaxIdentity,
@@ -22,6 +22,9 @@ import type {
   Gstr1SacSummaryRow,
 } from "@/lib/finance/types";
 
+export const DEFAULT_ACCOMMODATION_GST_RATE = 0.05;
+export const DEFAULT_FOOD_GST_RATE_DECIMAL = 0.05;
+
 export interface CustomerTaxRecord {
   id: string;
   guest_name?: string | null;
@@ -33,8 +36,10 @@ export interface WalkInFoodOrderLike {
   id: string;
   property_id?: string | null;
   order_reference?: string | null;
+  booking_id?: string | null;
   status: string;
   paid_direct?: boolean | null;
+  folio_charge_id?: string | null;
   subtotal: number;
   tax_rate?: number | null;
   taxes: number;
@@ -94,33 +99,38 @@ export function getBookingRecognitionDate(
   return (booking.check_out || booking.check_in || booking.created_at || "").slice(0, 10);
 }
 
-function inferChargeSacAndDesc(charge: BookingChargeRow): { sac: string; desc: string } {
+function isFoodCharge(charge: BookingChargeRow): boolean {
   const explicitSac = (charge as { sac_code?: string | null }).sac_code?.trim();
   const cat = (charge.category || "").toLowerCase();
-  if (explicitSac) {
-    return {
-      sac: explicitSac,
-      desc: explicitSac === FOOD_SAC_CODE ? "Restaurant / Room Service (F&B)" : charge.category,
-    };
+  return (
+    explicitSac === FOOD_SAC_CODE ||
+    cat === "food" ||
+    cat === "food order" ||
+    cat.includes("food") ||
+    cat.includes("f&b")
+  );
+}
+
+function inferChargeSacAndDesc(charge: BookingChargeRow): { sac: string; desc: string } {
+  if (isFoodCharge(charge)) {
+    return { sac: FOOD_SAC_CODE, desc: "Restaurant & In-Room Dining" };
   }
-  if (cat === "food" || cat.includes("food") || cat.includes("f&b")) {
-    return { sac: FOOD_SAC_CODE, desc: "Restaurant / Room Service (F&B)" };
-  }
-  if (cat.includes("laundry")) {
-    return { sac: "999712", desc: "Laundry Services" };
-  }
-  return { sac: ACCOMMODATION_SAC, desc: "Hotel Accommodation & Stay Extras" };
+  // All non-food room/stay extras classify under Hotel Accommodation (SAC 996311)
+  return { sac: ACCOMMODATION_SAC, desc: "Hotel Accommodation" };
 }
 
 /**
  * Pure monthly GST aggregator (GSTR-1 + GSTR-3B) for a single property/GSTIN.
- * Follows Indian GST Place of Supply Sec 12(3)(b): hotel accommodation & ancillary
- * stay services are supplied at the hotel's location (always CGST + SGST).
+ * - Room tariff & stay extras classify under SAC 996311 (5%: 2.5% CGST + 2.5% SGST intra / 5% IGST inter).
+ * - Food charges (both folio `booking_charges` and walk-in `paid_direct` orders) classify under SAC 996331 at 5%.
+ * - Refundable security deposits are explicitly excluded from taxable turnover.
+ * - Tracks Blocked / Ineligible ITC under Sec 17(2)/17(5) for the 5% regime without ITC.
  */
 export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeriodSummary {
   const propertyTax = getPropertyTaxIdentity(input.property);
   const { start, end } = getMonthDateRange(input.periodMonth);
-  const recognitionBasis = input.recognitionBasis ?? input.periodRow?.recognition_basis ?? propertyTax.recognitionBasis;
+  const recognitionBasis =
+    input.recognitionBasis ?? input.periodRow?.recognition_basis ?? propertyTax.recognitionBasis;
   const placeOfSupplyCode = propertyTax.stateCode ?? "37";
 
   const chargesByBooking = new Map<string, BookingChargeRow[]>();
@@ -148,6 +158,7 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
 
   let finalizedBookingCount = 0;
   let pendingBookingCount = 0;
+  let paidDirectFoodCount = 0;
   let nonGstSecurityDepositsHeld = 0;
   let nonGstSecurityDepositsRefunded = 0;
 
@@ -157,14 +168,25 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
   const outputIgst = 0;
   let creditNoteTaxReduction = 0;
 
-  const addSacLine = (sacCode: string, description: string, taxRatePercent: number, taxable: number, cgst: number, sgst: number) => {
+  const addSacLine = (
+    sacCode: string,
+    description: string,
+    taxRatePercent: number,
+    taxable: number,
+    cgst: number,
+    sgst: number,
+    igst = 0,
+  ) => {
     const key = `${sacCode}|${taxRatePercent}`;
     const existing = sacBuckets.get(key);
     if (existing) {
       existing.taxableValue = roundMoney(existing.taxableValue + taxable);
       existing.cgst = roundMoney(existing.cgst + cgst);
       existing.sgst = roundMoney(existing.sgst + sgst);
-      existing.totalValue = roundMoney(existing.taxableValue + existing.cgst + existing.sgst + existing.igst);
+      existing.igst = roundMoney(existing.igst + igst);
+      existing.totalValue = roundMoney(
+        existing.taxableValue + existing.cgst + existing.sgst + existing.igst,
+      );
     } else {
       sacBuckets.set(key, {
         sacCode,
@@ -173,8 +195,8 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
         taxableValue: roundMoney(taxable),
         cgst: roundMoney(cgst),
         sgst: roundMoney(sgst),
-        igst: 0,
-        totalValue: roundMoney(taxable + cgst + sgst),
+        igst: roundMoney(igst),
+        totalValue: roundMoney(taxable + cgst + sgst + igst),
       });
     }
   };
@@ -203,7 +225,8 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
           bPayments.filter((p) => p.is_refund).reduce((s, p) => s + Number(p.amount || 0), 0),
       );
       if (refundedAmt > 0) {
-        const rate = Number(b.tax_rate || 0);
+        const rawRate = Number(b.tax_rate || 0);
+        const rate = rawRate > 1 ? rawRate / 100 : rawRate;
         const taxableCredit = rate > 0 ? roundMoney(refundedAmt / (1 + rate)) : refundedAmt;
         const taxCredit = roundMoney(Math.max(0, refundedAmt - taxableCredit));
         const [cgstPart, sgstPart] = splitInvoiceGst(taxCredit, rate);
@@ -234,7 +257,15 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
     }
 
     finalizedBookingCount += 1;
-    const stayRate = Number(b.tax_rate || 0);
+    const rawStayRate = Number(b.tax_rate || 0);
+    const stayRate =
+      rawStayRate > 1
+        ? rawStayRate / 100
+        : rawStayRate > 0
+          ? rawStayRate
+          : Number(b.taxes || 0) > 0
+            ? DEFAULT_ACCOMMODATION_GST_RATE
+            : 0;
     const stayRatePercent = roundMoney(stayRate * 100);
     const stayGross = roundMoney(Number(b.amount || 0));
     const stayTaxes = roundMoney(Number(b.taxes || 0));
@@ -243,29 +274,49 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
 
     addSacLine(
       ACCOMMODATION_SAC,
-      "Hotel Accommodation & Stay Extras",
+      "Hotel Accommodation",
       stayRatePercent,
       stayTaxable,
       stayCgstLine.amount,
       staySgstLine.amount,
+      0,
     );
 
     let chargesTaxableSum = 0;
     let chargesCgstSum = 0;
     let chargesSgstSum = 0;
     for (const ch of bCharges) {
-      const chTax = roundMoney(Number((ch as { tax_amount?: number | null }).tax_amount ?? 0));
-      const chTaxable = roundMoney(
-        (ch as { taxable_amount?: number | null }).taxable_amount != null
-          ? Number((ch as { taxable_amount?: number | null }).taxable_amount)
-          : Math.max(0, Number(ch.amount || 0) - chTax),
-      );
+      const food = isFoodCharge(ch);
       const rawChRate = Number((ch as { tax_rate?: number | null }).tax_rate ?? 0);
-      const chRate = rawChRate > 1 ? rawChRate / 100 : rawChRate;
+      let chRate = rawChRate > 1 ? rawChRate / 100 : rawChRate;
+      let chTax = roundMoney(Number((ch as { tax_amount?: number | null }).tax_amount ?? 0));
+      let chTaxable: number;
+
+      if ((ch as { taxable_amount?: number | null }).taxable_amount != null) {
+        chTaxable = roundMoney(Number((ch as { taxable_amount?: number | null }).taxable_amount));
+      } else if (chTax > 0) {
+        chTaxable = roundMoney(Math.max(0, Number(ch.amount || 0) - chTax));
+      } else if (food && chRate === 0) {
+        chRate = DEFAULT_FOOD_GST_RATE_DECIMAL;
+        const gross = roundMoney(Number(ch.amount || 0));
+        chTaxable = roundMoney(gross / (1 + chRate));
+        chTax = roundMoney(Math.max(0, gross - chTaxable));
+      } else if (chRate > 0) {
+        const gross = roundMoney(Number(ch.amount || 0));
+        chTaxable = roundMoney(gross / (1 + chRate));
+        chTax = roundMoney(Math.max(0, gross - chTaxable));
+      } else {
+        chTaxable = roundMoney(Number(ch.amount || 0));
+      }
+
+      if (chTax > 0 && chRate === 0 && chTaxable > 0) {
+        chRate = roundMoney(chTax / chTaxable);
+      }
+
       const chRatePct = roundMoney(chRate * 100);
       const [cCgst, cSgst] = splitInvoiceGst(chTax, chRate);
       const { sac, desc } = inferChargeSacAndDesc(ch);
-      addSacLine(sac, desc, chRatePct, chTaxable, cCgst.amount, cSgst.amount);
+      addSacLine(sac, desc, chRatePct, chTaxable, cCgst.amount, cSgst.amount, 0);
 
       chargesTaxableSum = roundMoney(chargesTaxableSum + chTaxable);
       chargesCgstSum = roundMoney(chargesCgstSum + cCgst.amount);
@@ -338,59 +389,79 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
     }
   }
 
-  // Walk-in / counter food sales (paid_direct) are not on any booking folio, so they would
-  // otherwise be missing from F&B turnover, SAC 996331 and GSTR-3B output tax.
-  for (const o of input.foodOrders ?? []) {
-    if (!isPaidDirectFoodOrder(o as any)) continue;
-    if (o.property_id && o.property_id !== propertyTax.propertyId) continue;
-    const d = (o.created_at || "").slice(0, 10);
-    if (!d || d < start || d > end) continue;
+  // Walk-in / direct food orders (`paid_direct`, unposted to a booking folio) -> SAC 996331 at 5%
+  for (const order of input.foodOrders ?? []) {
+    if (!isPaidDirectFoodOrder(order)) continue;
+    if (order.property_id && order.property_id !== propertyTax.propertyId) continue;
+    const orderDate = (order.created_at || "").slice(0, 10);
+    if (!orderDate || orderDate < start || orderDate > end) continue;
 
-    const rawRate = Number(o.tax_rate ?? 0.05);
-    const rate = rawRate > 1 ? rawRate / 100 : rawRate;
-    const ratePct = roundMoney(rate * 100);
-    const tax = roundMoney(Number(o.taxes || 0));
-    const taxable = roundMoney(Number(o.subtotal || 0));
-    const [fCgst, fSgst] = splitInvoiceGst(tax, rate);
-    addSacLine(FOOD_SAC_CODE, "Restaurant / Room Service (F&B)", ratePct, taxable, fCgst.amount, fSgst.amount);
+    paidDirectFoodCount += 1;
+    const rawRate = Number(order.tax_rate || 0);
+    const foodRate =
+      rawRate > 1 ? rawRate / 100 : rawRate > 0 ? rawRate : DEFAULT_FOOD_GST_RATE_DECIMAL;
+    const foodRatePct = roundMoney(foodRate * 100);
+    const foodTotal = roundMoney(Number(order.total || 0));
+    const foodTaxable =
+      Number(order.subtotal || 0) > 0
+        ? roundMoney(Number(order.subtotal))
+        : roundMoney(foodTotal / (1 + foodRate));
+    const foodTax =
+      Number(order.taxes || 0) > 0
+        ? roundMoney(Number(order.taxes))
+        : roundMoney(Math.max(0, foodTotal - foodTaxable));
+    const [fCgst, fSgst] = splitInvoiceGst(foodTax, foodRate);
 
-    outputTaxable = roundMoney(outputTaxable + taxable);
+    addSacLine(
+      FOOD_SAC_CODE,
+      "Restaurant & In-Room Dining",
+      foodRatePct,
+      foodTaxable,
+      fCgst.amount,
+      fSgst.amount,
+      0,
+    );
+
+    outputTaxable = roundMoney(outputTaxable + foodTaxable);
     outputCgst = roundMoney(outputCgst + fCgst.amount);
     outputSgst = roundMoney(outputSgst + fSgst.amount);
 
-    const gross = roundMoney(taxable + fCgst.amount + fSgst.amount);
-    const key = `${ratePct}|${placeOfSupplyCode}`;
-    const existing = b2cBuckets.get(key);
+    const b2cKey = `${foodRatePct}|${placeOfSupplyCode}`;
+    const existing = b2cBuckets.get(b2cKey);
     if (existing) {
       existing.bookingCount += 1;
-      existing.taxableValue = roundMoney(existing.taxableValue + taxable);
+      existing.taxableValue = roundMoney(existing.taxableValue + foodTaxable);
       existing.cgst = roundMoney(existing.cgst + fCgst.amount);
       existing.sgst = roundMoney(existing.sgst + fSgst.amount);
-      existing.invoiceTotal = roundMoney(existing.invoiceTotal + gross);
+      existing.invoiceTotal = roundMoney(existing.invoiceTotal + foodTaxable + foodTax);
     } else {
-      b2cBuckets.set(key, {
-        taxRatePercent: ratePct,
+      b2cBuckets.set(b2cKey, {
+        taxRatePercent: foodRatePct,
         placeOfSupplyCode,
         bookingCount: 1,
-        taxableValue: taxable,
+        taxableValue: foodTaxable,
         cgst: fCgst.amount,
         sgst: fSgst.amount,
         igst: 0,
-        invoiceTotal: gross,
+        invoiceTotal: roundMoney(foodTaxable + foodTax),
       });
     }
   }
 
-  // Input Tax Credit (ITC) & RCM from finance_expenses
+  // Input Tax Credit (ITC), Blocked ITC (Sec 17(2)/17(5)), RCM & Sec 40A(3) Cash Risks
   let inputExpensesCount = 0;
   let inputItcEligibleCount = 0;
   let eligibleItcCgst = 0;
   let eligibleItcSgst = 0;
   let eligibleItcIgst = 0;
+  let blockedItcCgst = 0;
+  let blockedItcSgst = 0;
+  let blockedItcIgst = 0;
   let rcmCgst = 0;
   let rcmSgst = 0;
   let rcmIgst = 0;
   let missingVendorGstinCount = 0;
+  const cashOver10kExpenses: FinanceExpenseRow[] = [];
 
   for (const exp of input.expenses ?? []) {
     if (!exp.active) continue;
@@ -402,6 +473,10 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
     const cgst = roundMoney(Number(exp.cgst_amount || 0));
     const sgst = roundMoney(Number(exp.sgst_amount || 0));
     const igst = roundMoney(Number(exp.igst_amount || 0));
+
+    if (isCashSection40A3Risk(exp.payment_mode, exp.total_amount)) {
+      cashOver10kExpenses.push(exp);
+    }
 
     if (exp.is_rcm) {
       rcmCgst = roundMoney(rcmCgst + cgst);
@@ -417,6 +492,10 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
       eligibleItcCgst = roundMoney(eligibleItcCgst + cgst);
       eligibleItcSgst = roundMoney(eligibleItcSgst + sgst);
       eligibleItcIgst = roundMoney(eligibleItcIgst + igst);
+    } else if (cgst + sgst + igst > 0) {
+      blockedItcCgst = roundMoney(blockedItcCgst + cgst);
+      blockedItcSgst = roundMoney(blockedItcSgst + sgst);
+      blockedItcIgst = roundMoney(blockedItcIgst + igst);
     }
   }
 
@@ -433,12 +512,15 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
 
   const outputTotalTax = roundMoney(outputCgst + outputSgst + outputIgst);
   const eligibleItcTotal = roundMoney(eligibleItcCgst + eligibleItcSgst + eligibleItcIgst);
+  const blockedItcTotal = roundMoney(blockedItcCgst + blockedItcSgst + blockedItcIgst);
   const rcmTotal = roundMoney(rcmCgst + rcmSgst + rcmIgst);
 
   // Split ITC reversal proportionally across CGST/SGST when positive
   const reversalHalf = roundMoney(itcReversal / 2);
   const netCgstPayable = roundMoney(outputCgst + rcmCgst - eligibleItcCgst + reversalHalf);
-  const netSgstPayable = roundMoney(outputSgst + rcmSgst - eligibleItcSgst + roundMoney(itcReversal - reversalHalf));
+  const netSgstPayable = roundMoney(
+    outputSgst + rcmSgst - eligibleItcSgst + roundMoney(itcReversal - reversalHalf),
+  );
   const netIgstPayable = roundMoney(outputIgst + rcmIgst - eligibleItcIgst);
   const netTaxPayableBeforeTcs = roundMoney(
     netCgstPayable + netSgstPayable + netIgstPayable + gstr2bAdjustment,
@@ -498,15 +580,18 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
     status: input.periodRow?.status ?? "draft",
     finalizedBookingCount,
     pendingBookingCount,
+    paidDirectFoodCount,
     b2bInvoices: b2bInvoices.sort((a, b) => a.invoiceDate.localeCompare(b.invoiceDate)),
     b2cSummary: [...b2cBuckets.values()].sort((a, b) => a.taxRatePercent - b.taxRatePercent),
     creditNotes,
     sacSummary: [...sacBuckets.values()].sort((a, b) => a.sacCode.localeCompare(b.sacCode)),
     inputExpensesCount,
     inputItcEligibleCount,
+    cashOver10kExpenses,
     nonGstSecurityDepositsHeld,
     nonGstSecurityDepositsRefunded,
     gstr3b: {
+      totalTurnover: outputTaxable,
       outputTaxable,
       outputCgst,
       outputSgst,
@@ -517,6 +602,10 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
       eligibleItcSgst,
       eligibleItcIgst,
       eligibleItcTotal,
+      blockedItcCgst,
+      blockedItcSgst,
+      blockedItcIgst,
+      blockedItcTotal,
       rcmCgst,
       rcmSgst,
       rcmIgst,
