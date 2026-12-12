@@ -242,7 +242,9 @@ function MenuMasterPage() {
         isThirdPartyUploader: isKitchen && activeKitchen.kitchen_type === "third_party",
       });
       invalidateAll();
-      toast.success(`Imported ${res.imported} dishes into ${activeKitchen.name}`);
+      toast.success(
+        `Menu synced for ${activeKitchen.name}: ${res.created} added, ${res.updated} updated`,
+      );
     } catch (err: any) {
       toast.error(err?.message || "CSV import failed");
     }
