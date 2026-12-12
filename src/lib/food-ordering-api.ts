@@ -610,6 +610,9 @@ export async function postFoodOrderToFolio(opts: {
     .single();
   if (oErr) throw oErr;
   const order = orderData as unknown as FoodOrderRow;
+  if (order.status === "paid_direct" || order.paid_direct === true) {
+    throw new Error("Walk-in (paid direct) food orders are already settled and cannot be posted to a room folio.");
+  }
   if (order.status === "cancelled") {
     throw new Error("Cancelled food orders cannot be posted to folio.");
   }
@@ -695,35 +698,43 @@ export async function postFoodOrderToFolio(opts: {
 export async function collectWalkInFoodOrderPayment(input: {
   order: FoodOrderRow;
   mode: "Cash" | "UPI" | "Card";
-  staffId: string;
+  staffId?: string | null;
   staffName: string;
   reference?: string | null;
   notes?: string | null;
-}): Promise<{ order: FoodOrderRow; cashTxId: string }> {
-  if (!input.staffId) throw new Error("Select a Cashbook staff member.");
+}): Promise<{ order: FoodOrderRow; cashTxId: string | null }> {
   const amount = Math.round((Number(input.order.total) || 0) * 100) / 100;
   if (!(amount > 0)) throw new Error("Order total must be greater than zero.");
   if (input.order.status === "cancelled") throw new Error("Cancelled orders cannot be collected.");
+  if (input.order.folio_charge_id) {
+    throw new Error("This order is already posted to a room folio and cannot be collected as a walk-in payment.");
+  }
+  if (input.mode === "Cash" && !input.staffId) throw new Error("Select a Cashbook staff member for Cash collections.");
 
   const pid = resolveConcretePropertyId(input.order.property_id);
-  const cashTx = await createCashTx({
-    property_id: pid,
-    kind: "collection",
-    type_name: "Food Charges",
-    staff_id: input.staffId,
-    staff_name: input.staffName,
-    amount,
-    guest_name: input.order.guest_name,
-    guest_mobile: input.order.phone,
-    room_number: input.order.room_number,
-    description: `Walk-In Food #${input.order.order_reference} (${input.mode})`,
-    notes: [
-      input.reference?.trim() ? `Ref: ${input.reference.trim()}` : null,
-      input.notes?.trim() || null,
-    ]
-      .filter(Boolean)
-      .join(" · ") || null,
-  });
+  // Only physical cash touches the drawer. UPI / Card walk-ins are digital receipts and must
+  // never inflate the Cashbook balance or Night Audit cash variance.
+  let cashTx: { id: string } | null = null;
+  if (input.mode === "Cash") {
+    cashTx = await createCashTx({
+      property_id: pid,
+      kind: "collection",
+      type_name: "Food Charges",
+      staff_id: input.staffId,
+      staff_name: input.staffName,
+      amount,
+      guest_name: input.order.guest_name,
+      guest_mobile: input.order.phone,
+      room_number: input.order.room_number,
+      description: `Walk-In Food #${input.order.order_reference} (${input.mode})`,
+      notes: [
+        input.reference?.trim() ? `Ref: ${input.reference.trim()}` : null,
+        input.notes?.trim() || null,
+      ]
+        .filter(Boolean)
+        .join(" · ") || null,
+    });
+  }
 
   const nowIso = new Date().toISOString();
   const noteTag = `Paid Direct (${input.mode})${input.reference?.trim() ? ` · Ref: ${input.reference.trim()}` : ""}`;
@@ -733,15 +744,21 @@ export async function collectWalkInFoodOrderPayment(input: {
     .from("food_orders" as any)
     .update({
       status: "paid_direct",
+      paid_direct: true,
+      payment_mode: input.mode,
+      cash_tx_id: cashTx?.id ?? null,
       notes: mergedNotes,
       updated_at: nowIso,
     } as any)
     .eq("id", input.order.id)
     .select()
     .single();
-  if (error) throw error;
+  if (error) {
+    if (cashTx) await softDeleteCashTx(cashTx.id).catch(() => {});
+    throw error;
+  }
 
-  return { order: updated as unknown as FoodOrderRow, cashTxId: cashTx.id };
+  return { order: updated as unknown as FoodOrderRow, cashTxId: cashTx?.id ?? null };
 }
 
 export const KITCHEN_VENDOR_PAYOUT_TYPE = "Kitchen Vendor Payout";
@@ -809,6 +826,18 @@ export async function recordVendorSettlementPayout(
     uploadCashTxAttachmentFn?: typeof uploadCashTxAttachment;
     getActiveAuditCloseFn?: typeof getActiveAuditClose;
     createFinanceExpenseFn?: typeof createFinanceExpense;
+    settleVendorWithExpenseFn?: (payload: {
+      propertyId: string;
+      kitchenId: string;
+      kotIds: string[];
+      amountPaid: number;
+      paymentMode: "UPI" | "Bank Transfer";
+      paymentReference: string;
+      staffId?: string | null;
+      staffName?: string | null;
+      notes?: string | null;
+      occurredAt?: string | null;
+    }) => Promise<any>;
     userId?: string | null;
   },
 ): Promise<{ settlement: VendorSettlementRow; cashTxId: string | null }> {
@@ -866,6 +895,30 @@ export async function recordVendorSettlementPayout(
   const grossSales = Math.round(eligibleKots.reduce((s, k) => s + (Number(k.guest_subtotal) || 0), 0) * 100) / 100;
   const vendorPayable = Math.round(eligibleKots.reduce((s, k) => s + (Number(k.vendor_total) || 0), 0) * 100) / 100;
   const hotelMargin = Math.round((grossSales - vendorPayable) * 100) / 100;
+
+  // UPI / Bank Transfer: one atomic DB transaction (settlement + finance_expenses + KOT lock).
+  // Avoids finance_expenses is_admin() RLS failures for reception and leaves no orphaned locks.
+  if ((paymentMode === "UPI" || paymentMode === "Bank Transfer") && (deps?.settleVendorWithExpenseFn || !deps?.dbClient)) {
+    const settleAtomic: (payload: any) => Promise<any> =
+      deps?.settleVendorWithExpenseFn ??
+      (async (payload: any) => {
+        const { settleVendorWithExpenseServerFn } = await import("@/lib/food-ordering.functions");
+        return settleVendorWithExpenseServerFn({ data: payload } as any);
+      });
+    const res: any = await settleAtomic({
+      propertyId: pid,
+      kitchenId: input.kitchen.id,
+      kotIds: eligibleKots.map((k) => k.id),
+      amountPaid,
+      paymentMode,
+      paymentReference: input.paymentReference!.trim(),
+      staffId: input.staffId || null,
+      staffName: input.staffName || paymentMode,
+      notes: input.notes?.trim() || null,
+      occurredAt: occurredIso,
+    });
+    return { settlement: res.settlement as VendorSettlementRow, cashTxId: null };
+  }
 
   if (paymentMode === "Cash") {
     const activeClose = await getAuditClose(pid);
@@ -944,39 +997,55 @@ export async function recordVendorSettlementPayout(
     .eq("status", "delivered")
     .select("id");
 
-  if (linkErr || !linkedKots || linkedKots.length === 0) {
+  if (linkErr || !linkedKots || linkedKots.length !== eligibleKots.length) {
+    // Partial claim (another session grabbed some KOTs) or failure: release anything we locked.
+    await client
+      .from("food_order_kots" as any)
+      .update({ settlement_id: null } as any)
+      .eq("settlement_id", settlement.id)
+      .catch(() => {});
     await client.from("kitchen_vendor_settlements" as any).delete().eq("id", settlement.id).catch(() => {});
     if (cashTxId) await deleteCash(cashTxId).catch(() => {});
     throw linkErr ?? new Error("Double-settlement prevented: KOTs were already claimed by another settlement.");
   }
 
-  // Sync UPI / Bank Transfer payouts directly to finance_expenses for P&L / CA ledger
+  // Fallback finance_expenses sync for in-memory dbClient tests (with rollback on error)
   if (paymentMode === "UPI" || paymentMode === "Bank Transfer") {
     const rawTaxSum = Math.round(eligibleKots.reduce((s, k) => s + (Number(k.vendor_tax) || 0), 0) * 100) / 100;
     const taxPortion = vendorPayable > 0 ? Math.round((rawTaxSum / vendorPayable) * amountPaid * 100) / 100 : 0;
     const cgst = Math.round((taxPortion / 2) * 100) / 100;
     const sgst = Math.round((taxPortion - cgst) * 100) / 100;
     const baseAmt = Math.round((amountPaid - taxPortion) * 100) / 100;
-    await recordFinanceExpense({
-      property_id: pid,
-      expense_date: occurredIso.slice(0, 10),
-      vendor_name: input.kitchen.name,
-      category_name: KITCHEN_VENDOR_PAYOUT_TYPE,
-      itr_head: "Kitchen Purchases",
-      description: `${input.kitchen.name} payout (${eligibleKots.length} KOTs${periodFrom ? ` · ${periodFrom} to ${periodTo}` : ""})`,
-      invoice_number: input.paymentReference?.trim() || null,
-      invoice_date: occurredIso.slice(0, 10),
-      payment_mode: paymentMode,
-      supply_type: "intra",
-      gst_rate_percent: taxPortion > 0 ? Number(input.kitchen.vendor_tax_percent || 0) : 0,
-      base_amount: baseAmt,
-      cgst_amount: cgst,
-      sgst_amount: sgst,
-      igst_amount: 0,
-      total_amount: amountPaid,
-      itc_eligible: false,
-      notes: combinedNotes,
-    });
+    try {
+      await recordFinanceExpense({
+        property_id: pid,
+        expense_date: occurredIso.slice(0, 10),
+        vendor_name: input.kitchen.name,
+        category_name: "Kitchen Purchases",
+        itr_head: "Kitchen & F&B Purchases",
+        description: `${input.kitchen.name} payout (${eligibleKots.length} KOTs${periodFrom ? ` · ${periodFrom} to ${periodTo}` : ""})`,
+        invoice_number: input.paymentReference?.trim() || null,
+        invoice_date: occurredIso.slice(0, 10),
+        payment_mode: paymentMode,
+        supply_type: "intra",
+        gst_rate_percent: taxPortion > 0 ? Number(input.kitchen.vendor_tax_percent || 0) : 0,
+        base_amount: baseAmt,
+        cgst_amount: cgst,
+        sgst_amount: sgst,
+        igst_amount: 0,
+        total_amount: amountPaid,
+        itc_eligible: false,
+        notes: combinedNotes,
+      });
+    } catch (expErr) {
+      await client
+        .from("food_order_kots" as any)
+        .update({ settlement_id: null } as any)
+        .eq("settlement_id", settlement.id)
+        .catch(() => {});
+      await client.from("kitchen_vendor_settlements" as any).delete().eq("id", settlement.id).catch(() => {});
+      throw expErr;
+    }
   }
 
   return { settlement, cashTxId };

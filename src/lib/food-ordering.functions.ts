@@ -18,6 +18,7 @@ import {
   fetchPublicFoodMenuServer,
   generateKotGuestWhatsAppLinkServer,
   rejectKotOutOfStockServer,
+  settleVendorWithExpenseServer,
 } from "@/lib/food-ordering-server";
 
 export const getPublicFoodMenuFn = createServerFn({ method: "GET" })
@@ -247,4 +248,35 @@ export const getPortalFoodOrdersFn = createServerFn({ method: "GET" })
       itemsByOrder.set(it.order_id, arr);
     }
     return orderRows.map((o) => ({ ...o, items: itemsByOrder.get(o.id) ?? [] }));
+  });
+
+/**
+ * Atomic UPI / Bank Transfer vendor settlement (settlement row + finance_expenses + KOT lock
+ * in one SECURITY DEFINER transaction). Uses the caller's authenticated client, so the SQL role
+ * guard (`can_access_frontdesk_data()` + property access) applies and reception staff no longer
+ * hit the `finance_expenses` is_admin() RLS error (42501).
+ */
+export const settleVendorWithExpenseServerFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        propertyId: z.string().trim().min(1),
+        kitchenId: z.string().uuid(),
+        kotIds: z.array(z.string().uuid()).min(1).max(500),
+        amountPaid: z.number().positive(),
+        paymentMode: z.enum(["UPI", "Bank Transfer"]),
+        paymentReference: z.string().trim().min(2).max(120),
+        staffId: z.string().uuid().optional().nullable(),
+        staffName: z.string().trim().max(120).optional().nullable(),
+        notes: z.string().trim().max(400).optional().nullable(),
+        occurredAt: z.string().trim().max(40).optional().nullable(),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    return settleVendorWithExpenseServer(context.supabase as any, {
+      ...data,
+      createdBy: context.userId,
+    });
   });

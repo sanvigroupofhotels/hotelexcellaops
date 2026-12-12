@@ -32,6 +32,7 @@ import {
   type FoodOrderRow,
   type KitchenRow,
   type MenuItemRow,
+  type VendorSettlementRow,
 } from "@/lib/food-ordering-core";
 
 export const createPublicFoodOrderSchema = z.object({
@@ -593,6 +594,7 @@ export async function createCanonicalFoodOrderServer(
         order_reference: orderReference,
         room_number: order.room_number,
         guest_name: order.guest_name,
+        guest_phone: phone,
         order_notes: order.notes,
         status: "new",
         vendor_subtotal: k.vendor_subtotal,
@@ -1499,4 +1501,68 @@ export async function rejectKotOutOfStockServer(
     rolledBackChargeId: null,
     cancelledWholeOrder: false,
   };
+}
+
+export const VENDOR_EXPENSE_CATEGORY = "Kitchen Purchases";
+export const VENDOR_EXPENSE_ITR_HEAD = "Kitchen & F&B Purchases";
+
+export interface SettleVendorWithExpenseInput {
+  propertyId: string;
+  kitchenId: string;
+  kotIds: string[];
+  amountPaid: number;
+  paymentMode: "UPI" | "Bank Transfer";
+  paymentReference: string;
+  staffId?: string | null;
+  staffName?: string | null;
+  notes?: string | null;
+  occurredAt?: string | null;
+  createdBy?: string | null;
+}
+
+/**
+ * Atomically creates a `kitchen_vendor_settlements` row, the linked `finance_expenses` row
+ * (category "Kitchen Purchases", payment_mode UPI | Bank Transfer, UTR as reference) and
+ * locks the delivered KOTs — all inside one SECURITY DEFINER Postgres function
+ * (`settle_vendor_with_expense`). Front-desk / reception callers therefore never hit the
+ * `is_admin()` finance_expenses RLS (42501), and any failure rolls the whole operation back.
+ *
+ * `client` may be the caller's authenticated Supabase client (RLS-aware role check happens in SQL)
+ * or `supabaseAdmin`.
+ */
+export async function settleVendorWithExpenseServer(
+  client: { rpc: (fn: string, args: Record<string, unknown>) => any },
+  input: SettleVendorWithExpenseInput,
+): Promise<{ settlement: VendorSettlementRow; financeExpenseId: string; cashTxId: null }> {
+  if (input.paymentMode !== "UPI" && input.paymentMode !== "Bank Transfer") {
+    throw new Error("Atomic expense settlement supports UPI and Bank Transfer only. Cash uses the Cashbook.");
+  }
+  if (!input.paymentReference?.trim()) {
+    throw new Error(`Enter the UTR / transaction reference for ${input.paymentMode} payouts.`);
+  }
+  if (!(Number(input.amountPaid) > 0)) throw new Error("Payout amount must be greater than zero.");
+  if (!input.kotIds?.length) throw new Error("No unsettled delivered KOTs selected for payout.");
+
+  const { data, error } = await client.rpc("settle_vendor_with_expense", {
+    p_property_id: input.propertyId,
+    p_kitchen_id: input.kitchenId,
+    p_kot_ids: input.kotIds,
+    p_amount_paid: Math.round(Number(input.amountPaid) * 100) / 100,
+    p_payment_mode: input.paymentMode,
+    p_payment_reference: input.paymentReference.trim(),
+    p_staff_id: input.staffId ?? null,
+    p_staff_name: input.staffName ?? null,
+    p_notes: input.notes ?? null,
+    p_occurred_at: input.occurredAt?.trim()
+      ? input.occurredAt.length === 10
+        ? `${input.occurredAt}T12:00:00+05:30`
+        : input.occurredAt
+      : new Date().toISOString(),
+    p_category_name: VENDOR_EXPENSE_CATEGORY,
+    p_itr_head: VENDOR_EXPENSE_ITR_HEAD,
+    p_created_by: input.createdBy ?? null,
+  });
+  if (error) throw new Error(error.message || "Vendor settlement failed.");
+  const payload = data as { settlement: VendorSettlementRow; finance_expense_id: string };
+  return { settlement: payload.settlement, financeExpenseId: payload.finance_expense_id, cashTxId: null };
 }

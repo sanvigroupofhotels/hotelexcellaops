@@ -65,6 +65,11 @@ export interface FoodOrderRow {
   status: string;
   folio_posted_at: string | null;
   folio_charge_id: string | null;
+  /** Walk-in order collected directly at counter (never posted to a room folio). */
+  paid_direct?: boolean;
+  payment_mode?: string | null;
+  cash_tx_id?: string | null;
+  delivered_at?: string | null;
   source: string;
   external_order_id?: string | null;
   created_at: string;
@@ -80,6 +85,8 @@ export interface FoodOrderKotRow {
   order_reference: string;
   room_number: string | null;
   guest_name: string;
+  /** Guest mobile retained on the KOT so kitchens can coordinate delivery (WhatsApp / tel:). */
+  guest_phone?: string | null;
   order_notes: string | null;
   status: KotStatus;
   vendor_subtotal: number;
@@ -108,6 +115,7 @@ export interface VendorSettlementRow {
   vendor_payable_amount: number;
   amount_paid: number;
   cash_tx_id: string | null;
+  finance_expense_id?: string | null;
   staff_id: string | null;
   staff_name: string | null;
   payment_reference: string | null;
@@ -467,6 +475,8 @@ export function buildKitchenKotMessage(input: {
   orderReference: string;
   roomNumber?: string | null;
   guestName: string;
+  /** Guest mobile for delivery coordination — kitchens may see it; prices stay hidden. */
+  guestPhone?: string | null;
   orderTime?: string | null;
   notes?: string | null;
   items: ReadonlyArray<{ quantity: number; item_name: string; vendor_line_total: number; notes?: string | null }>;
@@ -481,6 +491,7 @@ export function buildKitchenKotMessage(input: {
     `*KOT · ${input.kotReference}* (Order #${input.orderReference})`,
     `Hotel: ${input.hotelName} · Kitchen: ${input.kitchenName}`,
     `Room: ${input.roomNumber?.trim() || "Walk-in / Table"} · Guest: ${input.guestName}${timeLabel}`,
+    ...(input.guestPhone?.trim() ? [`Guest Mobile: ${input.guestPhone.trim()}`] : []),
     "",
     "*Items:*",
     ...input.items.map(

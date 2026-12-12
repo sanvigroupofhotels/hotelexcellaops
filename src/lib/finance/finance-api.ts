@@ -20,7 +20,12 @@ import {
   roundMoney,
   type ExpenseTypeMappingLike,
 } from "@/lib/finance/expenses-core";
-import { computeMonthlyGstSummary, getMonthDateRange, type CustomerTaxRecord } from "@/lib/finance/gst-engine";
+import {
+  computeMonthlyGstSummary,
+  getMonthDateRange,
+  type CustomerTaxRecord,
+  type WalkInFoodOrderLike,
+} from "@/lib/finance/gst-engine";
 import {
   computeItrPnlReport,
   getFinancialYearRange,
@@ -504,6 +509,15 @@ export async function loadPropertyMonthlyGstSummary(
     customersById[c.id] = c;
   }
 
+  const { data: walkInRows, error: walkInErr } = await client
+    .from("food_orders" as any)
+    .select("id,property_id,order_reference,status,paid_direct,folio_charge_id,subtotal,tax_rate,taxes,total,created_at")
+    .eq("property_id", pid)
+    .eq("status", "paid_direct")
+    .gte("created_at", `${start}T00:00:00`)
+    .lte("created_at", `${end}T23:59:59`);
+  if (walkInErr) throw walkInErr;
+
   return computeMonthlyGstSummary({
     property: propRow,
     periodMonth,
@@ -511,6 +525,7 @@ export async function loadPropertyMonthlyGstSummary(
     bookings,
     bookingCharges: (chargesRes.data ?? []) as unknown as BookingChargeRow[],
     bookingPayments: (paymentsRes.data ?? []) as unknown as BookingPaymentRow[],
+    foodOrders: (walkInRows ?? []) as unknown as WalkInFoodOrderLike[],
     customersById,
     expenses,
     periodRow,
@@ -596,6 +611,18 @@ export async function loadItrFinancialYearReport(opts: {
     if (s.property_id) staffPropertyById[s.id] = s.property_id;
   }
 
+  const { data: walkInFoodRows, error: walkInFoodErr } = await (() => {
+    let wq = client
+      .from("food_orders" as any)
+      .select("id,property_id,order_reference,status,paid_direct,folio_charge_id,subtotal,tax_rate,taxes,total,created_at")
+      .eq("status", "paid_direct")
+      .gte("created_at", `${fyStart}T00:00:00`)
+      .lte("created_at", `${fyEnd}T23:59:59`);
+    if (propertyFilter) wq = wq.eq("property_id", propertyFilter);
+    return wq;
+  })();
+  if (walkInFoodErr) throw walkInFoodErr;
+
   return computeItrPnlReport({
     properties,
     scope: opts.scope,
@@ -604,6 +631,7 @@ export async function loadItrFinancialYearReport(opts: {
     bookings,
     bookingCharges: (chargesRes.data ?? []) as unknown as BookingChargeRow[],
     bookingPayments: (paymentsRes.data ?? []) as unknown as BookingPaymentRow[],
+    foodOrders: (walkInFoodRows ?? []) as unknown as WalkInFoodOrderLike[],
     financeExpenses: expenses,
     cashTransactions: cashRows as CashTxRow[],
     expenseTypes: expenseTypes as unknown as ExpenseTypeMappingLike[],

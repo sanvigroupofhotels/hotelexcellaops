@@ -12,6 +12,7 @@ import {
   MessageCircle,
   Minus,
   Pencil,
+  Phone,
   Plus,
   Trash2,
   UtensilsCrossed,
@@ -37,6 +38,7 @@ import {
 } from "@/lib/food-ordering-api";
 import { useKdsAudio } from "@/lib/kds-audio";
 import { cn } from "@/lib/utils";
+import { phoneToWaDigits } from "@/lib/phone";
 import { FloatingFaceKioskButton } from "@/components/floating-face-kiosk-button";
 
 export const Route = createFileRoute("/_authenticated/kitchen")({
@@ -316,6 +318,26 @@ function KitchenQueuePage() {
                         <div className="text-xs text-muted-foreground">
                           {kot.guest_name} · #{kot.order_reference}
                         </div>
+                        {kot.guest_phone?.trim() && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5" data-testid="kot-guest-contact">
+                            <a
+                              href={`tel:+${phoneToWaDigits(kot.guest_phone)}`}
+                              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[11px] font-medium hover:border-gold/50"
+                            >
+                              <Phone className="h-3 w-3 text-gold" /> {kot.guest_phone}
+                            </a>
+                            <a
+                              href={`https://wa.me/${phoneToWaDigits(kot.guest_phone)}?text=${encodeURIComponent(
+                                `Hi ${kot.guest_name}, this is ${kot.kitchen?.name || "the kitchen"} regarding your order #${kot.order_reference}${kot.room_number ? ` (Room ${kot.room_number})` : ""}.`,
+                              )}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-400"
+                            >
+                              <MessageCircle className="h-3 w-3" /> WhatsApp Guest
+                            </a>
+                          </div>
+                        )}
                       </div>
                       <span className={cn("rounded-full border px-2.5 py-0.5 text-[10px] font-medium shrink-0", badge.cls)}>
                         {badge.label}
@@ -536,6 +558,7 @@ function KitchenQueuePage() {
                             orderReference: kot.order_reference,
                             roomNumber: kot.room_number,
                             guestName: kot.guest_name,
+                            guestPhone: kot.guest_phone,
                             orderTime: new Date(kot.created_at).toLocaleTimeString("en-IN", {
                               hour: "2-digit",
                               minute: "2-digit",
