@@ -115,10 +115,13 @@ export async function fetchPublicFoodMenuServer(propertyIdInput?: string | null)
       ? foodTaxPctRaw
       : DEFAULT_FOOD_GST_PERCENT;
 
-  const catalogItems = ((items ?? []) as unknown as Array<Omit<MenuItemRow, "vendor_price">>).map((it) => ({
-    ...it,
-    resolved_image_url: resolveMenuImageUrl(it.image_url),
-  }));
+  const activeKitchenIds = new Set(((kitchens ?? []) as unknown as Array<{ id: string }>).map((k) => k.id));
+  const catalogItems = ((items ?? []) as unknown as Array<Omit<MenuItemRow, "vendor_price">>)
+    .filter((it) => activeKitchenIds.has(it.kitchen_id))
+    .map((it) => ({
+      ...it,
+      resolved_image_url: resolveMenuImageUrl(it.image_url),
+    }));
 
   return {
     property: {

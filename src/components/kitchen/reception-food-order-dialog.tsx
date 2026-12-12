@@ -88,7 +88,7 @@ export function ReceptionFoodOrderDialog({
   const [roomNumber, setRoomNumber] = useState("");
   const [dishSearch, setDishSearch] = useState("");
   const [notes, setNotes] = useState("");
-  const [cart, setCart] = useState<Record<string, { item: MenuItemRow; qty: number }>>({});
+  const [cart, setCart] = useState<Record<string, { item: MenuItemRow; qty: number; notes?: string }>>({});
   const [submitting, setSubmitting] = useState(false);
   const [createdResult, setCreatedResult] = useState<CreatedReceptionOrderState | null>(null);
 
@@ -155,11 +155,11 @@ export function ReceptionFoodOrderDialog({
     return (menuQ.data ?? []).filter((m) => {
       if (!m.in_stock || m.pricing_status !== "approved" || m.guest_price == null) return false;
       const k = kitchenById.get(m.kitchen_id);
-      if (k && !k.active) return false;
+      if (kitchensQ.data && (!k || !k.active)) return false;
       if (!q) return true;
       return `${m.name} ${m.category} ${k?.name ?? ""}`.toLowerCase().includes(q);
     });
-  }, [menuQ.data, kitchenById, dishSearch]);
+  }, [menuQ.data, kitchensQ.data, kitchenById, dishSearch]);
 
   const filteredBookings = useMemo(() => {
     const q = bookingSearch.trim().toLowerCase();
@@ -211,13 +211,22 @@ export function ReceptionFoodOrderDialog({
 
   const adjustDish = (item: MenuItemRow, delta: number) => {
     setCart((prev) => {
-      const nextQty = (prev[item.id]?.qty ?? 0) + delta;
+      const existing = prev[item.id];
+      const nextQty = (existing?.qty ?? 0) + delta;
       if (nextQty <= 0) {
         const copy = { ...prev };
         delete copy[item.id];
         return copy;
       }
-      return { ...prev, [item.id]: { item, qty: nextQty } };
+      return { ...prev, [item.id]: { item, qty: nextQty, notes: existing?.notes } };
+    });
+  };
+
+  const setDishNote = (item: MenuItemRow, itemNote: string) => {
+    setCart((prev) => {
+      const existing = prev[item.id];
+      if (!existing) return prev;
+      return { ...prev, [item.id]: { ...existing, notes: itemNote } };
     });
   };
 
@@ -256,6 +265,7 @@ export function ReceptionFoodOrderDialog({
           items: cartLines.map((c) => ({
             menu_item_id: c.item.id,
             quantity: c.qty,
+            notes: c.notes?.trim() || null,
           })),
         },
       });
@@ -550,41 +560,52 @@ export function ReceptionFoodOrderDialog({
                   <div className="p-6 text-center text-muted-foreground">No matching approved dishes.</div>
                 ) : (
                   approvedDishes.map((item) => {
-                    const qty = cart[item.id]?.qty ?? 0;
+                    const entry = cart[item.id];
+                    const qty = entry?.qty ?? 0;
                     const kitchen = kitchenById.get(item.kitchen_id);
                     return (
-                      <div key={item.id} className="px-3 py-2 flex items-center justify-between gap-2 hover:bg-muted/20">
-                        <div className="min-w-0 flex-1">
-                          <div className="font-medium text-foreground truncate">{item.name}</div>
-                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground mt-0.5">
-                            <span className="rounded border border-border px-1.5 py-0.2 bg-secondary/40">
-                              {kitchen?.name || "Kitchen"}
-                            </span>
-                            <span>{item.category}</span>
-                            <span className="font-semibold text-gold">{inr(Number(item.guest_price ?? 0))}</span>
+                      <div key={item.id} className="px-3 py-2 space-y-1.5 hover:bg-muted/20">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <div className="font-medium text-foreground truncate">{item.name}</div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground mt-0.5">
+                              <span className="rounded border border-border px-1.5 py-0.2 bg-secondary/40">
+                                {kitchen?.name || "Kitchen"}
+                              </span>
+                              <span>{item.category}</span>
+                              <span className="font-semibold text-gold">{inr(Number(item.guest_price ?? 0))}</span>
+                            </div>
+                          </div>
+                          <div className="shrink-0">
+                            {qty === 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => adjustDish(item, 1)}
+                                className="inline-flex items-center gap-1 rounded border border-gold/50 bg-gold-soft px-2.5 py-1 text-[11px] font-medium text-gold hover:bg-gold/20"
+                              >
+                                <Plus className="h-3 w-3" /> Add
+                              </button>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5 rounded border border-gold/60 bg-gold-soft px-2 py-0.5 text-[11px] font-medium text-gold">
+                                <button type="button" onClick={() => adjustDish(item, -1)} className="p-0.5">
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <span className="tabular-nums min-w-[16px] text-center">{qty}</span>
+                                <button type="button" onClick={() => adjustDish(item, 1)} className="p-0.5">
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+                            )}
                           </div>
                         </div>
-                        <div className="shrink-0">
-                          {qty === 0 ? (
-                            <button
-                              type="button"
-                              onClick={() => adjustDish(item, 1)}
-                              className="inline-flex items-center gap-1 rounded border border-gold/50 bg-gold-soft px-2.5 py-1 text-[11px] font-medium text-gold hover:bg-gold/20"
-                            >
-                              <Plus className="h-3 w-3" /> Add
-                            </button>
-                          ) : (
-                            <div className="inline-flex items-center gap-1.5 rounded border border-gold/60 bg-gold-soft px-2 py-0.5 text-[11px] font-medium text-gold">
-                              <button type="button" onClick={() => adjustDish(item, -1)} className="p-0.5">
-                                <Minus className="h-3 w-3" />
-                              </button>
-                              <span className="tabular-nums min-w-[16px] text-center">{qty}</span>
-                              <button type="button" onClick={() => adjustDish(item, 1)} className="p-0.5">
-                                <Plus className="h-3 w-3" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
+                        {qty > 0 && (
+                          <input
+                            value={entry?.notes ?? ""}
+                            onChange={(e) => setDishNote(item, e.target.value)}
+                            placeholder={`Cooking note for ${item.name} (e.g. Extra sambar, less spicy)…`}
+                            className="w-full rounded border border-border/70 bg-input/50 px-2 py-1 text-[11px]"
+                          />
+                        )}
                       </div>
                     );
                   })

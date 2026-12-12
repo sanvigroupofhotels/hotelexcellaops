@@ -291,11 +291,18 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
         <div className="font-semibold text-gold">Total {inr(op.total)}</div>
       </>)}
       {done ? (
-        op.bookingId ? (
-          <Link to="/bookings/$id" params={{ id: op.bookingId }} onClick={onOpen} className="inline-block text-primary underline text-sm">Open booking</Link>
-        ) : (
-          <div className="text-xs text-emerald-600 dark:text-emerald-400">Updated successfully</div>
-        )
+        <div className="flex flex-wrap items-center gap-3">
+          {op.bookingId ? (
+            <Link to="/bookings/$id" params={{ id: op.bookingId }} onClick={onOpen} className="inline-block text-primary underline text-sm">Open booking</Link>
+          ) : (
+            <div className="text-xs text-emerald-600 dark:text-emerald-400">Updated successfully</div>
+          )}
+          {op.kind === "food_order" && (
+            <Link to="/operations/food-orders" onClick={onOpen} className="inline-block text-gold underline text-xs">
+              Open Food Orders (Dispatch KOT WhatsApp)
+            </Link>
+          )}
+        </div>
       ) : gone ? (
         <div className="text-xs text-muted-foreground">Dismissed</div>
       ) : (
