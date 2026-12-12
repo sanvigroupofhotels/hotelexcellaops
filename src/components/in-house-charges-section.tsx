@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Plus, Trash2, Pencil, Loader2, Receipt, DoorOpen } from "lucide-react";
+import { Plus, Trash2, Pencil, Loader2, Receipt, DoorOpen, UtensilsCrossed } from "lucide-react";
+import { ReceptionFoodOrderDialog } from "@/components/kitchen/reception-food-order-dialog";
 import {
   listBookingCharges, createBookingCharge, updateBookingCharge,
   deleteBookingCharge, chargesTotal, type BookingChargeRow,
@@ -39,6 +40,7 @@ export function InHouseChargesSection({ bookingId }: { bookingId: string }) {
   // Single source of truth: Charge Catalog (Operations → Charge Catalog).
   const { values: categories } = useChargeCategories();
   const [openForm, setOpenForm] = useState(false);
+  const [foodModalOpen, setFoodModalOpen] = useState(false);
   const [editing, setEditing] = useState<BookingChargeRow | null>(null);
   const [defaultItemId, setDefaultItemId] = useState<string | null>(null);
 
@@ -117,12 +119,21 @@ export function InHouseChargesSection({ bookingId }: { bookingId: string }) {
           <Receipt className="h-4 w-4 text-gold" />
           <h3 className="font-display text-base">In-House Charges</h3>
         </div>
-        <button
-          onClick={() => { setEditing(null); setDefaultItemId(null); setOpenForm(true); }}
-          className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-3 py-1.5 text-xs font-medium text-charcoal"
-        >
-          <Plus className="h-3.5 w-3.5" /> Add Charge
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setFoodModalOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-gold/50 bg-gold-soft px-3 py-1.5 text-xs font-medium text-gold hover:bg-gold/20"
+          >
+            <UtensilsCrossed className="h-3.5 w-3.5" /> + Order Food
+          </button>
+          <button
+            onClick={() => { setEditing(null); setDefaultItemId(null); setOpenForm(true); }}
+            className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-3 py-1.5 text-xs font-medium text-charcoal"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Charge
+          </button>
+        </div>
       </div>
 
       {q.isLoading ? (
@@ -209,6 +220,15 @@ export function InHouseChargesSection({ bookingId }: { bookingId: string }) {
         items={items as any[]}
         rooms={rooms as any[]}
         defaultItemId={defaultItemId}
+      />
+      <ReceptionFoodOrderDialog
+        open={foodModalOpen}
+        onClose={() => setFoodModalOpen(false)}
+        defaultBookingId={bookingId}
+        onCreated={() => {
+          qc.invalidateQueries({ queryKey: ["booking-charges", bookingId] });
+          void refreshAfterBookingMutation(qc, bookingId);
+        }}
       />
     </div>
   );

@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildThermalKotReceiptModel } from "@/components/kitchen/kot-thermal-receipt";
 import {
   buildGuestOrderStatusWhatsAppLink,
   buildGuestOrderStatusWhatsAppMessage,
+  buildKitchenKotMessage,
+  buildStaffGroupOrderSummaryMessage,
   buildVendorSettlementSummary,
   type KitchenRow,
   type VendorSettlementRow,
@@ -82,44 +83,40 @@ function makeKot(overrides: Partial<KitchenKotWithItems> = {}): KitchenKotWithIt
   };
 }
 
-describe("Phase 2.1 — Thermal 80mm / 58mm KOT Receipt Model", () => {
-  it("sizes 80mm and 58mm thermal slips and restricts vendor copy to vendor pricing only", () => {
+describe("Phase 2.1 — Digital Zero-Price KOT & Staff Group Summary (Thermal Purged)", () => {
+  it("formats zero-price WhatsApp prep tickets and concise staff group alerts cleanly", () => {
     const kot = makeKot();
-    const vendorSlip80 = buildThermalKotReceiptModel({
-      kot,
+    const msg = buildKitchenKotMessage({
       hotelName: "Hotel Excella",
-      paperWidth: "80mm",
-      copyType: "vendor",
+      kitchenName: THIRD_PARTY_KITCHEN.name,
+      kitchenType: "third_party",
+      kotReference: kot.kot_reference,
+      orderReference: kot.order_reference,
+      roomNumber: kot.room_number,
+      guestName: kot.guest_name,
+      notes: kot.order_notes,
+      items: kot.items.map((it) => ({
+        quantity: it.quantity,
+        item_name: it.item_name,
+        vendor_line_total: it.vendor_line_total,
+        notes: it.notes,
+      })),
+      vendorTotal: kot.vendor_total,
     });
-    expect(vendorSlip80.contentWidthMm).toBe(72);
-    expect(vendorSlip80.showVendorPrices).toBe(true);
-    expect(vendorSlip80.showHotelTotals).toBe(false);
-    expect(vendorSlip80.vendorTotal).toBe(420);
-    expect(vendorSlip80.hotelTotal).toBeNull();
-    expect(vendorSlip80.items[0].amount).toBe(400);
-    expect(vendorSlip80.orderNotes).toBe("Extra raita");
+    expect(msg).toContain("FO-HEX-1001-K1");
+    expect(msg).not.toContain("₹");
+    expect(msg).not.toContain("420");
 
-    const slip58 = buildThermalKotReceiptModel({
-      kot: makeKot({ kitchen: IN_HOUSE_KITCHEN, kitchen_id: IN_HOUSE_KITCHEN.id }),
-      hotelName: "Hotel Excella",
-      paperWidth: "58mm",
-      copyType: "vendor",
+    const grp = buildStaffGroupOrderSummaryMessage({
+      roomNumber: "204",
+      guestName: "Anil Sharma",
+      total: 567,
+      folioPosted: true,
+      orderReference: "FO-HEX-1001",
     });
-    expect(slip58.contentWidthMm).toBe(48);
-    expect(slip58.showVendorPrices).toBe(false);
-    expect(slip58.items[0].amount).toBeNull();
-
-    const hotelCopy = buildThermalKotReceiptModel({
-      kot,
-      hotelName: "Hotel Excella",
-      paperWidth: "80mm",
-      copyType: "hotel",
-      foodTaxRate: 0.05,
-    });
-    expect(hotelCopy.showHotelTotals).toBe(true);
-    expect(hotelCopy.hotelSubtotal).toBe(540);
-    expect(hotelCopy.hotelTax).toBe(27);
-    expect(hotelCopy.hotelTotal).toBe(567);
+    expect(grp).toContain("Room 204");
+    expect(grp).toContain("₹567");
+    expect(grp).toContain("Billed to Room Folio");
   });
 });
 

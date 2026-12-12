@@ -45,6 +45,7 @@ import {
   importMenuCsvToKitchen,
   listKitchens,
   listMenuItems,
+  recalculateKitchenMenuMargins,
   toggleMenuItemStock,
   upsertKitchen,
   upsertMenuItem,
@@ -91,6 +92,7 @@ function MenuMasterPage() {
   const [dishModalOpen, setDishModalOpen] = useState(false);
   const [editingDish, setEditingDish] = useState<MenuItemRow | null>(null);
   const [qrModalOpen, setQrModalOpen] = useState(false);
+  const [marginSyncOpen, setMarginSyncOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const kitchensQ = useQuery({
@@ -353,11 +355,29 @@ function MenuMasterPage() {
                     </strong>
                   </span>
                   {!isKitchen && (
-                    <span>
-                      Default Commission: <strong className="text-gold">+{activeKitchen.default_margin_percent}%</strong>
+                    <span className="inline-flex items-center gap-2 flex-wrap">
+                      <span>Default Commission: <strong className="text-gold">+{activeKitchen.default_margin_percent}%</strong></span>
+                      {items.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setMarginSyncOpen(true)}
+                          className="inline-flex items-center gap-1 rounded border border-gold/40 bg-gold-soft px-2 py-0.5 text-[10px] font-medium text-gold hover:bg-gold/20"
+                        >
+                          <Sparkles className="h-3 w-3" /> Apply {activeKitchen.default_margin_percent}% Margin to All Dishes
+                        </button>
+                      )}
                     </span>
                   )}
                 </>
+              )}
+              {activeKitchen.kitchen_type === "in_house" && !isKitchen && items.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMarginSyncOpen(true)}
+                  className="inline-flex items-center gap-1 rounded border border-gold/40 bg-gold-soft px-2 py-0.5 text-[10px] font-medium text-gold hover:bg-gold/20"
+                >
+                  <Sparkles className="h-3 w-3" /> Apply {activeKitchen.default_margin_percent}% Margin to All Dishes
+                </button>
               )}
             </div>
           )}
@@ -649,6 +669,18 @@ function MenuMasterPage() {
 
       {qrModalOpen && (
         <RoomQrModal propertyId={effectivePropertyId} onClose={() => setQrModalOpen(false)} />
+      )}
+
+      {marginSyncOpen && activeKitchen && (
+        <BulkMarginSyncModal
+          kitchen={activeKitchen}
+          items={items}
+          onClose={() => setMarginSyncOpen(false)}
+          onApplied={() => {
+            invalidateAll();
+            setMarginSyncOpen(false);
+          }}
+        />
       )}
     </div>
   );
@@ -1001,6 +1033,123 @@ function RoomQrModal({ propertyId, onClose }: { propertyId: string; onClose: () 
               </div>
             );
           })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BulkMarginSyncModal({
+  kitchen,
+  items,
+  onClose,
+  onApplied,
+}: {
+  kitchen: KitchenRow;
+  items: MenuItemRow[];
+  onClose: () => void;
+  onApplied: () => void;
+}) {
+  const [marginPct, setMarginPct] = useState(String(kitchen.default_margin_percent ?? 25));
+  const [saving, setSaving] = useState(false);
+
+  const parsedPct = Math.max(0, Number(marginPct) || 0);
+  const previewRows = useMemo(() => {
+    return items.slice(0, 8).map((it) => {
+      const calc = suggestGuestPrice({
+        vendorPrice: it.vendor_price,
+        vendorTaxPercent: kitchen.vendor_tax_percent,
+        vendorTaxIncluded: kitchen.vendor_tax_included,
+        marginPercent: parsedPct,
+        roundTo: 5,
+      });
+      return {
+        id: it.id,
+        name: it.name,
+        vendorPrice: it.vendor_price,
+        oldPrice: it.guest_price,
+        newPrice: calc.suggestedGuestPrice,
+      };
+    });
+  }, [items, kitchen.vendor_tax_percent, kitchen.vendor_tax_included, parsedPct]);
+
+  async function applyAll() {
+    setSaving(true);
+    try {
+      const res = await recalculateKitchenMenuMargins({
+        kitchenId: kitchen.id,
+        marginPercent: parsedPct,
+        roundTo: 5,
+      });
+      toast.success(`Updated guest prices on ${res.updated} dishes (+${parsedPct}%, rounded to ₹5)`);
+      onApplied();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to recalculate kitchen prices");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <div className="luxe-card rounded-xl w-full max-w-lg p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="font-display text-lg">Apply Margin to All Dishes</h3>
+            <p className="text-xs text-muted-foreground">
+              {kitchen.name} · {items.length} dishes · Rounds selling prices to nearest ₹5
+            </p>
+          </div>
+          <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Markup Margin (%)</span>
+          <input
+            type="number"
+            min={0}
+            step={1}
+            value={marginPct}
+            onChange={(e) => setMarginPct(e.target.value)}
+            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+          />
+        </label>
+
+        <div className="rounded-lg border border-border bg-background/50 overflow-hidden">
+          <div className="px-3 py-2 text-[10px] uppercase tracking-wider text-muted-foreground border-b border-border/60">
+            Sample Price Preview ({Math.min(8, items.length)} of {items.length} dishes)
+          </div>
+          <div className="divide-y divide-border/40 text-xs max-h-60 overflow-y-auto">
+            {previewRows.map((r) => (
+              <div key={r.id} className="px-3 py-2 flex items-center justify-between gap-2">
+                <div className="truncate flex-1">
+                  <div className="font-medium truncate">{r.name}</div>
+                  <div className="text-[10px] text-muted-foreground">Vendor Cost {inr(r.vendorPrice)}</div>
+                </div>
+                <div className="flex items-center gap-2 tabular-nums shrink-0">
+                  <span className="text-muted-foreground line-through">
+                    {r.oldPrice != null ? inr(r.oldPrice) : "—"}
+                  </span>
+                  <span className="font-semibold text-gold">{inr(r.newPrice)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-2 text-xs">
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={applyAll}
+            className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-4 py-2 text-xs font-semibold text-charcoal disabled:opacity-50"
+          >
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+            Apply +{parsedPct}% to All {items.length} Dishes
+          </button>
         </div>
       </div>
     </div>

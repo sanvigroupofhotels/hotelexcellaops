@@ -244,6 +244,101 @@ export async function importMenuCsvToKitchen(opts: {
   return { imported: rows.length };
 }
 
+export interface MarginRecalcPreviewRow {
+  id: string;
+  name: string;
+  category: string;
+  vendorPrice: number;
+  landedCost: number;
+  oldGuestPrice: number | null;
+  newGuestPrice: number;
+}
+
+export function computeRoundedGuestPrice(opts: {
+  vendorPrice: number;
+  vendorTaxPercent: number;
+  vendorTaxIncluded: boolean;
+  marginPercent: number;
+  roundTo?: number;
+}): { landedCost: number; suggestedGuestPrice: number } {
+  const res = suggestGuestPrice({
+    vendorPrice: opts.vendorPrice,
+    vendorTaxPercent: opts.vendorTaxPercent,
+    vendorTaxIncluded: opts.vendorTaxIncluded,
+    marginPercent: opts.marginPercent,
+    roundTo: opts.roundTo ?? 5,
+  });
+  return {
+    landedCost: res.fullVendorCost,
+    suggestedGuestPrice: res.suggestedGuestPrice,
+  };
+}
+
+/**
+ * Recalculates guest selling prices across every dish in a kitchen using the
+ * landed vendor cost + margin% rounded to the nearest `roundTo` (default ₹5).
+ */
+export async function recalculateKitchenMenuMargins(opts: {
+  kitchenId: string;
+  marginPercent: number;
+  roundTo?: number;
+  previewOnly?: boolean;
+}): Promise<{ updated: number; previewRows: MarginRecalcPreviewRow[] }> {
+  const [{ data: kitchen, error: kErr }, { data: itemRows, error: iErr }] = await Promise.all([
+    supabase.from("kitchens" as any).select("*").eq("id", opts.kitchenId).single(),
+    supabase
+      .from("menu_items" as any)
+      .select("*")
+      .eq("kitchen_id", opts.kitchenId)
+      .order("sort_order", { ascending: true })
+      .order("name", { ascending: true }),
+  ]);
+  if (kErr || !kitchen) throw new Error(kErr?.message || "Kitchen not found");
+  if (iErr) throw iErr;
+
+  const k = kitchen as unknown as KitchenRow;
+  const rows = (itemRows ?? []) as unknown as MenuItemRow[];
+  const roundTo = Math.max(1, Number(opts.roundTo ?? 5) || 5);
+  const previewRows: MarginRecalcPreviewRow[] = rows.map((it) => {
+    const { landedCost, suggestedGuestPrice } = computeRoundedGuestPrice({
+      vendorPrice: it.vendor_price,
+      vendorTaxPercent: k.vendor_tax_percent,
+      vendorTaxIncluded: k.vendor_tax_included,
+      marginPercent: opts.marginPercent,
+      roundTo,
+    });
+    return {
+      id: it.id,
+      name: it.name,
+      category: it.category,
+      vendorPrice: it.vendor_price,
+      landedCost,
+      oldGuestPrice: it.guest_price,
+      newGuestPrice: suggestedGuestPrice,
+    };
+  });
+
+  if (opts.previewOnly) {
+    return { updated: 0, previewRows };
+  }
+
+  let updated = 0;
+  const nowIso = new Date().toISOString();
+  for (const row of previewRows) {
+    const { error } = await supabase
+      .from("menu_items" as any)
+      .update({
+        guest_price: row.newGuestPrice,
+        pricing_status: "approved",
+        updated_at: nowIso,
+      } as any)
+      .eq("id", row.id);
+    if (error) throw error;
+    updated++;
+  }
+  return { updated, previewRows };
+}
+
 export async function approveMenuItemsBulk(opts: {
   items: MenuItemRow[];
   kitchen: KitchenRow;

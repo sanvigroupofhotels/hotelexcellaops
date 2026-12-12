@@ -40,7 +40,10 @@ export const createPublicFoodOrderSchema = z.object({
   phone: z.string().trim().min(8).max(20),
   room_number: z.string().trim().max(24).optional().nullable(),
   notes: z.string().trim().max(400).optional().nullable(),
-  source: z.enum(["order_food", "portal", "qr", "website", "whatsapp"]).optional().default("order_food"),
+  source: z
+    .enum(["order_food", "portal", "qr", "website", "whatsapp", "reception", "copilot"])
+    .optional()
+    .default("order_food"),
   booking_reference: z.string().trim().max(40).optional().nullable(),
   external_order_id: z.string().trim().max(120).optional().nullable(),
   items: z
@@ -112,10 +115,13 @@ export async function fetchPublicFoodMenuServer(propertyIdInput?: string | null)
       ? foodTaxPctRaw
       : DEFAULT_FOOD_GST_PERCENT;
 
-  const catalogItems = ((items ?? []) as unknown as Array<Omit<MenuItemRow, "vendor_price">>).map((it) => ({
-    ...it,
-    resolved_image_url: resolveMenuImageUrl(it.image_url),
-  }));
+  const activeKitchenIds = new Set(((kitchens ?? []) as unknown as Array<{ id: string }>).map((k) => k.id));
+  const catalogItems = ((items ?? []) as unknown as Array<Omit<MenuItemRow, "vendor_price">>)
+    .filter((it) => activeKitchenIds.has(it.kitchen_id))
+    .map((it) => ({
+      ...it,
+      resolved_image_url: resolveMenuImageUrl(it.image_url),
+    }));
 
   return {
     property: {
