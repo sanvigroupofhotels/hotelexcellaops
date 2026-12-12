@@ -29,6 +29,26 @@ export interface CustomerTaxRecord {
   gst_number?: string | null;
 }
 
+export interface WalkInFoodOrderLike {
+  id: string;
+  property_id?: string | null;
+  order_reference?: string | null;
+  status: string;
+  paid_direct?: boolean | null;
+  subtotal: number;
+  tax_rate?: number | null;
+  taxes: number;
+  total: number;
+  created_at: string;
+}
+
+/** Walk-in / counter food sales collected directly (never on a room folio). */
+export function isPaidDirectFoodOrder(o: Pick<WalkInFoodOrderLike, "status" | "paid_direct" | "id"> & { folio_charge_id?: string | null }): boolean {
+  if (o.status === "cancelled") return false;
+  if (o.folio_charge_id) return false;
+  return o.paid_direct === true || o.status === "paid_direct";
+}
+
 export interface ComputeMonthlyGstInput {
   property: PropertyTaxSourceLike & { invoice_prefix?: string | null; booking_prefix?: string | null };
   periodMonth: string; // YYYY-MM
@@ -36,6 +56,8 @@ export interface ComputeMonthlyGstInput {
   bookings: BookingRow[];
   bookingCharges?: BookingChargeRow[];
   bookingPayments?: BookingPaymentRow[];
+  /** Walk-in `paid_direct` food orders (SAC 996331) — included in F&B turnover and output GST. */
+  foodOrders?: WalkInFoodOrderLike[];
   customersById?: Record<string, CustomerTaxRecord>;
   expenses?: FinanceExpenseRow[];
   periodRow?: GstFilingPeriodRow | null;
@@ -313,6 +335,49 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
           invoiceTotal: totalBookingGross,
         });
       }
+    }
+  }
+
+  // Walk-in / counter food sales (paid_direct) are not on any booking folio, so they would
+  // otherwise be missing from F&B turnover, SAC 996331 and GSTR-3B output tax.
+  for (const o of input.foodOrders ?? []) {
+    if (!isPaidDirectFoodOrder(o as any)) continue;
+    if (o.property_id && o.property_id !== propertyTax.propertyId) continue;
+    const d = (o.created_at || "").slice(0, 10);
+    if (!d || d < start || d > end) continue;
+
+    const rawRate = Number(o.tax_rate ?? 0.05);
+    const rate = rawRate > 1 ? rawRate / 100 : rawRate;
+    const ratePct = roundMoney(rate * 100);
+    const tax = roundMoney(Number(o.taxes || 0));
+    const taxable = roundMoney(Number(o.subtotal || 0));
+    const [fCgst, fSgst] = splitInvoiceGst(tax, rate);
+    addSacLine(FOOD_SAC_CODE, "Restaurant / Room Service (F&B)", ratePct, taxable, fCgst.amount, fSgst.amount);
+
+    outputTaxable = roundMoney(outputTaxable + taxable);
+    outputCgst = roundMoney(outputCgst + fCgst.amount);
+    outputSgst = roundMoney(outputSgst + fSgst.amount);
+
+    const gross = roundMoney(taxable + fCgst.amount + fSgst.amount);
+    const key = `${ratePct}|${placeOfSupplyCode}`;
+    const existing = b2cBuckets.get(key);
+    if (existing) {
+      existing.bookingCount += 1;
+      existing.taxableValue = roundMoney(existing.taxableValue + taxable);
+      existing.cgst = roundMoney(existing.cgst + fCgst.amount);
+      existing.sgst = roundMoney(existing.sgst + fSgst.amount);
+      existing.invoiceTotal = roundMoney(existing.invoiceTotal + gross);
+    } else {
+      b2cBuckets.set(key, {
+        taxRatePercent: ratePct,
+        placeOfSupplyCode,
+        bookingCount: 1,
+        taxableValue: taxable,
+        cgst: fCgst.amount,
+        sgst: fSgst.amount,
+        igst: 0,
+        invoiceTotal: gross,
+      });
     }
   }
 

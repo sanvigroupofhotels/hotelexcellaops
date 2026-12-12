@@ -4,6 +4,7 @@ import type { BookingPaymentRow } from "@/lib/booking-payments-api";
 import type { CashTxRow } from "@/lib/cash-api";
 import { inferItrHeadFromCategory, isCashSection40A3Risk, roundMoney, type ExpenseTypeMappingLike } from "@/lib/finance/expenses-core";
 import { getPropertyTaxIdentity, type PropertyTaxSourceLike } from "@/lib/finance/tax-identity";
+import { isPaidDirectFoodOrder, type WalkInFoodOrderLike } from "@/lib/finance/gst-engine";
 import type {
   FinanceExpenseRow,
   ItrCashOver10kAlert,
@@ -38,6 +39,8 @@ export interface ComputeItrPnlInput {
   bookings: BookingRow[];
   bookingCharges?: BookingChargeRow[];
   bookingPayments?: BookingPaymentRow[];
+  /** Walk-in `paid_direct` food orders — counted as F&B revenue and output GST. */
+  foodOrders?: WalkInFoodOrderLike[];
   financeExpenses?: FinanceExpenseRow[];
   cashTransactions?: CashTxRow[];
   expenseTypes?: ExpenseTypeMappingLike[];
@@ -224,6 +227,19 @@ export function computeItrPnlReport(input: ComputeItrPnlInput): ItrPnlReport {
     summary.accommodationRevenueNet = roundMoney(summary.accommodationRevenueNet + stayNet);
     summary.foodAndChargesRevenueNet = roundMoney(summary.foodAndChargesRevenueNet + chargesNet);
     summary.outputGstCollected = roundMoney(summary.outputGstCollected + stayTax + chargesTax);
+  }
+
+  // 1b. Walk-in / counter food sales (paid_direct) — never on a booking folio
+  for (const o of input.foodOrders ?? []) {
+    if (!isPaidDirectFoodOrder(o as any)) continue;
+    const pid = o.property_id || "hotel-excella";
+    if (!allowedPropertyIds.has(pid)) continue;
+    const d = (o.created_at || "").slice(0, 10);
+    if (!d || d < fyStart || d > fyEnd) continue;
+    const summary = propSummaryMap.get(pid);
+    if (!summary) continue;
+    summary.foodAndChargesRevenueNet = roundMoney(summary.foodAndChargesRevenueNet + Number(o.subtotal || 0));
+    summary.outputGstCollected = roundMoney(summary.outputGstCollected + Number(o.taxes || 0));
   }
 
   // 2. Finance Expenses (Track linked cash_tx_ids to avoid double-counting)

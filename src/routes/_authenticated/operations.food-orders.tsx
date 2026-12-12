@@ -493,6 +493,7 @@ function FoodOrdersOperationsPage() {
                                       orderReference: o.order_reference,
                                       roomNumber: o.room_number,
                                       guestName: o.guest_name,
+                                      guestPhone: o.phone,
                                       orderTime: new Date(o.created_at).toLocaleTimeString("en-IN", {
                                         hour: "2-digit",
                                         minute: "2-digit",
@@ -809,6 +810,9 @@ function FoodOrdersOperationsPage() {
             qc.invalidateQueries({ queryKey: ["vendor-settlements"] });
             qc.invalidateQueries({ queryKey: ["food-orders"] });
             qc.invalidateQueries({ queryKey: ["cash-tx"] });
+            qc.invalidateQueries({ queryKey: ["finance-expenses"] });
+            qc.invalidateQueries({ queryKey: ["finance-itr-report"] });
+            qc.invalidateQueries({ queryKey: ["finance-gst-summary"] });
           }}
         />
       )}
@@ -871,18 +875,25 @@ function CollectDirectFoodPaymentModal({
   const mut = useMutation({
     mutationFn: async () => {
       const staff = (staffQ.data ?? []).find((s) => s.id === staffId);
-      if (!staff) throw new Error("Select a Cashbook staff member.");
+      if (mode === "Cash" && !staff) throw new Error("Select a Cashbook staff member for Cash collections.");
+      if (mode !== "Cash" && reference.trim().length < 2) {
+        throw new Error(`Enter the ${mode} transaction reference.`);
+      }
       return collectWalkInFoodOrderPayment({
         order,
         mode,
-        staffId: staff.id,
-        staffName: staff.name,
+        staffId: staff?.id ?? null,
+        staffName: staff?.name ?? "Front Desk",
         reference,
         notes,
       });
     },
     onSuccess: () => {
-      toast.success(`Collected ${inr(order.total)} (${mode}) into Cashbook under "Food Charges"`);
+      toast.success(
+        mode === "Cash"
+          ? `Collected ${inr(order.total)} (Cash) into Cashbook under "Food Charges"`
+          : `Recorded ${inr(order.total)} (${mode}) as direct food sale — cash drawer untouched`,
+      );
       onCollected();
     },
     onError: (e: any) => toast.error(e?.message || "Failed to collect payment"),
@@ -923,20 +934,22 @@ function CollectDirectFoodPaymentModal({
           ))}
         </div>
 
-        <label className="block space-y-1">
-          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Collected By (Cashbook Staff) *</span>
-          <select
-            required
-            value={staffId}
-            onChange={(e) => setStaffId(e.target.value)}
-            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
-          >
-            <option value="">Select Cashbook staff…</option>
-            {(staffQ.data ?? []).map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-        </label>
+        {mode === "Cash" && (
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Collected By (Cashbook Staff) *</span>
+            <select
+              required
+              value={staffId}
+              onChange={(e) => setStaffId(e.target.value)}
+              className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+            >
+              <option value="">Select Cashbook staff…</option>
+              {(staffQ.data ?? []).map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </select>
+          </label>
+        )}
 
         {mode !== "Cash" && (
           <label className="block space-y-1">
