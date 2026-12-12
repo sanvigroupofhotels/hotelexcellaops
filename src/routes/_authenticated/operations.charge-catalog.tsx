@@ -7,9 +7,14 @@ import { AdminOnly } from "@/components/admin-only";
 import { resolveConcretePropertyId, useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import {
-  listChargeCatalog, createChargeCatalog, updateChargeCatalog, deleteChargeCatalog,
+  listChargeCatalog,
+  createChargeCatalog,
+  updateChargeCatalog,
+  deleteChargeCatalog,
+  formatChargeCatalogTaxBadge,
   type ChargeCatalogRow,
 } from "@/lib/charge-catalog-api";
+import { Switch } from "@/components/ui/switch";
 import { listInventoryItems } from "@/lib/inventory-items-api";
 
 export const Route = createFileRoute("/_authenticated/operations/charge-catalog")({ component: ChargeCatalogPage });
@@ -76,8 +81,10 @@ function Inner() {
                   <span className={r.application_mode === "per_room" ? "text-gold" : ""}>
                     {r.application_mode === "per_room" ? "per room" : "per booking"}
                   </span>
-                  {r.taxable && " · taxable"}
                   {r.inventory_item_id && ` · deducts ${Number(r.auto_consume_qty || 1)} / unit`}
+                </div>
+                <div className="mt-1 inline-flex items-center rounded border border-border bg-secondary/40 px-1.5 py-0.5 text-[10px] text-muted-foreground tabular-nums">
+                  {formatChargeCatalogTaxBadge(r)}
                 </div>
               </div>
               <div className="text-sm tabular-nums">₹{Number(r.default_price).toLocaleString("en-IN")}</div>
@@ -103,6 +110,11 @@ function CatalogDialog({ row, onClose }: { row?: ChargeCatalogRow; onClose: () =
   const [price, setPrice] = useState(String(row?.default_price ?? 0));
   const [sort, setSort] = useState(String(row?.sort_order ?? 100));
   const [taxable, setTaxable] = useState(row?.taxable ?? false);
+  const [sacCode, setSacCode] = useState(row?.sac_code ?? "");
+  const [gstRatePercent, setGstRatePercent] = useState<number>(
+    Number(row?.gst_rate_percent ?? (row?.taxable ? 5 : 0)),
+  );
+  const [taxInclusive, setTaxInclusive] = useState<boolean>(Boolean(row?.tax_inclusive));
   const [active, setActive] = useState(row?.active ?? true);
   const [mode, setMode] = useState<"per_room" | "per_booking">(row?.application_mode ?? "per_booking");
   const { activePropertyId } = useProperty();
@@ -117,8 +129,14 @@ function CatalogDialog({ row, onClose }: { row?: ChargeCatalogRow; onClose: () =
     mutationFn: async () => {
       const payload = {
         key: key || label.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
-        label, default_price: Number(price) || 0, sort_order: Number(sort) || 100,
-        taxable, active,
+        label,
+        default_price: Number(price) || 0,
+        sort_order: Number(sort) || 100,
+        taxable: taxable || gstRatePercent > 0,
+        sac_code: sacCode.trim().toUpperCase() || null,
+        gst_rate_percent: gstRatePercent,
+        tax_inclusive: taxInclusive,
+        active,
         application_mode: mode,
         inventory_item_id: invItemId || null,
         auto_consume_qty: invItemId ? Math.max(Number(autoQty) || 1, 0.0001) : 1,
@@ -167,6 +185,53 @@ function CatalogDialog({ row, onClose }: { row?: ChargeCatalogRow; onClose: () =
             <p className="text-[10px] text-muted-foreground mt-1">
               Per-room charges (e.g. Early Check-In, Extra Bed) automatically fan out across all selected rooms in a multi-room booking, attributing one line to each room.
             </p>
+          </div>
+          <div className="rounded-lg border border-border/70 bg-muted/20 p-3 space-y-3">
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">
+              GST &amp; SAC Classification
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1">
+                  SAC Code
+                </div>
+                <input
+                  className={inputCls}
+                  maxLength={12}
+                  value={sacCode}
+                  onChange={(e) => setSacCode(e.target.value.toUpperCase())}
+                  placeholder="996331"
+                />
+              </div>
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1">
+                  GST Rate (%)
+                </div>
+                <select
+                  className={inputCls}
+                  value={String(gstRatePercent)}
+                  onChange={(e) => {
+                    const rate = Number(e.target.value);
+                    setGstRatePercent(rate);
+                    setTaxable(rate > 0);
+                  }}
+                >
+                  {[0, 5, 12, 18, 28].map((r) => (
+                    <option key={r} value={String(r)}>
+                      {r}%
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <p className="text-[10px] text-muted-foreground">
+              Common SACs: <code>996311</code> Accommodation · <code>996331</code> Restaurant/F&amp;B ·{" "}
+              <code>999799</code> Laundry/Cleaning · <code>998599</code> Other.
+            </p>
+            <div className="flex items-center justify-between text-xs pt-1">
+              <span>Price includes GST</span>
+              <Switch checked={taxInclusive} onCheckedChange={setTaxInclusive} />
+            </div>
           </div>
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={taxable} onChange={(e) => setTaxable(e.target.checked)} /> Taxable</label>
           <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active</label>

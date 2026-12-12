@@ -7,6 +7,7 @@ import {
   Download,
   Loader2,
   Paperclip,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -46,6 +47,7 @@ import {
   resolveSupplyType,
   signedFinanceAttachmentUrl,
   splitInclusiveExpenseTotal,
+  updateFinanceExpense,
   uploadFinanceAttachment,
   type ExpensePaymentMode,
   type FinanceExpenseRow,
@@ -96,6 +98,7 @@ function FinanceExpensesPage() {
   const [headFilter, setHeadFilter] = useState<string>("All");
 
   const [addOpen, setAddOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<FinanceExpenseRow | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
 
   const expensesQuery = useQuery({
@@ -408,14 +411,25 @@ function FinanceExpensesPage() {
                               </button>
                             )}
                             {canManage && (
-                              <button
-                                type="button"
-                                onClick={() => deleteMutation.mutate(exp.id)}
-                                className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-destructive"
-                                title="Remove Expense"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingExpense(exp)}
+                                  className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-gold"
+                                  title="Edit Expense"
+                                  aria-label={`Edit expense ${exp.vendor_name || exp.category_name}`}
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteMutation.mutate(exp.id)}
+                                  className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-destructive"
+                                  title="Remove Expense"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </>
                             )}
                           </div>
                         </td>
@@ -430,7 +444,7 @@ function FinanceExpensesPage() {
       </div>
 
       {addOpen && (
-        <AddExpenseDialog
+        <ExpenseFormDialog
           open={addOpen}
           onOpenChange={setAddOpen}
           propertyId={concretePropertyId}
@@ -438,9 +452,30 @@ function FinanceExpensesPage() {
             properties.find((p) => p.id === concretePropertyId)?.name ?? concretePropertyId
           }
           hotelStateCode={hotelStateCode}
-          onCreated={() => {
+          onSaved={() => {
             qc.invalidateQueries({ queryKey: ["finance-expenses"] });
             qc.invalidateQueries({ queryKey: ["finance-gst-summary"] });
+          }}
+        />
+      )}
+
+      {editingExpense && (
+        <EditExpenseDialog
+          open={Boolean(editingExpense)}
+          onOpenChange={(v) => {
+            if (!v) setEditingExpense(null);
+          }}
+          expense={editingExpense}
+          propertyId={editingExpense.property_id}
+          propertyName={
+            properties.find((p) => p.id === editingExpense.property_id)?.name ??
+            editingExpense.property_id
+          }
+          hotelStateCode={hotelStateCode}
+          onUpdated={() => {
+            qc.invalidateQueries({ queryKey: ["finance-expenses"] });
+            qc.invalidateQueries({ queryKey: ["finance-gst-summary"] });
+            qc.invalidateQueries({ queryKey: ["finance-itr-report"] });
           }}
         />
       )}
@@ -462,45 +497,84 @@ function FinanceExpensesPage() {
   );
 }
 
-function AddExpenseDialog({
+export function EditExpenseDialog({
   open,
   onOpenChange,
+  expense,
   propertyId,
   propertyName,
   hotelStateCode,
-  onCreated,
+  onUpdated,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  expense: FinanceExpenseRow;
   propertyId: string;
   propertyName: string;
   hotelStateCode: string;
-  onCreated: () => void;
+  onUpdated: () => void;
 }) {
+  return (
+    <ExpenseFormDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      expense={expense}
+      propertyId={propertyId}
+      propertyName={propertyName}
+      hotelStateCode={hotelStateCode}
+      onSaved={onUpdated}
+    />
+  );
+}
+
+function ExpenseFormDialog({
+  open,
+  onOpenChange,
+  expense,
+  propertyId,
+  propertyName,
+  hotelStateCode,
+  onSaved,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  expense?: FinanceExpenseRow;
+  propertyId: string;
+  propertyName: string;
+  hotelStateCode: string;
+  onSaved: () => void;
+}) {
+  const isEdit = Boolean(expense);
   const vendorsQuery = useQuery({
     queryKey: ["vendors", "active"],
     queryFn: () => listVendors({ activeOnly: true }),
     enabled: open,
   });
 
-  const [expenseDate, setExpenseDate] = useState(toLocalYMD());
-  const [vendorId, setVendorId] = useState("");
-  const [vendorName, setVendorName] = useState("");
-  const [vendorGstin, setVendorGstin] = useState("");
-  const [itrHead, setItrHead] = useState<string>("Utilities & Power");
-  const [categoryName, setCategoryName] = useState("General Bill");
-  const [description, setDescription] = useState("");
-  const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [invoiceDate, setInvoiceDate] = useState("");
-  const [paymentMode, setPaymentMode] = useState<ExpensePaymentMode>("Bank Transfer");
-  const [amountInput, setAmountInput] = useState("");
-  const [gstRate, setGstRate] = useState<number>(18);
-  const [taxInclusive, setTaxInclusive] = useState(false);
-  const [supplyOverride, setSupplyOverride] = useState<SupplyType | null>(null);
-  const [itcEligible, setItcEligible] = useState(true);
-  const [isRcm, setIsRcm] = useState(false);
-  const [isCapex, setIsCapex] = useState(false);
-  const [tdsAmount, setTdsAmount] = useState("0");
+  const [expenseDate, setExpenseDate] = useState(expense?.expense_date ?? toLocalYMD());
+  const [vendorId, setVendorId] = useState(expense?.vendor_id ?? "");
+  const [vendorName, setVendorName] = useState(expense?.vendor_name ?? "");
+  const [vendorGstin, setVendorGstin] = useState(expense?.vendor_gstin ?? "");
+  const [itrHead, setItrHead] = useState<string>(expense?.itr_head ?? "Utilities & Power");
+  const [categoryName, setCategoryName] = useState(expense?.category_name ?? "General Bill");
+  const [description, setDescription] = useState(expense?.description ?? "");
+  const [invoiceNumber, setInvoiceNumber] = useState(expense?.invoice_number ?? "");
+  const [invoiceDate, setInvoiceDate] = useState(expense?.invoice_date ?? "");
+  const [paymentMode, setPaymentMode] = useState<ExpensePaymentMode>(
+    expense?.payment_mode ?? "Bank Transfer",
+  );
+  const [amountInput, setAmountInput] = useState(
+    expense ? String(expense.total_amount) : "",
+  );
+  const [gstRate, setGstRate] = useState<number>(expense?.gst_rate_percent ?? 18);
+  const [taxInclusive, setTaxInclusive] = useState<boolean>(isEdit);
+  const [supplyOverride, setSupplyOverride] = useState<SupplyType | null>(
+    expense?.supply_type ?? null,
+  );
+  const [itcEligible, setItcEligible] = useState<boolean>(expense?.itc_eligible ?? true);
+  const [isRcm, setIsRcm] = useState<boolean>(expense?.is_rcm ?? false);
+  const [isCapex, setIsCapex] = useState<boolean>(expense?.is_capex ?? false);
+  const [tdsAmount, setTdsAmount] = useState(String(expense?.tds_amount ?? 0));
   const [file, setFile] = useState<File | null>(null);
 
   const cleanVendorGstin = vendorGstin.trim().toUpperCase();
@@ -531,18 +605,17 @@ function AddExpenseDialog({
     }
   };
 
-  const createMutation = useMutation({
+  const saveMutation = useMutation({
     mutationFn: async () => {
       if (gstinInvalid) throw new Error("Enter a valid 15-character Vendor GSTIN or leave blank.");
       if (!(breakdown.total_amount > 0)) throw new Error("Amount must be greater than zero.");
 
-      let attachment_path: string | null = null;
+      let attachment_path: string | null = expense?.attachment_path ?? null;
       if (file) {
         attachment_path = await uploadFinanceAttachment(propertyId, file);
       }
 
-      return createFinanceExpense({
-        property_id: propertyId,
+      const payload = {
         expense_date: expenseDate,
         vendor_id: vendorId || null,
         vendor_name: vendorName || null,
@@ -566,11 +639,19 @@ function AddExpenseDialog({
         is_capex: isCapex,
         tds_amount: Number(tdsAmount) || 0,
         attachment_path,
+      };
+
+      if (expense) {
+        return updateFinanceExpense(expense.id, payload);
+      }
+      return createFinanceExpense({
+        property_id: propertyId,
+        ...payload,
       });
     },
     onSuccess: () => {
-      toast.success("Expense recorded");
-      onCreated();
+      toast.success(isEdit ? "Expense updated" : "Expense recorded");
+      onSaved();
       onOpenChange(false);
     },
     onError: (e: unknown) =>
@@ -581,9 +662,13 @@ function AddExpenseDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Add Finance Expense · {propertyName}</DialogTitle>
+          <DialogTitle>
+            {isEdit ? "Edit Finance Expense" : "Add Finance Expense"} · {propertyName}
+          </DialogTitle>
           <DialogDescription>
-            Record supplier invoices, utility bills, or OTA commissions with GST/ITC tracking.
+            {isEdit
+              ? "Update bill details, ITR classification, payment mode, or GST/ITC values."
+              : "Record supplier invoices, utility bills, or OTA commissions with GST/ITC tracking."}
           </DialogDescription>
         </DialogHeader>
 
@@ -851,11 +936,11 @@ function AddExpenseDialog({
           </Button>
           <Button
             className="gold-gradient text-charcoal"
-            disabled={createMutation.isPending}
-            onClick={() => createMutation.mutate()}
+            disabled={saveMutation.isPending}
+            onClick={() => saveMutation.mutate()}
           >
-            {createMutation.isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
-            Save Expense
+            {saveMutation.isPending && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+            {isEdit ? "Update Expense" : "Save Expense"}
           </Button>
         </DialogFooter>
       </DialogContent>

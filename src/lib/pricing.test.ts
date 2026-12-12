@@ -90,4 +90,30 @@ describe("Benchmark Verification — Rama's Booking (Multi-Date + Group + Securi
     const balanceDue = pricing.grandTotal - advancePaid;
     expect(balanceDue).toBe(33000);
   });
+
+  it("merges legacy 10-1 and canonical 10-13 early check-in slots across multi-room cohorts without duplicate lines", () => {
+    const cohort: Parameters<typeof computePricing>[0] = [
+      {
+        ...emptyLine(),
+        room_type: "Oak Room",
+        rooms: 1,
+        rate: 2500,
+        early_check_in: true,
+        early_check_in_slot: "10-1" as unknown as Parameters<typeof computePricing>[0][number]["early_check_in_slot"],
+      },
+      {
+        ...emptyLine(),
+        room_type: "Mapple Room",
+        rooms: 1,
+        rate: 3000,
+        early_check_in: true,
+        early_check_in_slot: "10-13",
+      },
+    ];
+    const pricing = computePricing(cohort, 0, DEFAULT_TAX_RATE);
+    const earlyLines = pricing.additionalLineItems.filter((l) => l.label.startsWith("Early Check-In"));
+    expect(earlyLines).toHaveLength(1);
+    expect(earlyLines[0].quantity).toBe(2);
+    expect(earlyLines[0].label).toContain("× 2 rooms");
+  });
 });

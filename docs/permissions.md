@@ -7,20 +7,21 @@ Permission keys live in `public.permissions` and are mapped to roles via
 
 ## Roles
 
-| Role key       | Purpose                            |
-|----------------|------------------------------------|
-| `owner`        | Property owner; full access.       |
-| `admin`        | Operational admin; full access.    |
-| `fo_staff`     | Front-office / reception staff.    |
-| `housekeeping` | HK staff; minimal sidebar.         |
+| Role key       | Purpose                                             |
+|----------------|-----------------------------------------------------|
+| `owner`        | Property owner; full access.                        |
+| `admin`        | Operational admin; full access.                     |
+| `fo_staff`     | Front-office / reception staff.                     |
+| `housekeeping` | HK staff; minimal sidebar.                          |
+| `kitchen`      | In-house kitchen team; food orders & self-service.  |
 
 Deprecated (blocked by trigger): `reception`, `staff`.
 
 ## Permission catalog
 
-Grouped by module. `O/A/F/H` = Owner / Admin / fo_staff / Housekeeping.
+Grouped by module. `O/A/F/H/K` = Owner / Admin / fo_staff / Housekeeping / Kitchen.
 `✓` = granted by default. Cells reflect the seed matrix after v1.0
-cleanup (Shipment 3 + Master Data restore).
+cleanup + migrations `0064` & `0066` (third-party vendors excluded from `staff.kiosk`).
 
 ### Dashboard / Navigation
 
@@ -108,13 +109,15 @@ cleanup (Shipment 3 + Master Data restore).
 
 ### Staff
 
-| Key                   | Description          | O | A | F | H |
-|-----------------------|----------------------|---|---|---|---|
-| `staff.master`        | Staff master         | ✓ | ✓ |   |   |
-| `staff.attendance`    | Attendance           | ✓ | ✓ | ✓ |   |
-| `staff.salary`        | Salary / advances    | ✓ | ✓ |   |   |
-| `staff.kiosk`         | Attendance Kiosk     | ✓ | ✓ | ✓ |   |
-| `staff.self_service`  | Staff Self-Service   | ✓ | ✓ | ✓ | ✓ |
+| Key                   | Description          | O | A | F | H | K |
+|-----------------------|----------------------|---|---|---|---|---|
+| `staff.master`        | Staff master         | ✓ | ✓ |   |   |   |
+| `staff.attendance`    | Attendance           | ✓ | ✓ | ✓ |   |   |
+| `staff.salary`        | Salary / advances    | ✓ | ✓ |   |   |   |
+| `staff.kiosk`         | Attendance Kiosk     | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `staff.self_service`  | Staff Self-Service   | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+> **Migration `0064` Note:** `staff.kiosk` is granted to in-house `housekeeping` and `kitchen` roles only; third-party kitchen vendors (`staff.is_third_party = true` / external kitchen accounts) are excluded from the Attendance Kiosk.
 
 ### Reporting
 
