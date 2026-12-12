@@ -511,6 +511,8 @@ export function useCopilotChat() {
       guestName?: string;
       address?: string;
       side?: "front" | "back";
+      bookingItemId?: string | null;
+      roomNumber?: string | null;
     },
   ) => {
     const msg = messages.find((m) => m.id === msgId);

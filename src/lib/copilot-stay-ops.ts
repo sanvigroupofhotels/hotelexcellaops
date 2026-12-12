@@ -215,6 +215,8 @@ export type CopilotStayOp =
       label: string;
       guest_name: string;
       room_number: string;
+      bookingItemId?: string | null;
+      rooms?: Array<{ itemId: string; roomNumber: string }>;
       phone: string;
       items: Array<{
         menuItemId: string;
@@ -816,8 +818,14 @@ export async function buildFoodOrderPreview(
   const { b, rows } = await base(bookingId);
   const propertyId = String(opts.propertyId || b.property_id || getActivePropertyIdSnapshot());
   const nums = await roomNumbers(rows.map((r) => r.assigned_room_id).filter(Boolean), propertyId);
-  const assignedRoom = rows.map((r) => nums.get(r.assigned_room_id)).find(Boolean) ?? "";
+  const roomSlots = rows
+    .filter((r) => r.assigned_room_id && nums.get(r.assigned_room_id))
+    .map((r) => ({ itemId: String(r.id), roomNumber: String(nums.get(r.assigned_room_id)) }));
+  const assignedRoom = roomSlots[0]?.roomNumber ?? "";
   const roomNumber = (opts.roomNumber ?? assignedRoom ?? "").trim();
+  const matchedSlot = roomSlots.find(
+    (s) => s.roomNumber.toLowerCase() === roomNumber.toLowerCase(),
+  ) ?? roomSlots[0] ?? null;
 
   if (!opts.items || opts.items.length === 0) {
     throw new Error("Specify which dishes and quantities you want to order.");
@@ -880,6 +888,8 @@ export async function buildFoodOrderPreview(
     label: bookingLabel(b),
     guest_name: b.guest_name,
     room_number: roomNumber,
+    bookingItemId: matchedSlot?.itemId ?? null,
+    rooms: roomSlots,
     phone: occupantPhone,
     items: matchedItems,
     subtotal: totals.subtotal,
@@ -908,6 +918,8 @@ export async function executeStayOp(
     guestName?: string;
     address?: string;
     side?: "front" | "back";
+    bookingItemId?: string | null;
+    roomNumber?: string | null;
     userEmail?: string | null;
     extractOcr?: (input: { imageData: string }) => Promise<{
       extracted: Partial<ValidatedPaymentOcrResult>;
@@ -1151,12 +1163,15 @@ export async function executeStayOp(
     if (guestPhone.replace(/\D/g, "").length < 8) {
       throw new Error("Guest mobile number is required on the booking before placing a food order.");
     }
+    const chosenRoom = (opts.roomNumber ?? op.room_number ?? "").trim() || null;
+    const chosenItemId = opts.bookingItemId !== undefined ? opts.bookingItemId : (op.bookingItemId ?? null);
     const payload = {
       property_id: op.propertyId,
       guest_name: op.guest_name,
       phone: guestPhone,
-      room_number: op.room_number || null,
+      room_number: chosenRoom,
       booking_reference: op.bookingReference || null,
+      booking_item_id: chosenItemId,
       notes: op.notes ?? null,
       source: "copilot" as const,
       items: op.items.map((it) => ({

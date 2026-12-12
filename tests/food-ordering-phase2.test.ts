@@ -136,7 +136,7 @@ describe("Phase 2.2 — Third-Party Vendor Settlement Ledger Aggregation", () =>
       vendor_total: 420,
       guest_subtotal: 540,
       settlement_id: null,
-      status: "ready",
+      status: "delivered",
     });
     const cancelledKot = makeKot({
       id: "kot-cancelled",

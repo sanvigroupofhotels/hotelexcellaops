@@ -274,17 +274,22 @@ export const getPortalBooking = createServerFn({ method: "POST" })
     }));
     const chargesTotal = charges.reduce((s: number, r: any) => s + r.amount, 0);
 
-    // Assigned room number (first active assignment)
-    let roomNumber = "";
+    // Assigned room numbers (all active room assignments for multi-room clarity)
+    let roomNumbers: string[] = [];
     try {
       const { data: asgn } = await supabaseAdmin
         .from("booking_room_assignments")
         .select("rooms ( room_number )")
-        .eq("booking_id", (b as any).id)
-        .limit(1)
-        .maybeSingle();
-      roomNumber = (asgn as any)?.rooms?.room_number ?? "";
+        .eq("booking_id", (b as any).id);
+      roomNumbers = Array.from(
+        new Set(
+          ((asgn as any[]) ?? [])
+            .map((a) => String(a?.rooms?.room_number ?? "").trim())
+            .filter(Boolean)
+        )
+      );
     } catch { /* ignore */ }
+    const roomNumber = roomNumbers[0] ?? "";
 
     // Booking line items — pull the full extras schema so we can itemise
     // Early Check-in / Late Check-out / Extra Adults / Drivers / Pet on the
@@ -376,6 +381,7 @@ export const getPortalBooking = createServerFn({ method: "POST" })
       checkOut: (b as any).check_out,
       roomType: roomSummary,
       roomNumber,
+      roomNumbers,
       guests: aggregateGuests(rows, b as any).guests,
       adults: aggregateGuests(rows, b as any).adults,
       children: aggregateGuests(rows, b as any).children,

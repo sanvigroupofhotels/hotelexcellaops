@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Banknote, CheckCircle2, Copy, Loader2, MessageCircle, X } from "lucide-react";
 import { toast } from "sonner";
@@ -10,7 +10,7 @@ import {
   type VendorSettlementRow,
   type VendorSettlementSummary,
 } from "@/lib/food-ordering-core";
-import { KITCHEN_VENDOR_PAYOUT_TYPE, recordVendorSettlementPayout } from "@/lib/food-ordering-api";
+import { KITCHEN_VENDOR_PAYOUT_TYPE, settleKitchenKots } from "@/lib/food-ordering-api";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
 
@@ -27,7 +27,11 @@ export function SettleVendorDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const [selectedKotIds, setSelectedKotIds] = useState<Set<string>>(
+    () => new Set(summary.unsettledKots.map((k) => k.id)),
+  );
   const [paymentMode, setPaymentMode] = useState<VendorPayoutMode>("Cash");
+  const [amountEdited, setAmountEdited] = useState(false);
   const [amountPaid, setAmountPaid] = useState(String(Math.round(summary.unsettledPayable)));
   const [staffId, setStaffId] = useState("");
   const [occurredAt, setOccurredAt] = useState(() => new Date().toISOString().slice(0, 10));
@@ -40,6 +44,37 @@ export function SettleVendorDialog({
     cashTxId: string | null;
   } | null>(null);
 
+  const selectedKots = useMemo(
+    () => summary.unsettledKots.filter((k) => selectedKotIds.has(k.id)),
+    [summary.unsettledKots, selectedKotIds],
+  );
+  const selectedGrossSales = useMemo(
+    () => Math.round(selectedKots.reduce((s, k) => s + (Number(k.guest_subtotal) || 0), 0) * 100) / 100,
+    [selectedKots],
+  );
+  const selectedPayable = useMemo(
+    () => Math.round(selectedKots.reduce((s, k) => s + (Number(k.vendor_total) || 0), 0) * 100) / 100,
+    [selectedKots],
+  );
+  const selectedMargin = Math.round((selectedGrossSales - selectedPayable) * 100) / 100;
+
+  const syncSelection = (nextSet: Set<string>) => {
+    setSelectedKotIds(nextSet);
+    if (!amountEdited) {
+      const nextPayable = summary.unsettledKots
+        .filter((k) => nextSet.has(k.id))
+        .reduce((s, k) => s + (Number(k.vendor_total) || 0), 0);
+      setAmountPaid(String(Math.round(nextPayable)));
+    }
+  };
+
+  const toggleKot = (kotId: string) => {
+    const next = new Set(selectedKotIds);
+    if (next.has(kotId)) next.delete(kotId);
+    else next.add(kotId);
+    syncSelection(next);
+  };
+
   const staffQ = useQuery({
     queryKey: ["cashbook-staff"],
     queryFn: () => listStaff(true, { availability: "cashbook" }),
@@ -47,14 +82,17 @@ export function SettleVendorDialog({
 
   const payoutMut = useMutation({
     mutationFn: async () => {
+      if (selectedKots.length === 0) {
+        throw new Error("Select at least one delivered KOT to settle.");
+      }
       const staff = (staffQ.data ?? []).find((s) => s.id === staffId);
       if (paymentMode === "Cash" && !staff) {
         throw new Error("Please select a Cashbook staff member for Cash payouts.");
       }
-      return recordVendorSettlementPayout({
+      return settleKitchenKots({
         propertyId,
         kitchen: summary.kitchen,
-        kots: summary.unsettledKots,
+        kots: selectedKots,
         amountPaid: Number(amountPaid) || 0,
         paymentMode,
         staffId: staff?.id ?? null,
@@ -69,7 +107,7 @@ export function SettleVendorDialog({
       toast.success(
         res.cashTxId
           ? `Recorded ${KITCHEN_VENDOR_PAYOUT_TYPE} (${inr(res.settlement.amount_paid)}) in Cashbook`
-          : `Settled ${summary.kitchen.name} via ${paymentMode} (Cash Drawer untouched)`,
+          : `Settled ${summary.kitchen.name} via ${paymentMode} (synced to Finance Expenses)`,
       );
       setCompleted({
         settlement: res.settlement,
@@ -114,7 +152,7 @@ export function SettleVendorDialog({
             <div className="text-[11px] text-muted-foreground">
               {completed.cashTxId
                 ? "Logged to Front Desk Cashbook under Kitchen Vendor Payout."
-                : "Settled directly via bank/UPI — Front Desk cash drawer untouched."}
+                : "Logged directly to Finance Expenses ledger — Front Desk cash drawer untouched."}
             </div>
           </div>
 
@@ -170,24 +208,78 @@ export function SettleVendorDialog({
           <div>
             <h3 className="font-display text-lg">Record Vendor Settlement</h3>
             <p className="text-[11px] text-muted-foreground">
-              {summary.kitchen.name} · {summary.unsettledKots.length} unsettled KOTs
+              {summary.kitchen.name} · {selectedKots.length} of {summary.unsettledKots.length} delivered KOTs selected
             </p>
           </div>
           <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
         </div>
 
+        {(summary.inFlightUnsettledCount ?? 0) > 0 && (
+          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-300">
+            {summary.inFlightUnsettledCount} non-delivered KOT{summary.inFlightUnsettledCount === 1 ? "" : "s"} excluded until marked Delivered.
+          </div>
+        )}
+
+        {/* Selective Delivered KOT List */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+            <span className="uppercase tracking-wider">Select Delivered KOTs ({selectedKots.length})</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => syncSelection(new Set(summary.unsettledKots.map((k) => k.id)))}
+                className="text-gold hover:underline"
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => syncSelection(new Set())}
+                className="text-muted-foreground hover:underline"
+              >
+                None
+              </button>
+            </div>
+          </div>
+          <div className="max-h-36 overflow-y-auto rounded-lg border border-border divide-y divide-border/50 bg-background/40 text-xs">
+            {summary.unsettledKots.map((k) => {
+              const checked = selectedKotIds.has(k.id);
+              return (
+                <label
+                  key={k.id}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 cursor-pointer hover:bg-muted/20"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleKot(k.id)}
+                      className="h-3.5 w-3.5 accent-gold"
+                    />
+                    <span className="font-mono text-[11px] truncate">{k.kot_reference}</span>
+                    <span className="text-[10px] text-muted-foreground truncate">
+                      {k.room_number ? `Rm ${k.room_number}` : "Walk-In"} · {k.created_at.slice(5, 10)}
+                    </span>
+                  </span>
+                  <span className="font-medium tabular-nums shrink-0">{inr(k.vendor_total)}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+
         <div className="rounded-lg border border-border bg-background/50 p-3 text-xs space-y-1">
           <div className="flex justify-between">
-            <span className="text-muted-foreground">Gross Guest Sales</span>
-            <span>{inr(summary.unsettledGrossSales)}</span>
+            <span className="text-muted-foreground">Selected Gross Sales</span>
+            <span>{inr(selectedGrossSales)}</span>
           </div>
           <div className="flex justify-between">
             <span className="text-muted-foreground">Hotel Markup Retained</span>
-            <span className="text-emerald-400">+{inr(summary.unsettledMargin)}</span>
+            <span className="text-emerald-400">+{inr(selectedMargin)}</span>
           </div>
           <div className="flex justify-between pt-1 border-t border-border/50 font-semibold">
-            <span>Net Payable to Vendor</span>
-            <span className="text-gold">{inr(summary.unsettledPayable)}</span>
+            <span>Selected Payable to Vendor</span>
+            <span className="text-gold">{inr(selectedPayable)}</span>
           </div>
         </div>
 
@@ -214,7 +306,7 @@ export function SettleVendorDialog({
           <div className="text-[11px] text-muted-foreground">
             {paymentMode === "Cash"
               ? "Cash payout will automatically deduct from Front Desk Cashbook."
-              : `${paymentMode} payout records UTR/reference without touching drawer cash.`}
+              : `${paymentMode} payout records UTR/reference and syncs to Finance Expenses without touching drawer cash.`}
           </div>
         </div>
 
@@ -227,7 +319,10 @@ export function SettleVendorDialog({
               min="1"
               step="1"
               value={amountPaid}
-              onChange={(e) => setAmountPaid(e.target.value)}
+              onChange={(e) => {
+                setAmountEdited(true);
+                setAmountPaid(e.target.value);
+              }}
               className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
             />
           </label>
@@ -304,7 +399,7 @@ export function SettleVendorDialog({
           </button>
           <button
             type="submit"
-            disabled={payoutMut.isPending}
+            disabled={payoutMut.isPending || selectedKots.length === 0}
             className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-4 py-1.5 text-xs font-semibold text-charcoal disabled:opacity-50"
           >
             {payoutMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Banknote className="h-3.5 w-3.5" />}

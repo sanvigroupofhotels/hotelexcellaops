@@ -407,7 +407,8 @@ describe("Comprehensive Food Ordering Suite — Reception, Copilot, Templates & 
     const orderFoodSrc = fs.readFileSync(path.join(root, "src/routes/order-food.tsx"), "utf8");
     expect(orderFoodSrc).toContain("openDishDetail");
     expect(orderFoodSrc).toContain("View Cart →");
-    expect(orderFoodSrc).toContain("Send Order via WhatsApp");
+    expect(orderFoodSrc).toContain("Place Order");
+    expect(orderFoodSrc).toContain("Send to Reception (WhatsApp)");
 
     const notifSrc = fs.readFileSync(
       path.join(root, "src/components/food-order-notification-actions.tsx"),

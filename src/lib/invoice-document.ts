@@ -24,6 +24,7 @@ import { resolvePropertyBranding, type BrandingSettings, type HotelIdentity } fr
 import type { InvoiceBilling } from "@/lib/invoice-billing";
 
 export const ACCOMMODATION_SAC = "996311";
+export const FOOD_SAC = "996331";
 export const invoiceMoney = (n: number) => Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const roundMoney = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const small = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
@@ -78,6 +79,10 @@ export interface InvoiceChargeLine {
   qty: number;
   amount: number;
   itemId: string | null;
+  sacCode?: string;
+  taxRate?: number;
+  taxableAmount?: number;
+  taxAmount?: number;
 }
 
 export interface InvoicePaymentLine {
@@ -247,8 +252,11 @@ export function buildChargeLines(
   const byItem = new Map(items.map((i) => [i.id, i]));
   return charges.map((c) => {
     const it = c.item_id ? byItem.get(c.item_id) : undefined;
+    const isFood = c.category === "Food" || c.category === "Food Order";
     const baseLabel =
-      c.category === "Other" && c.other_description ? `${c.category} · ${c.other_description}` : c.category;
+      (c.category === "Other" || isFood) && c.other_description
+        ? `${c.category} · ${c.other_description}`
+        : c.category;
     // Negotiated Early/Late services print the existing discount pattern:
     // Standard → Discount → Net, on the same line (presentation only).
     const qty = num(c.quantity) || 1;
@@ -257,6 +265,16 @@ export function buildChargeLines(
       ? Number((num(c.standard_unit_price) * qty).toFixed(2))
       : amount;
     const discount = Math.max(0, Number((standardAmount - amount).toFixed(2)));
+    const rawRate = num((c as any).tax_rate);
+    const taxRate = rawRate > 1 ? rawRate / 100 : rawRate;
+    const taxAmount = roundMoney(num((c as any).tax_amount));
+    const sacCode = String((c as any).sac_code || (isFood ? FOOD_SAC : "")).trim();
+    const taxableAmount =
+      taxAmount > 0
+        ? (c as any).taxable_amount != null
+          ? roundMoney(num((c as any).taxable_amount))
+          : roundMoney(Math.max(0, amount - taxAmount))
+        : amount;
     return {
       label: discount > 0 ? `${baseLabel} (Negotiated)` : baseLabel,
       ...(discount > 0 ? { standardAmount, discount } : {}),
@@ -264,6 +282,10 @@ export function buildChargeLines(
       qty,
       amount,
       itemId: c.item_id ?? null,
+      sacCode,
+      taxRate,
+      taxableAmount,
+      taxAmount,
     };
   });
 }
@@ -294,16 +316,22 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
   const total = bookingAmount + chargesTotal;
   const paid = num(booking.advance_paid);
   const balance = total - paid;
+  const chargeLines = buildChargeLines(charges, items, roomLabels);
+  const chargeTaxes = roundMoney(chargeLines.reduce((s, c) => s + (c.taxAmount ?? 0), 0));
+  const chargesNetTotal = roundMoney(
+    chargeLines.reduce((s, c) => s + ((c.taxAmount ?? 0) > 0 ? (c.taxableAmount ?? c.amount) : c.amount), 0),
+  );
   const itemsTotal = pricing?.itemsTotal ?? Math.max(0, bookingAmount + discount - num((booking as any).taxes));
-  const taxes = pricing?.taxes ?? num((booking as any).taxes);
+  const stayTaxes = pricing?.taxes ?? num((booking as any).taxes);
+  const taxes = roundMoney(stayTaxes + chargeTaxes);
   // Authoritative discount = whatever the shared pricing engine resolved. This
   // covers the manual discount field AND an implicit discount derived from a
   // negotiated total override (override < computed items total). Never inferred
   // here — the PDF/document layer is presentation only.
   const effectiveDiscount = pricing ? pricing.discount : discount;
-  // Taxable includes post-stay charges so that Taxable + Tax = Total on the
-  // document, matching the booking-level arithmetic exactly.
-  const taxable = roundMoney(bookingAmount - taxes + chargesTotal);
+  // Taxable uses net-of-GST charge totals so Taxable + Tax = Total cleanly
+  // without folding 5% Food GST (SAC 996331) into room taxable value.
+  const taxable = roundMoney(bookingAmount - stayTaxes + chargesNetTotal);
 
 
   const roomLines = buildRoomLines(items, roomLabels);
@@ -330,7 +358,6 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
       : x.label,
     value: x.value, quantity: x.quantity, unit: x.unit,
   }));
-  const chargeLines = buildChargeLines(charges, items, roomLabels);
   const netFactor = booking.taxes_included ? 1 / (1 + taxRate) : 1;
   const netDiscount = roundMoney(effectiveDiscount * netFactor);
   const tableLines: InvoiceTableLine[] = roomLines.map((r) => {
@@ -354,10 +381,20 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
   tableLines.push(...extraLines.map((e) => ({
     description: e.label, sac: ACCOMMODATION_SAC, checkIn: "", checkOut: "", rooms: "",
     qty: e.quantity, unit: e.unit, rate: roundMoney(e.value * netFactor / e.quantity), amount: roundMoney(e.value * netFactor),
-  })), ...chargeLines.map((c) => ({
-    description: c.label, sac: "", checkIn: "", checkOut: "", rooms: c.room,
-    qty: c.qty, unit: "Units", rate: roundMoney(c.amount / c.qty), amount: c.amount,
-  })));
+  })), ...chargeLines.map((c) => {
+    const netAmount = (c.taxAmount ?? 0) > 0 ? (c.taxableAmount ?? c.amount) : c.amount;
+    return {
+      description: c.label,
+      sac: c.sacCode || "",
+      checkIn: "",
+      checkOut: "",
+      rooms: c.room,
+      qty: c.qty,
+      unit: "Units",
+      rate: roundMoney(netAmount / c.qty),
+      amount: roundMoney(netAmount),
+    };
+  }));
   // Negotiated or overridden stay totals are absorbed into the room lines so the
   // document never shows an artificial "adjustment" row. The folio total is
   // unchanged: room amounts are scaled proportionally and rates re-derived.
@@ -394,7 +431,29 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
     hotel: identity,
     guest: { name: booking.guest_name, phone: booking.phone ?? null, email: booking.email ?? null,
       company: billing?.company_name ?? null, gstin: billing?.gst_number ?? null, address: billing?.company_address ?? null },
-    taxLines: splitInvoiceGst(taxes, taxRate),
+    taxLines: (() => {
+      const baseTaxLines = splitInvoiceGst(stayTaxes, taxRate);
+      const sacBuckets = new Map<string, { sac: string; rate: number; tax: number }>();
+      for (const c of chargeLines) {
+        const amt = c.taxAmount ?? 0;
+        if (!(amt > 0)) continue;
+        const sac = c.sacCode || FOOD_SAC;
+        const r = c.taxRate || 0.05;
+        const key = `${sac}|${r}`;
+        const prev = sacBuckets.get(key);
+        if (prev) prev.tax = roundMoney(prev.tax + amt);
+        else sacBuckets.set(key, { sac, rate: r, tax: amt });
+      }
+      for (const b of sacBuckets.values()) {
+        const [cgst, sgst] = splitInvoiceGst(b.tax, b.rate);
+        const prefix = b.sac === FOOD_SAC ? `Food ` : "";
+        baseTaxLines.push(
+          { label: `${prefix}CGST · SAC ${b.sac}`, rate: cgst.rate, amount: cgst.amount },
+          { label: `${prefix}SGST · SAC ${b.sac}`, rate: sgst.rate, amount: sgst.amount },
+        );
+      }
+      return baseTaxLines;
+    })(),
     amountInWords: numberToWordsINR(total),
     tableLines,
     stay: {

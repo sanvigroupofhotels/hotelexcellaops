@@ -1,15 +1,18 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
+  ArrowLeft,
   CheckCircle2,
   Clock,
   Loader2,
   Lock,
   MessageCircle,
   Minus,
+  Phone,
   Plus,
+  RefreshCw,
   Search,
   ShoppingBag,
   UtensilsCrossed,
@@ -39,20 +42,35 @@ import { cn } from "@/lib/utils";
 type OrderFoodSearch = {
   property?: string;
   room?: string;
+  rooms?: string;
   ref?: string;
   name?: string;
   mobile?: string;
   source?: string;
+  token?: string;
 };
+
+export function foodCartStorageKey(propertyId: string): string {
+  return `excella_food_cart_${propertyId || DEFAULT_PROPERTY_ID}`;
+}
+
+function generateClientOrderUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `ord-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export const Route = createFileRoute("/order-food")({
   validateSearch: (search: Record<string, unknown>): OrderFoodSearch => ({
     property: typeof search.property === "string" ? search.property : undefined,
     room: typeof search.room === "string" ? search.room : undefined,
+    rooms: typeof search.rooms === "string" ? search.rooms : undefined,
     ref: typeof search.ref === "string" ? search.ref : undefined,
     name: typeof search.name === "string" ? search.name : undefined,
     mobile: typeof search.mobile === "string" ? search.mobile : undefined,
     source: typeof search.source === "string" ? search.source : undefined,
+    token: typeof search.token === "string" ? search.token : undefined,
   }),
   component: PublicOrderFoodPage,
   head: () => ({
@@ -87,8 +105,24 @@ function isNonVegType(t: string): boolean {
 function PublicOrderFoodPage() {
   const search = Route.useSearch();
   const propertyId = search.property?.trim() || DEFAULT_PROPERTY_ID;
-  const lockedRoom = search.room?.trim() || "";
+  const multiRooms = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (search.rooms ?? "")
+            .split(",")
+            .map((r) => r.trim())
+            .filter(Boolean),
+        ),
+      ),
+    [search.rooms],
+  );
+  const lockedRoom = multiRooms.length <= 1 ? (search.room?.trim() || "") : "";
   const isRoomLocked = Boolean(lockedRoom);
+  const cartKey = foodCartStorageKey(propertyId);
+  const submitLockRef = useRef(false);
+  const clientOrderIdRef = useRef<string>(generateClientOrderUuid());
+  const cartHydratedRef = useRef(false);
 
   const fetchMenu = useServerFn(getPublicFoodMenuFn);
   const submitOrder = useServerFn(createPublicFoodOrderFn);
@@ -110,7 +144,7 @@ function PublicOrderFoodPage() {
 
   const [guestName, setGuestName] = useState(search.name?.trim() || "");
   const [phone, setPhone] = useState(search.mobile?.trim() || "");
-  const [roomNumber, setRoomNumber] = useState(lockedRoom);
+  const [roomNumber, setRoomNumber] = useState(lockedRoom || multiRooms[0] || search.room?.trim() || "");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -143,8 +177,46 @@ function PublicOrderFoodPage() {
   }, [placedOrder]);
 
   useEffect(() => {
-    if (lockedRoom) setRoomNumber(lockedRoom);
-  }, [lockedRoom]);
+    if (lockedRoom) {
+      setRoomNumber(lockedRoom);
+    } else if (multiRooms.length > 0 && !multiRooms.includes(roomNumber)) {
+      setRoomNumber((search.room?.trim() && multiRooms.includes(search.room.trim())) ? search.room.trim() : multiRooms[0]);
+    }
+  }, [lockedRoom, multiRooms, search.room]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    cartHydratedRef.current = false;
+    try {
+      const raw = window.localStorage.getItem(cartKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          setCart(parsed);
+        }
+      }
+    } catch {
+      // Ignore corrupt cart storage
+    } finally {
+      cartHydratedRef.current = true;
+    }
+  }, [cartKey]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !cartHydratedRef.current) return;
+    const t = window.setTimeout(() => {
+      try {
+        if (Object.keys(cart).length === 0) {
+          window.localStorage.removeItem(cartKey);
+        } else {
+          window.localStorage.setItem(cartKey, JSON.stringify(cart));
+        }
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 200);
+    return () => window.clearTimeout(t);
+  }, [cart, cartKey]);
 
   useEffect(() => {
     const p = menuQ.data?.property;
@@ -274,6 +346,7 @@ function PublicOrderFoodPage() {
 
   async function handleSubmitOrder(e: React.FormEvent) {
     e.preventDefault();
+    if (submitLockRef.current || submitting) return;
     if (cartLines.length === 0) {
       toast.error("Please add at least one item to your cart.");
       return;
@@ -287,6 +360,7 @@ function PublicOrderFoodPage() {
       toast.error(phoneErr);
       return;
     }
+    submitLockRef.current = true;
     setSubmitting(true);
     try {
       const src: "order_food" | "portal" | "qr" =
@@ -300,6 +374,7 @@ function PublicOrderFoodPage() {
           notes: notes.trim() || null,
           source: src,
           booking_reference: search.ref?.trim() || null,
+          external_order_id: clientOrderIdRef.current,
           items: cartLines.map((c) => ({
             menu_item_id: c.item.id,
             quantity: c.qty,
@@ -322,14 +397,16 @@ function PublicOrderFoodPage() {
         cancelled: created.status === "cancelled",
       });
       setCart({});
+      if (typeof window !== "undefined") {
+        try { window.localStorage.removeItem(cartKey); } catch {}
+      }
+      clientOrderIdRef.current = generateClientOrderUuid();
       setCheckoutOpen(false);
       toast.success(`Order #${(res as any).order.order_reference} sent to reception & kitchen!`);
-      if ((res as any).guestWhatsappUrl) {
-        window.open((res as any).guestWhatsappUrl, "_blank", "noopener,noreferrer");
-      }
     } catch (err: any) {
       toast.error(err?.message || "Could not place food order");
     } finally {
+      submitLockRef.current = false;
       setSubmitting(false);
     }
   }
@@ -359,6 +436,42 @@ function PublicOrderFoodPage() {
       <div className="min-h-screen bg-background flex flex-col items-center justify-center gap-3 p-6">
         <Loader2 className="h-7 w-7 animate-spin text-gold" />
         <p className="text-xs uppercase tracking-[0.22em] text-muted-foreground">Loading Dining Menu</p>
+      </div>
+    );
+  }
+
+  if (menuQ.isError) {
+    const fallbackTel = menuQ.data?.property?.phone || "";
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center p-6">
+        <div className="luxe-card rounded-2xl max-w-md w-full p-6 text-center space-y-4">
+          <div className="mx-auto h-12 w-12 rounded-full bg-rose-500/15 border border-rose-500/40 flex items-center justify-center">
+            <XCircle className="h-6 w-6 text-rose-400" />
+          </div>
+          <div className="space-y-1">
+            <h1 className="font-display text-xl">Unable to Load Dining Menu</h1>
+            <p className="text-xs text-muted-foreground">
+              We had trouble reaching the kitchen menu due to a network drop. Please try again.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => void menuQ.refetch()}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-lg gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal"
+            >
+              <RefreshCw className="h-4 w-4" /> Retry Loading Menu
+            </button>
+            {fallbackTel && (
+              <a
+                href={`tel:${fallbackTel}`}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 py-2.5 text-xs font-medium hover:bg-muted/50"
+              >
+                <Phone className="h-3.5 w-3.5" /> Call Reception ({fallbackTel})
+              </a>
+            )}
+          </div>
+        </div>
       </div>
     );
   }
@@ -479,8 +592,35 @@ function PublicOrderFoodPage() {
                 rel="noopener noreferrer"
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal"
               >
-                <MessageCircle className="h-4 w-4" /> Send Copy on WhatsApp
+                <MessageCircle className="h-4 w-4" /> Send to Reception (WhatsApp)
               </a>
+            )}
+            {prop?.phone && (
+              <a
+                href={`tel:${prop.phone}`}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-xs font-medium hover:bg-muted/50"
+              >
+                <Phone className="h-3.5 w-3.5 text-gold" /> Call Reception
+              </a>
+            )}
+            {search.source === "portal" && (
+              search.token ? (
+                <Link
+                  to="/portal/$token"
+                  params={{ token: search.token }}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-gold/40 bg-gold-soft px-4 py-2 text-xs font-medium text-gold"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" /> Back to Guest Portal
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => window.history.back()}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-gold/40 bg-gold-soft px-4 py-2 text-xs font-medium text-gold"
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" /> Back to Guest Portal
+                </button>
+              )
             )}
             <button
               type="button"
@@ -505,6 +645,27 @@ function PublicOrderFoodPage() {
         <div className="max-w-4xl mx-auto px-4 py-3 space-y-3">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0">
+              {search.source === "portal" && (
+                search.token ? (
+                  <Link
+                    to="/portal/$token"
+                    params={{ token: search.token }}
+                    title="Back to Guest Portal"
+                    className="rounded-lg border border-border bg-card/80 p-2 text-muted-foreground hover:text-foreground shrink-0"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </Link>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => window.history.back()}
+                    title="Back to Guest Portal"
+                    className="rounded-lg border border-border bg-card/80 p-2 text-muted-foreground hover:text-foreground shrink-0"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
+                )
+              )}
               {prop?.logoUrl ? (
                 <img src={prop.logoUrl} alt={prop.name} className="h-9 w-auto max-w-[90px] object-contain" />
               ) : (
@@ -519,12 +680,24 @@ function PublicOrderFoodPage() {
                 </p>
               </div>
             </div>
-            {(lockedRoom || roomNumber) && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-gold/40 bg-gold-soft px-2.5 py-1 text-xs font-medium text-gold shrink-0">
-                {isRoomLocked && <Lock className="h-3 w-3" />}
-                Room {lockedRoom || roomNumber}
-              </span>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {prop?.phone && (
+                <a
+                  href={`tel:${prop.phone}`}
+                  title="Call Reception"
+                  className="inline-flex items-center gap-1 rounded-full border border-border bg-card/80 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <Phone className="h-3 w-3 text-gold" />
+                  <span className="hidden sm:inline">Reception</span>
+                </a>
+              )}
+              {(lockedRoom || roomNumber) && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-gold/40 bg-gold-soft px-2.5 py-1 text-xs font-medium text-gold shrink-0">
+                  {isRoomLocked && <Lock className="h-3 w-3" />}
+                  Room {lockedRoom || roomNumber}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -866,21 +1039,44 @@ function PublicOrderFoodPage() {
                 />
               </label>
 
-              <label className="block space-y-1">
+              <div className="space-y-1">
                 <span className="text-[11px] uppercase tracking-wider text-muted-foreground flex items-center gap-1">
                   Room Number {isRoomLocked && <Lock className="h-3 w-3 text-gold" />}
                 </span>
-                <input
-                  value={lockedRoom || roomNumber}
-                  readOnly={isRoomLocked}
-                  onChange={(e) => { if (!isRoomLocked) setRoomNumber(e.target.value); }}
-                  placeholder="e.g. 204 (or Walk-in)"
-                  className={cn(
-                    "w-full rounded-md border border-border px-3 py-2 text-sm",
-                    isRoomLocked ? "bg-muted/50 text-gold font-medium cursor-not-allowed" : "bg-input/60",
-                  )}
-                />
-              </label>
+                {multiRooms.length > 1 ? (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {multiRooms.map((rn) => {
+                      const active = (roomNumber || multiRooms[0]) === rn;
+                      return (
+                        <button
+                          key={rn}
+                          type="button"
+                          onClick={() => setRoomNumber(rn)}
+                          className={cn(
+                            "rounded-full px-3 py-1 text-xs font-medium border transition",
+                            active
+                              ? "border-gold bg-gold-soft text-gold"
+                              : "border-border bg-input/60 text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          Room {rn}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <input
+                    value={lockedRoom || roomNumber}
+                    readOnly={isRoomLocked}
+                    onChange={(e) => { if (!isRoomLocked) setRoomNumber(e.target.value); }}
+                    placeholder="e.g. 204 (or Walk-in)"
+                    className={cn(
+                      "w-full rounded-md border border-border px-3 py-2 text-sm",
+                      isRoomLocked ? "bg-muted/50 text-gold font-medium cursor-not-allowed" : "bg-input/60",
+                    )}
+                  />
+                )}
+              </div>
             </div>
 
             <div className="space-y-1">
@@ -904,8 +1100,8 @@ function PublicOrderFoodPage() {
               disabled={submitting || cartLines.length === 0}
               className="w-full inline-flex items-center justify-center gap-2 rounded-lg gold-gradient px-4 py-3 text-sm font-semibold text-charcoal disabled:opacity-50"
             >
-              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageCircle className="h-4 w-4" />}
-              Send Order via WhatsApp · {inr(totals.total)}
+              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+              {submitting ? "Placing Order…" : `Place Order · ${inr(totals.total)}`}
             </button>
           </form>
         </div>

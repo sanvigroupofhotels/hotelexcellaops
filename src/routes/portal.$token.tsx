@@ -440,6 +440,7 @@ function GuestPortal() {
             bookingReference={b.reference}
             guestName={b.guestName}
             roomNumber={b.roomNumber}
+            roomNumbers={(b as any).roomNumbers}
             phone={b.phone}
             propertyId={b.propertyId}
             propertyName={b.property?.name ?? (b as any).propertyName}
@@ -781,6 +782,7 @@ function OrderFoodCard({
   bookingReference,
   guestName,
   roomNumber,
+  roomNumbers,
   phone,
   propertyId,
   propertyName,
@@ -789,6 +791,7 @@ function OrderFoodCard({
   bookingReference?: string;
   guestName?: string;
   roomNumber?: string;
+  roomNumbers?: string[];
   phone?: string;
   propertyId?: string | null;
   propertyName?: string | null;
@@ -804,12 +807,17 @@ function OrderFoodCard({
     refetchInterval: 30_000,
   });
 
+  const normalizedRooms = (roomNumbers ?? []).map((r) => String(r).trim()).filter(Boolean);
+  const primaryRoom = (roomNumber || normalizedRooms[0] || "").trim();
+
   const params = new URLSearchParams();
   params.set("property", propertyId || cfg.id);
   params.set("source", "portal");
+  if (token) params.set("token", token);
   if (bookingReference) params.set("ref", bookingReference);
   if (guestName) params.set("name", guestName);
-  if (roomNumber) params.set("room", roomNumber);
+  if (primaryRoom) params.set("room", primaryRoom);
+  if (normalizedRooms.length > 1) params.set("rooms", normalizedRooms.join(","));
   if (phone) params.set("mobile", phone);
   const qs = params.toString();
   const href = `/order-food?${qs}`;

@@ -441,11 +441,18 @@ function ChargeFormBody({
           })),
         });
       }
+      const isFoodCategory = category === "Food" || category === "Food Order";
+      const lineGross = Number((effQuantity * unitPrice).toFixed(2));
+      const foodTaxable = isFoodCategory ? Number((lineGross / 1.05).toFixed(2)) : null;
+      const foodTax = isFoodCategory && foodTaxable != null ? Number((lineGross - foodTaxable).toFixed(2)) : 0;
       const base = {
         booking_id: bookingId,
         category,
         other_description: category === "Other" ? otherDesc : null,
         quantity: effQuantity, unit_price: unitPrice,
+        ...(isFoodCategory
+          ? { sac_code: "996331", tax_rate: 0.05, taxable_amount: foodTaxable, tax_amount: foodTax }
+          : {}),
         added_by: addedBy || null,
         occurred_at: new Date(occurredAt).toISOString(),
         notes: isExtraAdultCategory

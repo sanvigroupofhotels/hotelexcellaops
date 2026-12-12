@@ -121,6 +121,7 @@ export interface VendorSettlementSummary {
   totalOrders: number;
   totalKots: number;
   unsettledKots: FoodOrderKotRow[];
+  inFlightUnsettledCount?: number;
   grossSales: number;
   vendorPayableTotal: number;
   hotelMarginEarned: number;
@@ -799,7 +800,7 @@ export function planMenuCsvUpsert(opts: {
 
 /**
  * Aggregate per-kitchen revenue, hotel margin, and unsettled payables for Third-Party kitchens.
- * Ignores cancelled KOTs and tracks unsettled KOTs separately to prevent double payouts.
+ * Delivered-Only Gate: only `status === "delivered"` KOTs without `settlement_id` are settleable.
  */
 export function buildVendorSettlementSummary(
   kitchens: ReadonlyArray<KitchenRow>,
@@ -811,7 +812,10 @@ export function buildVendorSettlementSummary(
   return thirdPartyKitchens.map((kitchen) => {
     const activeKots = kots.filter((k) => k.kitchen_id === kitchen.id && k.status !== "cancelled");
     const uniqueOrders = new Set(activeKots.map((k) => k.order_id));
-    const unsettledKots = activeKots.filter((k) => !k.settlement_id);
+    const unsettledKots = activeKots.filter((k) => !k.settlement_id && k.status === "delivered");
+    const inFlightUnsettledCount = activeKots.filter(
+      (k) => !k.settlement_id && k.status !== "delivered",
+    ).length;
     const kitchenSettlements = settlements.filter((s) => s.kitchen_id === kitchen.id);
 
     const grossSales = Math.round(
@@ -839,6 +843,7 @@ export function buildVendorSettlementSummary(
       totalOrders: uniqueOrders.size,
       totalKots: activeKots.length,
       unsettledKots,
+      inFlightUnsettledCount,
       grossSales,
       vendorPayableTotal,
       hotelMarginEarned,
@@ -848,6 +853,24 @@ export function buildVendorSettlementSummary(
       unsettledMargin,
     };
   });
+}
+
+export interface KotElapsedSla {
+  minutes: number;
+  label: string;
+  tier: "ok" | "warn" | "critical";
+}
+
+/** Elapsed prep/delivery SLA helper (<15m green, 15-30m amber, >30m red). */
+export function getKotElapsedSla(createdAtIso: string, nowMs: number = Date.now()): KotElapsedSla {
+  const createdMs = new Date(createdAtIso).getTime();
+  const mins = Number.isFinite(createdMs) ? Math.max(0, Math.floor((nowMs - createdMs) / 60_000)) : 0;
+  const tier: KotElapsedSla["tier"] = mins > 30 ? "critical" : mins >= 15 ? "warn" : "ok";
+  return {
+    minutes: mins,
+    label: mins < 1 ? "Just now" : `${mins}m ago`,
+    tier,
+  };
 }
 
 export const GUEST_CANCEL_WINDOW_SECONDS = 120;

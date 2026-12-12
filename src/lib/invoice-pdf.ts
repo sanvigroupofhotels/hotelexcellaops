@@ -95,7 +95,10 @@ export function renderInvoicePdf(m: InvoiceDocModel): jsPDF {
     const folded = foldChargeTail(m.chargeLines, 3);
     const head = m.tableLines.slice(0, m.roomLines.length + m.extraLines.length);
     const adjustment = m.tableLines.slice(m.roomLines.length + m.extraLines.length + m.chargeLines.length);
-    rows = [...head, ...folded.map((c) => ({ description: c.label, sac: "", checkIn: "", checkOut: "", rooms: c.room, qty: c.qty, unit: "Units", rate: c.amount / c.qty, amount: c.amount })), ...adjustment];
+    rows = [...head, ...folded.map((c) => {
+      const net = (c.taxAmount ?? 0) > 0 ? (c.taxableAmount ?? c.amount) : c.amount;
+      return { description: c.label, sac: c.sacCode || "", checkIn: "", checkOut: "", rooms: c.room, qty: c.qty, unit: "Units", rate: net / c.qty, amount: net };
+    }), ...adjustment];
   }
   header();
   rows.forEach((r, index) => {
