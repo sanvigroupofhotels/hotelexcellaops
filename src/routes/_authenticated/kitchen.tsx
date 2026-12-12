@@ -6,13 +6,13 @@ import {
   CheckCircle2,
   ChefHat,
   Clock,
+  Copy,
   Flame,
   Loader2,
   MessageCircle,
   Minus,
   Pencil,
   Plus,
-  Printer,
   Trash2,
   UtensilsCrossed,
   Volume2,
@@ -24,7 +24,7 @@ import { useActivePropertyId } from "@/context/property-context";
 import { useAssignedKitchenId, useUserRole } from "@/hooks/use-role";
 import { supabase } from "@/integrations/supabase/client";
 import { getPropertyDisplayName } from "@/lib/property-domain";
-import type { KotStatus } from "@/lib/food-ordering-core";
+import { buildKitchenKotMessage, type KotStatus } from "@/lib/food-ordering-core";
 import { adjustKotItemsFn, getKotGuestWhatsAppLinkFn } from "@/lib/food-ordering.functions";
 import {
   listKitchenKots,
@@ -32,13 +32,6 @@ import {
   updateKotStatus,
   type KitchenKotWithItems,
 } from "@/lib/food-ordering-api";
-import {
-  KotThermalPrintPortal,
-  readPreferredThermalWidth,
-  savePreferredThermalWidth,
-  type KotThermalPrintPayload,
-  type ThermalPaperWidth,
-} from "@/components/kitchen/kot-thermal-receipt";
 import { cn } from "@/lib/utils";
 import { FloatingFaceKioskButton } from "@/components/floating-face-kiosk-button";
 
@@ -101,8 +94,6 @@ function KitchenQueuePage() {
   const [selectedKitchenId, setSelectedKitchenId] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<"active" | "completed" | "all">("active");
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [paperWidth, setPaperWidth] = useState<ThermalPaperWidth>(() => readPreferredThermalWidth());
-  const [printPayload, setPrintPayload] = useState<KotThermalPrintPayload | null>(null);
   const [notifyingKotId, setNotifyingKotId] = useState<string | null>(null);
   const [editingKotId, setEditingKotId] = useState<string | null>(null);
   const [itemQtyDraft, setItemQtyDraft] = useState<Record<string, number>>({});
@@ -257,26 +248,6 @@ function KitchenQueuePage() {
           </div>
 
           <div className="flex items-center gap-2">
-            <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-[11px]">
-              {(["80mm", "58mm"] as const).map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() => {
-                    setPaperWidth(w);
-                    savePreferredThermalWidth(w);
-                  }}
-                  className={cn(
-                    "px-2.5 py-1.5 rounded-md transition",
-                    paperWidth === w ? "bg-gold-soft text-gold font-medium" : "text-muted-foreground hover:text-foreground",
-                  )}
-                  title={`Thermal receipt paper width: ${w}`}
-                >
-                  {w} KOT
-                </button>
-              ))}
-            </div>
-
             <button
               type="button"
               onClick={() => {
@@ -502,17 +473,34 @@ function KitchenQueuePage() {
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       <button
                         type="button"
-                        onClick={() =>
-                          setPrintPayload({
-                            kot,
+                        onClick={async () => {
+                          const msg = buildKitchenKotMessage({
                             hotelName: getPropertyDisplayName(kot.property_id),
-                            paperWidth,
-                            copyType: "vendor",
-                          })
-                        }
+                            kitchenName: kot.kitchen?.name || "Kitchen",
+                            kitchenType: kot.kitchen?.kitchen_type || "in_house",
+                            kotReference: kot.kot_reference,
+                            orderReference: kot.order_reference,
+                            roomNumber: kot.room_number,
+                            guestName: kot.guest_name,
+                            orderTime: new Date(kot.created_at).toLocaleTimeString("en-IN", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            }),
+                            notes: kot.order_notes,
+                            items: kot.items.map((it) => ({
+                              quantity: it.quantity,
+                              item_name: it.item_name,
+                              vendor_line_total: it.vendor_line_total,
+                              notes: it.notes,
+                            })),
+                            vendorTotal: kot.vendor_total,
+                          });
+                          await navigator.clipboard?.writeText(msg).catch(() => {});
+                          toast.success(`Copied KOT ${kot.kot_reference}`);
+                        }}
                         className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium hover:border-gold/50"
                       >
-                        <Printer className="h-3.5 w-3.5 text-gold" /> Print KOT ({paperWidth})
+                        <Copy className="h-3.5 w-3.5 text-gold" /> Copy KOT
                       </button>
 
                       {(kot.status === "preparing" || kot.status === "ready") &&
@@ -547,7 +535,6 @@ function KitchenQueuePage() {
         )}
       </div>
 
-      <KotThermalPrintPortal payload={printPayload} onDone={() => setPrintPayload(null)} />
       <FloatingFaceKioskButton />
     </div>
   );

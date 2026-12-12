@@ -40,7 +40,10 @@ export const createPublicFoodOrderSchema = z.object({
   phone: z.string().trim().min(8).max(20),
   room_number: z.string().trim().max(24).optional().nullable(),
   notes: z.string().trim().max(400).optional().nullable(),
-  source: z.enum(["order_food", "portal", "qr", "website", "whatsapp"]).optional().default("order_food"),
+  source: z
+    .enum(["order_food", "portal", "qr", "website", "whatsapp", "reception", "copilot"])
+    .optional()
+    .default("order_food"),
   booking_reference: z.string().trim().max(40).optional().nullable(),
   external_order_id: z.string().trim().max(120).optional().nullable(),
   items: z

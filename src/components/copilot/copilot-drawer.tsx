@@ -108,6 +108,7 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
     housekeeping_status: "Housekeeping Update",
     cancel_booking: op.kind === "cancel_booking" && op.isNoShow ? "Mark No-Show" : "Cancel Booking",
     whatsapp_share: "WhatsApp Dispatch",
+    food_order: "Food Order",
   };
   const title = titles[op.kind];
   const selectedShift = op.kind === "room_shift" ? op.options.find((o) => o.id === shiftRoomId) : undefined;
@@ -272,6 +273,23 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
         </div>
         <div className="rounded-md bg-secondary/40 p-2 text-xs text-muted-foreground line-clamp-3 whitespace-pre-line">{op.messagePreview}</div>
       </>)}
+      {op.kind === "food_order" && (<>
+        <div className="space-y-1 rounded-md border border-border/60 bg-secondary/20 p-2 text-xs">
+          {op.items.map((it) => (
+            <div key={it.menuItemId} className="flex items-center justify-between gap-2">
+              <span className="truncate">
+                {it.quantity}× {it.name}{" "}
+                <span className="text-[10px] text-muted-foreground">({it.kitchenName})</span>
+              </span>
+              <span className="tabular-nums">{inr(it.guestPrice * it.quantity)}</span>
+            </div>
+          ))}
+        </div>
+        <div className="text-xs text-muted-foreground">
+          Subtotal {inr(op.subtotal)} + 5% Food GST {inr(op.taxes)} · Splits into {op.kotsCount} KOT{op.kotsCount === 1 ? "" : "s"}
+        </div>
+        <div className="font-semibold text-gold">Total {inr(op.total)}</div>
+      </>)}
       {done ? (
         op.bookingId ? (
           <Link to="/bookings/$id" params={{ id: op.bookingId }} onClick={onOpen} className="inline-block text-primary underline text-sm">Open booking</Link>
@@ -347,6 +365,11 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
           {op.kind === "whatsapp_share" && (
             <Button size="sm" disabled={busy} onClick={() => run({})}>
               {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Open WhatsApp
+            </Button>
+          )}
+          {op.kind === "food_order" && (
+            <Button size="sm" disabled={busy} onClick={() => run({})}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm Food Order &amp; Post to Folio
             </Button>
           )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>Cancel</Button>

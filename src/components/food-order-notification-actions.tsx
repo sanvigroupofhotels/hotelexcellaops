@@ -1,16 +1,22 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChefHat, CheckCircle2, MessageCircle, Receipt, Send, Loader2 } from "lucide-react";
+import { ChefHat, CheckCircle2, MessageCircle, Receipt, Send, Loader2, Search } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 import { useUserRole } from "@/hooks/use-role";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   buildGuestOrderStatusWhatsAppLink,
   buildGuestOrderStatusWhatsAppMessage,
   buildKitchenKotMessage,
-  buildKitchenWhatsAppLink,
+  buildKitchenKotWhatsAppLink,
 } from "@/lib/food-ordering-core";
 import {
   getFoodOrderWithKots,
@@ -18,6 +24,15 @@ import {
   markKotSentToKitchen,
   postFoodOrderToFolio,
 } from "@/lib/food-ordering-api";
+import { cn } from "@/lib/utils";
+
+type FolioLinkBookingOption = {
+  id: string;
+  booking_reference: string;
+  guest_name: string;
+  status: string;
+  room_number: string | null;
+};
 
 export function FoodOrderNotificationActions({
   orderId,
@@ -33,7 +48,8 @@ export function FoodOrderNotificationActions({
   const { isKitchen } = useUserRole();
   const [busyKotId, setBusyKotId] = useState<string | null>(null);
   const [postingFolio, setPostingFolio] = useState(false);
-  const [pickingBooking, setPickingBooking] = useState(false);
+  const [linkDialogOpen, setLinkDialogOpen] = useState(false);
+  const [bookingFilter, setBookingFilter] = useState("");
   const [selectedBookingId, setSelectedBookingId] = useState("");
 
   const orderQ = useQuery({
@@ -45,25 +61,51 @@ export function FoodOrderNotificationActions({
 
   const activeBookingsQ = useQuery({
     queryKey: ["food-order-active-bookings", orderQ.data?.property_id ?? propertyId],
-    enabled: pickingBooking && !isKitchen,
-    queryFn: async () => {
+    enabled: linkDialogOpen && !isKitchen,
+    queryFn: async (): Promise<FolioLinkBookingOption[]> => {
       const pid = orderQ.data?.property_id || propertyId || "hotel-excella";
-      const { data } = await supabase
-        .from("bookings" as any)
-        .select("id,booking_reference,guest_name,status")
-        .eq("property_id", pid)
-        .in("status", ["Checked-In", "Confirmed"])
-        .is("deleted_at", null)
-        .order("check_in", { ascending: false })
-        .limit(40);
-      return (data ?? []) as unknown as Array<{
-        id: string;
-        booking_reference: string;
-        guest_name: string;
-        status: string;
-      }>;
+      const [{ data: bkRows }, { data: itemRows }, { data: roomRows }] = await Promise.all([
+        supabase
+          .from("bookings" as any)
+          .select("id,booking_reference,guest_name,status")
+          .eq("property_id", pid)
+          .in("status", ["Checked-In", "Confirmed"])
+          .is("deleted_at", null)
+          .order("check_in", { ascending: false })
+          .limit(50),
+        supabase
+          .from("booking_items" as any)
+          .select("booking_id,assigned_room_id")
+          .in("item_status", ["Checked-In", "Confirmed"]),
+        supabase.from("rooms" as any).select("id,room_number").eq("property_id", pid),
+      ]);
+      const roomById = new Map<string, string>(
+        ((roomRows ?? []) as any[]).map((r) => [r.id, String(r.room_number)]),
+      );
+      const roomByBooking = new Map<string, string>();
+      for (const it of (itemRows ?? []) as any[]) {
+        if (!it.assigned_room_id) continue;
+        const rn = roomById.get(it.assigned_room_id);
+        if (rn && !roomByBooking.has(it.booking_id)) roomByBooking.set(it.booking_id, rn);
+      }
+      return ((bkRows ?? []) as any[]).map((b) => ({
+        id: b.id,
+        booking_reference: b.booking_reference ?? b.id.slice(0, 8),
+        guest_name: b.guest_name ?? "Guest",
+        status: b.status,
+        room_number: roomByBooking.get(b.id) ?? null,
+      }));
     },
   });
+
+  const filteredBookings = useMemo(() => {
+    const q = bookingFilter.trim().toLowerCase();
+    const list = activeBookingsQ.data ?? [];
+    if (!q) return list;
+    return list.filter((b) =>
+      `${b.room_number ?? ""} ${b.guest_name} ${b.booking_reference} ${b.status}`.toLowerCase().includes(q),
+    );
+  }, [activeBookingsQ.data, bookingFilter]);
 
   if (isKitchen || !orderQ.data) return null;
   const order = orderQ.data;
@@ -98,6 +140,10 @@ export function FoodOrderNotificationActions({
           orderReference: order.order_reference,
           roomNumber: order.room_number,
           guestName: order.guest_name,
+          orderTime: new Date(order.created_at).toLocaleTimeString("en-IN", {
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
           notes: order.notes,
           items: kot.items.map((it) => ({
             quantity: it.quantity,
@@ -107,7 +153,7 @@ export function FoodOrderNotificationActions({
           })),
           vendorTotal: kot.vendor_total,
         });
-        window.open(buildKitchenWhatsAppLink(kitchenPhone, msg), "_blank", "noopener,noreferrer");
+        window.open(buildKitchenKotWhatsAppLink(kitchenPhone, msg), "_blank", "noopener,noreferrer");
         toast.success(`Dispatched KOT ${kot.kot_reference} to ${kitchenName}`);
       } else {
         toast.success(`Marked KOT ${kot.kot_reference} sent (${kitchenName} has no WhatsApp number configured)`);
@@ -124,7 +170,9 @@ export function FoodOrderNotificationActions({
     e.stopPropagation();
     const targetBooking = bookingIdOverride || order.booking_id;
     if (!targetBooking) {
-      setPickingBooking((v) => !v);
+      setBookingFilter(order.room_number ?? "");
+      setSelectedBookingId("");
+      setLinkDialogOpen(true);
       return;
     }
     setPostingFolio(true);
@@ -134,7 +182,7 @@ export function FoodOrderNotificationActions({
         bookingId: targetBooking,
         addedBy: actorName,
       });
-      setPickingBooking(false);
+      setLinkDialogOpen(false);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["food-order-detail", orderId] }),
         qc.invalidateQueries({ queryKey: ["food-orders"] }),
@@ -270,30 +318,90 @@ export function FoodOrderNotificationActions({
             })}
       </div>
 
-      {pickingBooking && !order.folio_charge_id && (
-        <div className="flex items-center gap-1.5 rounded-md border border-border bg-card/80 p-1.5">
-          <select
-            value={selectedBookingId}
-            onChange={(e) => setSelectedBookingId(e.target.value)}
-            className="flex-1 bg-input/60 border border-border rounded px-2 py-1 text-[11px]"
-          >
-            <option value="">Select checked-in / confirmed booking…</option>
-            {(activeBookingsQ.data ?? []).map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.booking_reference} · {b.guest_name} ({b.status})
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            disabled={!selectedBookingId || postingFolio}
-            onClick={(e) => handlePostFolio(e, selectedBookingId)}
-            className="rounded bg-gold-soft border border-gold/40 px-2 py-1 text-[10px] font-medium text-gold disabled:opacity-40"
-          >
-            Post
-          </button>
-        </div>
-      )}
+      {/* Clean Searchable Folio Link Dialog */}
+      <Dialog open={linkDialogOpen} onOpenChange={(o) => { if (!o) setLinkDialogOpen(false); }}>
+        <DialogContent
+          className="max-w-md max-h-[88vh] overflow-y-auto"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle className="font-display text-base">
+              Link Food Order #{order.order_reference} (₹{Math.round(order.total)}) to Room Folio
+            </DialogTitle>
+          </DialogHeader>
+
+          <div className="space-y-3 text-xs">
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                value={bookingFilter}
+                onChange={(e) => setBookingFilter(e.target.value)}
+                placeholder="Search Room #, Guest Name, or Booking Ref…"
+                className="w-full rounded-md border border-border bg-input/60 pl-8 pr-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="max-h-60 overflow-y-auto rounded-lg border border-border divide-y divide-border/50">
+              {activeBookingsQ.isLoading ? (
+                <div className="p-6 flex justify-center">
+                  <Loader2 className="h-4 w-4 animate-spin text-gold" />
+                </div>
+              ) : filteredBookings.length === 0 ? (
+                <div className="p-6 text-center text-muted-foreground">No matching Checked-In or Confirmed stays found.</div>
+              ) : (
+                filteredBookings.map((b) => {
+                  const selected = selectedBookingId === b.id;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedBookingId(b.id);
+                      }}
+                      className={cn(
+                        "w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 transition",
+                        selected ? "bg-gold-soft/40 text-gold" : "hover:bg-muted/30",
+                      )}
+                    >
+                      <span>
+                        <b>{b.room_number ? `Room ${b.room_number}` : "Unassigned"}</b> · {b.guest_name} · {b.status} ·{" "}
+                        <span className="font-mono text-[11px]">{b.booking_reference}</span>
+                      </span>
+                      {selected && <CheckCircle2 className="h-4 w-4 shrink-0 text-gold" />}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLinkDialogOpen(false);
+                }}
+                className="rounded-md border border-border bg-card px-3 py-2 text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!selectedBookingId || postingFolio}
+                onClick={(e) => handlePostFolio(e, selectedBookingId)}
+                className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-3.5 py-2 text-xs font-semibold text-charcoal disabled:opacity-50"
+              >
+                {postingFolio && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Link & Post ₹{Math.round(order.total)} to Folio
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

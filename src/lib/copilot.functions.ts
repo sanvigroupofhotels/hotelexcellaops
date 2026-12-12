@@ -198,7 +198,14 @@ export type CopilotOp =
   | { kind: "security_deposit_op"; target?: string | null; action?: "refund" | "claim" | null; amount?: number | null; mode?: string | null; reason?: string | null }
   | { kind: "housekeeping_status"; room_number?: string | null; status?: "Clean" | "Dirty" | "Under Maintenance" | null }
   | { kind: "cancel_booking"; target?: string | null; reason?: string | null; is_no_show?: boolean | null }
-  | { kind: "whatsapp_share"; target?: string | null; share_type?: "invoice" | "payment_link" | "confirmation" | null; amount?: number | null };
+  | { kind: "whatsapp_share"; target?: string | null; share_type?: "invoice" | "payment_link" | "confirmation" | null; amount?: number | null }
+  | {
+      kind: "food_order";
+      target?: string | null;
+      room_number?: string | null;
+      items: Array<{ name: string; quantity: number }>;
+      notes?: string | null;
+    };
 
 export function normalizeCopilotDocType(raw: unknown): CopilotDocType {
   const s = String(raw ?? "").trim().toLowerCase();
@@ -332,6 +339,23 @@ export function parseCopilotOpFromModel(
         amount: Number(o.amount) > 0 ? Math.round(Number(o.amount)) : null,
       };
     }
+    case "food_order": {
+      const rawItems = Array.isArray(o.items) ? o.items : [];
+      const items = rawItems
+        .map((it: any) => ({
+          name: String(it?.name ?? it?.item ?? "").trim().slice(0, 120),
+          quantity: Math.max(1, Math.min(50, Math.floor(Number(it?.quantity ?? it?.qty ?? 1) || 1))),
+        }))
+        .filter((it) => it.name.length > 0);
+      const roomNum = str(o.room_number ?? o.room, 24);
+      return {
+        kind: "food_order",
+        target: str(o.target) ?? (roomNum ? `Room ${roomNum}` : null),
+        room_number: roomNum,
+        items,
+        notes: str(o.notes, 300),
+      };
+    }
     default:
       return null;
   }
@@ -381,6 +405,8 @@ Decide intent:
   op fields: target, reason (string or null), is_no_show (boolean).
 - "whatsapp_share": share invoice, portal link, confirmation, or payment link on WhatsApp (e.g. "Send invoice to Ravi on WhatsApp", "Share payment link for ₹3,000 with guest").
   op fields: target, share_type ("invoice"|"payment_link"|"confirmation"), amount (number or null).
+- "food_order": order food items from the property dining menu for a guest/room (e.g. "Order 2 chicken biryani and 1 tea for room 204").
+  op fields: room_number (string or null), target (e.g. "Room 204" or guest name/mobile; null = active booking), items (array of {name: string, quantity: integer}), notes (string or null).
 - "create" for new bookings. Before creating, if this guest was just booked in this chat, prefer update.
 - "chat" for anything else.
 
@@ -438,7 +464,7 @@ Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}
 Current draft so far: ${JSON.stringify(data.draft ?? {})}. Merge new info into it; later messages override earlier values.
 If all required fields are present, reply with a one-line summary and say "Tap Confirm to create."
 For any state-modifying operation, reply briefly explaining what the preview card is ready for.
-Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"guest_id_doc"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, legs, security_deposit, advance_paid, advance_mode, address, doc_type, doc_number, doc_side}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
+Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"guest_id_doc"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"food_order"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, legs, security_deposit, advance_paid, advance_mode, address, doc_type, doc_number, doc_side}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
 }
 
 /**

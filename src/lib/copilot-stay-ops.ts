@@ -48,6 +48,13 @@ import { createPaymentLink } from "@/lib/payment-links.functions";
 import { getActivePropertyIdSnapshot } from "@/context/property-context";
 import { supabase } from "@/integrations/supabase/client";
 import {
+  computeGuestFoodTotals,
+  DEFAULT_FOOD_GST_RATE,
+  type KitchenRow,
+  type MenuItemRow,
+} from "@/lib/food-ordering-core";
+import { listKitchens, listMenuItems } from "@/lib/food-ordering-api";
+import {
   verifyCopilotPaymentScreenshot,
   type CopilotPaymentVerificationResult,
 } from "@/lib/copilot-payment-verification";
@@ -199,6 +206,29 @@ export type CopilotStayOp =
       portalUrl: string;
       waUrl: string;
       messagePreview: string;
+    }
+  | {
+      kind: "food_order";
+      bookingId: string;
+      propertyId: string;
+      bookingReference: string | null;
+      label: string;
+      guest_name: string;
+      room_number: string;
+      phone: string;
+      items: Array<{
+        menuItemId: string;
+        name: string;
+        quantity: number;
+        guestPrice: number;
+        kitchenId: string;
+        kitchenName: string;
+      }>;
+      subtotal: number;
+      taxes: number;
+      total: number;
+      kotsCount: number;
+      notes?: string | null;
     };
 
 const ymd = (v: any) => String(v ?? "").slice(0, 10);
@@ -732,6 +762,128 @@ export async function buildWhatsAppSharePreview(
   };
 }
 
+/** Fuzzy-matches a spoken/typed dish name against approved, in-stock dishes. */
+export function matchCopilotMenuItem(
+  requestedName: string,
+  items: ReadonlyArray<MenuItemRow>,
+  activeKitchenIds?: Set<string>,
+): MenuItemRow | null {
+  const clean = requestedName.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!clean) return null;
+  const eligible = items.filter(
+    (it) =>
+      it.in_stock &&
+      it.pricing_status === "approved" &&
+      it.guest_price != null &&
+      (!activeKitchenIds || activeKitchenIds.has(it.kitchen_id)),
+  );
+  if (eligible.length === 0) return null;
+
+  const exact = eligible.find((it) => it.name.trim().toLowerCase() === clean);
+  if (exact) return exact;
+
+  const substr = eligible.find(
+    (it) => it.name.toLowerCase().includes(clean) || clean.includes(it.name.toLowerCase()),
+  );
+  if (substr) return substr;
+
+  const tokens = clean.split(" ").filter((t) => t.length >= 2);
+  let best: MenuItemRow | null = null;
+  let bestScore = 0;
+  for (const it of eligible) {
+    const nameLower = it.name.toLowerCase();
+    const score = tokens.filter((t) => nameLower.includes(t)).length;
+    if (score > bestScore) {
+      bestScore = score;
+      best = it;
+    }
+  }
+  return bestScore > 0 ? best : null;
+}
+
+/** Preview a Copilot food order matching active booking, room number, and dining dishes. */
+export async function buildFoodOrderPreview(
+  bookingId: string,
+  opts: {
+    roomNumber?: string | null;
+    items: Array<{ name: string; quantity: number }>;
+    notes?: string | null;
+    propertyId?: string | null;
+  },
+  deps?: { menuItems?: MenuItemRow[]; kitchens?: KitchenRow[] },
+): Promise<CopilotStayOp> {
+  const { b, rows } = await base(bookingId);
+  const propertyId = String(opts.propertyId || b.property_id || getActivePropertyIdSnapshot());
+  const nums = await roomNumbers(rows.map((r) => r.assigned_room_id).filter(Boolean), propertyId);
+  const assignedRoom = rows.map((r) => nums.get(r.assigned_room_id)).find(Boolean) ?? "";
+  const roomNumber = (opts.roomNumber ?? assignedRoom ?? "").trim();
+
+  if (!opts.items || opts.items.length === 0) {
+    throw new Error("Specify which dishes and quantities you want to order.");
+  }
+
+  const [kitchenList, menuList] = await Promise.all([
+    deps?.kitchens ? Promise.resolve(deps.kitchens) : listKitchens(propertyId),
+    deps?.menuItems ? Promise.resolve(deps.menuItems) : listMenuItems({ propertyId }),
+  ]);
+
+  const activeKitchenIds = new Set(kitchenList.filter((k) => k.active).map((k) => k.id));
+  const kitchenById = new Map(kitchenList.map((k) => [k.id, k]));
+
+  const matchedItems: Array<{
+    menuItemId: string;
+    name: string;
+    quantity: number;
+    guestPrice: number;
+    kitchenId: string;
+    kitchenName: string;
+  }> = [];
+
+  for (const req of opts.items) {
+    const qty = Math.max(1, Math.floor(Number(req.quantity) || 1));
+    const found = matchCopilotMenuItem(req.name, menuList, activeKitchenIds);
+    if (!found) {
+      throw new Error(`Could not find "${req.name}" in approved available dishes.`);
+    }
+    const existing = matchedItems.find((m) => m.menuItemId === found.id);
+    if (existing) {
+      existing.quantity += qty;
+    } else {
+      matchedItems.push({
+        menuItemId: found.id,
+        name: found.name,
+        quantity: qty,
+        guestPrice: Number(found.guest_price ?? 0),
+        kitchenId: found.kitchen_id,
+        kitchenName: kitchenById.get(found.kitchen_id)?.name || "Kitchen",
+      });
+    }
+  }
+
+  const totals = computeGuestFoodTotals(
+    matchedItems.map((it) => ({ guest_unit_price: it.guestPrice, quantity: it.quantity })),
+    DEFAULT_FOOD_GST_RATE,
+  );
+  const kotsCount = new Set(matchedItems.map((it) => it.kitchenId)).size;
+
+  return {
+    kind: "food_order",
+    bookingId,
+    propertyId,
+    bookingReference: b.booking_reference ?? null,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    room_number: roomNumber,
+    phone: b.phone ?? "",
+    items: matchedItems,
+    subtotal: totals.subtotal,
+    taxes: totals.taxes,
+    total: totals.total,
+    kotsCount,
+    notes: opts.notes?.trim() || null,
+  };
+}
+
 /** Executes through canonical engines; RLS and engine guards apply as the signed-in user. */
 export async function executeStayOp(
   op: CopilotStayOp,
@@ -755,6 +907,7 @@ export async function executeStayOp(
       extracted: Partial<ValidatedPaymentOcrResult>;
       raw_text?: string;
     }>;
+    createFoodOrderFn?: (payload: any) => Promise<any>;
   },
   qc: QueryClient,
 ) {
@@ -987,6 +1140,30 @@ export async function executeStayOp(
       window.open(url, "_blank", "noopener");
     }
     return;
+  } else if (op.kind === "food_order") {
+    const payload = {
+      property_id: op.propertyId,
+      guest_name: op.guest_name,
+      phone: op.phone || "9985908131",
+      room_number: op.room_number || null,
+      booking_reference: op.bookingReference || null,
+      notes: op.notes ?? null,
+      source: "copilot" as const,
+      items: op.items.map((it) => ({
+        menu_item_id: it.menuItemId,
+        quantity: it.quantity,
+      })),
+    };
+    const submitFn = opts.createFoodOrderFn
+      ? opts.createFoodOrderFn
+      : async (d: any) => {
+          const { createPublicFoodOrderFn } = await import("@/lib/food-ordering.functions");
+          return createPublicFoodOrderFn({ data: d } as any);
+        };
+    await submitFn(payload);
+    qc.invalidateQueries({ queryKey: ["food-orders"] });
+    qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
+    qc.invalidateQueries({ queryKey: ["booking-charges", op.bookingId] });
   }
 
   if (op.bookingId) {

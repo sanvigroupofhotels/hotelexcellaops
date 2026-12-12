@@ -465,16 +465,20 @@ export function buildKitchenKotMessage(input: {
   orderReference: string;
   roomNumber?: string | null;
   guestName: string;
+  orderTime?: string | null;
   notes?: string | null;
   items: ReadonlyArray<{ quantity: number; item_name: string; vendor_line_total: number; notes?: string | null }>;
   vendorTotal: number;
 }): string {
   void input.kitchenType;
   void input.vendorTotal;
+  const timeLabel = input.orderTime?.trim()
+    ? ` · Time: ${input.orderTime.trim()}`
+    : "";
   const lines = [
     `*KOT · ${input.kotReference}* (Order #${input.orderReference})`,
     `Hotel: ${input.hotelName} · Kitchen: ${input.kitchenName}`,
-    `Room: ${input.roomNumber?.trim() || "Walk-in / Table"} · Guest: ${input.guestName}`,
+    `Room: ${input.roomNumber?.trim() || "Walk-in / Table"} · Guest: ${input.guestName}${timeLabel}`,
     "",
     "*Items:*",
     ...input.items.map(
@@ -488,9 +492,82 @@ export function buildKitchenKotMessage(input: {
   return lines.join("\n");
 }
 
+export function buildKitchenKotWhatsAppLink(kitchenPhone: string, message: string): string {
+  return buildKitchenWhatsAppLink(kitchenPhone, message);
+}
+
 export function buildKitchenWhatsAppLink(kitchenPhone: string, message: string): string {
   const digits = phoneToWaDigits(kitchenPhone);
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+}
+
+/**
+ * Full itemized customer-to-reception bill message including 5% Food GST (SAC 996331)
+ * and billing status (Room Folio vs Collect on Delivery).
+ */
+export function buildGuestToReceptionOrderMessage(input: {
+  hotelName: string;
+  orderReference: string;
+  roomNumber?: string | null;
+  guestName: string;
+  phone: string;
+  items: ReadonlyArray<{
+    quantity: number;
+    item_name: string;
+    guest_unit_price?: number;
+    guest_line_total: number;
+  }>;
+  subtotal: number;
+  taxRate: number;
+  taxes: number;
+  total: number;
+  folioPosted?: boolean;
+  notes?: string | null;
+}): string {
+  const pct = Math.round(input.taxRate * 100);
+  const statusLine = input.folioPosted
+    ? "✅ Billed to Room Folio"
+    : "⚠️ Collect on Delivery (Unbilled)";
+  return [
+    `*${input.hotelName} · In-Room Food Order*`,
+    `Order Ref: #${input.orderReference}`,
+    `Room: ${input.roomNumber?.trim() || "Walk-In"}`,
+    `Guest: ${input.guestName} (${input.phone})`,
+    "",
+    ...input.items.map((it) => {
+      const qty = Math.max(1, Number(it.quantity) || 1);
+      const lineTotal = Math.round(Number(it.guest_line_total) || 0);
+      const unit = Math.round(
+        Number(it.guest_unit_price ?? lineTotal / qty) || 0,
+      );
+      return `• ${qty}× ${it.item_name} @ ₹${unit} = ₹${lineTotal}`;
+    }),
+    "",
+    `Subtotal: ₹${Math.round(input.subtotal)}`,
+    `Food GST (${pct}%, SAC ${FOOD_SAC_CODE}): ₹${Math.round(input.taxes)}`,
+    `*Grand Total: ₹${Math.round(input.total)}*`,
+    `Status: ${statusLine}`,
+    input.notes?.trim() ? `Notes: ${input.notes.trim()}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** One-tap internal Excella WhatsApp Staff Group summary alert. */
+export function buildStaffGroupOrderSummaryMessage(input: {
+  roomNumber?: string | null;
+  guestName: string;
+  total: number;
+  folioPosted?: boolean;
+  orderReference: string;
+}): string {
+  const roomLabel = input.roomNumber?.trim() || "Walk-In";
+  const statusLabel = input.folioPosted ? "Billed to Room Folio" : "Collect on Delivery";
+  return `🛎️ Food Order Alert · Room ${roomLabel} · ${input.guestName} · ₹${Math.round(input.total)} · ${statusLabel} · ${input.orderReference}`;
+}
+
+export function buildStaffGroupWhatsAppUrl(message: string): string {
+  return `https://wa.me/?text=${encodeURIComponent(message)}`;
 }
 
 /** Format customer-facing WhatsApp confirmation sent when guest taps Order Now. */

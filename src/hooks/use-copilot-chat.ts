@@ -9,6 +9,7 @@ import {
   buildDiscountPreview,
   buildExtendStayPreview,
   buildFolioChargePreview,
+  buildFoodOrderPreview,
   buildGuestIdPreview,
   buildHousekeepingPreview,
   buildPaymentPreview,
@@ -427,6 +428,14 @@ export function useCopilotChat() {
         case "housekeeping_status":
           op = await buildHousekeepingPreview(o.room_number, o.status, activePropertyId);
           break;
+        case "food_order":
+          op = await buildFoodOrderPreview(id, {
+            roomNumber: o.room_number,
+            items: o.items,
+            notes: o.notes,
+            propertyId: resolveConcretePropertyId(activePropertyId),
+          });
+          break;
       }
       if (op.bookingId) {
         setActive({ id: op.bookingId, label: op.label });
@@ -444,7 +453,9 @@ export function useCopilotChat() {
     const opWithImg: CopilotOp =
       o.kind === "payment" || o.kind === "guest_id_doc"
         ? { ...o, image_data: o.image_data ?? imageData ?? null }
-        : o;
+        : o.kind === "food_order"
+          ? { ...o, target: o.target ?? (o.room_number ? `Room ${o.room_number}` : null) }
+          : o;
     let id = active?.id ?? null;
     if (opWithImg.target) {
       const m = await findCopilotMatches(opWithImg.target, activePropertyId);
@@ -501,6 +512,7 @@ export function useCopilotChat() {
       housekeeping_status: s.kind === "housekeeping_status" ? `Room ${s.roomNumber} marked ${s.nextStatusLabel}.` : "Housekeeping updated.",
       cancel_booking: s.kind === "cancel_booking" ? `${s.guest_name}'s booking marked ${s.isNoShow ? "No-Show" : "Cancelled"}.` : "Booking cancelled.",
       whatsapp_share: `Prepared WhatsApp dispatch for ${s.guest_name}.`,
+      food_order: s.kind === "food_order" ? `Food order posted to folio for ${s.guest_name} (Room ${s.room_number || "—"}) · ₹${Math.round(s.total)}.` : "Food order posted.",
     };
     push({ role: "assistant", text: summaryByKind[s.kind] });
   }, [messages, qc]);

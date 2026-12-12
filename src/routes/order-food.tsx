@@ -102,6 +102,9 @@ function PublicOrderFoodPage() {
   const [queryText, setQueryText] = useState("");
   const [dietFilter, setDietFilter] = useState<"all" | "veg" | "non_veg">("all");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const [detailItem, setDetailItem] = useState<PublicMenuItem | null>(null);
+  const [detailQty, setDetailQty] = useState<number>(1);
+  const [detailNote, setDetailNote] = useState<string>("");
   const [cart, setCart] = useState<Record<string, { item: PublicMenuItem; qty: number; notes?: string }>>({});
   const [checkoutOpen, setCheckoutOpen] = useState(false);
 
@@ -163,7 +166,6 @@ function PublicOrderFoodPage() {
   const filteredItems = useMemo(() => {
     const q = queryText.trim().toLowerCase();
     return items.filter((it) => {
-      if (selectedCategory !== "All" && it.category !== selectedCategory) return false;
       if (dietFilter === "veg" && !isVegType(it.dietary_type)) return false;
       if (dietFilter === "non_veg" && !isNonVegType(it.dietary_type)) return false;
       if (q) {
@@ -172,7 +174,7 @@ function PublicOrderFoodPage() {
       }
       return true;
     });
-  }, [items, selectedCategory, dietFilter, queryText]);
+  }, [items, dietFilter, queryText]);
 
   const groupedByCategory = useMemo(() => {
     const map = new Map<string, PublicMenuItem[]>();
@@ -183,6 +185,29 @@ function PublicOrderFoodPage() {
     }
     return Array.from(map.entries());
   }, [filteredItems]);
+
+  const slugCategory = (cat: string) =>
+    `cat-${cat.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof IntersectionObserver === "undefined") return;
+    if (groupedByCategory.length === 0) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        const cat = visible?.target.getAttribute("data-category");
+        if (cat) setSelectedCategory(cat);
+      },
+      { rootMargin: "-140px 0px -65% 0px", threshold: 0.05 },
+    );
+    for (const [cat] of groupedByCategory) {
+      const el = document.getElementById(slugCategory(cat));
+      if (el) observer.observe(el);
+    }
+    return () => observer.disconnect();
+  }, [groupedByCategory]);
 
   const cartLines = Object.values(cart);
   const totalCount = cartLines.reduce((s, c) => s + c.qty, 0);
@@ -198,14 +223,39 @@ function PublicOrderFoodPage() {
     [cartLines, foodTaxRate],
   );
 
-  function addItem(item: PublicMenuItem) {
+  function addItem(item: PublicMenuItem, qty = 1, itemNote?: string) {
     setCart((prev) => {
       const existing = prev[item.id];
       return {
         ...prev,
-        [item.id]: { item, qty: (existing?.qty ?? 0) + 1, notes: existing?.notes },
+        [item.id]: {
+          item,
+          qty: (existing?.qty ?? 0) + qty,
+          notes: itemNote !== undefined ? (itemNote.trim() || undefined) : existing?.notes,
+        },
       };
     });
+  }
+
+  function openDishDetail(item: PublicMenuItem) {
+    const inCart = cart[item.id];
+    setDetailItem(item);
+    setDetailQty(inCart?.qty ?? 1);
+    setDetailNote(inCart?.notes ?? "");
+  }
+
+  function commitDishDetail() {
+    if (!detailItem) return;
+    setCart((prev) => ({
+      ...prev,
+      [detailItem.id]: {
+        item: detailItem,
+        qty: Math.max(1, detailQty),
+        notes: detailNote.trim() || undefined,
+      },
+    }));
+    toast.success(`Updated ${detailItem.name} (${detailQty})`);
+    setDetailItem(null);
   }
 
   function updateQty(itemId: string, delta: number) {
@@ -504,13 +554,21 @@ function PublicOrderFoodPage() {
             </div>
           </div>
 
-          {/* Horizontal Category Pills */}
+          {/* Horizontal Category Pills (Sticky & Smooth Scroll) */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
             {categories.map((cat) => (
               <button
                 key={cat}
                 type="button"
-                onClick={() => setSelectedCategory(cat)}
+                onClick={() => {
+                  setSelectedCategory(cat);
+                  if (cat === "All") {
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  } else {
+                    const target = document.getElementById(slugCategory(cat));
+                    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }
+                }}
                 className={cn(
                   "shrink-0 rounded-full px-3 py-1 text-xs border transition",
                   selectedCategory === cat
@@ -535,7 +593,12 @@ function PublicOrderFoodPage() {
           </div>
         ) : (
           groupedByCategory.map(([cat, dishes]) => (
-            <section key={cat} className="space-y-3">
+            <section
+              key={cat}
+              id={slugCategory(cat)}
+              data-category={cat}
+              className="space-y-3 scroll-mt-44"
+            >
               <div className="flex items-center justify-between border-b border-border/60 pb-1.5">
                 <h2 className="font-display text-lg text-foreground">{cat}</h2>
                 <span className="text-[11px] text-muted-foreground">{dishes.length} items</span>
@@ -548,24 +611,21 @@ function PublicOrderFoodPage() {
                   return (
                     <div
                       key={item.id}
-                      className="luxe-card rounded-xl p-3 flex gap-3 justify-between"
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openDishDetail(item)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openDishDetail(item);
+                        }
+                      }}
+                      className="luxe-card rounded-xl p-3 flex gap-3 justify-between cursor-pointer hover:border-gold/50 transition text-left"
                     >
                       <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
                         <div className="space-y-1">
                           <div className="flex items-center gap-1.5">
-                            <span
-                              className={cn(
-                                "h-3 w-3 rounded-[2px] border flex items-center justify-center shrink-0",
-                                veg ? "border-emerald-500" : "border-rose-500",
-                              )}
-                            >
-                              <span
-                                className={cn(
-                                  "h-1.5 w-1.5 rounded-full",
-                                  veg ? "bg-emerald-500" : "bg-rose-500",
-                                )}
-                              />
-                            </span>
+                            <DietaryBadge veg={veg} />
                             <h3 className="text-sm font-medium leading-snug truncate">{item.name}</h3>
                           </div>
                           {item.description && (
@@ -573,7 +633,10 @@ function PublicOrderFoodPage() {
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 pt-1">
+                        <div
+                          className="flex items-center justify-between gap-2 pt-1"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           <div className="text-sm font-semibold text-foreground">
                             {inr(Number(item.guest_price ?? 0))}
                           </div>
@@ -611,7 +674,7 @@ function PublicOrderFoodPage() {
         )}
       </main>
 
-      {/* Sticky Bottom Cart Bar */}
+      {/* Sticky Floating Bottom Cart Pill */}
       {totalCount > 0 && (
         <div className="fixed bottom-0 inset-x-0 z-40 p-3 bg-gradient-to-t from-background via-background/95 to-transparent">
           <div className="max-w-4xl mx-auto">
@@ -624,15 +687,110 @@ function PublicOrderFoodPage() {
                 <ShoppingBag className="h-5 w-5" />
                 <div>
                   <div className="text-xs font-semibold">
-                    {totalCount} {totalCount === 1 ? "item" : "items"} · {inr(totals.subtotal)} + GST
+                    {totalCount} {totalCount === 1 ? "Item" : "Items"} · {inr(totals.total)}
                   </div>
                   <div className="text-[10px] opacity-80">
-                    Total incl. {foodTaxPercent}% GST: {inr(totals.total)}
+                    Incl. {foodTaxPercent}% GST ({inr(totals.subtotal)} + {inr(totals.taxes)})
                   </div>
                 </div>
               </div>
-              <span className="text-xs font-semibold uppercase tracking-wider">Review & Order →</span>
+              <span className="text-xs font-semibold uppercase tracking-wider">View Cart →</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Swiggy-Style Dish Detail Modal */}
+      {detailItem && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setDetailItem(null)}
+        >
+          <div
+            className="w-full sm:max-w-md rounded-t-2xl sm:rounded-2xl border border-border bg-card overflow-hidden max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {resolveMenuImageUrl(detailItem.image_url) && (
+              <div className="relative h-56 w-full bg-muted/40">
+                <img
+                  src={resolveMenuImageUrl(detailItem.image_url)!}
+                  alt={detailItem.name}
+                  className="h-full w-full object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => setDetailItem(null)}
+                  className="absolute top-3 right-3 rounded-full bg-black/70 p-1.5 text-white hover:bg-black"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+            <div className="p-5 space-y-4 overflow-y-auto">
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <DietaryBadge veg={isVegType(detailItem.dietary_type)} />
+                    <span className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                      {detailItem.category}
+                    </span>
+                  </div>
+                  <h3 className="font-display text-xl text-foreground">{detailItem.name}</h3>
+                </div>
+                {!resolveMenuImageUrl(detailItem.image_url) && (
+                  <button
+                    type="button"
+                    onClick={() => setDetailItem(null)}
+                    className="rounded-md p-1 text-muted-foreground hover:text-foreground"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              {detailItem.description && (
+                <p className="text-xs text-muted-foreground leading-relaxed">{detailItem.description}</p>
+              )}
+
+              <label className="block space-y-1">
+                <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Dish Preference / Cooking Note (optional)
+                </span>
+                <input
+                  value={detailNote}
+                  onChange={(e) => setDetailNote(e.target.value)}
+                  placeholder="e.g. Less spicy, extra raita, no onion…"
+                  className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs"
+                />
+              </label>
+
+              <div className="flex items-center gap-3 pt-1">
+                <div className="inline-flex items-center gap-3 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-sm">
+                  <button
+                    type="button"
+                    onClick={() => setDetailQty((q) => Math.max(1, q - 1))}
+                    className="p-0.5 hover:text-gold"
+                  >
+                    <Minus className="h-4 w-4" />
+                  </button>
+                  <span className="tabular-nums font-semibold min-w-[20px] text-center">{detailQty}</span>
+                  <button
+                    type="button"
+                    onClick={() => setDetailQty((q) => Math.min(50, q + 1))}
+                    className="p-0.5 hover:text-gold"
+                  >
+                    <Plus className="h-4 w-4" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={commitDishDetail}
+                  className="flex-1 rounded-lg gold-gradient px-4 py-2.5 text-sm font-semibold text-charcoal"
+                >
+                  Add to Order · {inr(Number(detailItem.guest_price ?? 0) * detailQty)}
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -746,13 +904,33 @@ function PublicOrderFoodPage() {
               disabled={submitting || cartLines.length === 0}
               className="w-full inline-flex items-center justify-center gap-2 rounded-lg gold-gradient px-4 py-3 text-sm font-semibold text-charcoal disabled:opacity-50"
             >
-              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-              Place Order · {inr(totals.total)}
+              {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageCircle className="h-4 w-4" />}
+              Send Order via WhatsApp · {inr(totals.total)}
             </button>
           </form>
         </div>
       )}
     </div>
+  );
+}
+
+function DietaryBadge({ veg }: { veg: boolean }) {
+  return (
+    <span
+      className={cn(
+        "h-3.5 w-3.5 rounded-[2px] border flex items-center justify-center shrink-0",
+        veg ? "border-emerald-500" : "border-rose-600",
+      )}
+      title={veg ? "Vegetarian" : "Non-Vegetarian"}
+    >
+      {veg ? (
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+      ) : (
+        <svg viewBox="0 0 10 10" className="h-2 w-2 fill-rose-600" aria-hidden="true">
+          <polygon points="5,1.5 9,8.5 1,8.5" />
+        </svg>
+      )}
+    </span>
   );
 }
 

@@ -6,11 +6,13 @@ import {
   Banknote,
   CheckCircle2,
   ChefHat,
+  Copy,
   Loader2,
   MessageCircle,
-  Printer,
+  Plus,
   Receipt,
   Search,
+  Send,
   UtensilsCrossed,
   Wallet,
   X,
@@ -19,18 +21,17 @@ import {
 import { toast } from "sonner";
 import { Topbar } from "@/components/topbar";
 import { FoodOrderNotificationActions } from "@/components/food-order-notification-actions";
-import {
-  KotThermalPrintPortal,
-  readPreferredThermalWidth,
-  savePreferredThermalWidth,
-  type KotThermalPrintPayload,
-  type ThermalPaperWidth,
-} from "@/components/kitchen/kot-thermal-receipt";
+import { ReceptionFoodOrderDialog } from "@/components/kitchen/reception-food-order-dialog";
 import { useActivePropertyId } from "@/context/property-context";
+import { useAuth } from "@/lib/auth";
 import { CASH_OUT_ATTACHMENT_THRESHOLD_INR, listStaff } from "@/lib/cash-api";
 import {
   buildGuestOrderStatusWhatsAppLink,
   buildGuestOrderStatusWhatsAppMessage,
+  buildKitchenKotMessage,
+  buildKitchenKotWhatsAppLink,
+  buildStaffGroupOrderSummaryMessage,
+  buildStaffGroupWhatsAppUrl,
   FOOD_SAC_CODE,
   type VendorSettlementSummary,
 } from "@/lib/food-ordering-core";
@@ -39,6 +40,7 @@ import {
   listFoodOrders,
   listVendorSettlementSummaries,
   markKotGuestNotified,
+  markKotSentToKitchen,
   recordVendorSettlementPayout,
   type FoodOrderWithKots,
   type KitchenKotWithItems,
@@ -65,14 +67,19 @@ function inr(n: number) {
 
 function FoodOrdersOperationsPage() {
   const qc = useQueryClient();
+  const { user } = useAuth();
   const propertyId = useActivePropertyId();
   const [activeTab, setActiveTab] = useState<"orders" | "settlements">("orders");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | "unposted" | "posted">("all");
-  const [paperWidth, setPaperWidth] = useState<ThermalPaperWidth>(() => readPreferredThermalWidth());
-  const [printPayload, setPrintPayload] = useState<KotThermalPrintPayload | null>(null);
+  const [newOrderOpen, setNewOrderOpen] = useState(false);
   const [payoutTarget, setPayoutTarget] = useState<VendorSettlementSummary | null>(null);
   const [cancelTarget, setCancelTarget] = useState<FoodOrderWithKots | null>(null);
+
+  const actorName =
+    (user?.user_metadata?.display_name as string) ||
+    user?.email?.split("@")[0] ||
+    "Reception";
 
   const ordersQ = useQuery({
     queryKey: ["food-orders", propertyId],
@@ -155,11 +162,11 @@ function FoodOrdersOperationsPage() {
     <div className="min-h-screen pb-14">
       <Topbar
         title="Food Orders & Settlements"
-        subtitle="Multi-Kitchen Dispatch, Thermal KOT Printing, Guest WhatsApp & Vendor Payouts"
+        subtitle="Multi-Kitchen Digital Dispatch, WhatsApp KOTs & Vendor Payouts"
       />
 
       <div className="max-w-7xl mx-auto px-4 md:px-6 pt-5 space-y-5">
-        {/* Top Tab Switcher + Thermal Width Toggle */}
+        {/* Top Tab Switcher + New Reception Order Action */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex rounded-xl border border-border bg-card p-1 text-xs">
             <button
@@ -190,24 +197,13 @@ function FoodOrdersOperationsPage() {
           </div>
 
           {activeTab === "orders" && (
-            <div className="inline-flex rounded-lg border border-border bg-card p-0.5 text-[11px]">
-              {(["80mm", "58mm"] as const).map((w) => (
-                <button
-                  key={w}
-                  type="button"
-                  onClick={() => {
-                    setPaperWidth(w);
-                    savePreferredThermalWidth(w);
-                  }}
-                  className={cn(
-                    "px-2.5 py-1.5 rounded-md transition",
-                    paperWidth === w ? "bg-gold-soft text-gold font-medium" : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {w} Thermal
-                </button>
-              ))}
-            </div>
+            <button
+              type="button"
+              onClick={() => setNewOrderOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg gold-gradient px-4 py-2 text-xs font-semibold text-charcoal shadow hover:opacity-95"
+            >
+              <Plus className="h-3.5 w-3.5" /> + New Food Order
+            </button>
           )}
         </div>
 
@@ -351,36 +347,85 @@ function FoodOrdersOperationsPage() {
                               </div>
                               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/40">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPrintPayload({
-                                        kot: kotWithItems,
-                                        hotelName: propName,
-                                        paperWidth,
-                                        copyType: "vendor",
-                                        foodTaxRate: o.tax_rate,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50"
-                                  >
-                                    <Printer className="h-3 w-3" /> Kitchen KOT
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      setPrintPayload({
-                                        kot: kotWithItems,
-                                        hotelName: propName,
-                                        paperWidth,
-                                        copyType: "hotel",
-                                        foodTaxRate: o.tax_rate,
-                                      })
-                                    }
-                                    className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50"
-                                  >
-                                    <Printer className="h-3 w-3 text-gold" /> Hotel Copy
-                                  </button>
+                                  {(() => {
+                                    const kName = k.kitchen?.name || "Kitchen";
+                                    const kotText = buildKitchenKotMessage({
+                                      hotelName: propName,
+                                      kitchenName: kName,
+                                      kitchenType: k.kitchen?.kitchen_type || "in_house",
+                                      kotReference: k.kot_reference,
+                                      orderReference: o.order_reference,
+                                      roomNumber: o.room_number,
+                                      guestName: o.guest_name,
+                                      orderTime: new Date(o.created_at).toLocaleTimeString("en-IN", {
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      }),
+                                      notes: o.notes,
+                                      items: k.items.map((it) => ({
+                                        quantity: it.quantity,
+                                        item_name: it.item_name,
+                                        vendor_line_total: it.vendor_line_total,
+                                        notes: it.notes,
+                                      })),
+                                      vendorTotal: k.vendor_total,
+                                    });
+                                    return (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            try {
+                                              await markKotSentToKitchen(k.id, actorName);
+                                              qc.invalidateQueries({ queryKey: ["food-orders"] });
+                                              qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
+                                            } catch {}
+                                            const kPhone = k.kitchen?.whatsapp_phone?.trim();
+                                            if (kPhone) {
+                                              window.open(
+                                                buildKitchenKotWhatsAppLink(kPhone, kotText),
+                                                "_blank",
+                                                "noopener,noreferrer",
+                                              );
+                                              toast.success(`Opened WhatsApp KOT for ${kName}`);
+                                            } else {
+                                              await navigator.clipboard?.writeText(kotText).catch(() => {});
+                                              toast.success(`Copied KOT (${kName} has no WhatsApp number set)`);
+                                            }
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded gold-gradient px-2.5 py-1 text-[10px] font-semibold text-charcoal"
+                                        >
+                                          <Send className="h-3 w-3" /> Send to {kName} (WhatsApp)
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={async () => {
+                                            await navigator.clipboard?.writeText(kotText).catch(() => {});
+                                            toast.success(`Copied KOT ${k.kot_reference}`);
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50"
+                                        >
+                                          <Copy className="h-3 w-3" /> Copy KOT
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const summary = buildStaffGroupOrderSummaryMessage({
+                                              roomNumber: o.room_number,
+                                              guestName: o.guest_name,
+                                              total: o.total,
+                                              folioPosted: Boolean(o.folio_charge_id),
+                                              orderReference: o.order_reference,
+                                            });
+                                            window.open(buildStaffGroupWhatsAppUrl(summary), "_blank", "noopener,noreferrer");
+                                          }}
+                                          className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50"
+                                        >
+                                          <MessageCircle className="h-3 w-3 text-emerald-400" /> Share with Staff Group
+                                        </button>
+                                      </>
+                                    );
+                                  })()}
                                 </div>
 
                                 {o.phone && (k.status === "preparing" || k.status === "ready") && (
@@ -610,7 +655,11 @@ function FoodOrdersOperationsPage() {
         />
       )}
 
-      <KotThermalPrintPortal payload={printPayload} onDone={() => setPrintPayload(null)} />
+      <ReceptionFoodOrderDialog
+        open={newOrderOpen}
+        onClose={() => setNewOrderOpen(false)}
+        propertyId={propertyId}
+      />
     </div>
   );
 }
