@@ -2087,6 +2087,7 @@ export type Database = {
           guest_name: string
           guest_notified_preparing_at: string | null
           guest_notified_ready_at: string | null
+          guest_phone: string | null
           guest_subtotal: number
           id: string
           kitchen_id: string
@@ -2112,6 +2113,7 @@ export type Database = {
           guest_name: string
           guest_notified_preparing_at?: string | null
           guest_notified_ready_at?: string | null
+          guest_phone?: string | null
           guest_subtotal?: number
           id?: string
           kitchen_id: string
@@ -2136,6 +2138,7 @@ export type Database = {
           guest_name?: string
           guest_notified_preparing_at?: string | null
           guest_notified_ready_at?: string | null
+          guest_phone?: string | null
           guest_subtotal?: number
           id?: string
           kitchen_id?: string
@@ -2189,7 +2192,9 @@ export type Database = {
       food_orders: {
         Row: {
           booking_id: string | null
+          cash_tx_id: string | null
           created_at: string
+          delivered_at: string | null
           external_order_id: string | null
           folio_charge_id: string | null
           folio_posted_at: string | null
@@ -2197,6 +2202,8 @@ export type Database = {
           id: string
           notes: string | null
           order_reference: string
+          paid_direct: boolean
+          payment_mode: string | null
           phone: string
           property_id: string
           room_number: string | null
@@ -2211,7 +2218,9 @@ export type Database = {
         ComputedFields: never
         Insert: {
           booking_id?: string | null
+          cash_tx_id?: string | null
           created_at?: string
+          delivered_at?: string | null
           external_order_id?: string | null
           folio_charge_id?: string | null
           folio_posted_at?: string | null
@@ -2219,6 +2228,8 @@ export type Database = {
           id?: string
           notes?: string | null
           order_reference: string
+          paid_direct?: boolean
+          payment_mode?: string | null
           phone: string
           property_id?: string
           room_number?: string | null
@@ -2232,7 +2243,9 @@ export type Database = {
         }
         Update: {
           booking_id?: string | null
+          cash_tx_id?: string | null
           created_at?: string
+          delivered_at?: string | null
           external_order_id?: string | null
           folio_charge_id?: string | null
           folio_posted_at?: string | null
@@ -2240,6 +2253,8 @@ export type Database = {
           id?: string
           notes?: string | null
           order_reference?: string
+          paid_direct?: boolean
+          payment_mode?: string | null
           phone?: string
           property_id?: string
           room_number?: string | null
@@ -2257,6 +2272,13 @@ export type Database = {
             columns: ["booking_id"]
             isOneToOne: false
             referencedRelation: "bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "food_orders_cash_tx_id_fkey"
+            columns: ["cash_tx_id"]
+            isOneToOne: false
+            referencedRelation: "cash_transactions"
             referencedColumns: ["id"]
           },
           {
@@ -3005,6 +3027,7 @@ export type Database = {
           cash_tx_id: string | null
           created_at: string
           created_by: string | null
+          finance_expense_id: string | null
           gross_guest_sales: number
           hotel_margin_earned: number
           id: string
@@ -3025,6 +3048,7 @@ export type Database = {
           cash_tx_id?: string | null
           created_at?: string
           created_by?: string | null
+          finance_expense_id?: string | null
           gross_guest_sales?: number
           hotel_margin_earned?: number
           id?: string
@@ -3044,6 +3068,7 @@ export type Database = {
           cash_tx_id?: string | null
           created_at?: string
           created_by?: string | null
+          finance_expense_id?: string | null
           gross_guest_sales?: number
           hotel_margin_earned?: number
           id?: string
@@ -3064,6 +3089,13 @@ export type Database = {
             columns: ["cash_tx_id"]
             isOneToOne: false
             referencedRelation: "cash_transactions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "kitchen_vendor_settlements_finance_expense_id_fkey"
+            columns: ["finance_expense_id"]
+            isOneToOne: false
+            referencedRelation: "finance_expenses"
             referencedColumns: ["id"]
           },
           {
@@ -6060,6 +6092,24 @@ export type Database = {
       resolve_username_to_email: {
         Args: { _username: string }
         Returns: string
+      }
+      settle_vendor_with_expense: {
+        Args: {
+          p_amount_paid: number
+          p_category_name?: string
+          p_created_by?: string
+          p_itr_head?: string
+          p_kitchen_id: string
+          p_kot_ids: string[]
+          p_notes?: string
+          p_occurred_at?: string
+          p_payment_mode: string
+          p_payment_reference: string
+          p_property_id: string
+          p_staff_id?: string
+          p_staff_name?: string
+        }
+        Returns: Json
       }
       split_room_assignment: {
         Args: {
