@@ -29,6 +29,7 @@ import { Route as AuthenticatedCashRouteImport } from './routes/_authenticated/c
 import { Route as AuthenticatedComplaintsRouteImport } from './routes/_authenticated/complaints'
 import { Route as AuthenticatedCustomersRouteImport } from './routes/_authenticated/customers'
 import { Route as AuthenticatedDuesRouteImport } from './routes/_authenticated/dues'
+import { Route as AuthenticatedFinanceRouteImport } from './routes/_authenticated/finance'
 import { Route as AuthenticatedFollowUpsRouteImport } from './routes/_authenticated/follow-ups'
 import { Route as AuthenticatedGenerateRouteImport } from './routes/_authenticated/generate'
 import { Route as AuthenticatedGroupDashboardRouteImport } from './routes/_authenticated/group-dashboard'
@@ -73,6 +74,9 @@ import { Route as AuthenticatedBookingsNewRouteImport } from './routes/_authenti
 import { Route as AuthenticatedBookingsQuickRouteImport } from './routes/_authenticated/bookings_.quick'
 import { Route as AuthenticatedComplaintsIdRouteImport } from './routes/_authenticated/complaints_.$id'
 import { Route as AuthenticatedCustomersIdRouteImport } from './routes/_authenticated/customers_.$id'
+import { Route as AuthenticatedFinanceExpensesRouteImport } from './routes/_authenticated/finance.expenses'
+import { Route as AuthenticatedFinancePnlRouteImport } from './routes/_authenticated/finance.pnl'
+import { Route as AuthenticatedFinanceTaxSummaryRouteImport } from './routes/_authenticated/finance.tax-summary'
 import { Route as AuthenticatedHousekeepingAssignmentsRouteImport } from './routes/_authenticated/housekeeping_.assignments'
 import { Route as AuthenticatedNightAuditIndexRouteImport } from './routes/_authenticated/night-audit.index'
 import { Route as AuthenticatedNightAuditCriticalTasksRouteImport } from './routes/_authenticated/night-audit.critical-tasks'
@@ -236,6 +240,11 @@ const AuthenticatedCustomersRoute = AuthenticatedCustomersRouteImport.update({
 const AuthenticatedDuesRoute = AuthenticatedDuesRouteImport.update({
   id: '/dues',
   path: '/dues',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
+const AuthenticatedFinanceRoute = AuthenticatedFinanceRouteImport.update({
+  id: '/finance',
+  path: '/finance',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
 const AuthenticatedFollowUpsRoute = AuthenticatedFollowUpsRouteImport.update({
@@ -470,6 +479,23 @@ const AuthenticatedCustomersIdRoute =
     id: '/customers_/$id',
     path: '/customers/$id',
     getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedFinanceExpensesRoute =
+  AuthenticatedFinanceExpensesRouteImport.update({
+    id: '/expenses',
+    path: '/expenses',
+    getParentRoute: () => AuthenticatedFinanceRoute,
+  } as any)
+const AuthenticatedFinancePnlRoute = AuthenticatedFinancePnlRouteImport.update({
+  id: '/pnl',
+  path: '/pnl',
+  getParentRoute: () => AuthenticatedFinanceRoute,
+} as any)
+const AuthenticatedFinanceTaxSummaryRoute =
+  AuthenticatedFinanceTaxSummaryRouteImport.update({
+    id: '/tax-summary',
+    path: '/tax-summary',
+    getParentRoute: () => AuthenticatedFinanceRoute,
   } as any)
 const AuthenticatedHousekeepingAssignmentsRoute =
   AuthenticatedHousekeepingAssignmentsRouteImport.update({
@@ -858,6 +884,7 @@ export interface FileRoutesByFullPath {
   '/complaints': typeof AuthenticatedComplaintsRoute
   '/customers': typeof AuthenticatedCustomersRoute
   '/dues': typeof AuthenticatedDuesRoute
+  '/finance': typeof AuthenticatedFinanceRouteWithChildren
   '/follow-ups': typeof AuthenticatedFollowUpsRoute
   '/generate': typeof AuthenticatedGenerateRoute
   '/group-dashboard': typeof AuthenticatedGroupDashboardRoute
@@ -902,6 +929,9 @@ export interface FileRoutesByFullPath {
   '/bookings/quick': typeof AuthenticatedBookingsQuickRoute
   '/complaints/$id': typeof AuthenticatedComplaintsIdRoute
   '/customers/$id': typeof AuthenticatedCustomersIdRoute
+  '/finance/expenses': typeof AuthenticatedFinanceExpensesRoute
+  '/finance/pnl': typeof AuthenticatedFinancePnlRoute
+  '/finance/tax-summary': typeof AuthenticatedFinanceTaxSummaryRoute
   '/housekeeping/assignments': typeof AuthenticatedHousekeepingAssignmentsRoute
   '/night-audit/critical-tasks': typeof AuthenticatedNightAuditCriticalTasksRoute
   '/night-audit/eod-report': typeof AuthenticatedNightAuditEodReportRoute
@@ -982,6 +1012,7 @@ export interface FileRoutesByTo {
   '/complaints': typeof AuthenticatedComplaintsRoute
   '/customers': typeof AuthenticatedCustomersRoute
   '/dues': typeof AuthenticatedDuesRoute
+  '/finance': typeof AuthenticatedFinanceRouteWithChildren
   '/follow-ups': typeof AuthenticatedFollowUpsRoute
   '/generate': typeof AuthenticatedGenerateRoute
   '/group-dashboard': typeof AuthenticatedGroupDashboardRoute
@@ -1024,6 +1055,9 @@ export interface FileRoutesByTo {
   '/bookings/quick': typeof AuthenticatedBookingsQuickRoute
   '/complaints/$id': typeof AuthenticatedComplaintsIdRoute
   '/customers/$id': typeof AuthenticatedCustomersIdRoute
+  '/finance/expenses': typeof AuthenticatedFinanceExpensesRoute
+  '/finance/pnl': typeof AuthenticatedFinancePnlRoute
+  '/finance/tax-summary': typeof AuthenticatedFinanceTaxSummaryRoute
   '/housekeeping/assignments': typeof AuthenticatedHousekeepingAssignmentsRoute
   '/night-audit/critical-tasks': typeof AuthenticatedNightAuditCriticalTasksRoute
   '/night-audit/eod-report': typeof AuthenticatedNightAuditEodReportRoute
@@ -1108,6 +1142,7 @@ export interface FileRoutesById {
   '/_authenticated/complaints': typeof AuthenticatedComplaintsRoute
   '/_authenticated/customers': typeof AuthenticatedCustomersRoute
   '/_authenticated/dues': typeof AuthenticatedDuesRoute
+  '/_authenticated/finance': typeof AuthenticatedFinanceRouteWithChildren
   '/_authenticated/follow-ups': typeof AuthenticatedFollowUpsRoute
   '/_authenticated/generate': typeof AuthenticatedGenerateRoute
   '/_authenticated/group-dashboard': typeof AuthenticatedGroupDashboardRoute
@@ -1153,6 +1188,9 @@ export interface FileRoutesById {
   '/_authenticated/bookings_/quick': typeof AuthenticatedBookingsQuickRoute
   '/_authenticated/complaints_/$id': typeof AuthenticatedComplaintsIdRoute
   '/_authenticated/customers_/$id': typeof AuthenticatedCustomersIdRoute
+  '/_authenticated/finance/expenses': typeof AuthenticatedFinanceExpensesRoute
+  '/_authenticated/finance/pnl': typeof AuthenticatedFinancePnlRoute
+  '/_authenticated/finance/tax-summary': typeof AuthenticatedFinanceTaxSummaryRoute
   '/_authenticated/housekeeping_/assignments': typeof AuthenticatedHousekeepingAssignmentsRoute
   '/_authenticated/night-audit/critical-tasks': typeof AuthenticatedNightAuditCriticalTasksRoute
   '/_authenticated/night-audit/eod-report': typeof AuthenticatedNightAuditEodReportRoute
@@ -1238,6 +1276,7 @@ export interface FileRouteTypes {
     | '/complaints'
     | '/customers'
     | '/dues'
+    | '/finance'
     | '/follow-ups'
     | '/generate'
     | '/group-dashboard'
@@ -1282,6 +1321,9 @@ export interface FileRouteTypes {
     | '/bookings/quick'
     | '/complaints/$id'
     | '/customers/$id'
+    | '/finance/expenses'
+    | '/finance/pnl'
+    | '/finance/tax-summary'
     | '/housekeeping/assignments'
     | '/night-audit/critical-tasks'
     | '/night-audit/eod-report'
@@ -1362,6 +1404,7 @@ export interface FileRouteTypes {
     | '/complaints'
     | '/customers'
     | '/dues'
+    | '/finance'
     | '/follow-ups'
     | '/generate'
     | '/group-dashboard'
@@ -1404,6 +1447,9 @@ export interface FileRouteTypes {
     | '/bookings/quick'
     | '/complaints/$id'
     | '/customers/$id'
+    | '/finance/expenses'
+    | '/finance/pnl'
+    | '/finance/tax-summary'
     | '/housekeeping/assignments'
     | '/night-audit/critical-tasks'
     | '/night-audit/eod-report'
@@ -1487,6 +1533,7 @@ export interface FileRouteTypes {
     | '/_authenticated/complaints'
     | '/_authenticated/customers'
     | '/_authenticated/dues'
+    | '/_authenticated/finance'
     | '/_authenticated/follow-ups'
     | '/_authenticated/generate'
     | '/_authenticated/group-dashboard'
@@ -1532,6 +1579,9 @@ export interface FileRouteTypes {
     | '/_authenticated/bookings_/quick'
     | '/_authenticated/complaints_/$id'
     | '/_authenticated/customers_/$id'
+    | '/_authenticated/finance/expenses'
+    | '/_authenticated/finance/pnl'
+    | '/_authenticated/finance/tax-summary'
     | '/_authenticated/housekeeping_/assignments'
     | '/_authenticated/night-audit/critical-tasks'
     | '/_authenticated/night-audit/eod-report'
@@ -1767,6 +1817,13 @@ declare module '@tanstack/react-router' {
       path: '/dues'
       fullPath: '/dues'
       preLoaderRoute: typeof AuthenticatedDuesRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/finance': {
+      id: '/_authenticated/finance'
+      path: '/finance'
+      fullPath: '/finance'
+      preLoaderRoute: typeof AuthenticatedFinanceRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/follow-ups': {
@@ -2076,6 +2133,27 @@ declare module '@tanstack/react-router' {
       fullPath: '/customers/$id'
       preLoaderRoute: typeof AuthenticatedCustomersIdRouteImport
       parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/finance/expenses': {
+      id: '/_authenticated/finance/expenses'
+      path: '/expenses'
+      fullPath: '/finance/expenses'
+      preLoaderRoute: typeof AuthenticatedFinanceExpensesRouteImport
+      parentRoute: typeof AuthenticatedFinanceRoute
+    }
+    '/_authenticated/finance/pnl': {
+      id: '/_authenticated/finance/pnl'
+      path: '/pnl'
+      fullPath: '/finance/pnl'
+      preLoaderRoute: typeof AuthenticatedFinancePnlRouteImport
+      parentRoute: typeof AuthenticatedFinanceRoute
+    }
+    '/_authenticated/finance/tax-summary': {
+      id: '/_authenticated/finance/tax-summary'
+      path: '/tax-summary'
+      fullPath: '/finance/tax-summary'
+      preLoaderRoute: typeof AuthenticatedFinanceTaxSummaryRouteImport
+      parentRoute: typeof AuthenticatedFinanceRoute
     }
     '/_authenticated/housekeeping_/assignments': {
       id: '/_authenticated/housekeeping_/assignments'
@@ -2514,6 +2592,21 @@ declare module '@tanstack/react-router' {
   }
 }
 
+interface AuthenticatedFinanceRouteChildren {
+  AuthenticatedFinanceExpensesRoute: typeof AuthenticatedFinanceExpensesRoute
+  AuthenticatedFinancePnlRoute: typeof AuthenticatedFinancePnlRoute
+  AuthenticatedFinanceTaxSummaryRoute: typeof AuthenticatedFinanceTaxSummaryRoute
+}
+
+const AuthenticatedFinanceRouteChildren: AuthenticatedFinanceRouteChildren = {
+  AuthenticatedFinanceExpensesRoute: AuthenticatedFinanceExpensesRoute,
+  AuthenticatedFinancePnlRoute: AuthenticatedFinancePnlRoute,
+  AuthenticatedFinanceTaxSummaryRoute: AuthenticatedFinanceTaxSummaryRoute,
+}
+
+const AuthenticatedFinanceRouteWithChildren =
+  AuthenticatedFinanceRoute._addFileChildren(AuthenticatedFinanceRouteChildren)
+
 interface AuthenticatedNightAuditRouteChildren {
   AuthenticatedNightAuditCriticalTasksRoute: typeof AuthenticatedNightAuditCriticalTasksRoute
   AuthenticatedNightAuditEodReportRoute: typeof AuthenticatedNightAuditEodReportRoute
@@ -2685,6 +2778,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedComplaintsRoute: typeof AuthenticatedComplaintsRoute
   AuthenticatedCustomersRoute: typeof AuthenticatedCustomersRoute
   AuthenticatedDuesRoute: typeof AuthenticatedDuesRoute
+  AuthenticatedFinanceRoute: typeof AuthenticatedFinanceRouteWithChildren
   AuthenticatedFollowUpsRoute: typeof AuthenticatedFollowUpsRoute
   AuthenticatedGenerateRoute: typeof AuthenticatedGenerateRoute
   AuthenticatedGroupDashboardRoute: typeof AuthenticatedGroupDashboardRoute
@@ -2741,6 +2835,7 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedComplaintsRoute: AuthenticatedComplaintsRoute,
   AuthenticatedCustomersRoute: AuthenticatedCustomersRoute,
   AuthenticatedDuesRoute: AuthenticatedDuesRoute,
+  AuthenticatedFinanceRoute: AuthenticatedFinanceRouteWithChildren,
   AuthenticatedFollowUpsRoute: AuthenticatedFollowUpsRoute,
   AuthenticatedGenerateRoute: AuthenticatedGenerateRoute,
   AuthenticatedGroupDashboardRoute: AuthenticatedGroupDashboardRoute,
@@ -2881,13 +2976,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

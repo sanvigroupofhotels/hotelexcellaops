@@ -6,7 +6,7 @@ import {
   Home, FileBarChart, UserCog, Settings as SettingsIcon, ChevronDown,
   Cog, Palette, ShieldCheck, Plug, Building2 as Building2Alt,
   BarChart3, IndianRupee, Receipt, UsersRound, CreditCard, KeyRound, Moon, AlertTriangle, TrendingUp, CalendarDays,
-  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat,
+  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat, FileSpreadsheet, Landmark,
 } from "lucide-react";
 import { useNightAuditStatus } from "@/hooks/use-night-audit-status";
 
@@ -78,6 +78,12 @@ const foodKitchenChildren = [
   { to: "/operations/food-orders", label: "Food Orders",   icon: UtensilsCrossed, permission: "house_view.view" },
   { to: "/kitchen",                label: "Kitchen Queue", icon: ChefHat,         permission: "house_view.view" },
   { to: "/menu",                   label: "Menu Master",   icon: UtensilsCrossed, adminOnly: true },
+] as const;
+
+export const financeChildren = [
+  { to: "/finance/tax-summary", label: "GST & Tax Summary", icon: FileSpreadsheet, anyOf: ["finance.view", "finance.manage"] },
+  { to: "/finance/expenses",    label: "Expense Ledger",    icon: Receipt,         anyOf: ["finance.view", "finance.manage"] },
+  { to: "/finance/pnl",         label: "Annual P&L / ITR",  icon: TrendingUp,      anyOf: ["finance.view", "finance.manage"] },
 ] as const;
 
 const utilitiesChildren = [
@@ -456,6 +462,10 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
       <ExpandableGroup
         label="Reporting" icon={FileBarChart} prefix="/reporting"
         children={reportingChildren} onNavigate={onNavigate} pathname={pathname}
+      />
+      <ExpandableGroup
+        label="Finance" icon={Landmark} prefix="/finance"
+        children={financeChildren} onNavigate={onNavigate} pathname={pathname}
       />
       {isSuperAdminAudit && (() => {
         const active = pathname === "/reporting/activity" || pathname.startsWith("/reporting/activity/");
