@@ -4,6 +4,7 @@
 import {
   computeSalaryV2,
   daysInMonthPure,
+  isScheduledWeekOff,
   remainingAdvanceBalance,
   round2,
   type ComputedSalaryV2,
@@ -249,4 +250,101 @@ export function computeHrmsAnalytics(opts: {
       remainingBalance,
     },
   };
+}
+
+export interface StaffLiveBalance {
+  presentDays: number;
+  halfDayCount: number;
+  absentDays: number;
+  weekOffDays: number;
+  paidLeaveDays: number;
+  outstandingAdvance: number;
+  netSalary: number;
+  paidAmount: number;
+  netPendingSalary: number;
+}
+
+/**
+ * Computes current-month Attendance summary (P / HD / AB), outstanding advance balance,
+ * and net pending salary for each staff member rendered in Staff Master.
+ */
+export function computeStaffMasterLiveBalances(opts: {
+  staff: StaffHrRow[];
+  month: string;
+  attendance: AttendanceRow[];
+  advances: AdvanceRow[];
+  payments: SalaryPaymentRow[];
+  leaveRequests: StaffLeaveRequestRow[];
+  shifts: StaffShiftRow[];
+  basis?: "30" | "calendar";
+}): Map<string, StaffLiveBalance> {
+  const { staff, month, attendance, advances, payments, leaveRequests, shifts, basis = "30" } = opts;
+  const shiftById = new Map(shifts.map((s) => [s.id, s]));
+  const paymentByStaffId = new Map(payments.map((p) => [p.staff_id, p]));
+  const out = new Map<string, StaffLiveBalance>();
+
+  for (const s of staff) {
+    const stAtt = attendance.filter((a) => a.staff_id === s.id);
+    const stLeaves = leaveRequests.filter((l) => l.staff_id === s.id && l.status === "Approved");
+    const outstandingAdvance = round2(
+      advances
+        .filter((a) => a.staff_id === s.id)
+        .reduce((sum, a) => sum + remainingAdvanceBalance(a), 0),
+    );
+    const existing = paymentByStaffId.get(s.id);
+    const comp = computeSalaryV2({
+      staff: s,
+      month,
+      basis,
+      attendance: stAtt,
+      approvedLeaves: stLeaves,
+      shiftsById: shiftById,
+      unrecoveredAdvanceTotal: outstandingAdvance,
+      existing,
+    });
+    const paidAmount = round2(Number(existing?.paid_amount ?? 0));
+    const netPendingSalary = Math.max(0, round2(comp.net - paidAmount));
+
+    out.set(s.id, {
+      presentDays: comp.present_days,
+      halfDayCount: comp.halfday_count,
+      absentDays: comp.absent_days,
+      weekOffDays: comp.week_off_days,
+      paidLeaveDays: comp.paid_leave_days,
+      outstandingAdvance,
+      netSalary: comp.net,
+      paidAmount,
+      netPendingSalary,
+    });
+  }
+
+  return out;
+}
+
+export function groupStaffByDepartment(staffList: StaffHrRow[]): Array<[string, StaffHrRow[]]> {
+  const map = new Map<string, StaffHrRow[]>();
+  for (const s of staffList) {
+    const dept = s.department?.trim() || "General";
+    const bucket = map.get(dept) ?? [];
+    bucket.push(s);
+    map.set(dept, bucket);
+  }
+  return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
+}
+
+export type RollcallVisualStatus = "Present" | "HalfDay" | "Absent" | "WeekOff" | "Leave" | null;
+
+export function getRollcallVisualStatus(
+  rec: Pick<AttendanceRow, "status" | "notes"> | undefined | null,
+  staff: Pick<StaffHrRow, "weekly_off_days" | "alternate_week_off">,
+  dateYmd: string,
+): RollcallVisualStatus {
+  if (rec) {
+    if (rec.status === "Leave" && rec.notes?.includes("Week Off")) return "WeekOff";
+    return rec.status;
+  }
+  if (isScheduledWeekOff(dateYmd, staff.weekly_off_days, !!staff.alternate_week_off)) {
+    return "WeekOff";
+  }
+  return null;
 }
