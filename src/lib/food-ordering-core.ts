@@ -9,6 +9,7 @@ import { phoneToWaDigits } from "@/lib/phone";
 export type KitchenType = "in_house" | "third_party";
 export type MenuPricingStatus = "approved" | "pending_review";
 export type KotStatus = "new" | "sent_to_kitchen" | "preparing" | "ready" | "delivered" | "cancelled";
+export type VendorPayoutMode = "Cash" | "UPI" | "Bank Transfer";
 
 export const FOOD_SAC_CODE = "996331";
 export const DEFAULT_FOOD_GST_PERCENT = 5;
@@ -655,6 +656,145 @@ export function buildGuestOrderStatusWhatsAppMessage(input: {
 export function buildGuestOrderStatusWhatsAppLink(guestPhone: string, message: string): string {
   const digits = phoneToWaDigits(guestPhone);
   return digits ? `https://wa.me/${digits}?text=${encodeURIComponent(message)}` : "";
+}
+
+export function buildVendorSettlementWhatsAppMessage(input: {
+  hotelName: string;
+  periodFrom?: string | null;
+  periodTo?: string | null;
+  kotCount: number;
+  amountPaid: number;
+  mode: VendorPayoutMode | string;
+  paymentReference?: string | null;
+}): string {
+  const periodLabel =
+    input.periodFrom && input.periodTo
+      ? input.periodFrom === input.periodTo
+        ? input.periodFrom
+        : `${input.periodFrom} - ${input.periodTo}`
+      : input.periodFrom || input.periodTo || "Current Batch";
+  const refLabel = input.paymentReference?.trim() || "Cash Voucher";
+  return `${input.hotelName} Vendor Settlement · Period: ${periodLabel} · KOTs: ${input.kotCount} · Amount Paid: ₹${Math.round(Number(input.amountPaid) || 0).toLocaleString("en-IN")} · Mode: ${input.mode} · Ref: ${refLabel}`;
+}
+
+export function buildVendorSettlementWhatsAppLink(vendorPhone: string, message: string): string {
+  const digits = phoneToWaDigits(vendorPhone);
+  return digits ? `https://wa.me/${digits}?text=${encodeURIComponent(message)}` : "";
+}
+
+export interface PlannedMenuCsvUpsert {
+  updates: Array<{
+    id: string;
+    patch: {
+      sort_order: number;
+      dietary_type: string;
+      category: string;
+      name: string;
+      description: string;
+      image_url: string;
+      in_stock: boolean;
+      vendor_price: number;
+      guest_price: number | null;
+      pricing_status: MenuPricingStatus;
+    };
+  }>;
+  inserts: Array<{
+    property_id: string;
+    kitchen_id: string;
+    sort_order: number;
+    dietary_type: string;
+    category: string;
+    name: string;
+    description: string;
+    image_url: string;
+    in_stock: boolean;
+    vendor_price: number;
+    guest_price: number | null;
+    pricing_status: MenuPricingStatus;
+  }>;
+}
+
+/**
+ * Match parsed CSV rows against existing dishes in a kitchen by `LOWER(TRIM(name))`
+ * so re-uploading a menu updates prices/metadata in place instead of creating duplicates.
+ */
+export function planMenuCsvUpsert(opts: {
+  propertyId: string;
+  kitchen: Pick<KitchenRow, "id" | "kitchen_type">;
+  existingItems: ReadonlyArray<Pick<MenuItemRow, "id" | "name" | "guest_price" | "vendor_price" | "pricing_status">>;
+  parsedRows: ReadonlyArray<ParsedMenuCsvRow>;
+  isThirdPartyUploader?: boolean;
+}): PlannedMenuCsvUpsert {
+  const existingByName = new Map<string, Pick<MenuItemRow, "id" | "name" | "guest_price" | "vendor_price" | "pricing_status">>();
+  for (const ex of opts.existingItems) {
+    const key = ex.name.trim().toLowerCase();
+    if (key && !existingByName.has(key)) {
+      existingByName.set(key, ex);
+    }
+  }
+
+  // Deduplicate duplicate dish names inside the same CSV file (last row wins)
+  const dedupedRows = new Map<string, ParsedMenuCsvRow>();
+  for (const r of opts.parsedRows) {
+    const key = r.name.trim().toLowerCase();
+    if (!key) continue;
+    dedupedRows.set(key, r);
+  }
+
+  const isThirdParty = opts.kitchen.kitchen_type === "third_party" || opts.isThirdPartyUploader;
+  const updates: PlannedMenuCsvUpsert["updates"] = [];
+  const inserts: PlannedMenuCsvUpsert["inserts"] = [];
+
+  for (const [normName, r] of dedupedRows.entries()) {
+    const existing = existingByName.get(normName);
+    const nextGuestPrice = isThirdParty && opts.isThirdPartyUploader
+      ? (existing?.guest_price ?? null)
+      : r.guest_price;
+    const priceChangedForVendor =
+      existing != null && Number(existing.vendor_price) !== Number(r.vendor_price);
+    const nextPricingStatus: MenuPricingStatus =
+      isThirdParty && (opts.isThirdPartyUploader ? (existing == null || priceChangedForVendor || existing.pricing_status === "pending_review") : r.guest_price == null)
+        ? "pending_review"
+        : "approved";
+
+    if (existing) {
+      updates.push({
+        id: existing.id,
+        patch: {
+          sort_order: r.sort_order,
+          dietary_type: r.dietary_type,
+          category: r.category,
+          name: r.name.trim(),
+          description: r.description,
+          image_url: r.image_url,
+          in_stock: r.in_stock,
+          vendor_price: r.vendor_price,
+          guest_price: nextGuestPrice,
+          pricing_status: nextPricingStatus,
+        },
+      });
+    } else {
+      inserts.push({
+        property_id: opts.propertyId,
+        kitchen_id: opts.kitchen.id,
+        sort_order: r.sort_order,
+        dietary_type: r.dietary_type,
+        category: r.category,
+        name: r.name.trim(),
+        description: r.description,
+        image_url: r.image_url,
+        in_stock: r.in_stock,
+        vendor_price: r.vendor_price,
+        guest_price: isThirdParty && opts.isThirdPartyUploader ? null : r.guest_price,
+        pricing_status:
+          isThirdParty && (opts.isThirdPartyUploader || r.guest_price == null)
+            ? "pending_review"
+            : "approved",
+      });
+    }
+  }
+
+  return { updates, inserts };
 }
 
 /**

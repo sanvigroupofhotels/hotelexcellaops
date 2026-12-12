@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
@@ -14,6 +14,8 @@ import {
   Search,
   Send,
   UtensilsCrossed,
+  Volume2,
+  VolumeX,
   Wallet,
   X,
   XCircle,
@@ -21,9 +23,12 @@ import {
 import { toast } from "sonner";
 import { FoodOrderNotificationActions } from "@/components/food-order-notification-actions";
 import { ReceptionFoodOrderDialog } from "@/components/kitchen/reception-food-order-dialog";
+import { SettleVendorDialog } from "@/components/kitchen/settle-vendor-dialog";
 import { useActivePropertyId } from "@/context/property-context";
 import { useAuth } from "@/lib/auth";
-import { CASH_OUT_ATTACHMENT_THRESHOLD_INR, listStaff } from "@/lib/cash-api";
+import { listStaff } from "@/lib/cash-api";
+import { supabase } from "@/integrations/supabase/client";
+import { useKdsAudio } from "@/lib/kds-audio";
 import {
   buildGuestOrderStatusWhatsAppLink,
   buildGuestOrderStatusWhatsAppMessage,
@@ -31,6 +36,8 @@ import {
   buildKitchenKotWhatsAppLink,
   buildStaffGroupOrderSummaryMessage,
   buildStaffGroupWhatsAppUrl,
+  buildVendorSettlementWhatsAppLink,
+  buildVendorSettlementWhatsAppMessage,
   FOOD_SAC_CODE,
   type VendorSettlementSummary,
 } from "@/lib/food-ordering-core";
@@ -38,10 +45,11 @@ import {
   collectWalkInFoodOrderPayment,
   KITCHEN_VENDOR_PAYOUT_TYPE,
   listFoodOrders,
+  listMenuItems,
   listVendorSettlementSummaries,
   markKotGuestNotified,
   markKotSentToKitchen,
-  recordVendorSettlementPayout,
+  toggleMenuItemStock,
   type FoodOrderWithKots,
   type KitchenKotWithItems,
 } from "@/lib/food-ordering-api";
@@ -76,6 +84,7 @@ function FoodOrdersOperationsPage() {
   const [payoutTarget, setPayoutTarget] = useState<VendorSettlementSummary | null>(null);
   const [cancelTarget, setCancelTarget] = useState<FoodOrderWithKots | null>(null);
   const [collectTarget, setCollectTarget] = useState<FoodOrderWithKots | null>(null);
+  const { soundEnabled, soundRef, toggleSound, triggerChimeIfEnabled } = useKdsAudio();
 
   const actorName =
     (user?.user_metadata?.display_name as string) ||
@@ -87,6 +96,57 @@ function FoodOrdersOperationsPage() {
     queryFn: () => listFoodOrders(propertyId),
     refetchInterval: 30_000,
   });
+
+  const menuQ = useQuery({
+    queryKey: ["menu-items", propertyId, "ops-stock"],
+    queryFn: () => listMenuItems({ propertyId }),
+  });
+  const menuStockById = useMemo(
+    () => new Map((menuQ.data ?? []).map((m) => [m.id, m.in_stock])),
+    [menuQ.data],
+  );
+  const stockMut = useMutation({
+    mutationFn: ({ menuItemId, inStock }: { menuItemId: string; inStock: boolean }) =>
+      toggleMenuItemStock(menuItemId, inStock),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ["menu-items"] });
+      qc.invalidateQueries({ queryKey: ["public-food-menu"] });
+      qc.invalidateQueries({ queryKey: ["food-orders"] });
+      toast.success(vars.inStock ? "Dish marked In Stock" : "Dish marked Out of Stock (hidden from guests)");
+    },
+    onError: (e: any) => toast.error(e?.message || "Could not update stock"),
+  });
+
+  useEffect(() => {
+    const channel = supabase
+      .channel(`ops-food-orders-${propertyId}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "food_orders" },
+        (payload) => {
+          const rec = (payload.new || payload.old) as any;
+          if (rec?.property_id && propertyId !== "all" && rec.property_id !== propertyId) return;
+          if (payload.eventType === "INSERT" && soundRef.current) {
+            triggerChimeIfEnabled();
+            toast.info(`New Food Order #${rec.order_reference || ""}${rec.room_number ? ` · Room ${rec.room_number}` : ""}`);
+          }
+          qc.invalidateQueries({ queryKey: ["food-orders"] });
+          qc.invalidateQueries({ queryKey: ["vendor-settlements"] });
+        },
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "food_order_kots" },
+        () => {
+          qc.invalidateQueries({ queryKey: ["food-orders"] });
+          qc.invalidateQueries({ queryKey: ["vendor-settlements"] });
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [propertyId, qc, soundRef, triggerChimeIfEnabled]);
 
   const settlementsQ = useQuery({
     queryKey: ["vendor-settlements", propertyId],
@@ -201,15 +261,26 @@ function FoodOrdersOperationsPage() {
             </button>
           </div>
 
-          {activeTab === "orders" && (
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setNewOrderOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg gold-gradient px-4 py-2 text-xs font-semibold text-charcoal shadow hover:opacity-95"
+              onClick={toggleSound}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs hover:border-gold/50"
             >
-              <Plus className="h-3.5 w-3.5" /> + New Food Order
+              {soundEnabled ? <Volume2 className="h-3.5 w-3.5 text-gold" /> : <VolumeX className="h-3.5 w-3.5 text-muted-foreground" />}
+              {soundEnabled ? "Sound On" : "Muted"}
             </button>
-          )}
+
+            {activeTab === "orders" && (
+              <button
+                type="button"
+                onClick={() => setNewOrderOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg gold-gradient px-4 py-2 text-xs font-semibold text-charcoal shadow hover:opacity-95"
+              >
+                <Plus className="h-3.5 w-3.5" /> + New Food Order
+              </button>
+            )}
+          </div>
         </div>
 
         {/* KPI Strip */}
@@ -357,12 +428,33 @@ function FoodOrdersOperationsPage() {
                                 </span>
                               </div>
                               <div className="space-y-1 text-[11px] text-muted-foreground">
-                                {k.items.map((it) => (
-                                  <div key={it.id} className="flex justify-between gap-2">
-                                    <span>{it.quantity}× {it.item_name}</span>
-                                    <span>{inr(it.guest_line_total)}</span>
-                                  </div>
-                                ))}
+                                {k.items.map((it) => {
+                                  const stockKnown = it.menu_item_id ? menuStockById.has(it.menu_item_id) : false;
+                                  const inStock = it.menu_item_id ? (menuStockById.get(it.menu_item_id) ?? true) : true;
+                                  return (
+                                    <div key={it.id} className="flex items-center justify-between gap-2">
+                                      <span className="truncate">{it.quantity}× {it.item_name}</span>
+                                      <div className="flex items-center gap-2 shrink-0">
+                                        {it.menu_item_id && stockKnown && (
+                                          <button
+                                            type="button"
+                                            disabled={stockMut.isPending}
+                                            onClick={() => stockMut.mutate({ menuItemId: it.menu_item_id!, inStock: !inStock })}
+                                            className={cn(
+                                              "rounded-full border px-2 py-0.5 text-[9px] font-medium transition",
+                                              inStock
+                                                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
+                                                : "border-rose-500/40 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25",
+                                            )}
+                                          >
+                                            {inStock ? "In Stock" : "Out of Stock"}
+                                          </button>
+                                        )}
+                                        <span>{inr(it.guest_line_total)}</span>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
                               </div>
                               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/40">
                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -612,11 +704,26 @@ function FoodOrdersOperationsPage() {
                             <th className="text-right px-3 py-2.5">Hotel Margin</th>
                             <th className="text-right px-3 py-2.5">Paid to Vendor</th>
                             <th className="text-left px-4 py-2.5">Staff / Ref</th>
+                            <th className="text-right px-4 py-2.5">Vendor WA</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-border/60">
                           {settlementsQ.data!.settlements.map((st) => {
-                            const kName = settlementsQ.data!.kitchenById.get(st.kitchen_id)?.name ?? "Vendor";
+                            const kitchenRow = settlementsQ.data!.kitchenById.get(st.kitchen_id);
+                            const kName = kitchenRow?.name ?? "Vendor";
+                            const modeLabel = st.cash_tx_id ? "Cash" : (st.notes?.match(/Mode:\s*(Cash|UPI|Bank Transfer)/i)?.[1] ?? "UPI / Bank");
+                            const waMsg = buildVendorSettlementWhatsAppMessage({
+                              hotelName: getPropertyDisplayName(st.property_id),
+                              periodFrom: st.period_from,
+                              periodTo: st.period_to,
+                              kotCount: st.kot_count,
+                              amountPaid: st.amount_paid,
+                              mode: modeLabel,
+                              paymentReference: st.payment_reference,
+                            });
+                            const waHref = kitchenRow?.whatsapp_phone
+                              ? buildVendorSettlementWhatsAppLink(kitchenRow.whatsapp_phone, waMsg)
+                              : "";
                             return (
                               <tr key={st.id}>
                                 <td className="px-4 py-2.5 text-muted-foreground">
@@ -628,8 +735,31 @@ function FoodOrdersOperationsPage() {
                                 <td className="px-3 py-2.5 text-right text-emerald-400">+{inr(st.hotel_margin_earned)}</td>
                                 <td className="px-3 py-2.5 text-right font-semibold text-gold">{inr(st.amount_paid)}</td>
                                 <td className="px-4 py-2.5 text-muted-foreground">
-                                  {st.staff_name || "Staff"}
+                                  {st.staff_name || modeLabel}
                                   {st.payment_reference ? ` · ${st.payment_reference}` : ""}
+                                </td>
+                                <td className="px-4 py-2.5 text-right">
+                                  {waHref ? (
+                                    <a
+                                      href={waHref}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50 text-gold"
+                                    >
+                                      <MessageCircle className="h-3 w-3" /> Send WA
+                                    </a>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        await navigator.clipboard?.writeText(waMsg).catch(() => {});
+                                        toast.success("Copied settlement summary");
+                                      }}
+                                      className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50"
+                                    >
+                                      <Copy className="h-3 w-3" /> Copy
+                                    </button>
+                                  )}
                                 </td>
                               </tr>
                             );
@@ -646,12 +776,11 @@ function FoodOrdersOperationsPage() {
       </div>
 
       {payoutTarget && (
-        <RecordVendorPayoutModal
+        <SettleVendorDialog
           propertyId={propertyId === "all" ? payoutTarget.kitchen.property_id : propertyId}
           summary={payoutTarget}
           onClose={() => setPayoutTarget(null)}
           onSaved={() => {
-            setPayoutTarget(null);
             qc.invalidateQueries({ queryKey: ["vendor-settlements"] });
             qc.invalidateQueries({ queryKey: ["food-orders"] });
             qc.invalidateQueries({ queryKey: ["cash-tx"] });
@@ -926,181 +1055,6 @@ function CancelFoodOrderModal({
           >
             {mut.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
             Confirm Cancel & Rollback
-          </button>
-        </div>
-      </form>
-    </div>
-  );
-}
-
-function RecordVendorPayoutModal({
-  propertyId,
-  summary,
-  onClose,
-  onSaved,
-}: {
-  propertyId: string;
-  summary: VendorSettlementSummary;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [amountPaid, setAmountPaid] = useState(String(Math.round(summary.unsettledPayable)));
-  const [staffId, setStaffId] = useState("");
-  const [occurredAt, setOccurredAt] = useState(() => new Date().toISOString().slice(0, 10));
-  const [paymentRef, setPaymentRef] = useState("");
-  const [notes, setNotes] = useState("");
-  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
-
-  const staffQ = useQuery({
-    queryKey: ["cashbook-staff"],
-    queryFn: () => listStaff(true, { availability: "cashbook" }),
-  });
-
-  const payoutMut = useMutation({
-    mutationFn: async () => {
-      const staff = (staffQ.data ?? []).find((s) => s.id === staffId);
-      if (!staff) throw new Error("Please select a Cashbook staff member.");
-      return recordVendorSettlementPayout({
-        propertyId,
-        kitchen: summary.kitchen,
-        kots: summary.unsettledKots,
-        amountPaid: Number(amountPaid) || 0,
-        staffId: staff.id,
-        staffName: staff.name,
-        paymentReference: paymentRef,
-        notes,
-        occurredAt,
-        attachmentFile,
-      });
-    },
-    onSuccess: () => {
-      toast.success(`Recorded ${KITCHEN_VENDOR_PAYOUT_TYPE} for ${summary.kitchen.name} in Cashbook`);
-      onSaved();
-    },
-    onError: (e: any) => toast.error(e?.message || "Failed to record vendor payout"),
-  });
-
-  const numericAmount = Number(amountPaid) || 0;
-  const attachmentRecommended = numericAmount >= CASH_OUT_ATTACHMENT_THRESHOLD_INR;
-
-  return (
-    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          payoutMut.mutate();
-        }}
-        className="luxe-card rounded-xl w-full max-w-md p-5 space-y-3"
-      >
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="font-display text-lg">Record Vendor Payout</h3>
-            <p className="text-[11px] text-muted-foreground">
-              {summary.kitchen.name} · {summary.unsettledKots.length} unsettled KOTs
-            </p>
-          </div>
-          <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
-        </div>
-
-        <div className="rounded-lg border border-border bg-background/50 p-3 text-xs space-y-1">
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Gross Guest Sales</span>
-            <span>{inr(summary.unsettledGrossSales)}</span>
-          </div>
-          <div className="flex justify-between">
-            <span className="text-muted-foreground">Hotel Markup Retained</span>
-            <span className="text-emerald-400">+{inr(summary.unsettledMargin)}</span>
-          </div>
-          <div className="flex justify-between pt-1 border-t border-border/50 font-semibold">
-            <span>Net Payable to Vendor</span>
-            <span className="text-gold">{inr(summary.unsettledPayable)}</span>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <label className="block space-y-1">
-            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Payout Amount (₹) *</span>
-            <input
-              required
-              type="number"
-              min="1"
-              step="1"
-              value={amountPaid}
-              onChange={(e) => setAmountPaid(e.target.value)}
-              className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
-            />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Payout Date *</span>
-            <input
-              required
-              type="date"
-              value={occurredAt}
-              onChange={(e) => setOccurredAt(e.target.value)}
-              className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
-            />
-          </label>
-        </div>
-
-        <label className="block space-y-1">
-          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Staff Handling Payout *</span>
-          <select
-            required
-            value={staffId}
-            onChange={(e) => setStaffId(e.target.value)}
-            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
-          >
-            <option value="">Select Cashbook staff member…</option>
-            {(staffQ.data ?? []).map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-        </label>
-
-        <label className="block space-y-1">
-          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">UTR / Payment Reference</span>
-          <input
-            value={paymentRef}
-            onChange={(e) => setPaymentRef(e.target.value)}
-            placeholder="e.g. UPI / IMPS / Cash voucher #"
-            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
-          />
-        </label>
-
-        <label className="block space-y-1">
-          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">
-            Voucher / Receipt Photo {attachmentRecommended ? "(Recommended >= ₹" + CASH_OUT_ATTACHMENT_THRESHOLD_INR + ")" : "(Optional)"}
-          </span>
-          <input
-            type="file"
-            accept="image/*,application/pdf"
-            onChange={(e) => setAttachmentFile(e.target.files?.[0] ?? null)}
-            className="w-full text-xs text-muted-foreground"
-          />
-        </label>
-
-        <label className="block space-y-1">
-          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Notes</span>
-          <textarea
-            rows={2}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Settlement period or adjustment notes…"
-            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs"
-          />
-        </label>
-
-        <div className="flex justify-end gap-2 pt-2">
-          <button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-1.5 text-xs">
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={payoutMut.isPending}
-            className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-4 py-1.5 text-xs font-semibold text-charcoal disabled:opacity-50"
-          >
-            {payoutMut.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Post Expense to Cashbook
           </button>
         </div>
       </form>

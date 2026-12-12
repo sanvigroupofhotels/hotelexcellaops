@@ -29,9 +29,12 @@ import { adjustKotItemsFn, getKotGuestWhatsAppLinkFn } from "@/lib/food-ordering
 import {
   listKitchenKots,
   listKitchens,
+  listMenuItems,
+  toggleMenuItemStock,
   updateKotStatus,
   type KitchenKotWithItems,
 } from "@/lib/food-ordering-api";
+import { useKdsAudio } from "@/lib/kds-audio";
 import { cn } from "@/lib/utils";
 import { FloatingFaceKioskButton } from "@/components/floating-face-kiosk-button";
 
@@ -51,32 +54,6 @@ function inr(n: number) {
   return `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
 }
 
-function playKitchenChime() {
-  if (typeof window === "undefined") return;
-  try {
-    const Ctx = window.AudioContext || (window as any).webkitAudioContext;
-    if (!Ctx) return;
-    const ctx = new Ctx();
-    const notes = [880, 1174.66];
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.value = freq;
-      const start = ctx.currentTime + idx * 0.16;
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.exponentialRampToValueAtTime(0.2, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.3);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.32);
-    });
-  } catch {
-    // Audio playback blocked before user gesture; ignore gracefully.
-  }
-}
-
 const STATUS_BADGE: Record<KotStatus, { label: string; cls: string }> = {
   new: { label: "New Ticket", cls: "border-amber-500/40 bg-amber-500/15 text-amber-400" },
   sent_to_kitchen: { label: "Sent to Kitchen", cls: "border-gold/40 bg-gold-soft text-gold" },
@@ -93,7 +70,7 @@ function KitchenQueuePage() {
   const { data: assignedKitchenId } = useAssignedKitchenId();
   const [selectedKitchenId, setSelectedKitchenId] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<"active" | "completed" | "all">("active");
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const { soundEnabled, soundRef, toggleSound, triggerChimeIfEnabled } = useKdsAudio();
   const [notifyingKotId, setNotifyingKotId] = useState<string | null>(null);
   const [editingKotId, setEditingKotId] = useState<string | null>(null);
   const [itemQtyDraft, setItemQtyDraft] = useState<Record<string, number>>({});
@@ -113,8 +90,18 @@ function KitchenQueuePage() {
     },
     onError: (e: any) => toast.error(e?.message || "Could not adjust KOT items"),
   });
-  const soundRef = useRef(soundEnabled);
-  soundRef.current = soundEnabled;
+
+  const stockMut = useMutation({
+    mutationFn: ({ menuItemId, inStock }: { menuItemId: string; inStock: boolean }) =>
+      toggleMenuItemStock(menuItemId, inStock),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ["menu-items"] });
+      qc.invalidateQueries({ queryKey: ["public-food-menu"] });
+      qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
+      toast.success(vars.inStock ? "Dish marked In Stock" : "Dish marked Out of Stock (hidden from guests)");
+    },
+    onError: (e: any) => toast.error(e?.message || "Failed to toggle dish stock"),
+  });
 
   async function handleNotifyGuestWhatsApp(kot: KitchenKotWithItems) {
     const stage = kot.status === "ready" ? "ready" : "preparing";
@@ -156,6 +143,15 @@ function KitchenQueuePage() {
     refetchInterval: 30_000,
   });
 
+  const menuQ = useQuery({
+    queryKey: ["menu-items", propertyId, effectiveKitchenId ?? "all", "kds-stock"],
+    queryFn: () => listMenuItems({ propertyId, kitchenId: effectiveKitchenId ?? null }),
+  });
+  const menuStockById = useMemo(
+    () => new Map((menuQ.data ?? []).map((m) => [m.id, m.in_stock])),
+    [menuQ.data],
+  );
+
   useEffect(() => {
     const channel = supabase
       .channel(`kitchen-kots-${propertyId}-${effectiveKitchenId ?? "all"}`)
@@ -167,7 +163,7 @@ function KitchenQueuePage() {
           if (rec?.property_id && propertyId !== "all" && rec.property_id !== propertyId) return;
           if (effectiveKitchenId && rec?.kitchen_id && rec.kitchen_id !== effectiveKitchenId) return;
           if (payload.eventType === "INSERT" && soundRef.current) {
-            playKitchenChime();
+            triggerChimeIfEnabled();
             toast.info(`New KOT #${rec.kot_reference || ""}${rec.room_number ? ` · Room ${rec.room_number}` : ""}`);
           }
           qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
@@ -177,7 +173,7 @@ function KitchenQueuePage() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [propertyId, effectiveKitchenId, qc]);
+  }, [propertyId, effectiveKitchenId, qc, soundRef, triggerChimeIfEnabled]);
 
   const statusMut = useMutation({
     mutationFn: ({ kotId, next }: { kotId: string; next: KotStatus }) => updateKotStatus(kotId, next),
@@ -250,15 +246,11 @@ function KitchenQueuePage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                const next = !soundEnabled;
-                setSoundEnabled(next);
-                if (next) playKitchenChime();
-              }}
+              onClick={toggleSound}
               className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs hover:border-gold/50"
             >
               {soundEnabled ? <Volume2 className="h-4 w-4 text-gold" /> : <VolumeX className="h-4 w-4 text-muted-foreground" />}
-              {soundEnabled ? "Chime On" : "Muted"}
+              {soundEnabled ? "Sound On" : "Muted"}
             </button>
           </div>
         </div>
@@ -365,11 +357,32 @@ function KitchenQueuePage() {
                                 </button>
                               </div>
                             ) : (
-                              isThirdParty && (
-                                <span className="text-xs text-muted-foreground tabular-nums shrink-0">
-                                  {inr(it.vendor_line_total)}
-                                </span>
-                              )
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {it.menu_item_id && menuStockById.has(it.menu_item_id) && (() => {
+                                  const inStock = menuStockById.get(it.menu_item_id) ?? true;
+                                  return (
+                                    <button
+                                      type="button"
+                                      disabled={stockMut.isPending}
+                                      onClick={() => stockMut.mutate({ menuItemId: it.menu_item_id!, inStock: !inStock })}
+                                      title="Toggle dish availability on guest menu"
+                                      className={cn(
+                                        "rounded-full border px-2 py-0.5 text-[10px] font-medium transition",
+                                        inStock
+                                          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
+                                          : "border-rose-500/40 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25",
+                                      )}
+                                    >
+                                      {inStock ? "In Stock" : "Out of Stock"}
+                                    </button>
+                                  );
+                                })()}
+                                {isThirdParty && (
+                                  <span className="text-xs text-muted-foreground tabular-nums">
+                                    {inr(it.vendor_line_total)}
+                                  </span>
+                                )}
+                              </div>
                             )}
                           </div>
                         );
