@@ -1,4 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { createIsomorphicFn, useServerFn } from "@tanstack/react-start";
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { BadgeCheck, CalendarDays, ChevronDown, MessageCircle, PlayCircle, Users, Minus, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -26,11 +28,46 @@ import {
   resolvePropertyRequest,
 } from "@/lib/property-domain";
 import { derivePropertyMonogram } from "@/lib/branding";
+import { withAvailabilityTimeout } from "@/lib/whatsapp-availability";
+
+const requestHostname = createIsomorphicFn()
+  .server(async () => {
+    const { getRequestUrl } = await import("@tanstack/react-start/server");
+    return getRequestUrl().hostname;
+  })
+  .client(async () => window.location.hostname);
+
+const availabilityKey = (propertyId: string, checkIn: string, checkOut: string) =>
+  ["whatsapp-availability", propertyId, checkIn, checkOut] as const;
 
 export const Route = createFileRoute("/whatsapp-booking")({
   validateSearch: (search: Record<string, unknown>) => ({
     property: typeof search.property === "string" ? search.property : undefined,
   }),
+  loaderDeps: ({ search }) => ({ property: search.property }),
+  loader: async ({ context, deps }) => {
+    const resolution = resolvePropertyRequest(await requestHostname(), deps.property);
+    const checkIn = iso(0);
+    const checkOut = iso(1);
+    let initialAvailability: Awaited<ReturnType<typeof getAvailability>> | null = null;
+    if (!resolution.error && resolution.propertyId) {
+      try {
+        initialAvailability = await context.queryClient.ensureQueryData({
+          queryKey: availabilityKey(resolution.propertyId, checkIn, checkOut),
+          queryFn: () => withAvailabilityTimeout(getAvailability({ data: {
+            property_id: resolution.propertyId!, check_in: checkIn, check_out: checkOut, guests: 2,
+          } })),
+          retry: false,
+          staleTime: 30_000,
+        });
+      } catch {
+        // Keep the form reachable when preload fails; the client offers recovery.
+      }
+    }
+    return { resolution, checkIn, checkOut, initialAvailability, loadedAt: Date.now() };
+  },
+  errorComponent: () => <div className="p-6 text-center"><p>Booking page could not be loaded.</p><Button onClick={() => window.location.reload()}>Reload booking page</Button></div>,
+  notFoundComponent: () => <p className="p-6 text-center">Booking page unavailable.</p>,
   head: () => ({
     links: [
       { rel: "canonical", href: "https://book.hotelexcella.in/whatsapp-booking" },
@@ -146,29 +183,39 @@ function Counter({ label, value, min = 0, max, onChange }: { label: string; valu
 }
 
 function WhatsAppBooking() {
-  const routeSearch = Route.useSearch();
-  const resolution = resolvePropertyRequest(
-    typeof window !== "undefined" ? window.location.hostname : "",
-    routeSearch.property,
-  );
+  const { resolution, checkIn: initialCheckIn, checkOut: initialCheckOut, initialAvailability, loadedAt } = Route.useLoaderData();
+  const fetchAvailability = useServerFn(getAvailability);
   const propertyId = resolution.propertyId ?? DEFAULT_PROPERTY_ID;
   const isDefaultProperty = propertyId === DEFAULT_PROPERTY_ID;
   const fallbackDomainCfg = getPropertyDomainConfig(propertyId);
-  const [propertyInfo, setPropertyInfo] = useState<{
-    id: string;
-    name: string;
-    address: string;
-    phone: string;
-    check_in_time: string;
-    check_out_time: string;
-  }>({
+  const [checkIn, setCheckIn] = useState(initialCheckIn);
+  const [checkOut, setCheckOut] = useState(initialCheckOut);
+  const validDates = !!checkIn && !!checkOut && checkOut > checkIn;
+  const availability = useQuery({
+    queryKey: availabilityKey(propertyId, checkIn, checkOut),
+    queryFn: () => withAvailabilityTimeout(fetchAvailability({ data: {
+      check_in: checkIn, check_out: checkOut, guests: 2, property_id: propertyId,
+    } })),
+    enabled: validDates && !resolution.error,
+    initialData: checkIn === initialCheckIn && checkOut === initialCheckOut
+      ? initialAvailability ?? undefined : undefined,
+    initialDataUpdatedAt: loadedAt,
+    retry: false,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
+  const loading = validDates && !resolution.error && (availability.isPending || availability.isFetching);
+  const availabilityError = !validDates ? "Check-out must be after check-in." : availability.isError
+    ? "Availability could not be loaded. Please retry or call Reception." : "";
+  const types: EngineCategory[] = validDates && !availabilityError ? availability.data?.results ?? [] : [];
+  const propertyInfo = availability.data?.property ?? {
     id: propertyId,
     name: getPropertyDisplayName(propertyId),
     address: "",
     phone: fallbackDomainCfg.defaultPhone,
     check_in_time: "13:00",
     check_out_time: "11:00",
-  });
+  };
   const hotelName = propertyInfo.name || getPropertyDisplayName(propertyId);
   const hotelInitial = derivePropertyMonogram(hotelName, fallbackDomainCfg.code);
   const checkInLabel = formatHotelTime(propertyInfo.check_in_time || "13:00");
@@ -178,8 +225,6 @@ function WhatsAppBooking() {
 
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
-  const [checkIn, setCheckIn] = useState(iso(0));
-  const [checkOut, setCheckOut] = useState(iso(1));
   const [adults, setAdults] = useState(2);
   const [children, setChildren] = useState(0);
   const [counts, setCounts] = useState<Record<string, number>>({});
@@ -188,9 +233,6 @@ function WhatsAppBooking() {
   const [lateSlot, setLateSlot] = useState<LateCheckOutSlot | null>(null);
   const [exactArrival, setExactArrival] = useState<string>("04:00");
   const [exactDeparture, setExactDeparture] = useState<string>("18:00");
-  const [types, setTypes] = useState<EngineCategory[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [availabilityError, setAvailabilityError] = useState("");
   const selections = types.map((type) => {
     const count = counts[type.room_type_key] ?? 0;
     const perRoom = guestsPerRoom[type.room_type_key];
@@ -235,14 +277,6 @@ function WhatsAppBooking() {
     setCounts({});
     setPendingDraft(null);
     setDone(null);
-    setPropertyInfo({
-      id: propertyId,
-      name: getPropertyDisplayName(propertyId),
-      address: "",
-      phone: getPropertyDomainConfig(propertyId).defaultPhone,
-      check_in_time: "13:00",
-      check_out_time: "11:00",
-    });
   }, [propertyId]);
 
   useEffect(() => {
@@ -268,32 +302,6 @@ function WhatsAppBooking() {
     }, 400);
     return () => { active = false; window.clearTimeout(timer); };
   }, [leadPayload, done, busy, pendingDraft]);
-
-  useEffect(() => {
-    let active = true;
-    if (resolution.error) { setLoading(false); return; }
-    setLoading(true);
-    setAvailabilityError("");
-    if (checkOut <= checkIn) { setLoading(false); return; }
-    getAvailability({ data: { check_in: checkIn, check_out: checkOut, guests: 2, property_id: propertyId } })
-      .then((r) => {
-        if (!active) return;
-        setTypes(r.results);
-        if (r.property) {
-          setPropertyInfo({
-            id: r.property.id,
-            name: r.property.name || getPropertyDisplayName(propertyId),
-            address: r.property.address || "",
-            phone: r.property.phone || getPropertyDomainConfig(propertyId).defaultPhone,
-            check_in_time: (r.property as any).check_in_time || "13:00",
-            check_out_time: (r.property as any).check_out_time || "11:00",
-          });
-        }
-      })
-      .catch(() => { if (active) { setTypes([]); setAvailabilityError("Availability could not be loaded. Please try again."); } })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [checkIn, checkOut, propertyId, resolution.error]);
 
   async function submit() {
     setError("");
@@ -457,14 +465,15 @@ function WhatsAppBooking() {
               <div className="flex items-center justify-between"><span className="text-sm">Children</span><Counter label="children" value={children} max={40} onChange={setChildren} /></div>
             </div>
             <div className="space-y-3">
-              <Label>Rooms</Label>
+              <div className="flex items-center justify-between gap-2"><Label>Rooms</Label><span role="status" className="rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">{roomsReq ? `Selected: ${roomsReq} ${roomsReq === 1 ? "room" : "rooms"}` : "Select at least 1 room"}</span></div>
               {loading && <p className="text-xs text-muted-foreground" role="status">Checking availability{"\u2026"}</p>}
-              {availabilityError && <p className="text-sm text-destructive" role="alert">{availabilityError}</p>}
+              {availabilityError && <div className="space-y-2"><p className="text-sm text-destructive" role="alert">{availabilityError}</p>{validDates && <Button type="button" variant="outline" disabled={loading} onClick={() => void availability.refetch()}>Retry checking availability</Button>}</div>}
+              {!loading && !availabilityError && !types.length && <p className="text-sm text-muted-foreground">No rooms available for these dates. Please choose other dates or contact Reception.</p>}
               {types.map((t) => {
                 const count = counts[t.room_type_key] ?? 0;
                 const perRoom = guestsPerRoom[t.room_type_key] ?? 2;
                 return (
-                  <div key={t.room_type_key} className="border-b border-border py-3 space-y-2">
+                  <div key={t.room_type_key} className={`rounded-lg border p-3 space-y-2 ${count > 0 ? "border-primary bg-primary/5" : "border-border"}`}>
                     <div className="flex items-center justify-between gap-2">
                       <div className="min-w-0"><p className="font-medium">{t.type}</p><p className="text-xs text-muted-foreground">{t.available} available</p></div>
                       <Counter label={t.type} value={count} max={Math.min(t.available, 20)} onChange={(value) => setCounts((old) => ({ ...old, [t.room_type_key]: value }))} />

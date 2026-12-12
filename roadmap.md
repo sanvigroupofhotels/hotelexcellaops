@@ -232,3 +232,7 @@
 ## Post-merge live activation
 - [x] Activated pending notification and operational property isolation; replaced incompatible legacy activity setup safely.
 - [x] Verified live Sunrise staff isolation, admin All Properties screens, activity read-back and TSIB-BC05D9 TSI splash using a temporary test account; 390 tests passed (one existing skipped).
+
+## Current request — WhatsApp availability recovery
+- [x] Add property-safe initial preload, ten-second request deadline, retry and selected-room feedback.
+- [x] Verified rooms in initial HTML without JavaScript; desktop/390px selection, date changes, invalid-date clearing and failed-request retry pass without page errors. All 17 focused tests pass; preview build OK. Publication is required for the live site.
