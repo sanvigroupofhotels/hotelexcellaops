@@ -1183,6 +1183,11 @@ export async function adjustKotItemsServer(
 
   for (const item of currentItems) {
     const targetQty = updateMap.has(item.id) ? updateMap.get(item.id)! : item.quantity;
+    if (targetQty > item.quantity) {
+      throw new Error(
+        `Adjusted quantity cannot exceed original ordered quantity (${item.quantity}× ${item.item_name}).`,
+      );
+    }
     if (targetQty <= 0) {
       toDeleteIds.push(item.id);
       continue;
@@ -1565,4 +1570,108 @@ export async function settleVendorWithExpenseServer(
   if (error) throw new Error(error.message || "Vendor settlement failed.");
   const payload = data as { settlement: VendorSettlementRow; finance_expense_id: string };
   return { settlement: payload.settlement, financeExpenseId: payload.finance_expense_id, cashTxId: null };
+}
+
+export interface VendorSafeSettlementRow {
+  id: string;
+  property_id: string;
+  kitchen_id: string;
+  period_from: string | null;
+  period_to: string | null;
+  kot_count: number;
+  vendor_payable_amount: number;
+  amount_paid: number;
+  payment_reference: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface VendorPayoutLedgerResult {
+  settlements: VendorSafeSettlementRow[];
+  pendingPayoutKotCount: number;
+  pendingPayoutAmount: number;
+}
+
+/**
+ * Vendor-safe payout ledger query for Kitchen / Third-Party Partner logins.
+ * Strictly projects only settlement & vendor_total columns (NEVER gross_guest_sales,
+ * hotel_margin_earned, or guest selling prices).
+ */
+export async function getVendorPayoutLedgerServer(
+  input: {
+    propertyId?: string | null;
+    kitchenId?: string | null;
+    callerRoles: string[];
+    assignedKitchenId?: string | null;
+    assignedPropertyId?: string | null;
+  },
+  db?: any,
+): Promise<VendorPayoutLedgerResult> {
+  const isFrontdesk = canAccessFrontdeskData(input.callerRoles);
+  const isKitchenRole = input.callerRoles.includes("kitchen");
+  if (!isFrontdesk && !isKitchenRole) {
+    throw new Error("Forbidden: Only Kitchen or Operations staff can view kitchen payouts.");
+  }
+
+  const effectiveKitchenId =
+    isKitchenRole && !isFrontdesk && input.assignedKitchenId
+      ? input.assignedKitchenId
+      : input.kitchenId || null;
+  const effectivePropertyId =
+    !isFrontdesk && input.assignedPropertyId
+      ? input.assignedPropertyId
+      : input.propertyId && input.propertyId !== "all"
+        ? input.propertyId
+        : null;
+
+  const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+
+  let setQ = client
+    .from("kitchen_vendor_settlements")
+    .select(
+      "id,property_id,kitchen_id,period_from,period_to,kot_count,vendor_payable_amount,amount_paid,payment_reference,notes,created_at",
+    )
+    .order("created_at", { ascending: false })
+    .limit(200);
+  if (effectivePropertyId) setQ = setQ.eq("property_id", effectivePropertyId);
+  if (effectiveKitchenId) setQ = setQ.eq("kitchen_id", effectiveKitchenId);
+
+  let pendQ = client
+    .from("food_order_kots")
+    .select("id,vendor_total")
+    .eq("status", "delivered")
+    .is("settlement_id", null);
+  if (effectivePropertyId) pendQ = pendQ.eq("property_id", effectivePropertyId);
+  if (effectiveKitchenId) pendQ = pendQ.eq("kitchen_id", effectiveKitchenId);
+
+  const [{ data: settlementsData, error: setErr }, { data: pendingData, error: pendErr }] = await Promise.all([
+    setQ,
+    pendQ,
+  ]);
+  if (setErr) throw new Error(setErr.message);
+  if (pendErr) throw new Error(pendErr.message);
+
+  const settlements = ((settlementsData ?? []) as any[]).map((s) => ({
+    id: String(s.id),
+    property_id: String(s.property_id),
+    kitchen_id: String(s.kitchen_id),
+    period_from: s.period_from ?? null,
+    period_to: s.period_to ?? null,
+    kot_count: Number(s.kot_count ?? 0),
+    vendor_payable_amount: Number(s.vendor_payable_amount ?? 0),
+    amount_paid: Number(s.amount_paid ?? 0),
+    payment_reference: s.payment_reference ?? null,
+    notes: s.notes ?? null,
+    created_at: String(s.created_at),
+  }));
+
+  const pendingRows = (pendingData ?? []) as Array<{ id: string; vendor_total?: number | null }>;
+  const pendingPayoutAmount =
+    Math.round(pendingRows.reduce((s, r) => s + (Number(r.vendor_total) || 0), 0) * 100) / 100;
+
+  return {
+    settlements,
+    pendingPayoutKotCount: pendingRows.length,
+    pendingPayoutAmount,
+  };
 }

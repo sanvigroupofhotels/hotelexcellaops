@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { AlertTriangle, ExternalLink, Loader2, Receipt, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ExternalLink, Loader2, Receipt, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -12,9 +12,10 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { ActiveFoodOrderBlockerItem } from "@/lib/checkout-validation";
-import { postFoodOrderToFolio } from "@/lib/food-ordering-api";
+import { postFoodOrderToFolio, updateKotStatus } from "@/lib/food-ordering-api";
 import { cancelFoodOrderFn } from "@/lib/food-ordering.functions";
 import { refreshAfterBookingMutation } from "@/lib/booking-pricing-sync";
+import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
 
 const inr = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
@@ -35,6 +36,7 @@ export function FoodOrderCheckoutBlockerDialog({
   const cancelOrderServer = useServerFn(cancelFoodOrderFn);
 
   const [posting, setPosting] = useState(false);
+  const [resolvingAll, setResolvingAll] = useState(false);
   const [cancelMode, setCancelMode] = useState(false);
   const [reason, setReason] = useState("");
   const [cancelling, setCancelling] = useState(false);
@@ -48,6 +50,40 @@ export function FoodOrderCheckoutBlockerDialog({
   const amount = Math.round(Number(blocker.total || 0));
   const isUnposted = !blocker.folio_charge_id;
   const isInFlight = ["new", "sent_to_kitchen", "preparing", "ready"].includes(blocker.status);
+
+  async function handleResolveAllAndProceed() {
+    if (!blocker) return;
+    setResolvingAll(true);
+    try {
+      const { data: orderKots } = await supabase
+        .from("food_order_kots" as any)
+        .select("id,status")
+        .eq("order_id", blocker.id);
+      const pendingKots = ((orderKots ?? []) as unknown as Array<{ id: string; status: string }>).filter(
+        (k) => k.status !== "delivered" && k.status !== "cancelled",
+      );
+      for (const k of pendingKots) {
+        await updateKotStatus(k.id, "delivered");
+      }
+      if (!blocker.folio_charge_id) {
+        await postFoodOrderToFolio({
+          orderId: blocker.id,
+          bookingId,
+          addedBy: actorName,
+        });
+      }
+      await refreshAfterBookingMutation(qc, bookingId);
+      qc.invalidateQueries({ queryKey: ["food-orders"] });
+      qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
+      qc.invalidateQueries({ queryKey: ["vendor-settlements"] });
+      toast.success(`Resolved #${blocker.order_reference} (marked delivered & posted to folio)`);
+      onResolved("posted");
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to resolve food order");
+    } finally {
+      setResolvingAll(false);
+    }
+  }
 
   async function handlePostToFolio() {
     if (!blocker) return;
@@ -165,12 +201,29 @@ export function FoodOrderCheckoutBlockerDialog({
           </div>
         ) : (
           <div className="space-y-2.5 pt-1">
+            {isInFlight && (
+              <button
+                type="button"
+                disabled={resolvingAll || posting}
+                onClick={handleResolveAllAndProceed}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2.5 text-xs font-semibold text-charcoal disabled:opacity-50"
+              >
+                {resolvingAll ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                {isUnposted
+                  ? `Mark Delivered, Post ${inr(amount)} to Folio & Proceed`
+                  : "Mark Delivered & Proceed"}
+              </button>
+            )}
             {isUnposted && (
               <button
                 type="button"
-                disabled={posting}
+                disabled={posting || resolvingAll}
                 onClick={handlePostToFolio}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2.5 text-xs font-semibold text-charcoal disabled:opacity-50"
+                className={
+                  isInFlight
+                    ? "w-full inline-flex items-center justify-center gap-2 rounded-md border border-gold/40 bg-gold-soft/20 px-4 py-2 text-xs font-medium text-gold disabled:opacity-50"
+                    : "w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2.5 text-xs font-semibold text-charcoal disabled:opacity-50"
+                }
               >
                 {posting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Receipt className="h-3.5 w-3.5" />}
                 Post {inr(amount)} to Folio

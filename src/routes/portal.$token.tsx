@@ -825,12 +825,33 @@ function OrderFoodCard({
   const orders = (ordersQ.data ?? []) as Array<{
     id: string;
     order_reference: string;
+    room_number?: string | null;
     status: string;
     total: number;
     folio_posted_at: string | null;
     created_at: string;
+    kots?: Array<{ id: string; kot_reference: string; status: string }>;
     items: Array<{ item_name: string; quantity: number }>;
   }>;
+
+  const kotStatusBadge = (st: string) => {
+    switch (st) {
+      case "sent_to_kitchen":
+        return { label: "Sent to Kitchen", cls: "border-gold/40 bg-gold-soft/40 text-gold" };
+      case "preparing":
+        return { label: "Preparing", cls: "border-orange-500/40 bg-orange-500/15 text-orange-400" };
+      case "ready":
+        return { label: "Ready", cls: "border-emerald-500/40 bg-emerald-500/15 text-emerald-400" };
+      case "delivered":
+        return { label: "Delivered", cls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-400" };
+      case "cancelled":
+        return { label: "Cancelled", cls: "border-rose-500/40 bg-rose-500/10 text-rose-400" };
+      case "paid_direct":
+        return { label: "Paid Direct", cls: "border-emerald-500/30 bg-emerald-500/10 text-emerald-400" };
+      default:
+        return { label: "Order Received", cls: "border-amber-500/40 bg-amber-500/10 text-amber-300" };
+    }
+  };
 
   return (
     <div className="luxe-card rounded-xl p-5 space-y-3">
@@ -860,29 +881,52 @@ function OrderFoodCard({
             Recent Room Service Orders
           </div>
           <div className="space-y-1.5">
-            {orders.slice(0, 4).map((o) => (
-              <div key={o.id} className="rounded-lg border border-border/70 bg-card/50 px-3 py-2 text-xs space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium font-mono text-[11px]">{o.order_reference}</span>
-                  <div className="flex items-center gap-1.5">
-                    <span className="rounded-full border border-gold/30 bg-gold-soft/30 px-2 py-0.5 text-[10px] capitalize text-gold">
-                      {o.status.replace(/_/g, " ")}
+            {orders.slice(0, 4).map((o) => {
+              const badge = kotStatusBadge(o.status);
+              const activeKots = (o.kots ?? []).filter((k) => k.status !== "cancelled");
+              return (
+                <div key={o.id} className="rounded-lg border border-border/70 bg-card/50 px-3 py-2 text-xs space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium font-mono text-[11px]">
+                      {o.order_reference}
+                      {o.room_number ? ` · Room ${o.room_number}` : ""}
                     </span>
-                    {o.folio_posted_at && (
-                      <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-400">
-                        On Folio
+                    <div className="flex items-center gap-1.5">
+                      <span className={`rounded-full border px-2 py-0.5 text-[10px] ${badge.cls}`}>
+                        {badge.label}
                       </span>
-                    )}
+                      {o.folio_posted_at && (
+                        <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-400">
+                          On Folio
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  {activeKots.length > 1 && (
+                    <div className="flex flex-wrap gap-1">
+                      {activeKots.map((k) => {
+                        const kb = kotStatusBadge(k.status);
+                        return (
+                          <span key={k.id} className={`rounded-full border px-1.5 py-0.5 text-[9px] ${kb.cls}`}>
+                            {k.kot_reference}: {kb.label}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span className="truncate pr-2">
+                      {o.items.length > 0
+                        ? o.items.map((it) => `${it.quantity}× ${it.item_name}`).join(", ")
+                        : o.status === "cancelled"
+                          ? "Order cancelled"
+                          : "Items updated"}
+                    </span>
+                    <span className="font-medium text-foreground shrink-0">{inr(o.total)}</span>
                   </div>
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span className="truncate pr-2">
-                    {o.items.map((it) => `${it.quantity}× ${it.item_name}`).join(", ")}
-                  </span>
-                  <span className="font-medium text-foreground shrink-0">{inr(o.total)}</span>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -1262,8 +1306,13 @@ function PricingBreakdown({ b }: { b: any }) {
   const extras: { label: string; value: number }[] = Array.isArray(b.additionalLineItems) ? b.additionalLineItems : [];
   const charges: any[] = Array.isArray(b.charges) ? b.charges : [];
   const chargesTotal = Number(b.chargesTotal || 0);
+  const chargesTaxableTotal = Number(b.chargesTaxableTotal ?? chargesTotal);
+  const chargeTaxesTotal = Number(b.chargeTaxesTotal ?? 0);
+  const foodChargesTax = charges
+    .filter((c) => c.sacCode === "996331" || String(c.category || "").toLowerCase() === "food")
+    .reduce((s, c) => s + Number(c.taxAmount || 0), 0);
   const stayTaxable = Number(b.subtotal || 0);
-  const grandTaxable = stayTaxable + chargesTotal;
+  const grandTaxable = stayTaxable + chargesTaxableTotal;
   return (
     <div className="mt-4 border-t border-border/40 pt-3">
       <button onClick={() => setOpen((v) => !v)} className="w-full flex items-center justify-between text-xs font-medium text-gold hover:text-gold/80">
@@ -1302,7 +1351,16 @@ function PricingBreakdown({ b }: { b: any }) {
           <div className="space-y-1 border-t border-border/40 pt-2">
             {Number(b.discount || 0) > 0 && <Row label={`Discount${b.discountPercent ? ` (${b.discountPercent}%)` : ""}`} value={`-${inr(b.discount)}`} tone="success" />}
             <Row label="Taxable Amount" value={inr(grandTaxable)} />
-            <Row label={`Tax${taxPct ? ` (${taxPct}%)` : ""}${b.taxesIncluded ? " · included" : ""}`} value={inr(taxes)} />
+            <Row label={`Stay Tax${taxPct ? ` (${taxPct}%)` : ""}${b.taxesIncluded ? " · included" : ""}`} value={inr(taxes)} />
+            {foodChargesTax > 0 && (
+              <Row
+                label={`Food Service GST (5% · SAC 996331: CGST 2.5% ₹${(foodChargesTax / 2).toFixed(0)} + SGST 2.5% ₹${(foodChargesTax / 2).toFixed(0)})`}
+                value={inr(foodChargesTax)}
+              />
+            )}
+            {chargeTaxesTotal > foodChargesTax && (
+              <Row label="Other Charges GST" value={inr(chargeTaxesTotal - foodChargesTax)} />
+            )}
             <Row label="Final Amount" value={inr(b.payable)} strong />
           </div>
 

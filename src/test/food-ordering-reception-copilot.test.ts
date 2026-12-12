@@ -408,7 +408,7 @@ describe("Comprehensive Food Ordering Suite — Reception, Copilot, Templates & 
     expect(orderFoodSrc).toContain("openDishDetail");
     expect(orderFoodSrc).toContain("View Cart →");
     expect(orderFoodSrc).toContain("Place Order");
-    expect(orderFoodSrc).toContain("Send to Reception (WhatsApp)");
+    expect(orderFoodSrc).toContain("WhatsApp Reception");
 
     const notifSrc = fs.readFileSync(
       path.join(root, "src/components/food-order-notification-actions.tsx"),
