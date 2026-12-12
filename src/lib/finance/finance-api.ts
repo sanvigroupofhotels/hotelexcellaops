@@ -13,6 +13,8 @@ import { listCashTx, listExpenseTypes, type CashTxRow } from "@/lib/cash-api";
 import type { BookingRow } from "@/lib/bookings-api";
 import type { BookingChargeRow } from "@/lib/booking-charges-api";
 import type { BookingPaymentRow } from "@/lib/booking-payments-api";
+import type { FoodOrderRow } from "@/lib/food-ordering-core";
+import { readWindowPages } from "@/lib/operational-window";
 import { compressUploadImage } from "@/lib/compress-upload-image";
 import {
   computeExpenseTaxBreakdown,
@@ -91,24 +93,76 @@ export async function updatePropertyTaxIdentity(input: {
 // Finance Expenses Ledger
 // ============================================================================
 
-export async function listFinanceExpenses(
+export interface FinanceExpenseCursor {
+  expense_date: string;
+  id: string;
+}
+
+export interface FinanceExpensePageResult {
+  rows: FinanceExpenseRow[];
+  nextCursor: FinanceExpenseCursor | null;
+}
+
+const DEFAULT_FINANCE_PAGE_SIZE = 500;
+
+export async function listFinanceExpensesPage(
   opts?: {
     propertyId?: string | null;
     from?: string;
     to?: string;
     includeInactive?: boolean;
+    cursor?: FinanceExpenseCursor | null;
+    pageSize?: number;
   },
   client: Db = supabase,
-): Promise<FinanceExpenseRow[]> {
+): Promise<FinanceExpensePageResult> {
+  const pageSize = Math.max(1, Math.min(500, opts?.pageSize ?? DEFAULT_FINANCE_PAGE_SIZE));
   let q = financeDb(client).from("finance_expenses").select("*");
   if (!opts?.includeInactive) q = q.eq("active", true);
   const scoped = scopedPropertyFilter(opts?.propertyId);
   if (scoped) q = q.eq("property_id", scoped);
   if (opts?.from) q = q.gte("expense_date", opts.from);
   if (opts?.to) q = q.lte("expense_date", opts.to);
-  const { data, error } = await q.order("expense_date", { ascending: false }).limit(1000);
+  if (opts?.cursor) {
+    q = q.or(
+      `expense_date.lt.${opts.cursor.expense_date},and(expense_date.eq.${opts.cursor.expense_date},id.lt.${opts.cursor.id})`,
+    );
+  }
+  const { data, error } = await q
+    .order("expense_date", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(pageSize);
   if (error) throw error;
-  return (data ?? []) as unknown as FinanceExpenseRow[];
+  const rows = (data ?? []) as unknown as FinanceExpenseRow[];
+  const last = rows[rows.length - 1];
+  const nextCursor =
+    rows.length === pageSize && last
+      ? { expense_date: last.expense_date, id: last.id }
+      : null;
+  return { rows, nextCursor };
+}
+
+export async function listFinanceExpenses(
+  opts?: {
+    propertyId?: string | null;
+    from?: string;
+    to?: string;
+    includeInactive?: boolean;
+    pageSize?: number;
+  },
+  client: Db = supabase,
+): Promise<FinanceExpenseRow[]> {
+  const all: FinanceExpenseRow[] = [];
+  let cursor: FinanceExpenseCursor | null = null;
+  for (;;) {
+    const page = await listFinanceExpensesPage(
+      { ...opts, cursor },
+      client,
+    );
+    all.push(...page.rows);
+    if (!page.nextCursor) return all;
+    cursor = page.nextCursor;
+  }
 }
 
 export async function createFinanceExpense(input: FinanceExpenseInput): Promise<FinanceExpenseRow> {
@@ -410,6 +464,32 @@ export async function upsertGstFilingPeriod(input: {
   return data as unknown as GstFilingPeriodRow;
 }
 
+const BOOKING_FINANCE_COLS =
+  "id,property_id,customer_id,booking_reference,guest_name,status,check_in,check_out,amount,taxes,tax_rate,advance_paid,security_deposit_amount,security_deposit_status,cancel_refund_amount,cancel_reason,created_at,deleted_at";
+
+async function fetchPagedByIds<T>(
+  table: string,
+  column: string,
+  ids: string[],
+  selectCols = "*",
+  client: Db = supabase,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100);
+    const rows = await readWindowPages<T>((from, to) =>
+      financeDb(client)
+        .from(table)
+        .select(selectCols)
+        .in(column, batch)
+        .order("id")
+        .range(from, to),
+    );
+    out.push(...rows);
+  }
+  return out;
+}
+
 export async function loadPropertyMonthlyGstSummary(
   propertyId: string,
   periodMonth: string,
@@ -418,7 +498,7 @@ export async function loadPropertyMonthlyGstSummary(
   const pid = resolveConcretePropertyId(propertyId);
   const { start, end } = getMonthDateRange(periodMonth);
 
-  const [propRes, periodRow, expenses] = await Promise.all([
+  const [propRes, periodRow, expenses, paidDirectFoodOrders] = await Promise.all([
     client
       .from("properties")
       .select("id,name,legal_name,gstin,pan,state_code,gst_filing_frequency,gst_recognition_basis,invoice_prefix,booking_prefix")
@@ -426,6 +506,18 @@ export async function loadPropertyMonthlyGstSummary(
       .single(),
     getGstFilingPeriod(pid, periodMonth, client),
     listFinanceExpenses({ propertyId: pid, from: start, to: end }, client),
+    readWindowPages<FoodOrderRow>((from, to) =>
+      financeDb(client)
+        .from("food_orders")
+        .select("id,property_id,order_reference,booking_id,subtotal,tax_rate,taxes,total,status,folio_charge_id,created_at")
+        .eq("property_id", pid)
+        .eq("status", "paid_direct")
+        .is("folio_charge_id", null)
+        .gte("created_at", `${start}T00:00:00`)
+        .lte("created_at", `${end}T23:59:59`)
+        .order("id")
+        .range(from, to),
+    ),
   ]);
   if (propRes.error) throw propRes.error;
 
@@ -441,66 +533,65 @@ export async function loadPropertyMonthlyGstSummary(
 
   let bookings: BookingRow[] = [];
   if (basis === "payment") {
-    const { data: monthPayments, error: mpErr } = await client
-      .from("booking_payments")
-      .select("booking_id, bookings!inner(property_id)")
-      .eq("bookings.property_id", pid)
-      .gte("occurred_at", `${start}T00:00:00`)
-      .lte("occurred_at", `${end}T23:59:59`);
-    if (mpErr) throw mpErr;
-    const ids = [
-      ...new Set(
-        ((monthPayments ?? []) as unknown as Array<{ booking_id: string }>).map(
-          (r) => r.booking_id,
-        ),
-      ),
-    ];
+    const monthPayments = await readWindowPages<{ booking_id: string }>((from, to) =>
+      financeDb(client)
+        .from("booking_payments")
+        .select("booking_id, bookings!inner(property_id)")
+        .eq("bookings.property_id", pid)
+        .gte("occurred_at", `${start}T00:00:00`)
+        .lte("occurred_at", `${end}T23:59:59`)
+        .order("id")
+        .range(from, to),
+    );
+    const ids = [...new Set(monthPayments.map((r) => r.booking_id))];
     if (ids.length) {
-      const { data: bRows, error: bErr } = await client
-        .from("bookings")
-        .select("*")
-        .in("id", ids)
-        .is("deleted_at", null);
-      if (bErr) throw bErr;
-      bookings = (bRows ?? []) as unknown as BookingRow[];
+      const bRows = await fetchPagedByIds<BookingRow>(
+        "bookings",
+        "id",
+        ids,
+        BOOKING_FINANCE_COLS,
+        client,
+      );
+      bookings = bRows.filter((b) => !b.deleted_at);
     }
   } else {
     const dateCol = basis === "checkin" ? "check_in" : "check_out";
-    const { data: bRows, error: bErr } = await client
-      .from("bookings")
-      .select("*")
-      .eq("property_id", pid)
-      .is("deleted_at", null)
-      .gte(dateCol, start)
-      .lte(dateCol, end);
-    if (bErr) throw bErr;
-    bookings = (bRows ?? []) as unknown as BookingRow[];
+    bookings = await readWindowPages<BookingRow>((from, to) =>
+      financeDb(client)
+        .from("bookings")
+        .select(BOOKING_FINANCE_COLS)
+        .eq("property_id", pid)
+        .is("deleted_at", null)
+        .gte(dateCol, start)
+        .lte(dateCol, end)
+        .order("id")
+        .range(from, to),
+    );
   }
 
   const bookingIds = bookings.map((b) => b.id);
   const customerIds = [...new Set(bookings.map((b) => b.customer_id).filter(Boolean))];
 
-  const [chargesRes, paymentsRes, customersRes] = await Promise.all([
+  const [bookingCharges, bookingPayments, customerRows] = await Promise.all([
     bookingIds.length
-      ? client.from("booking_charges").select("*").in("booking_id", bookingIds)
-      : Promise.resolve({ data: [], error: null }),
+      ? fetchPagedByIds<BookingChargeRow>("booking_charges", "booking_id", bookingIds, "*", client)
+      : Promise.resolve([]),
     bookingIds.length
-      ? client.from("booking_payments").select("*").in("booking_id", bookingIds)
-      : Promise.resolve({ data: [], error: null }),
+      ? fetchPagedByIds<BookingPaymentRow>("booking_payments", "booking_id", bookingIds, "*", client)
+      : Promise.resolve([]),
     customerIds.length
-      ? client
-          .from("customers")
-          .select("id,guest_name,company_name,gst_number")
-          .in("id", customerIds)
-      : Promise.resolve({ data: [], error: null }),
+      ? fetchPagedByIds<CustomerTaxRecord>(
+          "customers",
+          "id",
+          customerIds,
+          "id,guest_name,company_name,gst_number",
+          client,
+        )
+      : Promise.resolve([]),
   ]);
 
-  if (chargesRes.error) throw chargesRes.error;
-  if (paymentsRes.error) throw paymentsRes.error;
-  if (customersRes.error) throw customersRes.error;
-
   const customersById: Record<string, CustomerTaxRecord> = {};
-  for (const c of (customersRes.data ?? []) as unknown as CustomerTaxRecord[]) {
+  for (const c of customerRows) {
     customersById[c.id] = c;
   }
 
@@ -509,8 +600,9 @@ export async function loadPropertyMonthlyGstSummary(
     periodMonth,
     recognitionBasis: basis,
     bookings,
-    bookingCharges: (chargesRes.data ?? []) as unknown as BookingChargeRow[],
-    bookingPayments: (paymentsRes.data ?? []) as unknown as BookingPaymentRow[],
+    bookingCharges,
+    bookingPayments,
+    foodOrders: paidDirectFoodOrders,
     customersById,
     expenses,
     periodRow,
@@ -528,7 +620,7 @@ export async function loadAllPropertiesMonthlyGstSummaries(
 }
 
 // ============================================================================
-// Dual-Mode Annual ITR & P&L Loader
+// Dual-Mode Annual ITR & P&L Loader (Date-Window Paginated)
 // ============================================================================
 
 export async function loadItrFinancialYearReport(opts: {
@@ -539,54 +631,101 @@ export async function loadItrFinancialYearReport(opts: {
 }): Promise<ItrPnlReport> {
   const client = opts.client ?? supabase;
   const { fyStart, fyEnd } = getFinancialYearRange(opts.fyStartYear);
+  const fyStartMonth = fyStart.slice(0, 7);
+  const fyEndMonth = fyEnd.slice(0, 7);
   const propertyFilter = opts.scope === "single" ? resolveConcretePropertyId(opts.propertyId) : undefined;
 
-  const [properties, expenses, cashRows, expenseTypes, staffRes, salaryRes] = await Promise.all([
+  const [
+    properties,
+    expenses,
+    cashRows,
+    expenseTypes,
+    staffRes,
+    salaryRows,
+    fyBookings,
+    heldDepositBookings,
+    paidDirectFoodOrders,
+  ] = await Promise.all([
     listPropertiesTaxInfo(client),
     listFinanceExpenses({ propertyId: propertyFilter, from: fyStart, to: fyEnd }, client),
-    listCashTx(
-      {
-        propertyId: propertyFilter,
-        from: `${fyStart}T00:00:00.000Z`,
-        to: `${fyEnd}T23:59:59.999Z`,
-      },
-      client,
-    ),
+    readWindowPages<CashTxRow>((from, to) => {
+      let q = financeDb(client)
+        .from("cash_transactions")
+        .select("*")
+        .eq("active", true)
+        .eq("kind", "expense")
+        .gte("occurred_at", `${fyStart}T00:00:00.000Z`)
+        .lte("occurred_at", `${fyEnd}T23:59:59.999Z`)
+        .order("id");
+      if (propertyFilter) q = q.eq("property_id", propertyFilter);
+      return q.range(from, to);
+    }),
     listExpenseTypes(false),
     (() => {
       let q = client.from("staff").select("id,property_id");
       if (propertyFilter) q = q.eq("property_id", propertyFilter);
       return q;
     })(),
-    client.from("salary_payments").select("*"),
+    readWindowPages<SalaryPaymentSummaryLike>((from, to) =>
+      financeDb(client)
+        .from("salary_payments")
+        .select("id,staff_id,month,gross,net,paid_amount,paid_at,payment_mode,tds_deduction,cash_tx_id")
+        .gte("month", fyStartMonth)
+        .lte("month", fyEndMonth)
+        .order("id")
+        .range(from, to),
+    ),
+    readWindowPages<BookingRow>((from, to) => {
+      let q = financeDb(client)
+        .from("bookings")
+        .select(BOOKING_FINANCE_COLS)
+        .is("deleted_at", null)
+        .gte("check_out", fyStart)
+        .lte("check_out", fyEnd)
+        .order("id");
+      if (propertyFilter) q = q.eq("property_id", propertyFilter);
+      return q.range(from, to);
+    }),
+    readWindowPages<BookingRow>((from, to) => {
+      let q = financeDb(client)
+        .from("bookings")
+        .select(BOOKING_FINANCE_COLS)
+        .is("deleted_at", null)
+        .or("security_deposit_status.eq.held,status.in.(Confirmed,Checked-In)")
+        .order("id");
+      if (propertyFilter) q = q.eq("property_id", propertyFilter);
+      return q.range(from, to);
+    }),
+    readWindowPages<FoodOrderRow>((from, to) => {
+      let q = financeDb(client)
+        .from("food_orders")
+        .select("id,property_id,order_reference,booking_id,subtotal,tax_rate,taxes,total,status,folio_charge_id,created_at")
+        .eq("status", "paid_direct")
+        .is("folio_charge_id", null)
+        .gte("created_at", `${fyStart}T00:00:00`)
+        .lte("created_at", `${fyEnd}T23:59:59`)
+        .order("id");
+      if (propertyFilter) q = q.eq("property_id", propertyFilter);
+      return q.range(from, to);
+    }),
   ]);
 
   if (staffRes.error) throw staffRes.error;
-  if (salaryRes.error) throw salaryRes.error;
 
-  let bq = client
-    .from("bookings")
-    .select("*")
-    .is("deleted_at", null)
-    .gte("check_out", fyStart)
-    .lte("check_out", fyEnd);
-  if (propertyFilter) bq = bq.eq("property_id", propertyFilter);
-  const bookingsRes = await bq;
-  if (bookingsRes.error) throw bookingsRes.error;
-
-  const bookings = (bookingsRes.data ?? []) as unknown as BookingRow[];
+  const bookingById = new Map<string, BookingRow>();
+  for (const b of fyBookings) bookingById.set(b.id, b);
+  for (const b of heldDepositBookings) bookingById.set(b.id, b);
+  const bookings = [...bookingById.values()];
   const bookingIds = bookings.map((b) => b.id);
 
-  const [chargesRes, paymentsRes] = await Promise.all([
+  const [bookingCharges, bookingPayments] = await Promise.all([
     bookingIds.length
-      ? client.from("booking_charges").select("*").in("booking_id", bookingIds)
-      : Promise.resolve({ data: [], error: null }),
+      ? fetchPagedByIds<BookingChargeRow>("booking_charges", "booking_id", bookingIds, "*", client)
+      : Promise.resolve([]),
     bookingIds.length
-      ? client.from("booking_payments").select("*").in("booking_id", bookingIds)
-      : Promise.resolve({ data: [], error: null }),
+      ? fetchPagedByIds<BookingPaymentRow>("booking_payments", "booking_id", bookingIds, "*", client)
+      : Promise.resolve([]),
   ]);
-  if (chargesRes.error) throw chargesRes.error;
-  if (paymentsRes.error) throw paymentsRes.error;
 
   const staffPropertyById: Record<string, string> = {};
   for (const s of (staffRes.data ?? []) as unknown as Array<{
@@ -602,12 +741,13 @@ export async function loadItrFinancialYearReport(opts: {
     propertyId: propertyFilter,
     fyStartYear: opts.fyStartYear,
     bookings,
-    bookingCharges: (chargesRes.data ?? []) as unknown as BookingChargeRow[],
-    bookingPayments: (paymentsRes.data ?? []) as unknown as BookingPaymentRow[],
+    bookingCharges,
+    bookingPayments,
+    foodOrders: paidDirectFoodOrders,
     financeExpenses: expenses,
-    cashTransactions: cashRows as CashTxRow[],
+    cashTransactions: cashRows,
     expenseTypes: expenseTypes as unknown as ExpenseTypeMappingLike[],
-    salaryPayments: (salaryRes.data ?? []) as unknown as SalaryPaymentSummaryLike[],
+    salaryPayments: salaryRows,
     staffPropertyById,
   });
 }

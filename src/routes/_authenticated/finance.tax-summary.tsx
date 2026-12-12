@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  FileSpreadsheet,
   FileText,
   Info,
   Loader2,
@@ -31,9 +32,11 @@ import { useUserRole } from "@/hooks/use-role";
 import { downloadCSV } from "@/lib/csv";
 import { cn, toLocalYMD } from "@/lib/utils";
 import {
+  buildGstr1ExcelSheets,
   buildGstr1UnifiedRows,
   buildGstr3BSummaryRows,
   downloadGstr3BSummaryPdf,
+  downloadXlsxWorkbook,
   getGstFilingPeriod,
   loadAllPropertiesMonthlyGstSummaries,
   loadPropertyMonthlyGstSummary,
@@ -188,6 +191,20 @@ function FinanceTaxSummaryPage() {
     }
   };
 
+  const handleExportGstr1Excel = () => {
+    if (!summary) return;
+    try {
+      const sheets = buildGstr1ExcelSheets(summary);
+      downloadXlsxWorkbook(
+        `GSTR1-CA-${summary.property.propertyId}-${summary.periodMonth}.xlsx`,
+        sheets,
+      );
+      toast.success("Exported GSTR-1 Excel (CA Format: Tables 4A, 7, 9B, 12)");
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Excel export failed");
+    }
+  };
+
   const handleExportGstr3BCsv = () => {
     if (!summary) return;
     try {
@@ -280,6 +297,14 @@ function FinanceTaxSummaryPage() {
 
           {!isAllMode && summary && (
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleExportGstr1Excel}
+                className="border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" /> Export GSTR-1 Excel (CA Format)
+              </Button>
               <Button variant="outline" size="sm" onClick={handleExportGstr1Csv}>
                 <Download className="h-3.5 w-3.5 mr-1.5" /> Export GSTR-1 CSV
               </Button>
@@ -385,18 +410,23 @@ function FinanceTaxSummaryPage() {
             </div>
 
             {/* Top GSTR-3B Metrics */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
               <MetricCard
-                label="Output GST (Total)"
+                label="Total Turnover (Ex-GST)"
+                value={summary.gstr3b.totalTurnover}
+                sublabel={`${summary.finalizedBookingCount} stay(s) · ${summary.paidDirectFoodCount} walk-in F&B`}
+              />
+              <MetricCard
+                label="Output Tax (5% GST)"
                 value={summary.gstr3b.outputTotalTax}
                 tone="gold"
-                sublabel={`Accomm: ${inr(sacSplit.roomTax)} · Food: ${inr(sacSplit.foodTax)}`}
+                sublabel={`996311: ${inr(sacSplit.roomTax)} · 996331: ${inr(sacSplit.foodTax)}`}
               />
               <MetricCard
                 label="Eligible Input ITC"
                 value={summary.gstr3b.eligibleItcTotal}
                 tone="success"
-                sublabel={`${summary.inputItcEligibleCount} of ${summary.inputExpensesCount} expense bills`}
+                sublabel={`Blocked u/s 17: ${inr(summary.gstr3b.blockedItcTotal)}`}
               />
               <MetricCard
                 label="OTA TCS Credit (1%)"
@@ -410,6 +440,51 @@ function FinanceTaxSummaryPage() {
                 sublabel={`CGST ${inr(summary.gstr3b.netCgstPayable)} · SGST ${inr(summary.gstr3b.netSgstPayable)}`}
               />
             </div>
+
+            {/* Cash Section 40A(3) Compliance Alert */}
+            {summary.cashOver10kExpenses.length > 0 && (
+              <section className="rounded-xl border border-amber-500/50 bg-amber-500/10 p-4 space-y-2.5">
+                <div className="flex items-start gap-2.5 text-amber-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
+                  <div className="text-xs">
+                    <div className="font-semibold text-amber-100">
+                      Cash Section 40A(3) Compliance Warning ({summary.cashOver10kExpenses.length}{" "}
+                      voucher(s) &gt; ₹10,000)
+                    </div>
+                    <p className="text-amber-200/80 mt-0.5">
+                      Cash payments exceeding ₹10,000 in a day are 100% disallowed as business
+                      deductions under Income Tax Act Sec 40A(3). Review with your CA.
+                    </p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-amber-500/30 text-amber-200/80 text-left">
+                        <th className="py-1.5 pr-3">Date</th>
+                        <th className="py-1.5 pr-3">Vendor</th>
+                        <th className="py-1.5 pr-3">ITR Head</th>
+                        <th className="py-1.5 pr-3">Invoice #</th>
+                        <th className="py-1.5 pl-2 text-right">Cash Amount</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-amber-500/20 tabular-nums">
+                      {summary.cashOver10kExpenses.map((exp) => (
+                        <tr key={exp.id} className="bg-amber-500/10 text-amber-100">
+                          <td className="py-1.5 pr-3 whitespace-nowrap">{exp.expense_date}</td>
+                          <td className="py-1.5 pr-3 font-medium">{exp.vendor_name || "—"}</td>
+                          <td className="py-1.5 pr-3">{exp.itr_head}</td>
+                          <td className="py-1.5 pr-3 font-mono">{exp.invoice_number || "—"}</td>
+                          <td className="py-1.5 pl-2 text-right font-semibold text-amber-300">
+                            {inr(exp.total_amount)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            )}
 
             {/* GSTR-3B Tax Summary + Monthly Adjustments */}
             <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
@@ -868,11 +943,12 @@ function SacTable({ summary }: { summary: GstPeriodSummary }) {
           <tr className="border-b border-border text-muted-foreground text-left">
             <th className="py-2 pr-3">SAC Code</th>
             <th className="py-2 pr-3">Description</th>
-            <th className="py-2 pr-3 text-right">Rate</th>
-            <th className="py-2 px-2 text-right">Taxable</th>
-            <th className="py-2 px-2 text-right">CGST</th>
-            <th className="py-2 px-2 text-right">SGST</th>
-            <th className="py-2 pl-2 text-right">Total Value</th>
+            <th className="py-2 px-2 text-right">Total Value</th>
+            <th className="py-2 px-2 text-right">Taxable Value</th>
+            <th className="py-2 px-2 text-right">GST Rate</th>
+            <th className="py-2 px-2 text-right">CGST (2.5%)</th>
+            <th className="py-2 px-2 text-right">SGST (2.5%)</th>
+            <th className="py-2 pl-2 text-right">IGST (5%)</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-border/50 tabular-nums">
@@ -880,11 +956,12 @@ function SacTable({ summary }: { summary: GstPeriodSummary }) {
             <tr key={`${sac.sacCode}-${sac.taxRatePercent}`}>
               <td className="py-2 pr-3 font-mono font-medium">{sac.sacCode}</td>
               <td className="py-2 pr-3">{sac.description}</td>
-              <td className="py-2 pr-3 text-right">{sac.taxRatePercent}%</td>
+              <td className="py-2 px-2 text-right font-medium">{inr(sac.totalValue)}</td>
               <td className="py-2 px-2 text-right">{inr(sac.taxableValue)}</td>
+              <td className="py-2 px-2 text-right">{sac.taxRatePercent}%</td>
               <td className="py-2 px-2 text-right">{inr(sac.cgst)}</td>
               <td className="py-2 px-2 text-right">{inr(sac.sgst)}</td>
-              <td className="py-2 pl-2 text-right font-medium">{inr(sac.totalValue)}</td>
+              <td className="py-2 pl-2 text-right">{inr(sac.igst)}</td>
             </tr>
           ))}
         </tbody>

@@ -6,3 +6,4 @@ export * from "@/lib/finance/itr-engine";
 export * from "@/lib/finance/finance-api";
 export * from "@/lib/finance/exports";
 export * from "@/lib/finance/gst-pdf";
+export * from "@/lib/finance/xlsx-builder";

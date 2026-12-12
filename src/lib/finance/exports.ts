@@ -66,16 +66,95 @@ export function buildGstr1CreditNoteRows(summary: GstPeriodSummary) {
 }
 
 export function buildGstr1SacRows(summary: GstPeriodSummary) {
-  return summary.sacSummary.map((sac) => ({
-    "SAC Code": sac.sacCode,
-    Description: sac.description,
-    "Tax Rate (%)": sac.taxRatePercent,
-    "Taxable Value": sac.taxableValue,
-    CGST: sac.cgst,
-    SGST: sac.sgst,
-    IGST: sac.igst,
-    "Total Value": sac.totalValue,
-  }));
+  return summary.sacSummary.map((sac) => {
+    const rate = sac.taxRatePercent;
+    const isInter = sac.igst > 0 && sac.cgst === 0 && sac.sgst === 0;
+    const halfRate = roundMoney(rate / 2);
+    return {
+      "SAC Code": sac.sacCode,
+      Description: sac.description,
+      "Total Value": sac.totalValue,
+      "Taxable Value": sac.taxableValue,
+      "GST Rate (%)": rate,
+      "CGST Rate (%)": isInter ? 0 : halfRate,
+      "CGST (2.5%)": sac.cgst,
+      "SGST Rate (%)": isInter ? 0 : halfRate,
+      "SGST (2.5%)": sac.sgst,
+      "IGST Rate (%)": isInter ? rate : 0,
+      "IGST (5%)": sac.igst,
+    };
+  });
+}
+
+export function buildGstr1ExcelSheets(summary: GstPeriodSummary) {
+  return [
+    {
+      name: "Table 4A - B2B",
+      rows: buildGstr1B2BRows(summary),
+      columns: [
+        "Invoice No",
+        "Invoice Date",
+        "Booking Ref",
+        "Company / Guest",
+        "Guest Name",
+        "Customer GSTIN",
+        "Place of Supply",
+        "Tax Rate (%)",
+        "Taxable Value",
+        "CGST",
+        "SGST",
+        "IGST",
+        "Invoice Total",
+      ],
+    },
+    {
+      name: "Table 7 - B2CS",
+      rows: buildGstr1B2CRows(summary),
+      columns: [
+        "Place of Supply",
+        "Tax Rate (%)",
+        "Stay Count",
+        "Taxable Value",
+        "CGST",
+        "SGST",
+        "IGST",
+        "Total",
+      ],
+    },
+    {
+      name: "Table 9B - Credit Notes",
+      rows: buildGstr1CreditNoteRows(summary),
+      columns: [
+        "Booking Ref",
+        "Guest Name",
+        "Customer GSTIN",
+        "Note Date",
+        "Taxable Value",
+        "CGST",
+        "SGST",
+        "IGST",
+        "Refund Total",
+        "Reason",
+      ],
+    },
+    {
+      name: "Table 12 - HSN SAC",
+      rows: buildGstr1SacRows(summary),
+      columns: [
+        "SAC Code",
+        "Description",
+        "Total Value",
+        "Taxable Value",
+        "GST Rate (%)",
+        "CGST Rate (%)",
+        "CGST (2.5%)",
+        "SGST Rate (%)",
+        "SGST (2.5%)",
+        "IGST Rate (%)",
+        "IGST (5%)",
+      ],
+    },
+  ];
 }
 
 export function buildGstr1UnifiedRows(summary: GstPeriodSummary): Gstr1UnifiedExportRow[] {
@@ -179,8 +258,8 @@ export function buildGstr3BSummaryRows(summary: GstPeriodSummary): Gstr3BExportR
   return [
     {
       Table: "3.1(a)",
-      Particulars: "Outward Taxable Supplies (Hotel & F&B)",
-      "Taxable Value": g.outputTaxable,
+      Particulars: "Outward Taxable Supplies — Total Turnover (5% Accomm + Food)",
+      "Taxable Value": g.totalTurnover,
       CGST: g.outputCgst,
       SGST: g.outputSgst,
       IGST: g.outputIgst,
@@ -212,6 +291,15 @@ export function buildGstr3BSummaryRows(summary: GstPeriodSummary): Gstr3BExportR
       SGST: roundMoney(g.itcReversal - roundMoney(g.itcReversal / 2)),
       IGST: 0,
       Total: g.itcReversal,
+    },
+    {
+      Table: "4(D)(1)",
+      Particulars: "Blocked / Ineligible ITC u/s 17(2) & 17(5) (5% Hotel & F&B Regime)",
+      "Taxable Value": 0,
+      CGST: g.blockedItcCgst,
+      SGST: g.blockedItcSgst,
+      IGST: g.blockedItcIgst,
+      Total: g.blockedItcTotal,
     },
     {
       Table: "Adj",

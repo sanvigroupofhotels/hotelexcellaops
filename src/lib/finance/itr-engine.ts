@@ -2,6 +2,7 @@ import type { BookingRow } from "@/lib/bookings-api";
 import type { BookingChargeRow } from "@/lib/booking-charges-api";
 import type { BookingPaymentRow } from "@/lib/booking-payments-api";
 import type { CashTxRow } from "@/lib/cash-api";
+import type { FoodOrderRow } from "@/lib/food-ordering-core";
 import { inferItrHeadFromCategory, isCashSection40A3Risk, roundMoney, type ExpenseTypeMappingLike } from "@/lib/finance/expenses-core";
 import { getPropertyTaxIdentity, type PropertyTaxSourceLike } from "@/lib/finance/tax-identity";
 import type {
@@ -38,6 +39,7 @@ export interface ComputeItrPnlInput {
   bookings: BookingRow[];
   bookingCharges?: BookingChargeRow[];
   bookingPayments?: BookingPaymentRow[];
+  foodOrders?: FoodOrderRow[];
   financeExpenses?: FinanceExpenseRow[];
   cashTransactions?: CashTxRow[];
   expenseTypes?: ExpenseTypeMappingLike[];
@@ -211,12 +213,25 @@ export function computeItrPnlReport(input: ComputeItrPnlInput): ItrPnlReport {
     let chargesNet = 0;
     let chargesTax = 0;
     for (const ch of bCharges) {
-      const cTax = roundMoney(Number((ch as { tax_amount?: number | null }).tax_amount ?? 0));
-      const cNet = roundMoney(
-        (ch as { taxable_amount?: number | null }).taxable_amount != null
-          ? Number((ch as { taxable_amount?: number | null }).taxable_amount)
-          : Math.max(0, Number(ch.amount || 0) - cTax),
-      );
+      const cat = (ch.category || "").toLowerCase();
+      const isFood =
+        (ch as { sac_code?: string | null }).sac_code === "996331" ||
+        cat === "food" ||
+        cat === "food order" ||
+        cat.includes("food");
+      let cTax = roundMoney(Number((ch as { tax_amount?: number | null }).tax_amount ?? 0));
+      let cNet: number;
+      if ((ch as { taxable_amount?: number | null }).taxable_amount != null) {
+        cNet = roundMoney(Number((ch as { taxable_amount?: number | null }).taxable_amount));
+      } else if (cTax > 0) {
+        cNet = roundMoney(Math.max(0, Number(ch.amount || 0) - cTax));
+      } else if (isFood) {
+        const gross = roundMoney(Number(ch.amount || 0));
+        cNet = roundMoney(gross / 1.05);
+        cTax = roundMoney(Math.max(0, gross - cNet));
+      } else {
+        cNet = roundMoney(Number(ch.amount || 0));
+      }
       chargesNet = roundMoney(chargesNet + cNet);
       chargesTax = roundMoney(chargesTax + cTax);
     }
@@ -224,6 +239,32 @@ export function computeItrPnlReport(input: ComputeItrPnlInput): ItrPnlReport {
     summary.accommodationRevenueNet = roundMoney(summary.accommodationRevenueNet + stayNet);
     summary.foodAndChargesRevenueNet = roundMoney(summary.foodAndChargesRevenueNet + chargesNet);
     summary.outputGstCollected = roundMoney(summary.outputGstCollected + stayTax + chargesTax);
+  }
+
+  // 1b. Walk-in / paid_direct Food Orders (SAC 996331 at 5%, unposted to booking folio)
+  for (const order of input.foodOrders ?? []) {
+    if (order.status !== "paid_direct" || order.folio_charge_id) continue;
+    const pid = order.property_id || "hotel-excella";
+    if (!allowedPropertyIds.has(pid)) continue;
+    const d = (order.created_at || "").slice(0, 10);
+    if (!d || d < fyStart || d > fyEnd) continue;
+    const summary = propSummaryMap.get(pid);
+    if (!summary) continue;
+
+    const rawRate = Number(order.tax_rate || 0);
+    const rate = rawRate > 1 ? rawRate / 100 : rawRate > 0 ? rawRate : 0.05;
+    const total = roundMoney(Number(order.total || 0));
+    const net =
+      Number(order.subtotal || 0) > 0
+        ? roundMoney(Number(order.subtotal))
+        : roundMoney(total / (1 + rate));
+    const tax =
+      Number(order.taxes || 0) > 0
+        ? roundMoney(Number(order.taxes))
+        : roundMoney(Math.max(0, total - net));
+
+    summary.foodAndChargesRevenueNet = roundMoney(summary.foodAndChargesRevenueNet + net);
+    summary.outputGstCollected = roundMoney(summary.outputGstCollected + tax);
   }
 
   // 2. Finance Expenses (Track linked cash_tx_ids to avoid double-counting)
