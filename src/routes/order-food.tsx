@@ -105,13 +105,13 @@ function isNonVegType(t: string): boolean {
 function PublicOrderFoodPage() {
   const search = Route.useSearch();
   const propertyId = search.property?.trim() || DEFAULT_PROPERTY_ID;
-  const multiRooms = useMemo(
+  const multiRooms = useMemo<string[]>(
     () =>
       Array.from(
-        new Set(
-          (search.rooms ?? "")
+        new Set<string>(
+          String(search.rooms ?? "")
             .split(",")
-            .map((r) => r.trim())
+            .map((r: string) => r.trim())
             .filter(Boolean),
         ),
       ),
