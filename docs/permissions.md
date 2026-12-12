@@ -7,144 +7,147 @@ Permission keys live in `public.permissions` and are mapped to roles via
 
 ## Roles
 
-| Role key       | Purpose                            |
-|----------------|------------------------------------|
-| `owner`        | Property owner; full access.       |
-| `admin`        | Operational admin; full access.    |
-| `fo_staff`     | Front-office / reception staff.    |
-| `housekeeping` | HK staff; minimal sidebar.         |
+| Role key       | Purpose                                                                                      |
+|----------------|----------------------------------------------------------------------------------------------|
+| `owner`        | Property owner; full access.                                                                 |
+| `admin`        | Operational admin; full access.                                                              |
+| `fo_staff`     | Front-office / reception staff.                                                              |
+| `housekeeping` | HK staff; minimal sidebar.                                                                   |
+| `kitchen`      | Kitchen / F&B staff; isolated KOT queue & My HR (in-house staff also get Face Kiosk).        |
 
 Deprecated (blocked by trigger): `reception`, `staff`.
 
 ## Permission catalog
 
-Grouped by module. `O/A/F/H` = Owner / Admin / fo_staff / Housekeeping.
+Grouped by module. `O/A/F/H/K` = Owner / Admin / fo_staff / Housekeeping / Kitchen.
 `✓` = granted by default. Cells reflect the seed matrix after v1.0
-cleanup (Shipment 3 + Master Data restore).
+cleanup, Kitchen rollout (`0044`), and HRMS self-service + universal kiosk (`0047` / `0064`).
 
 ### Dashboard / Navigation
 
-| Key                     | Description                | O | A | F | H |
-|-------------------------|----------------------------|---|---|---|---|
-| `dashboard.view`        | View dashboard             | ✓ | ✓ | ✓ |   |
-| `house_view.view`       | View live House View       | ✓ | ✓ | ✓ |   |
+| Key                     | Description                | O | A | F | H | K |
+|-------------------------|----------------------------|---|---|---|---|---|
+| `dashboard.view`        | View dashboard             | ✓ | ✓ | ✓ |   |   |
+| `house_view.view`       | View live House View       | ✓ | ✓ | ✓ |   |   |
 
 ### Booking
 
-| Key                 | Description        | O | A | F | H |
-|---------------------|--------------------|---|---|---|---|
-| `bookings.view`     | View bookings list | ✓ | ✓ |   |   |
-| `bookings.create`   | Create booking     | ✓ | ✓ | ✓ |   |
-| `bookings.edit`     | Edit booking       | ✓ | ✓ | ✓ |   |
-| `bookings.checkin`  | Check-in           | ✓ | ✓ | ✓ |   |
-| `bookings.checkout` | Checkout           | ✓ | ✓ | ✓ |   |
-| `bookings.cancel`   | Cancel booking     | ✓ | ✓ |   |   |
-| `bookings.refund`   | Issue refund       | ✓ | ✓ |   |   |
-| `dues.view`         | Due Collection     | ✓ | ✓ | ✓ |   |
+| Key                 | Description        | O | A | F | H | K |
+|---------------------|--------------------|---|---|---|---|---|
+| `bookings.view`     | View bookings list | ✓ | ✓ |   |   |   |
+| `bookings.create`   | Create booking     | ✓ | ✓ | ✓ |   |   |
+| `bookings.edit`     | Edit booking       | ✓ | ✓ | ✓ |   |   |
+| `bookings.checkin`  | Check-in           | ✓ | ✓ | ✓ |   |   |
+| `bookings.checkout` | Checkout           | ✓ | ✓ | ✓ |   |   |
+| `bookings.cancel`   | Cancel booking     | ✓ | ✓ |   |   |   |
+| `bookings.refund`   | Issue refund       | ✓ | ✓ |   |   |   |
+| `dues.view`         | Due Collection     | ✓ | ✓ | ✓ |   |   |
 
 ### Cash Book
 
-| Key           | Description   | O | A | F | H |
-|---------------|---------------|---|---|---|---|
-| `cash.view`   | CashBook view | ✓ | ✓ | ✓ |   |
+| Key           | Description   | O | A | F | H | K |
+|---------------|---------------|---|---|---|---|---|
+| `cash.view`   | CashBook view | ✓ | ✓ | ✓ |   |   |
 
 ### Finance Engine
 
-| Key              | Description                                                      | O | A | F | H |
-|------------------|------------------------------------------------------------------|---|---|---|---|
-| `finance.view`   | View Finance Overview, Monthly GST Filing, Expenses, and ITR/P&L | ✓ | ✓ |   |   |
-| `finance.manage` | Record expenses/bills, reconcile ITC, and lock monthly GST periods | ✓ | ✓ |   |   |
+| Key              | Description                                                      | O | A | F | H | K |
+|------------------|------------------------------------------------------------------|---|---|---|---|---|
+| `finance.view`   | View Finance Overview, Monthly GST Filing, Expenses, and ITR/P&L | ✓ | ✓ |   |   |   |
+| `finance.manage` | Record expenses/bills, reconcile ITC, and lock monthly GST periods | ✓ | ✓ |   |   |   |
 
 ### Complaints / CRM
 
-| Key                | Description         | O | A | F | H |
-|--------------------|---------------------|---|---|---|---|
-| `complaints.view`  | View complaints     | ✓ | ✓ | ✓ |   |
-| `customers.view`   | Customer directory  | ✓ | ✓ | ✓ |   |
+| Key                | Description         | O | A | F | H | K |
+|--------------------|---------------------|---|---|---|---|---|
+| `complaints.view`  | View complaints     | ✓ | ✓ | ✓ |   |   |
+| `customers.view`   | Customer directory  | ✓ | ✓ | ✓ |   |   |
 
 ### Operations
 
-| Key                          | Description                | O | A | F | H |
-|------------------------------|----------------------------|---|---|---|---|
-| `operations.inventory`       | Inventory items            | ✓ | ✓ |   |   |
-| `operations.vendors`         | Vendors master             | ✓ | ✓ |   |   |
-| `operations.charge_catalog`  | Charge catalogue           |   | ✓ |   |   |
-| `operations.hk_issue_types`  | HK issue types             |   | ✓ |   |   |
-| `operations.linen_types`     | Linen types                |   | ✓ |   |   |
+| Key                          | Description                | O | A | F | H | K |
+|------------------------------|----------------------------|---|---|---|---|---|
+| `operations.inventory`       | Inventory items            | ✓ | ✓ |   |   |   |
+| `operations.vendors`         | Vendors master             | ✓ | ✓ |   |   |   |
+| `operations.charge_catalog`  | Charge catalogue           |   | ✓ |   |   |   |
+| `operations.hk_issue_types`  | HK issue types             |   | ✓ |   |   |   |
+| `operations.linen_types`     | Linen types                |   | ✓ |   |   |   |
 
 ### Housekeeping
 
-| Key                    | Description             | O | A | F | H |
-|------------------------|-------------------------|---|---|---|---|
-| `housekeeping.view`    | View HK board           | ✓ | ✓ | ✓ | ✓ |
-| `housekeeping.work`    | Claim/complete tasks    |   | ✓ |   | ✓ |
+| Key                    | Description             | O | A | F | H | K |
+|------------------------|-------------------------|---|---|---|---|---|
+| `housekeeping.view`    | View HK board           | ✓ | ✓ | ✓ | ✓ |   |
+| `housekeeping.work`    | Claim/complete tasks    |   | ✓ |   | ✓ |   |
 
 ### Laundry
 
-| Key               | Description                | O | A | F | H |
-|-------------------|----------------------------|---|---|---|---|
-| `laundry.view`    | View queue and batches     | ✓ | ✓ | ✓ | ✓ |
-| `laundry.manage`  | Manage batches / statuses  |   | ✓ |   | ✓ |
+| Key               | Description                | O | A | F | H | K |
+|-------------------|----------------------------|---|---|---|---|---|
+| `laundry.view`    | View queue and batches     | ✓ | ✓ | ✓ | ✓ |   |
+| `laundry.manage`  | Manage batches / statuses  |   | ✓ |   | ✓ |   |
 
 ### Night Audit
 
-| Key                | Description              | O | A | F | H |
-|--------------------|--------------------------|---|---|---|---|
-| `night_audit.run`  | Execute Night Audit      | ✓ | ✓ | ✓ |   |
+| Key                | Description              | O | A | F | H | K |
+|--------------------|--------------------------|---|---|---|---|---|
+| `night_audit.run`  | Execute Night Audit      | ✓ | ✓ | ✓ |   |   |
 
 ### Guest Portal (Ops surface)
 
-| Key                        | Description                      | O | A | F | H |
-|----------------------------|----------------------------------|---|---|---|---|
-| `guest_portal.ops_view`    | Open guest portal from ops       | ✓ | ✓ | ✓ |   |
+| Key                        | Description                      | O | A | F | H | K |
+|----------------------------|----------------------------------|---|---|---|---|---|
+| `guest_portal.ops_view`    | Open guest portal from ops       | ✓ | ✓ | ✓ |   |   |
 
 ### Master Data
 
-| Key              | Description                     | O | A | F | H |
-|------------------|---------------------------------|---|---|---|---|
-| `master.rooms`   | Rooms master                    | ✓ | ✓ |   |   |
-| `master.rates`   | Rates master                    | ✓ | ✓ |   |   |
-| `master.others`  | Lead sources, expense types, …  | ✓ | ✓ |   |   |
+| Key              | Description                     | O | A | F | H | K |
+|------------------|---------------------------------|---|---|---|---|---|
+| `master.rooms`   | Rooms master                    | ✓ | ✓ |   |   |   |
+| `master.rates`   | Rates master                    | ✓ | ✓ |   |   |   |
+| `master.others`  | Lead sources, expense types, …  | ✓ | ✓ |   |   |   |
 
 ### Staff
 
-| Key                   | Description          | O | A | F | H |
-|-----------------------|----------------------|---|---|---|---|
-| `staff.master`        | Staff master         | ✓ | ✓ |   |   |
-| `staff.attendance`    | Attendance           | ✓ | ✓ | ✓ |   |
-| `staff.salary`        | Salary / advances    | ✓ | ✓ |   |   |
-| `staff.kiosk`         | Attendance Kiosk     | ✓ | ✓ | ✓ |   |
-| `staff.self_service`  | Staff Self-Service   | ✓ | ✓ | ✓ | ✓ |
+| Key                   | Description          | O | A | F | H | K |
+|-----------------------|----------------------|---|---|---|---|---|
+| `staff.master`        | Staff master         | ✓ | ✓ |   |   |   |
+| `staff.attendance`    | Attendance           | ✓ | ✓ | ✓ |   |   |
+| `staff.salary`        | Salary / advances    | ✓ | ✓ |   |   |   |
+| `staff.kiosk`         | Attendance Kiosk*    | ✓ | ✓ | ✓ | ✓ | ✓ |
+| `staff.self_service`  | Staff Self-Service   | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+\* `staff.kiosk` is granted to `housekeeping` and `kitchen` in migration `0064`; external `third_party` kitchen vendors (and legacy `kitchen_staff`) are excluded from viewing or punching via the Face Kiosk by application and server-function checks.
 
 ### Reporting
 
-| Key                             | Description        | O | A | F | H |
-|---------------------------------|--------------------|---|---|---|---|
-| `reporting.analytics.view`      | CRM + Owner        | ✓ | ✓ |   |   |
-| `reporting.payments.view`       | Payment reports    | ✓ | ✓ |   |   |
-| `reporting.housekeeping.view`   | HK reports         | ✓ | ✓ |   |   |
-| `reporting.laundry.view`        | Laundry reports    | ✓ | ✓ |   |   |
-| `reporting.staff.view`          | Staff reports      | ✓ | ✓ |   |   |
-| `reporting.night_audit.view`    | Audit history      | ✓ | ✓ |   |   |
+| Key                             | Description        | O | A | F | H | K |
+|---------------------------------|--------------------|---|---|---|---|---|
+| `reporting.analytics.view`      | CRM + Owner        | ✓ | ✓ |   |   |   |
+| `reporting.payments.view`       | Payment reports    | ✓ | ✓ |   |   |   |
+| `reporting.housekeeping.view`   | HK reports         | ✓ | ✓ |   |   |   |
+| `reporting.laundry.view`        | Laundry reports    | ✓ | ✓ |   |   |   |
+| `reporting.staff.view`          | Staff reports      | ✓ | ✓ |   |   |   |
+| `reporting.night_audit.view`    | Audit history      | ✓ | ✓ |   |   |   |
 
 ### Users & Access (admin-only)
 
-| Key                     | Description         | O | A | F | H |
-|-------------------------|---------------------|---|---|---|---|
-| `users.manage_users`    | User CRUD           | ✓ | ✓ |   |   |
-| `users.manage_roles`    | Role permissions    | ✓ | ✓ |   |   |
-| `users.manage_access`   | Per-user overrides  | ✓ | ✓ |   |   |
+| Key                     | Description         | O | A | F | H | K |
+|-------------------------|---------------------|---|---|---|---|---|
+| `users.manage_users`    | User CRUD           | ✓ | ✓ |   |   |   |
+| `users.manage_roles`    | Role permissions    | ✓ | ✓ |   |   |   |
+| `users.manage_access`   | Per-user overrides  | ✓ | ✓ |   |   |   |
 
 ### Settings (admin-only)
 
-| Key                          | Description         | O | A | F | H |
-|------------------------------|---------------------|---|---|---|---|
-| `settings.general`           | General settings    | ✓ | ✓ |   |   |
-| `settings.operations`        | Ops settings        | ✓ | ✓ |   |   |
-| `settings.branding`          | Branding            | ✓ | ✓ |   |   |
-| `settings.documents`         | Retention rules     | ✓ | ✓ |   |   |
-| `settings.payment_settings`  | Payment config      | ✓ | ✓ |   |   |
-| `settings.integrations`      | Integrations config | ✓ | ✓ |   |   |
+| Key                          | Description         | O | A | F | H | K |
+|------------------------------|---------------------|---|---|---|---|---|
+| `settings.general`           | General settings    | ✓ | ✓ |   |   |   |
+| `settings.operations`        | Ops settings        | ✓ | ✓ |   |   |   |
+| `settings.branding`          | Branding            | ✓ | ✓ |   |   |   |
+| `settings.documents`         | Retention rules     | ✓ | ✓ |   |   |   |
+| `settings.payment_settings`  | Payment config      | ✓ | ✓ |   |   |   |
+| `settings.integrations`      | Integrations config | ✓ | ✓ |   |   |   |
 
 ## Admin-only / Owner-only operations
 
