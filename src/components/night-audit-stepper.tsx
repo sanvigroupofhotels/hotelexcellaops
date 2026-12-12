@@ -1402,16 +1402,18 @@ th{background:#f5f5f5} .grid{display:grid;grid-template-columns:repeat(4,1fr);ga
           <Tile label="Cash Net" value={inr(totals.cashNetToday)} />
         </div>
 
-        <table className="w-full text-xs border border-border">
-          <tbody>
-            <tr><th className="text-left p-2 bg-secondary/40">Arrivals (pending)</th><td className="p-2 text-right">{arrivals}</td></tr>
-            <tr><th className="text-left p-2 bg-secondary/40">In-House</th><td className="p-2 text-right">{inhouse}</td></tr>
-            <tr><th className="text-left p-2 bg-secondary/40">Departures (pending)</th><td className="p-2 text-right">{departures}</td></tr>
-            <tr><th className="text-left p-2 bg-secondary/40">Occupied / Total Rooms</th><td className="p-2 text-right">{totals.occupied} / {totals.totalRooms}</td></tr>
-            <tr><th className="text-left p-2 bg-secondary/40">Declared Cash</th><td className="p-2 text-right">{recon.declaredCash == null ? "—" : inr(recon.declaredCash)}</td></tr>
-            <tr><th className="text-left p-2 bg-secondary/40">Cash Transactions</th><td className="p-2 text-right">{totals.cashTxCount}</td></tr>
-          </tbody>
-        </table>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs border border-border">
+            <tbody>
+              <tr><th className="text-left p-2 bg-secondary/40">Arrivals (pending)</th><td className="p-2 text-right">{arrivals}</td></tr>
+              <tr><th className="text-left p-2 bg-secondary/40">In-House</th><td className="p-2 text-right">{inhouse}</td></tr>
+              <tr><th className="text-left p-2 bg-secondary/40">Departures (pending)</th><td className="p-2 text-right">{departures}</td></tr>
+              <tr><th className="text-left p-2 bg-secondary/40">Occupied / Total Rooms</th><td className="p-2 text-right">{totals.occupied} / {totals.totalRooms}</td></tr>
+              <tr><th className="text-left p-2 bg-secondary/40">Declared Cash</th><td className="p-2 text-right">{recon.declaredCash == null ? "—" : inr(recon.declaredCash)}</td></tr>
+              <tr><th className="text-left p-2 bg-secondary/40">Cash Transactions</th><td className="p-2 text-right">{totals.cashTxCount}</td></tr>
+            </tbody>
+          </table>
+        </div>
 
         {(exceptions.length > 0 || recon.varianceReason || overrideReason) && (
           <div className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-xs">

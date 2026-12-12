@@ -158,8 +158,8 @@ function AccessOverridesPage() {
                   </div>
                 </div>
 
-                <div className="max-h-[68vh] overflow-y-auto">
-                  <table className="w-full text-sm">
+                <div className="max-h-[68vh] overflow-auto">
+                  <table className="w-full min-w-[640px] text-sm">
                     <thead className="bg-muted/20 border-b border-border sticky top-0 z-10">
                       <tr className="text-[10px] uppercase tracking-wider text-muted-foreground">
                         <th className="text-left px-4 py-2">Permission</th>

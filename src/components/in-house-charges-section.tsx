@@ -675,7 +675,7 @@ function ChargeFormBody({
           )}
           {isExtraAdultCategory && (
             <div className="space-y-1">
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <NumField label="Extra Adults *" value={eaAdults} min={1} onChange={(n) => setEaAdults(Math.max(1, Math.round(n || 0)))} />
                 <NumField label="Nights *" value={eaNights} min={1} onChange={(n) => setEaNights(Math.max(1, Math.round(n || 0)))} />
                 <NumField label="Rate / Night *" value={unitPrice} min={0} decimal onChange={setUnitPrice} prefix="₹" />

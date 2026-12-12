@@ -153,12 +153,12 @@ function OwnerDashboard() {
                   {q.data.topRooms.map((r) => {
                     const max = q.data!.topRooms[0].revenue || 1;
                     return (
-                      <div key={r.category} className="grid grid-cols-12 gap-3 items-center text-sm">
-                        <div className="col-span-4 truncate">{r.category}</div>
-                        <div className="col-span-6 h-2.5 bg-secondary/40 rounded">
+                      <div key={r.category} className="grid grid-cols-2 sm:grid-cols-12 gap-2 sm:gap-3 items-center text-sm">
+                        <div className="sm:col-span-4 truncate font-medium sm:font-normal">{r.category}</div>
+                        <div className="sm:col-span-2 sm:order-3 text-right tabular-nums text-gold font-medium">{inr(r.revenue)}</div>
+                        <div className="col-span-2 sm:col-span-6 sm:order-2 h-2.5 bg-secondary/40 rounded">
                           <div className="h-full gold-gradient rounded" style={{ width: `${(r.revenue / max) * 100}%` }} />
                         </div>
-                        <div className="col-span-2 text-right tabular-nums text-gold">{inr(r.revenue)}</div>
                       </div>
                     );
                   })}

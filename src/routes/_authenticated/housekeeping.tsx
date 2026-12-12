@@ -142,7 +142,7 @@ function HousekeepingPage() {
 
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background pb-28 md:pb-8">
       <div className="sticky top-0 z-30 bg-background/85 backdrop-blur border-b border-border">
         <div className="px-4 py-3 md:py-4 max-w-2xl mx-auto">
           <div className="flex items-center justify-between gap-2">
@@ -499,7 +499,7 @@ function TaskScreen({ task, room, onClose, workingAs, candidates, onSelectPerfor
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background pb-28 md:pb-8">
       <div className="sticky top-0 z-30 bg-background/85 backdrop-blur border-b border-border">
         <div className="px-4 py-3 max-w-2xl mx-auto space-y-2">
           <div className="flex items-center gap-3">

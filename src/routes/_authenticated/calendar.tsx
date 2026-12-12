@@ -95,7 +95,7 @@ function CalendarView() {
           ) : (
             <>
               <div className="grid grid-cols-7 gap-1 text-[10px] uppercase tracking-wider text-muted-foreground mb-2">
-                {["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map((d) => <div key={d} className="px-2 py-1">{d}</div>)}
+                {["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map((d) => <div key={d} className="px-1 sm:px-2 py-1 text-center sm:text-left">{d}</div>)}
               </div>
               <div className="grid grid-cols-7 gap-1">
                 {days.map((d, i) => {
@@ -111,7 +111,7 @@ function CalendarView() {
                       onClick={() => d && setSelected(k)}
                       initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: i * 0.005 }}
                       className={cn(
-                        "min-h-[72px] rounded-md border border-border/50 p-2 text-left text-xs transition",
+                        "min-h-[54px] sm:min-h-[72px] rounded-md border border-border/50 p-1 text-[10px] sm:p-2 sm:text-xs text-left transition",
                         !d && "opacity-30 pointer-events-none",
                         isToday && "border-gold/50 bg-gold-soft/40",
                         isSel && "ring-2 ring-gold/60",
@@ -119,9 +119,9 @@ function CalendarView() {
                     >
                       {d && (
                         <>
-                          <div className={cn("text-[12px] font-medium mb-1", isToday ? "text-gold" : "text-foreground")}>{d.getDate()}</div>
+                          <div className={cn("text-[11px] sm:text-[12px] font-medium mb-0.5 sm:mb-1", isToday ? "text-gold" : "text-foreground")}>{d.getDate()}</div>
                           {(qCount > 0 || bCount > 0) && (
-                            <div className="text-[10px] space-y-0.5">
+                            <div className="text-[9px] sm:text-[10px] leading-tight space-y-0.5 tabular-nums">
                               {qCount > 0 && <div className="text-info">Q:{qCount}</div>}
                               {bCount > 0 && <div className="text-gold">B:{bCount}</div>}
                             </div>

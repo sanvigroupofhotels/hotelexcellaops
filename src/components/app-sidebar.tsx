@@ -525,13 +525,13 @@ export function AppSidebar() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <div className="md:hidden sticky top-0 z-40 flex items-center justify-between gap-2 px-4 py-3 bg-background/80 backdrop-blur-lg border-b border-border print:hidden">
-        <div className="flex min-w-0 items-center gap-2"><BrandHeader /></div>
-        <div className="flex items-center gap-2">
+      <div className="md:hidden sticky top-0 z-40 flex items-center justify-between gap-2 px-3 py-3 bg-background/80 backdrop-blur-lg border-b border-border print:hidden">
+        <div className="flex min-w-0 flex-1 overflow-hidden items-center gap-2"><BrandHeader /></div>
+        <div className="flex items-center gap-1.5 shrink-0">
           <WhatsAppPitchButton />
           <MobileNotificationBell variant="mobile" />
           <UserMenu />
-          <button onClick={() => setOpen(true)} className="p-2 rounded-md text-muted-foreground hover:text-foreground" aria-label="Open menu">
+          <button onClick={() => setOpen(true)} className="h-9 w-9 inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground" aria-label="Open menu">
             <Menu className="h-5 w-5" />
           </button>
         </div>

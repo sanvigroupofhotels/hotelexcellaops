@@ -366,7 +366,7 @@ function Section({ refEl, title, icon: Icon, bookings, chargeTotals, completedBy
             <motion.div key={b.id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.02 }}
               className="px-4 md:px-6 py-4 border-b border-border/60 last:border-0 hover:bg-secondary/40 transition">
               <Link to="/bookings/$id" params={{ id: b.id }} className="block">
-                <div className="grid grid-cols-3 gap-3 items-start">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 items-start">
                   {/* Col 1: Guest Name + Status + Returning */}
                   <div className="min-w-0">
                     <div className="text-sm font-medium truncate">{b.guest_name}</div>
@@ -395,7 +395,7 @@ function Section({ refEl, title, icon: Icon, bookings, chargeTotals, completedBy
                   </div>
 
                   {/* Col 3: Arrival + Due Amount + Actions */}
-                  <div className="flex flex-col items-end gap-1.5">
+                  <div className="flex flex-wrap sm:flex-col items-center sm:items-end justify-between sm:justify-start gap-1.5">
                     {arr && (
                       <span className={cn(
                         "text-[10px] font-medium whitespace-nowrap",
@@ -411,20 +411,20 @@ function Section({ refEl, title, icon: Icon, bookings, chargeTotals, completedBy
                     ) : (
                       <span className="text-success font-medium text-xs">Paid</span>
                     )}
-                    <div className="flex items-center gap-0.5">
+                    <div className="flex items-center gap-1 ml-auto sm:ml-0">
                       {b.phone && (
                         <>
                           <a href={`tel:${b.phone.replace(/\s+/g, "")}`} onClick={(e) => e.stopPropagation()}
-                            className="p-1.5 rounded text-muted-foreground hover:text-gold hover:bg-gold-soft transition" title="Call">
-                            <Phone className="h-3.5 w-3.5" />
+                            className="h-9 w-9 inline-flex items-center justify-center rounded-md p-2 text-muted-foreground hover:text-gold hover:bg-gold-soft transition" title="Call" aria-label="Call guest">
+                            <Phone className="h-4 w-4" />
                           </a>
                           <a href={`https://wa.me/${phoneToWaDigits(b.phone)}`} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}
-                            className="p-1.5 rounded text-muted-foreground hover:text-success hover:bg-success/10 transition" title="WhatsApp">
-                            <MessageCircle className="h-3.5 w-3.5" />
+                            className="h-9 w-9 inline-flex items-center justify-center rounded-md p-2 text-muted-foreground hover:text-success hover:bg-success/10 transition" title="WhatsApp" aria-label="WhatsApp guest">
+                            <MessageCircle className="h-4 w-4" />
                           </a>
                         </>
                       )}
-                      <ChevronRight className="h-4 w-4 text-muted-foreground" />
+                      <ChevronRight className="h-4 w-4 text-muted-foreground ml-0.5" />
                     </div>
                   </div>
                 </div>
