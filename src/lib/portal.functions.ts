@@ -258,29 +258,41 @@ export const getPortalBooking = createServerFn({ method: "POST" })
     if (!ecName) ecName = (b as any).emergency_contact_name ?? "";
     if (!ecPhone) ecPhone = (b as any).emergency_contact_phone ?? "";
 
-    // Pull in-house charges (full breakdown) + total
+    // Pull in-house charges (full breakdown incl. SAC 996331 Food GST split) + total
     const { data: chargeRows } = await supabaseAdmin
       .from("booking_charges")
-      .select("id, category, other_description, quantity, unit_price, amount, occurred_at")
+      .select("id, category, other_description, quantity, unit_price, amount, sac_code, tax_rate, taxable_amount, tax_amount, occurred_at")
       .eq("booking_id", (b as any).id)
       .order("occurred_at", { ascending: true });
-    const charges = (chargeRows ?? []).map((r: any) => ({
-      id: r.id,
-      category: r.category,
-      description: r.other_description ?? "",
-      quantity: Number(r.quantity ?? 1),
-      unitPrice: Number(r.unit_price ?? 0),
-      amount: Number(r.amount ?? 0),
-    }));
+    const charges = (chargeRows ?? []).map((r: any) => {
+      const amt = Number(r.amount ?? 0);
+      const taxAmt = Number(r.tax_amount ?? 0);
+      const taxableAmt = r.taxable_amount != null ? Number(r.taxable_amount) : Math.max(0, amt - taxAmt);
+      return {
+        id: r.id,
+        category: r.category,
+        description: r.other_description ?? "",
+        quantity: Number(r.quantity ?? 1),
+        unitPrice: Number(r.unit_price ?? 0),
+        amount: amt,
+        sacCode: r.sac_code ?? null,
+        taxRate: Number(r.tax_rate ?? 0),
+        taxableAmount: taxableAmt,
+        taxAmount: taxAmt,
+      };
+    });
     const chargesTotal = charges.reduce((s: number, r: any) => s + r.amount, 0);
+    const chargesTaxableTotal = charges.reduce((s: number, r: any) => s + (r.taxAmount > 0 ? r.taxableAmount : r.amount), 0);
+    const chargeTaxesTotal = charges.reduce((s: number, r: any) => s + r.taxAmount, 0);
 
-    // Assigned room numbers (all active room assignments for multi-room clarity)
+    // Assigned room numbers (active segments only — exclude vacated/transferred rooms)
     let roomNumbers: string[] = [];
     try {
       const { data: asgn } = await supabaseAdmin
         .from("booking_room_assignments")
         .select("rooms ( room_number )")
-        .eq("booking_id", (b as any).id);
+        .eq("booking_id", (b as any).id)
+        .is("ended_reason", null);
       roomNumbers = Array.from(
         new Set(
           ((asgn as any[]) ?? [])
@@ -398,6 +410,8 @@ export const getPortalBooking = createServerFn({ method: "POST" })
       discount,
       discountPercent: discountPercentage(discount, itemsTotal),
       chargesTotal,
+      chargesTaxableTotal,
+      chargeTaxesTotal,
       charges,
       payable,
       advancePaid: advance,
@@ -799,7 +813,7 @@ const GUEST_DOC_BUCKET = "guest-documents";
  * internal token (needed by createRazorpayOrder which stores it on
  * razorpay_orders rows).
  */
-async function resolvePortalRef(input: string): Promise<{
+export async function resolvePortalRef(input: string): Promise<{
   supabaseAdmin: any; booking: any; token: string;
 }> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");

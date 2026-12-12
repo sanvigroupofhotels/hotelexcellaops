@@ -2,7 +2,7 @@ import type { BookingRow } from "@/lib/bookings-api";
 import type { BookingChargeRow } from "@/lib/booking-charges-api";
 import type { BookingPaymentRow } from "@/lib/booking-payments-api";
 import { ACCOMMODATION_SAC, formatInvoiceNumber, splitInvoiceGst } from "@/lib/invoice-document";
-import { FOOD_SAC_CODE, type FoodOrderRow } from "@/lib/food-ordering-core";
+import { FOOD_SAC_CODE } from "@/lib/food-ordering-core";
 import { isCashSection40A3Risk, roundMoney } from "@/lib/finance/expenses-core";
 import {
   extractStateCodeFromGstin,
@@ -32,6 +32,28 @@ export interface CustomerTaxRecord {
   gst_number?: string | null;
 }
 
+export interface WalkInFoodOrderLike {
+  id: string;
+  property_id?: string | null;
+  order_reference?: string | null;
+  booking_id?: string | null;
+  status: string;
+  paid_direct?: boolean | null;
+  folio_charge_id?: string | null;
+  subtotal: number;
+  tax_rate?: number | null;
+  taxes: number;
+  total: number;
+  created_at: string;
+}
+
+/** Walk-in / counter food sales collected directly (never on a room folio). */
+export function isPaidDirectFoodOrder(o: Pick<WalkInFoodOrderLike, "status" | "paid_direct" | "id"> & { folio_charge_id?: string | null }): boolean {
+  if (o.status === "cancelled") return false;
+  if (o.folio_charge_id) return false;
+  return o.paid_direct === true || o.status === "paid_direct";
+}
+
 export interface ComputeMonthlyGstInput {
   property: PropertyTaxSourceLike & { invoice_prefix?: string | null; booking_prefix?: string | null };
   periodMonth: string; // YYYY-MM
@@ -39,7 +61,8 @@ export interface ComputeMonthlyGstInput {
   bookings: BookingRow[];
   bookingCharges?: BookingChargeRow[];
   bookingPayments?: BookingPaymentRow[];
-  foodOrders?: FoodOrderRow[];
+  /** Walk-in `paid_direct` food orders (SAC 996331) — included in F&B turnover and output GST. */
+  foodOrders?: WalkInFoodOrderLike[];
   customersById?: Record<string, CustomerTaxRecord>;
   expenses?: FinanceExpenseRow[];
   periodRow?: GstFilingPeriodRow | null;
@@ -368,8 +391,8 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
 
   // Walk-in / direct food orders (`paid_direct`, unposted to a booking folio) -> SAC 996331 at 5%
   for (const order of input.foodOrders ?? []) {
+    if (!isPaidDirectFoodOrder(order)) continue;
     if (order.property_id && order.property_id !== propertyTax.propertyId) continue;
-    if (order.status !== "paid_direct" || order.folio_charge_id) continue;
     const orderDate = (order.created_at || "").slice(0, 10);
     if (!orderDate || orderDate < start || orderDate > end) continue;
 

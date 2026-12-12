@@ -327,6 +327,47 @@ export async function deleteAttendance(staff_id: string, date: string) {
   if (error) throw error;
 }
 
+export type RollCallStatus = AttendanceStatus | "WeekOff";
+
+/**
+ * Persists a single-tap Daily Roll-Call attendance update.
+ * Uses `deleteAttendance` on scheduled weekly-off days or a non-penalizing Leave note
+ * on compensatory Week-Off days so Postgres status constraints and payroll agree cleanly.
+ */
+export async function recordManualAttendance(input: {
+  staff_id: string;
+  date: string;
+  status: RollCallStatus;
+  shift_id?: string | null;
+  isScheduledOff?: boolean;
+  notes?: string | null;
+}): Promise<void> {
+  if (input.status === "WeekOff") {
+    if (input.isScheduledOff) {
+      await deleteAttendance(input.staff_id, input.date);
+      return;
+    }
+    await upsertAttendance({
+      staff_id: input.staff_id,
+      date: input.date,
+      status: "Leave",
+      shift_id: input.shift_id ?? null,
+      punch_method: "manual",
+      notes: input.notes ?? "Week Off (Roll-Call)",
+    });
+    return;
+  }
+
+  await upsertAttendance({
+    staff_id: input.staff_id,
+    date: input.date,
+    status: input.status,
+    shift_id: input.shift_id ?? null,
+    punch_method: "manual",
+    notes: input.notes ?? null,
+  });
+}
+
 export async function recordKioskPunch(opts: {
   staff: StaffHrRow;
   shift?: ShiftRule | null;
@@ -924,6 +965,24 @@ export async function reopenPayrollMonth(opts: {
   });
 
   return data as unknown as PayrollMonthLockRow;
+}
+
+export const finalizeSalaryPeriod = finalizePayrollMonth;
+export const reopenSalaryPeriod = reopenPayrollMonth;
+
+/**
+ * Guard helper enforcing that locked months cannot have salary/attendance modified
+ * unless reopened with an explicit `reopen_reason`.
+ */
+export function assertSalaryMonthEditable(
+  lock: Pick<PayrollMonthLockRow, "month" | "status" | "reopen_reason"> | null | undefined,
+  reopenReason?: string | null,
+): void {
+  if (!lock || lock.status !== "locked") return;
+  if (reopenReason && reopenReason.trim().length > 0) return;
+  throw new Error(
+    `Payroll month ${lock.month} is finalized and locked. Provide a reopen_reason to reopen before making changes.`,
+  );
 }
 
 export async function markPayslipSharedAt(staffId: string, month: string): Promise<void> {

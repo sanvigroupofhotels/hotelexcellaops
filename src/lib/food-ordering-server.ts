@@ -32,6 +32,7 @@ import {
   type FoodOrderRow,
   type KitchenRow,
   type MenuItemRow,
+  type VendorSettlementRow,
 } from "@/lib/food-ordering-core";
 
 export const createPublicFoodOrderSchema = z.object({
@@ -593,6 +594,7 @@ export async function createCanonicalFoodOrderServer(
         order_reference: orderReference,
         room_number: order.room_number,
         guest_name: order.guest_name,
+        guest_phone: phone,
         order_notes: order.notes,
         status: "new",
         vendor_subtotal: k.vendor_subtotal,
@@ -1181,6 +1183,11 @@ export async function adjustKotItemsServer(
 
   for (const item of currentItems) {
     const targetQty = updateMap.has(item.id) ? updateMap.get(item.id)! : item.quantity;
+    if (targetQty > item.quantity) {
+      throw new Error(
+        `Adjusted quantity cannot exceed original ordered quantity (${item.quantity}× ${item.item_name}).`,
+      );
+    }
     if (targetQty <= 0) {
       toDeleteIds.push(item.id);
       continue;
@@ -1498,5 +1505,173 @@ export async function rejectKotOutOfStockServer(
     order: (updOrder as FoodOrderRow) ?? order,
     rolledBackChargeId: null,
     cancelledWholeOrder: false,
+  };
+}
+
+export const VENDOR_EXPENSE_CATEGORY = "Kitchen Purchases";
+export const VENDOR_EXPENSE_ITR_HEAD = "Kitchen & F&B Purchases";
+
+export interface SettleVendorWithExpenseInput {
+  propertyId: string;
+  kitchenId: string;
+  kotIds: string[];
+  amountPaid: number;
+  paymentMode: "UPI" | "Bank Transfer";
+  paymentReference: string;
+  staffId?: string | null;
+  staffName?: string | null;
+  notes?: string | null;
+  occurredAt?: string | null;
+  createdBy?: string | null;
+}
+
+/**
+ * Atomically creates a `kitchen_vendor_settlements` row, the linked `finance_expenses` row
+ * (category "Kitchen Purchases", payment_mode UPI | Bank Transfer, UTR as reference) and
+ * locks the delivered KOTs — all inside one SECURITY DEFINER Postgres function
+ * (`settle_vendor_with_expense`). Front-desk / reception callers therefore never hit the
+ * `is_admin()` finance_expenses RLS (42501), and any failure rolls the whole operation back.
+ *
+ * `client` may be the caller's authenticated Supabase client (RLS-aware role check happens in SQL)
+ * or `supabaseAdmin`.
+ */
+export async function settleVendorWithExpenseServer(
+  client: { rpc: (fn: string, args: Record<string, unknown>) => any },
+  input: SettleVendorWithExpenseInput,
+): Promise<{ settlement: VendorSettlementRow; financeExpenseId: string; cashTxId: null }> {
+  if (input.paymentMode !== "UPI" && input.paymentMode !== "Bank Transfer") {
+    throw new Error("Atomic expense settlement supports UPI and Bank Transfer only. Cash uses the Cashbook.");
+  }
+  if (!input.paymentReference?.trim()) {
+    throw new Error(`Enter the UTR / transaction reference for ${input.paymentMode} payouts.`);
+  }
+  if (!(Number(input.amountPaid) > 0)) throw new Error("Payout amount must be greater than zero.");
+  if (!input.kotIds?.length) throw new Error("No unsettled delivered KOTs selected for payout.");
+
+  const { data, error } = await client.rpc("settle_vendor_with_expense", {
+    p_property_id: input.propertyId,
+    p_kitchen_id: input.kitchenId,
+    p_kot_ids: input.kotIds,
+    p_amount_paid: Math.round(Number(input.amountPaid) * 100) / 100,
+    p_payment_mode: input.paymentMode,
+    p_payment_reference: input.paymentReference.trim(),
+    p_staff_id: input.staffId ?? null,
+    p_staff_name: input.staffName ?? null,
+    p_notes: input.notes ?? null,
+    p_occurred_at: input.occurredAt?.trim()
+      ? input.occurredAt.length === 10
+        ? `${input.occurredAt}T12:00:00+05:30`
+        : input.occurredAt
+      : new Date().toISOString(),
+    p_category_name: VENDOR_EXPENSE_CATEGORY,
+    p_itr_head: VENDOR_EXPENSE_ITR_HEAD,
+    p_created_by: input.createdBy ?? null,
+  });
+  if (error) throw new Error(error.message || "Vendor settlement failed.");
+  const payload = data as { settlement: VendorSettlementRow; finance_expense_id: string };
+  return { settlement: payload.settlement, financeExpenseId: payload.finance_expense_id, cashTxId: null };
+}
+
+export interface VendorSafeSettlementRow {
+  id: string;
+  property_id: string;
+  kitchen_id: string;
+  period_from: string | null;
+  period_to: string | null;
+  kot_count: number;
+  vendor_payable_amount: number;
+  amount_paid: number;
+  payment_reference: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface VendorPayoutLedgerResult {
+  settlements: VendorSafeSettlementRow[];
+  pendingPayoutKotCount: number;
+  pendingPayoutAmount: number;
+}
+
+/**
+ * Vendor-safe payout ledger query for Kitchen / Third-Party Partner logins.
+ * Strictly projects only settlement & vendor_total columns (NEVER gross_guest_sales,
+ * hotel_margin_earned, or guest selling prices).
+ */
+export async function getVendorPayoutLedgerServer(
+  input: {
+    propertyId?: string | null;
+    kitchenId?: string | null;
+    callerRoles: string[];
+    assignedKitchenId?: string | null;
+    assignedPropertyId?: string | null;
+  },
+  db?: any,
+): Promise<VendorPayoutLedgerResult> {
+  const isFrontdesk = canAccessFrontdeskData(input.callerRoles);
+  const isKitchenRole = input.callerRoles.includes("kitchen");
+  if (!isFrontdesk && !isKitchenRole) {
+    throw new Error("Forbidden: Only Kitchen or Operations staff can view kitchen payouts.");
+  }
+
+  const effectiveKitchenId =
+    isKitchenRole && !isFrontdesk && input.assignedKitchenId
+      ? input.assignedKitchenId
+      : input.kitchenId || null;
+  const effectivePropertyId =
+    !isFrontdesk && input.assignedPropertyId
+      ? input.assignedPropertyId
+      : input.propertyId && input.propertyId !== "all"
+        ? input.propertyId
+        : null;
+
+  const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+
+  let setQ = client
+    .from("kitchen_vendor_settlements")
+    .select(
+      "id,property_id,kitchen_id,period_from,period_to,kot_count,vendor_payable_amount,amount_paid,payment_reference,notes,created_at",
+    )
+    .order("created_at", { ascending: false })
+    .limit(200);
+  if (effectivePropertyId) setQ = setQ.eq("property_id", effectivePropertyId);
+  if (effectiveKitchenId) setQ = setQ.eq("kitchen_id", effectiveKitchenId);
+
+  let pendQ = client
+    .from("food_order_kots")
+    .select("id,vendor_total")
+    .eq("status", "delivered")
+    .is("settlement_id", null);
+  if (effectivePropertyId) pendQ = pendQ.eq("property_id", effectivePropertyId);
+  if (effectiveKitchenId) pendQ = pendQ.eq("kitchen_id", effectiveKitchenId);
+
+  const [{ data: settlementsData, error: setErr }, { data: pendingData, error: pendErr }] = await Promise.all([
+    setQ,
+    pendQ,
+  ]);
+  if (setErr) throw new Error(setErr.message);
+  if (pendErr) throw new Error(pendErr.message);
+
+  const settlements = ((settlementsData ?? []) as any[]).map((s) => ({
+    id: String(s.id),
+    property_id: String(s.property_id),
+    kitchen_id: String(s.kitchen_id),
+    period_from: s.period_from ?? null,
+    period_to: s.period_to ?? null,
+    kot_count: Number(s.kot_count ?? 0),
+    vendor_payable_amount: Number(s.vendor_payable_amount ?? 0),
+    amount_paid: Number(s.amount_paid ?? 0),
+    payment_reference: s.payment_reference ?? null,
+    notes: s.notes ?? null,
+    created_at: String(s.created_at),
+  }));
+
+  const pendingRows = (pendingData ?? []) as Array<{ id: string; vendor_total?: number | null }>;
+  const pendingPayoutAmount =
+    Math.round(pendingRows.reduce((s, r) => s + (Number(r.vendor_total) || 0), 0) * 100) / 100;
+
+  return {
+    settlements,
+    pendingPayoutKotCount: pendingRows.length,
+    pendingPayoutAmount,
   };
 }

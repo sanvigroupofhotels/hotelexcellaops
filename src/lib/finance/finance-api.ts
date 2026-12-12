@@ -13,7 +13,6 @@ import { listCashTx, listExpenseTypes, type CashTxRow } from "@/lib/cash-api";
 import type { BookingRow } from "@/lib/bookings-api";
 import type { BookingChargeRow } from "@/lib/booking-charges-api";
 import type { BookingPaymentRow } from "@/lib/booking-payments-api";
-import type { FoodOrderRow } from "@/lib/food-ordering-core";
 import { readWindowPages } from "@/lib/operational-window";
 import { compressUploadImage } from "@/lib/compress-upload-image";
 import {
@@ -22,7 +21,12 @@ import {
   roundMoney,
   type ExpenseTypeMappingLike,
 } from "@/lib/finance/expenses-core";
-import { computeMonthlyGstSummary, getMonthDateRange, type CustomerTaxRecord } from "@/lib/finance/gst-engine";
+import {
+  computeMonthlyGstSummary,
+  getMonthDateRange,
+  type CustomerTaxRecord,
+  type WalkInFoodOrderLike,
+} from "@/lib/finance/gst-engine";
 import {
   computeItrPnlReport,
   getFinancialYearRange,
@@ -506,12 +510,12 @@ export async function loadPropertyMonthlyGstSummary(
       .single(),
     getGstFilingPeriod(pid, periodMonth, client),
     listFinanceExpenses({ propertyId: pid, from: start, to: end }, client),
-    readWindowPages<FoodOrderRow>((from, to) =>
+    readWindowPages<WalkInFoodOrderLike>((from, to) =>
       financeDb(client)
         .from("food_orders")
-        .select("id,property_id,order_reference,booking_id,subtotal,tax_rate,taxes,total,status,folio_charge_id,created_at")
+        .select("id,property_id,order_reference,booking_id,subtotal,tax_rate,taxes,total,status,paid_direct,folio_charge_id,created_at")
         .eq("property_id", pid)
-        .eq("status", "paid_direct")
+        .or("status.eq.paid_direct,paid_direct.eq.true")
         .is("folio_charge_id", null)
         .gte("created_at", `${start}T00:00:00`)
         .lte("created_at", `${end}T23:59:59`)
@@ -696,11 +700,11 @@ export async function loadItrFinancialYearReport(opts: {
       if (propertyFilter) q = q.eq("property_id", propertyFilter);
       return q.range(from, to);
     }),
-    readWindowPages<FoodOrderRow>((from, to) => {
+    readWindowPages<WalkInFoodOrderLike>((from, to) => {
       let q = financeDb(client)
         .from("food_orders")
-        .select("id,property_id,order_reference,booking_id,subtotal,tax_rate,taxes,total,status,folio_charge_id,created_at")
-        .eq("status", "paid_direct")
+        .select("id,property_id,order_reference,booking_id,subtotal,tax_rate,taxes,total,status,paid_direct,folio_charge_id,created_at")
+        .or("status.eq.paid_direct,paid_direct.eq.true")
         .is("folio_charge_id", null)
         .gte("created_at", `${fyStart}T00:00:00`)
         .lte("created_at", `${fyEnd}T23:59:59`)

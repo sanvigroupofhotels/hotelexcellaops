@@ -2,9 +2,9 @@ import type { BookingRow } from "@/lib/bookings-api";
 import type { BookingChargeRow } from "@/lib/booking-charges-api";
 import type { BookingPaymentRow } from "@/lib/booking-payments-api";
 import type { CashTxRow } from "@/lib/cash-api";
-import type { FoodOrderRow } from "@/lib/food-ordering-core";
 import { inferItrHeadFromCategory, isCashSection40A3Risk, roundMoney, type ExpenseTypeMappingLike } from "@/lib/finance/expenses-core";
 import { getPropertyTaxIdentity, type PropertyTaxSourceLike } from "@/lib/finance/tax-identity";
+import { isPaidDirectFoodOrder, type WalkInFoodOrderLike } from "@/lib/finance/gst-engine";
 import type {
   FinanceExpenseRow,
   ItrCashOver10kAlert,
@@ -39,7 +39,8 @@ export interface ComputeItrPnlInput {
   bookings: BookingRow[];
   bookingCharges?: BookingChargeRow[];
   bookingPayments?: BookingPaymentRow[];
-  foodOrders?: FoodOrderRow[];
+  /** Walk-in `paid_direct` food orders — counted as F&B revenue and output GST. */
+  foodOrders?: WalkInFoodOrderLike[];
   financeExpenses?: FinanceExpenseRow[];
   cashTransactions?: CashTxRow[];
   expenseTypes?: ExpenseTypeMappingLike[];
@@ -243,7 +244,7 @@ export function computeItrPnlReport(input: ComputeItrPnlInput): ItrPnlReport {
 
   // 1b. Walk-in / paid_direct Food Orders (SAC 996331 at 5%, unposted to booking folio)
   for (const order of input.foodOrders ?? []) {
-    if (order.status !== "paid_direct" || order.folio_charge_id) continue;
+    if (!isPaidDirectFoodOrder(order)) continue;
     const pid = order.property_id || "hotel-excella";
     if (!allowedPropertyIds.has(pid)) continue;
     const d = (order.created_at || "").slice(0, 10);

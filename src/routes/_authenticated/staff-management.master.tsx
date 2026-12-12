@@ -13,8 +13,11 @@ import {
 import { toast } from "sonner";
 import {
   listStaffHr, createStaffHr, updateStaffHr, listStaffShifts,
+  listAttendance, listAdvances, listSalaryPayments, listLeaveRequests, getSalaryBasis,
+  monthKey, monthRange,
   type StaffHrRow, type PayType,
 } from "@/lib/staff-hr-api";
+import { computeStaffMasterLiveBalances } from "@/lib/hrms-analytics-and-statutory";
 import { NEW_STAFF_LEAVE_QUOTA_DEFAULTS } from "@/lib/my-hr-helpers";
 import { listUsers } from "@/lib/users-admin-api";
 import { useUserRole } from "@/hooks/use-role";
@@ -75,6 +78,49 @@ function StaffPage() {
     queryKey: ["staff-shifts", activePropertyId],
     queryFn: () => listStaffShifts({ activeOnly: true, propertyId: activePropertyId }),
   });
+
+  const currentMonth = monthKey(new Date());
+  const currentRange = monthRange(currentMonth);
+
+  const { data: monthAttendance = [] } = useQuery({
+    queryKey: ["attendance", activePropertyId, currentRange.from, currentRange.to],
+    queryFn: () => listAttendance({ from: currentRange.from, to: currentRange.to, propertyId: activePropertyId }),
+  });
+
+  const { data: advances = [] } = useQuery({
+    queryKey: ["advances", activePropertyId],
+    queryFn: () => listAdvances({ propertyId: activePropertyId }),
+  });
+
+  const { data: payments = [] } = useQuery({
+    queryKey: ["salary-payments", activePropertyId, currentMonth],
+    queryFn: () => listSalaryPayments({ month: currentMonth, propertyId: activePropertyId }),
+  });
+
+  const { data: approvedLeaves = [] } = useQuery({
+    queryKey: ["staff-leave-requests", activePropertyId, "Approved"],
+    queryFn: () => listLeaveRequests({ propertyId: activePropertyId, status: "Approved" }),
+  });
+
+  const { data: basisData } = useQuery({
+    queryKey: ["salary-basis"],
+    queryFn: getSalaryBasis,
+  });
+
+  const liveBalances = useMemo(
+    () =>
+      computeStaffMasterLiveBalances({
+        staff,
+        month: currentMonth,
+        attendance: monthAttendance,
+        advances,
+        payments,
+        leaveRequests: approvedLeaves,
+        shifts,
+        basis: basisData?.basis ?? "30",
+      }),
+    [staff, currentMonth, monthAttendance, advances, payments, approvedLeaves, shifts, basisData?.basis],
+  );
 
   const { data: appUsers = [] } = useQuery({
     queryKey: ["admin-users-for-staff-link"],
@@ -215,7 +261,79 @@ function StaffPage() {
           </label>
         </div>
 
-        <div className="rounded-md border border-border overflow-x-auto bg-card">
+        {/* Mobile Staff Cards */}
+        <div className="md:hidden space-y-3">
+          {filtered.length === 0 && (
+            <div className="luxe-card rounded-xl p-8 text-center text-sm text-muted-foreground">No staff</div>
+          )}
+          {filtered.map((s) => {
+            const shift = s.default_shift_id ? shiftById.get(s.default_shift_id) : undefined;
+            const payAmount = s.pay_type === "daily"
+              ? (s.daily_rate != null ? `₹${Number(s.daily_rate).toLocaleString()}/d` : "—")
+              : s.pay_type === "hourly"
+                ? (s.hourly_rate != null ? `₹${Number(s.hourly_rate).toLocaleString()}/h` : "—")
+                : (s.monthly_salary != null ? `₹${Number(s.monthly_salary).toLocaleString()}/m` : "—");
+            const bal = liveBalances.get(s.id);
+            return (
+              <div key={s.id} className="luxe-card rounded-xl p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-sm">{s.name}</span>
+                      {s.employee_code && (
+                        <span className="font-mono text-[10px] text-muted-foreground border border-border rounded px-1.5 py-0.5">
+                          {s.employee_code}
+                        </span>
+                      )}
+                      {s.auth_user_id && (
+                        <span className="inline-flex items-center rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] text-sky-300">
+                          ESS
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-xs text-muted-foreground mt-0.5">
+                      {s.designation ?? "Staff"} {s.department ? `· ${s.department}` : ""} · {shift?.name ?? "Default"} · {payAmount}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Link to="/staff/$id/ledger" params={{ id: s.id }}>
+                      <Button variant="ghost" size="icon" title="Ledger"><BookOpen className="h-4 w-4" /></Button>
+                    </Link>
+                    {isAdmin && (
+                      <Button variant="ghost" size="icon" onClick={() => openEdit(s)} title="Edit">
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-xs pt-2 border-t border-border/50">
+                  <div className="rounded-md bg-muted/30 px-2 py-1.5">
+                    <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Att ({currentMonth.slice(5)})</div>
+                    <div className="font-mono font-medium mt-0.5 tabular-nums">
+                      P:{bal?.presentDays ?? 0} · HD:{bal?.halfDayCount ?? 0} · AB:{bal?.absentDays ?? 0}
+                    </div>
+                  </div>
+                  <div className="rounded-md bg-muted/30 px-2 py-1.5">
+                    <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Advance</div>
+                    <div className={`font-medium mt-0.5 tabular-nums ${(bal?.outstandingAdvance ?? 0) > 0 ? "text-amber-400" : "text-foreground"}`}>
+                      ₹{(bal?.outstandingAdvance ?? 0).toLocaleString("en-IN")}
+                    </div>
+                  </div>
+                  <div className="rounded-md bg-muted/30 px-2 py-1.5">
+                    <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Net Pending</div>
+                    <div className="font-medium mt-0.5 tabular-nums text-gold">
+                      ₹{(bal?.netPendingSalary ?? 0).toLocaleString("en-IN")}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop Staff Table */}
+        <div className="hidden md:block rounded-md border border-border overflow-x-auto bg-card">
           <Table>
             <TableHeader>
               <TableRow>
@@ -225,6 +343,9 @@ function StaffPage() {
                 <TableHead>Shift</TableHead>
                 <TableHead>Pay Basis</TableHead>
                 <TableHead className="text-right">Rate / Salary</TableHead>
+                <TableHead className="text-center">Month Att. (P/HD/AB)</TableHead>
+                <TableHead className="text-right">Advance Bal.</TableHead>
+                <TableHead className="text-right">Net Pending</TableHead>
                 <TableHead className="text-center">Face ID</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead></TableHead>
@@ -232,10 +353,11 @@ function StaffPage() {
             </TableHeader>
             <TableBody>
               {filtered.length === 0 && (
-                <TableRow><TableCell colSpan={9} className="text-center text-muted-foreground py-8">No staff</TableCell></TableRow>
+                <TableRow><TableCell colSpan={12} className="text-center text-muted-foreground py-8">No staff</TableCell></TableRow>
               )}
               {filtered.map((s) => {
                 const shift = s.default_shift_id ? shiftById.get(s.default_shift_id) : undefined;
+                const bal = liveBalances.get(s.id);
                 const payAmount = s.pay_type === "daily"
                   ? (s.daily_rate != null ? `₹${Number(s.daily_rate).toLocaleString()}/d` : "—")
                   : s.pay_type === "hourly"
@@ -267,6 +389,19 @@ function StaffPage() {
                     <TableCell className="text-xs">{shift?.name ?? "Default"}</TableCell>
                     <TableCell className="text-xs uppercase">{s.pay_type ?? "monthly"}</TableCell>
                     <TableCell className="text-right font-mono text-xs">{payAmount}</TableCell>
+                    <TableCell className="text-center font-mono text-xs tabular-nums whitespace-nowrap">
+                      <span className="text-emerald-400">{bal?.presentDays ?? 0}P</span>
+                      {" / "}
+                      <span className="text-amber-400">{bal?.halfDayCount ?? 0}HD</span>
+                      {" / "}
+                      <span className="text-red-400">{bal?.absentDays ?? 0}AB</span>
+                    </TableCell>
+                    <TableCell className={`text-right font-mono text-xs tabular-nums ${(bal?.outstandingAdvance ?? 0) > 0 ? "text-amber-400" : "text-muted-foreground"}`}>
+                      ₹{(bal?.outstandingAdvance ?? 0).toLocaleString("en-IN")}
+                    </TableCell>
+                    <TableCell className="text-right font-mono text-xs font-semibold tabular-nums text-gold">
+                      ₹{(bal?.netPendingSalary ?? 0).toLocaleString("en-IN")}
+                    </TableCell>
                     <TableCell className="text-center">
                       {Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0 ? (
                         <span className="inline-flex items-center gap-1 text-[10px] text-emerald-400">

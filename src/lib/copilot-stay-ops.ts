@@ -765,7 +765,17 @@ export async function buildWhatsAppSharePreview(
   };
 }
 
-/** Fuzzy-matches a spoken/typed dish name against approved, in-stock dishes. */
+function escapeRegexToken(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function hasWholeWord(haystack: string, word: string): boolean {
+  const cleanWord = word.trim();
+  if (!cleanWord) return false;
+  return new RegExp(`(?:^|[^a-z0-9])${escapeRegexToken(cleanWord)}(?:$|[^a-z0-9])`, "i").test(haystack);
+}
+
+/** Fuzzy-matches a spoken/typed dish name against approved, in-stock dishes using whole-word boundaries. */
 export function matchCopilotMenuItem(
   requestedName: string,
   items: ReadonlyArray<MenuItemRow>,
@@ -782,20 +792,23 @@ export function matchCopilotMenuItem(
   );
   if (eligible.length === 0) return null;
 
+  // 1. Exact normalized match
   const exact = eligible.find((it) => it.name.trim().toLowerCase() === clean);
   if (exact) return exact;
 
-  const substr = eligible.find(
-    (it) => it.name.toLowerCase().includes(clean) || clean.includes(it.name.toLowerCase()),
+  // 2. Whole-word phrase match (prevents "tea" from matching "Steamed Rice")
+  const wholePhrase = eligible.find(
+    (it) => hasWholeWord(it.name.toLowerCase(), clean) || hasWholeWord(clean, it.name.trim().toLowerCase()),
   );
-  if (substr) return substr;
+  if (wholePhrase) return wholePhrase;
 
+  // 3. Whole-word token scoring
   const tokens = clean.split(" ").filter((t) => t.length >= 2);
   let best: MenuItemRow | null = null;
   let bestScore = 0;
   for (const it of eligible) {
     const nameLower = it.name.toLowerCase();
-    const score = tokens.filter((t) => nameLower.includes(t)).length;
+    const score = tokens.filter((t) => hasWholeWord(nameLower, t)).length;
     if (score > bestScore) {
       bestScore = score;
       best = it;

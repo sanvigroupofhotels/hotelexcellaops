@@ -251,7 +251,8 @@ describe("Kitchen Batch 3: Resilience, Delivered-Only Settlement, SAC 996331 & M
     expect(createFinanceExpenseFn).toHaveBeenCalledWith(
       expect.objectContaining({
         property_id: "hotel-excella",
-        itr_head: "Kitchen Purchases",
+        category_name: "Kitchen Purchases",
+        itr_head: "Kitchen & F&B Purchases",
         vendor_name: "Food Magic",
         payment_mode: "UPI",
         invoice_number: "UTR-MAGIC-22",

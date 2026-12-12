@@ -130,6 +130,9 @@ export function NotificationBell({
 
   // Both mounted viewport variants must call the same hooks before hiding.
   if (!active) return null;
+  // Kitchen logins never see the hotel notification centre — it carries housekeeping,
+  // maintenance, booking and payment alerts (also blocked server-side by RLS, migration 0066).
+  if (isKitchen) return null;
 
   // Non-food front-desk notifications remain shielded from third-party kitchen users,
   // while food/kitchen alerts (and guest phones needed for delivery) remain accessible.

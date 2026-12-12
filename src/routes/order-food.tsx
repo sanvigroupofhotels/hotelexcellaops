@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { setBrowserTabBranding } from "@/lib/dynamic-favicon";
-import { DEFAULT_PROPERTY_ID } from "@/lib/property-domain";
+import { DEFAULT_PROPERTY_ID, getPropertyDomainConfig } from "@/lib/property-domain";
 import {
   computeGuestFoodTotals,
   DEFAULT_FOOD_GST_PERCENT,
@@ -52,6 +52,10 @@ type OrderFoodSearch = {
 
 export function foodCartStorageKey(propertyId: string): string {
   return `excella_food_cart_${propertyId || DEFAULT_PROPERTY_ID}`;
+}
+
+export function foodLastOrderStorageKey(propertyId: string): string {
+  return `excella_food_last_order_${propertyId || DEFAULT_PROPERTY_ID}`;
 }
 
 function generateClientOrderUuid(): string {
@@ -150,6 +154,7 @@ function PublicOrderFoodPage() {
   const [cancelling, setCancelling] = useState(false);
   const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
   const [cancelSecsLeft, setCancelSecsLeft] = useState(0);
+  const [reconcileNotice, setReconcileNotice] = useState<string | null>(null);
   const [placedOrder, setPlacedOrder] = useState<{
     id: string;
     order_reference: string;
@@ -162,6 +167,28 @@ function PublicOrderFoodPage() {
     guestWhatsappUrl: string | null;
     cancelled: boolean;
   } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.sessionStorage.getItem(foodLastOrderStorageKey(propertyId));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed?.id && parsed?.created_at && Date.now() - new Date(parsed.created_at).getTime() < 2 * 3600_000) {
+          setPlacedOrder(parsed);
+        }
+      }
+    } catch {}
+  }, [propertyId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const k = foodLastOrderStorageKey(propertyId);
+      if (placedOrder) window.sessionStorage.setItem(k, JSON.stringify(placedOrder));
+      else window.sessionStorage.removeItem(k);
+    } catch {}
+  }, [placedOrder, propertyId]);
 
   useEffect(() => {
     if (!placedOrder || placedOrder.cancelled) {
@@ -226,6 +253,46 @@ function PublicOrderFoodPage() {
   }, [menuQ.data?.property]);
 
   const items = useMemo(() => (menuQ.data?.items ?? []) as PublicMenuItem[], [menuQ.data?.items]);
+
+  const reconcileCartWithLiveMenu = (liveItems: PublicMenuItem[]) => {
+    if (liveItems.length === 0) return;
+    const liveMap = new Map(liveItems.map((it) => [it.id, it]));
+    setCart((prev) => {
+      const entries = Object.entries(prev);
+      if (entries.length === 0) return prev;
+      let changed = false;
+      const removedNames: string[] = [];
+      const repricedNames: string[] = [];
+      const next: typeof prev = {};
+      for (const [id, entry] of entries) {
+        const live = liveMap.get(id);
+        if (!live || !live.in_stock) {
+          changed = true;
+          removedNames.push(entry.item.name);
+          continue;
+        }
+        if (Number(live.guest_price ?? 0) !== Number(entry.item.guest_price ?? 0)) {
+          changed = true;
+          repricedNames.push(`${live.name} (₹${Math.round(Number(live.guest_price ?? 0))})`);
+        }
+        next[id] = { ...entry, item: live };
+      }
+      if (!changed) return prev;
+      const msgs: string[] = [];
+      if (removedNames.length > 0) msgs.push(`Removed out-of-stock item(s): ${removedNames.join(", ")}`);
+      if (repricedNames.length > 0) msgs.push(`Updated price(s): ${repricedNames.join(", ")}`);
+      const summary = msgs.join(" · ");
+      setReconcileNotice(summary);
+      toast.warning(summary);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (items.length > 0) {
+      reconcileCartWithLiveMenu(items);
+    }
+  }, [items]);
   const categories = useMemo(() => {
     const seen = new Map<string, number>();
     for (const it of items) {
@@ -441,7 +508,7 @@ function PublicOrderFoodPage() {
   }
 
   if (menuQ.isError) {
-    const fallbackTel = menuQ.data?.property?.phone || "";
+    const fallbackTel = menuQ.data?.property?.phone || getPropertyDomainConfig(propertyId).defaultPhone || "";
     return (
       <div className="min-h-screen bg-background flex items-center justify-center p-6">
         <div className="luxe-card rounded-2xl max-w-md w-full p-6 text-center space-y-4">
@@ -506,11 +573,16 @@ function PublicOrderFoodPage() {
                 <CheckCircle2 className="h-7 w-7 text-emerald-400" />
               </div>
               <div className="space-y-1">
-                <div className="text-[11px] uppercase tracking-[0.2em] text-gold">Order Confirmed</div>
+                <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] uppercase tracking-[0.18em] text-emerald-400">
+                  Order Confirmed · Sent to Kitchen
+                </div>
                 <h1 className="font-display text-2xl">{prop?.name}</h1>
                 <p className="text-xs text-muted-foreground">
                   Order <span className="font-mono text-foreground">#{placedOrder.order_reference}</span>
-                  {placedOrder.room_number ? ` · Room ${placedOrder.room_number}` : ""}
+                  {placedOrder.room_number ? ` · Room ${placedOrder.room_number}` : " · Walk-In / Dining"}
+                </p>
+                <p className="text-[11px] text-gold font-medium">
+                  Estimated Prep Time: ~20–30 mins
                 </p>
               </div>
               <div className="rounded-xl border border-border bg-card/60 p-4 text-xs space-y-1.5">
@@ -592,12 +664,12 @@ function PublicOrderFoodPage() {
                 rel="noopener noreferrer"
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal"
               >
-                <MessageCircle className="h-4 w-4" /> Send to Reception (WhatsApp)
+                <MessageCircle className="h-4 w-4" /> WhatsApp Reception
               </a>
             )}
-            {prop?.phone && (
+            {(prop?.phone || getPropertyDomainConfig(propertyId).defaultPhone) && (
               <a
-                href={`tel:${prop.phone}`}
+                href={`tel:${prop?.phone || getPropertyDomainConfig(propertyId).defaultPhone}`}
                 className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-xs font-medium hover:bg-muted/50"
               >
                 <Phone className="h-3.5 w-3.5 text-gold" /> Call Reception
@@ -626,6 +698,7 @@ function PublicOrderFoodPage() {
               type="button"
               onClick={() => {
                 setConfirmCancelOpen(false);
+                setNotes("");
                 setPlacedOrder(null);
               }}
               className="w-full rounded-lg border border-border bg-card px-4 py-2.5 text-xs font-medium hover:bg-muted/50"
@@ -853,7 +926,10 @@ function PublicOrderFoodPage() {
           <div className="max-w-4xl mx-auto">
             <button
               type="button"
-              onClick={() => setCheckoutOpen(true)}
+              onClick={() => {
+                reconcileCartWithLiveMenu(items);
+                setCheckoutOpen(true);
+              }}
               className="w-full rounded-xl gold-gradient px-4 py-3 flex items-center justify-between text-charcoal shadow-xl"
             >
               <div className="flex items-center gap-2.5 text-left">
@@ -988,6 +1064,12 @@ function PublicOrderFoodPage() {
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {reconcileNotice && (
+              <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+                {reconcileNotice}
+              </div>
+            )}
 
             <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
               {cartLines.map(({ item, qty }) => (
