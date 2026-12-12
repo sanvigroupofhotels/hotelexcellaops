@@ -625,7 +625,7 @@ function PublicOrderFoodPage() {
                       <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
                         <div className="space-y-1">
                           <div className="flex items-center gap-1.5">
-                            <DietaryBadge veg={veg} />
+                            <DietaryBadge dietaryType={item.dietary_type} />
                             <h3 className="text-sm font-medium leading-snug truncate">{item.name}</h3>
                           </div>
                           {item.description && (
@@ -730,7 +730,7 @@ function PublicOrderFoodPage() {
               <div className="flex items-start justify-between gap-2">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <DietaryBadge veg={isVegType(detailItem.dietary_type)} />
+                    <DietaryBadge dietaryType={detailItem.dietary_type} />
                     <span className="text-[11px] uppercase tracking-wider text-muted-foreground">
                       {detailItem.category}
                     </span>
@@ -914,22 +914,37 @@ function PublicOrderFoodPage() {
   );
 }
 
-function DietaryBadge({ veg }: { veg: boolean }) {
-  return (
-    <span
-      className={cn(
-        "h-3.5 w-3.5 rounded-[2px] border flex items-center justify-center shrink-0",
-        veg ? "border-emerald-500" : "border-rose-600",
-      )}
-      title={veg ? "Vegetarian" : "Non-Vegetarian"}
-    >
-      {veg ? (
+function DietaryBadge({ dietaryType }: { dietaryType: string }) {
+  const veg = isVegType(dietaryType);
+  const nonVeg = isNonVegType(dietaryType);
+  if (veg) {
+    return (
+      <span
+        className="h-3.5 w-3.5 rounded-[2px] border border-emerald-500 flex items-center justify-center shrink-0"
+        title="Vegetarian"
+      >
         <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-      ) : (
+      </span>
+    );
+  }
+  if (nonVeg) {
+    return (
+      <span
+        className="h-3.5 w-3.5 rounded-[2px] border border-rose-600 flex items-center justify-center shrink-0"
+        title="Non-Vegetarian"
+      >
         <svg viewBox="0 0 10 10" className="h-2 w-2 fill-rose-600" aria-hidden="true">
           <polygon points="5,1.5 9,8.5 1,8.5" />
         </svg>
-      )}
+      </span>
+    );
+  }
+  return (
+    <span
+      className="h-3.5 w-3.5 rounded-[2px] border border-muted-foreground/60 bg-muted/40 flex items-center justify-center shrink-0"
+      title={dietaryType || "General"}
+    >
+      <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/80" />
     </span>
   );
 }

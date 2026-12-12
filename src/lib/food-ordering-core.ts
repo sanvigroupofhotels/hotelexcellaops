@@ -441,7 +441,7 @@ export function exportMenuCsv(items: ReadonlyArray<MenuItemRow>, includeVendor =
       it.category,
       it.name,
       it.description,
-      it.guest_price ?? it.vendor_price,
+      includeVendor ? (it.guest_price ?? it.vendor_price) : it.vendor_price,
       it.image_url,
     ];
     if (includeVendor) {
@@ -733,11 +733,28 @@ export function isWithinGuestCancelWindow(
   return nowMs - createdMs <= windowSeconds * 1000;
 }
 
+/** Derive parent `food_orders.status` from its sibling KOT statuses. */
+export function deriveParentOrderStatusFromKots(kotStatuses: ReadonlyArray<string>): string {
+  if (kotStatuses.length === 0) return "new";
+  const active = kotStatuses.filter((s) => s !== "cancelled");
+  if (active.length === 0) return "cancelled";
+  if (active.every((s) => s === "delivered")) return "delivered";
+  if (active.some((s) => s === "delivered" || s === "ready")) return "ready";
+  if (active.some((s) => s === "preparing")) return "preparing";
+  if (active.some((s) => s === "sent_to_kitchen")) return "sent_to_kitchen";
+  return "new";
+}
+
 export type FoodCancellationValidationResult =
   | { allowed: true }
   | {
       allowed: false;
-      code: "ALREADY_CANCELLED" | "ALREADY_DELIVERED" | "WINDOW_CLOSED" | "REASON_REQUIRED";
+      code:
+        | "ALREADY_CANCELLED"
+        | "ALREADY_DELIVERED"
+        | "ALREADY_PREPARING"
+        | "WINDOW_CLOSED"
+        | "REASON_REQUIRED";
       message: string;
     };
 
@@ -779,6 +796,17 @@ export function validateFoodOrderCancellation(input: {
       allowed: false,
       code: "WINDOW_CLOSED",
       message: "Cancellation window closed (2 mins). Please call Reception for order modifications.",
+    };
+  }
+  const hasStartedPreparing =
+    input.kotStatuses.some((s) => s === "preparing" || s === "ready") ||
+    input.orderStatus === "preparing" ||
+    input.orderStatus === "ready";
+  if (hasStartedPreparing) {
+    return {
+      allowed: false,
+      code: "ALREADY_PREPARING",
+      message: "The kitchen has already started preparing your food. Please contact Reception at +91 9985908131 for assistance.",
     };
   }
   return { allowed: true };

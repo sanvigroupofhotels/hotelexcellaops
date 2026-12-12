@@ -19,7 +19,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import { Topbar } from "@/components/topbar";
 import { FoodOrderNotificationActions } from "@/components/food-order-notification-actions";
 import { ReceptionFoodOrderDialog } from "@/components/kitchen/reception-food-order-dialog";
 import { useActivePropertyId } from "@/context/property-context";
@@ -36,6 +35,7 @@ import {
   type VendorSettlementSummary,
 } from "@/lib/food-ordering-core";
 import {
+  collectWalkInFoodOrderPayment,
   KITCHEN_VENDOR_PAYOUT_TYPE,
   listFoodOrders,
   listVendorSettlementSummaries,
@@ -75,6 +75,7 @@ function FoodOrdersOperationsPage() {
   const [newOrderOpen, setNewOrderOpen] = useState(false);
   const [payoutTarget, setPayoutTarget] = useState<VendorSettlementSummary | null>(null);
   const [cancelTarget, setCancelTarget] = useState<FoodOrderWithKots | null>(null);
+  const [collectTarget, setCollectTarget] = useState<FoodOrderWithKots | null>(null);
 
   const actorName =
     (user?.user_metadata?.display_name as string) ||
@@ -97,8 +98,8 @@ function FoodOrdersOperationsPage() {
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return orders.filter((o) => {
-      if (filter === "unposted" && o.folio_charge_id) return false;
-      if (filter === "posted" && !o.folio_charge_id) return false;
+      if (filter === "unposted" && (o.folio_charge_id || o.status === "cancelled" || o.status === "paid_direct")) return false;
+      if (filter === "posted" && !o.folio_charge_id && o.status !== "paid_direct") return false;
       if (q) {
         const hay = `${o.order_reference} ${o.guest_name} ${o.room_number ?? ""} ${o.phone}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -108,15 +109,16 @@ function FoodOrdersOperationsPage() {
   }, [orders, filter, search]);
 
   const metrics = useMemo(() => {
-    const totalRevenue = orders.reduce((s, o) => s + Number(o.total || 0), 0);
-    const unpostedCount = orders.filter((o) => !o.folio_charge_id).length;
-    const totalVendor = orders.reduce(
-      (s, o) => s + o.kots.reduce((ks, k) => ks + Number(k.vendor_total || 0), 0),
+    const activeOrders = orders.filter((o) => o.status !== "cancelled");
+    const totalRevenue = activeOrders.reduce((s, o) => s + Number(o.total || 0), 0);
+    const unpostedCount = activeOrders.filter((o) => !o.folio_charge_id && o.status !== "paid_direct").length;
+    const totalVendor = activeOrders.reduce(
+      (s, o) => s + o.kots.filter((k) => k.status !== "cancelled").reduce((ks, k) => ks + Number(k.vendor_total || 0), 0),
       0,
     );
-    const totalHotelSubtotal = orders.reduce((s, o) => s + Number(o.subtotal || 0), 0);
+    const totalHotelSubtotal = activeOrders.reduce((s, o) => s + Number(o.subtotal || 0), 0);
     return {
-      totalOrders: orders.length,
+      totalOrders: activeOrders.length,
       unpostedCount,
       totalRevenue,
       netMargin: Math.round(totalHotelSubtotal - totalVendor),
@@ -159,13 +161,16 @@ function FoodOrdersOperationsPage() {
   }
 
   return (
-    <div className="min-h-screen pb-14">
-      <Topbar
-        title="Food Orders & Settlements"
-        subtitle="Multi-Kitchen Digital Dispatch, WhatsApp KOTs & Vendor Payouts"
-      />
-
-      <div className="max-w-7xl mx-auto px-4 md:px-6 pt-5 space-y-5">
+    <div className="pb-14">
+      <div className="space-y-5">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <h2 className="font-display text-2xl text-foreground">Food Orders &amp; Settlements</h2>
+            <p className="text-xs text-muted-foreground">
+              Multi-Kitchen Digital Dispatch, WhatsApp KOTs &amp; Vendor Payouts
+            </p>
+          </div>
+        </div>
         {/* Top Tab Switcher + New Reception Order Action */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex rounded-xl border border-border bg-card p-1 text-xs">
@@ -288,10 +293,24 @@ function FoodOrdersOperationsPage() {
                             <span className="rounded-full border border-border px-2 py-0.5 text-[10px] uppercase text-muted-foreground">
                               {o.source}
                             </span>
-                            {o.booking_id === null && o.folio_charge_id === null && o.status !== "cancelled" && (
-                              <span className="rounded-full border border-amber-500/50 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-medium text-amber-300">
-                                ⚠️ Collect on Delivery (Unbilled)
+                            {o.status === "paid_direct" && (
+                              <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-medium text-emerald-400">
+                                ✓ Paid Direct (Cashbook)
                               </span>
+                            )}
+                            {o.booking_id === null && o.folio_charge_id === null && o.status !== "cancelled" && o.status !== "paid_direct" && (
+                              <>
+                                <span className="rounded-full border border-amber-500/50 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                  ⚠️ Collect on Delivery (Unbilled)
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setCollectTarget(o)}
+                                  className="inline-flex items-center gap-1 rounded-full gold-gradient px-2.5 py-0.5 text-[10px] font-semibold text-charcoal hover:opacity-95"
+                                >
+                                  <Banknote className="h-3 w-3" /> Collect Cash / UPI
+                                </button>
+                              </>
                             )}
                             {propertyId === "all" && (
                               <span className="rounded-full border border-gold/30 bg-gold-soft/30 px-2 py-0.5 text-[10px] text-gold">
@@ -655,11 +674,152 @@ function FoodOrdersOperationsPage() {
         />
       )}
 
+      {collectTarget && (
+        <CollectDirectFoodPaymentModal
+          order={collectTarget}
+          onClose={() => setCollectTarget(null)}
+          onCollected={() => {
+            setCollectTarget(null);
+            qc.invalidateQueries({ queryKey: ["food-orders"] });
+            qc.invalidateQueries({ queryKey: ["cash-tx"] });
+          }}
+        />
+      )}
+
       <ReceptionFoodOrderDialog
         open={newOrderOpen}
         onClose={() => setNewOrderOpen(false)}
         propertyId={propertyId}
       />
+    </div>
+  );
+}
+
+function CollectDirectFoodPaymentModal({
+  order,
+  onClose,
+  onCollected,
+}: {
+  order: FoodOrderWithKots;
+  onClose: () => void;
+  onCollected: () => void;
+}) {
+  const [mode, setMode] = useState<"Cash" | "UPI" | "Card">("Cash");
+  const [staffId, setStaffId] = useState("");
+  const [reference, setReference] = useState("");
+  const [notes, setNotes] = useState("");
+
+  const staffQ = useQuery({
+    queryKey: ["cashbook-staff"],
+    queryFn: () => listStaff(true, { availability: "cashbook" }),
+  });
+
+  const mut = useMutation({
+    mutationFn: async () => {
+      const staff = (staffQ.data ?? []).find((s) => s.id === staffId);
+      if (!staff) throw new Error("Select a Cashbook staff member.");
+      return collectWalkInFoodOrderPayment({
+        order,
+        mode,
+        staffId: staff.id,
+        staffName: staff.name,
+        reference,
+        notes,
+      });
+    },
+    onSuccess: () => {
+      toast.success(`Collected ${inr(order.total)} (${mode}) into Cashbook under "Food Charges"`);
+      onCollected();
+    },
+    onError: (e: any) => toast.error(e?.message || "Failed to collect payment"),
+  });
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          mut.mutate();
+        }}
+        className="luxe-card rounded-xl w-full max-w-md p-5 space-y-3"
+      >
+        <div className="flex items-center justify-between">
+          <div>
+            <h3 className="font-display text-lg">Collect Walk-In Payment</h3>
+            <p className="text-[11px] text-muted-foreground">
+              #{order.order_reference} · {order.guest_name} · {inr(order.total)}
+            </p>
+          </div>
+          <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
+        </div>
+
+        <div className="flex gap-1.5">
+          {(["Cash", "UPI", "Card"] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setMode(m)}
+              className={cn(
+                "flex-1 rounded-md border py-2 text-xs font-medium",
+                mode === m ? "bg-gold-soft border-gold text-gold" : "border-border bg-card text-muted-foreground",
+              )}
+            >
+              {m}
+            </button>
+          ))}
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Collected By (Cashbook Staff) *</span>
+          <select
+            required
+            value={staffId}
+            onChange={(e) => setStaffId(e.target.value)}
+            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+          >
+            <option value="">Select Cashbook staff…</option>
+            {(staffQ.data ?? []).map((s) => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </select>
+        </label>
+
+        {mode !== "Cash" && (
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">UTR / Reference</span>
+            <input
+              value={reference}
+              onChange={(e) => setReference(e.target.value)}
+              placeholder="UPI transaction reference / last 4 digits"
+              className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+            />
+          </label>
+        )}
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Notes</span>
+          <input
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Optional collection note…"
+            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs"
+          />
+        </label>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-1.5 text-xs">
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={mut.isPending}
+            className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-4 py-1.5 text-xs font-semibold text-charcoal disabled:opacity-50"
+          >
+            {mut.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            Record {inr(order.total)} ({mode})
+          </button>
+        </div>
+      </form>
     </div>
   );
 }

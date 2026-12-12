@@ -21,11 +21,58 @@
 import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
 
+export type ActiveFoodOrderBlockerItem = {
+  id: string;
+  order_reference: string;
+  room_number: string | null;
+  total: number;
+  subtotal?: number;
+  taxes?: number;
+  tax_rate?: number;
+  status: string;
+  folio_charge_id: string | null;
+};
+
 export type CheckoutBlocker = {
-  code: "balance_due" | "overpayment";
+  code: "balance_due" | "overpayment" | "ACTIVE_FOOD_ORDER_BLOCKER";
   message: string;
   amount?: number;
+  foodOrder?: ActiveFoodOrderBlockerItem;
+  foodOrders?: ActiveFoodOrderBlockerItem[];
 };
+
+const IN_FLIGHT_FOOD_STATUSES = new Set(["new", "sent_to_kitchen", "preparing", "ready"]);
+
+/**
+ * Evaluate active or unposted food orders attached to a booking.
+ * Cancelled and walk-in `paid_direct` orders never block checkout.
+ */
+export function evaluateActiveFoodOrderBlockers(
+  orders: ReadonlyArray<ActiveFoodOrderBlockerItem>,
+  fallbackRoom?: string | null,
+): CheckoutBlocker[] {
+  const blocking = (orders ?? []).filter((o) => {
+    const st = String(o.status || "").trim();
+    if (st === "cancelled" || st === "paid_direct") return false;
+    return !o.folio_charge_id || IN_FLIGHT_FOOD_STATUSES.has(st);
+  });
+  if (blocking.length === 0) return [];
+  const first = blocking[0];
+  const roomNo = (first.room_number || fallbackRoom || "—").trim();
+  const totalText = Math.round(Number(first.total || 0)).toLocaleString("en-IN");
+  const statusLabel = !first.folio_charge_id && !IN_FLIGHT_FOOD_STATUSES.has(first.status)
+    ? "unposted to folio"
+    : first.status;
+  return [
+    {
+      code: "ACTIVE_FOOD_ORDER_BLOCKER",
+      message: `Cannot check out Room ${roomNo}: Active/unposted food order ${first.order_reference} (₹${totalText}) is still ${statusLabel}. Please post to folio or cancel the order before completing checkout.`,
+      amount: Number(first.total || 0),
+      foodOrder: first,
+      foodOrders: blocking,
+    },
+  ];
+}
 
 export type CheckoutValidation = {
   ok: boolean;
@@ -60,6 +107,23 @@ async function loadBookingFinancials(bookingId: string, client: Db = supabase): 
     0,
   );
   const status = (booking as any).status as string;
+  let blockingFoodOrders: CheckoutBlocker[] = [];
+  if (status !== "Cancelled" && status !== "No-Show") {
+    try {
+      const foodTbl = (client as any)?.from?.("food_orders");
+      if (foodTbl) {
+        const { data: foodRows, error: fErr } = await foodTbl
+          .select("id, order_reference, room_number, total, subtotal, taxes, tax_rate, status, folio_charge_id")
+          .eq("booking_id", bookingId);
+        if (!fErr && Array.isArray(foodRows)) {
+          blockingFoodOrders = evaluateActiveFoodOrderBlockers(foodRows as ActiveFoodOrderBlockerItem[]);
+        }
+      }
+    } catch {
+      // Non-fatal fallback when minimal mock client omits food_orders
+    }
+  }
+
   const heldDeposit = (booking as any).security_deposit_status === "held"
     ? Math.max(0, Number((booking as any).security_deposit_amount || 0))
     : 0;
@@ -68,7 +132,7 @@ async function loadBookingFinancials(bookingId: string, client: Db = supabase): 
   const balance =
     status === "Cancelled" || status === "No-Show" ? 0 : payable - advance;
 
-  const blockers: CheckoutBlocker[] = [];
+  const blockers: CheckoutBlocker[] = [...blockingFoodOrders];
   if (balance > 0) {
     blockers.push({
       code: "balance_due",
@@ -115,9 +179,15 @@ export async function assertCheckoutAllowed(
     : v.blockers;
   if (filtered.length > 0) {
     // First blocker becomes the surfaced error message.
+    const foodBlocker = filtered.find((b) => b.code === "ACTIVE_FOOD_ORDER_BLOCKER");
     const err: any = new Error(filtered[0].message);
+    err.code = filtered[0].code;
     err.blockers = filtered;
     err.balance = v.balance;
+    if (foodBlocker?.foodOrder) {
+      err.foodOrder = foodBlocker.foodOrder;
+      err.foodOrders = foodBlocker.foodOrders;
+    }
     throw err;
   }
   return v;
@@ -137,7 +207,11 @@ export async function runCheckoutWithOverride(
     await run({});
     return;
   } catch (e: any) {
-    const due = (e?.blockers as CheckoutBlocker[] | undefined)?.find((b) => b.code === "balance_due");
+    const blockers = (e?.blockers as CheckoutBlocker[] | undefined) ?? [];
+    if (e?.code === "ACTIVE_FOOD_ORDER_BLOCKER" || blockers.some((b) => b.code === "ACTIVE_FOOD_ORDER_BLOCKER")) {
+      throw e;
+    }
+    const due = blockers.find((b) => b.code === "balance_due");
     if (!due || !canOverride || typeof window === "undefined") throw e;
     const reason = window.prompt(
       `${due.message}\n\nOwner/Admin override: enter a mandatory reason (e.g. Corporate / Bill to Company) to check out anyway.`,

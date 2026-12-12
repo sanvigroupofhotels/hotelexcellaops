@@ -14,6 +14,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { useUserRole } from "@/hooks/use-role";
 import { FoodOrderNotificationActions } from "@/components/food-order-notification-actions";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -43,6 +44,7 @@ export function NotificationBell({
   variant = "desktop",
 }: { className?: string; variant?: "desktop" | "mobile" }) {
   const isMobile = useIsMobile();
+  const { isKitchen } = useUserRole();
   const { activePropertyId, isAllPropertiesMode } = useProperty();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -129,10 +131,23 @@ export function NotificationBell({
   // Both mounted viewport variants must call the same hooks before hiding.
   if (!active) return null;
 
+  // Non-food front-desk notifications remain shielded from third-party kitchen users,
+  // while food/kitchen alerts (and guest phones needed for delivery) remain accessible.
+  const visibleItems = isKitchen
+    ? items.filter(
+        (n) =>
+          n.entity_type === "food_order" ||
+          n.entity_type === "food_kot" ||
+          n.type.startsWith("food_") ||
+          n.type.includes("menu"),
+      )
+    : items;
+
   // Popover shows only the 8 most recent — heavy lifting lives in the
   // Notifications workspace inside Follow-ups.
-  const recent = items.slice(0, 8);
-  const hasAny = items.length > 0;
+  const recent = visibleItems.slice(0, 8);
+  const hasAny = visibleItems.length > 0;
+  const displayCount = isKitchen ? visibleItems.filter((n) => n.status === "unread").length : count;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -145,9 +160,9 @@ export function NotificationBell({
           )}
         >
           <Bell className="h-4 w-4 text-muted-foreground" />
-          {count > 0 && (
+          {displayCount > 0 && (
             <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-gold text-charcoal text-[10px] font-bold flex items-center justify-center">
-              {count > 99 ? "99+" : count}
+              {displayCount > 99 ? "99+" : displayCount}
             </span>
           )}
         </button>
@@ -160,7 +175,7 @@ export function NotificationBell({
         <div className="flex items-center justify-between px-4 py-3 border-b border-border">
           <div>
             <div className="font-display text-sm">Notifications</div>
-            <div className="text-[11px] text-muted-foreground">{count} unread</div>
+            <div className="text-[11px] text-muted-foreground">{displayCount} unread</div>
           </div>
           {hasAny && (
             <button
@@ -189,6 +204,7 @@ export function NotificationBell({
                 <NotificationItem
                   key={n.id}
                   n={n}
+                  isKitchen={isKitchen}
                   showPropertyBadge={isAllPropertiesMode}
                   onRead={() => readOne.mutate(n.id)}
                   onDelete={() => del.mutate(n.id)}
@@ -212,14 +228,21 @@ export function NotificationBell({
 }
 
 function NotificationItem({
-  n, showPropertyBadge, onRead, onDelete, onNavigate,
+  n, showPropertyBadge, isKitchen, onRead, onDelete, onNavigate,
 }: {
   n: NotificationRow;
   showPropertyBadge?: boolean;
+  isKitchen?: boolean;
   onRead: () => void;
   onDelete: () => void;
   onNavigate: () => void;
 }) {
+  const displayBody = isKitchen
+    ? n.body
+        .split("\n")
+        .filter((line) => !/^total:\s*₹/i.test(line.trim()))
+        .join("\n")
+    : n.body;
   const href = notificationHref(n);
   const isUnread = n.status === "unread";
   const priorityDot =
@@ -248,9 +271,9 @@ function NotificationItem({
           </div>
         )}
         <div className="text-[11px] text-muted-foreground whitespace-pre-line mt-0.5 line-clamp-3">
-          {n.body}
+          {displayBody}
         </div>
-        {n.entity_type === "food_order" && n.entity_id && (
+        {!isKitchen && n.entity_type === "food_order" && n.entity_id && (
           <FoodOrderNotificationActions orderId={n.entity_id} propertyId={n.property_id} compact />
         )}
         <div className="flex items-center gap-3 mt-1.5">

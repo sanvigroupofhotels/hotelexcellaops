@@ -10,6 +10,7 @@ import { getActiveAuditClose, isTxLocked } from "@/lib/cash-audit-api";
 import { emitMenuPriceChangedAlert, emitNotification } from "@/lib/notification-engine";
 import {
   buildVendorSettlementSummary,
+  deriveParentOrderStatusFromKots,
   DEFAULT_FOOD_GST_RATE,
   FOOD_SAC_CODE,
   parseMenuCsv,
@@ -526,6 +527,24 @@ export async function updateKotStatus(kotId: string, nextStatus: KotStatus): Pro
   if (error) throw error;
   const kot = data as unknown as FoodOrderKotRow;
 
+  try {
+    const { data: siblingKots } = await supabase
+      .from("food_order_kots" as any)
+      .select("status")
+      .eq("order_id", kot.order_id);
+    const parentStatus = deriveParentOrderStatusFromKots(
+      ((siblingKots ?? []) as unknown as Array<{ status: string }>).map((k) => k.status),
+    );
+    await supabase
+      .from("food_orders" as any)
+      .update({ status: parentStatus, updated_at: nowIso } as any)
+      .eq("id", kot.order_id)
+      .neq("status", "cancelled")
+      .neq("status", "paid_direct");
+  } catch {
+    // Non-fatal rollup fallback
+  }
+
   if (nextStatus === "ready") {
     await emitNotification({
       type: "food_order_ready",
@@ -573,6 +592,9 @@ export async function postFoodOrderToFolio(opts: {
     .single();
   if (oErr) throw oErr;
   const order = orderData as unknown as FoodOrderRow;
+  if (order.status === "cancelled") {
+    throw new Error("Cancelled food orders cannot be posted to folio.");
+  }
   if (order.folio_charge_id) {
     return { chargeId: order.folio_charge_id, order };
   }
@@ -614,6 +636,62 @@ export async function postFoodOrderToFolio(opts: {
   }).catch(() => {});
 
   return { chargeId: charge.id, order: updated as unknown as FoodOrderRow };
+}
+
+/**
+ * 1-tap Walk-In / Unbilled food order collection: posts collection under
+ * Cashbook category "Food Charges" and stamps billing status as `paid_direct`.
+ */
+export async function collectWalkInFoodOrderPayment(input: {
+  order: FoodOrderRow;
+  mode: "Cash" | "UPI" | "Card";
+  staffId: string;
+  staffName: string;
+  reference?: string | null;
+  notes?: string | null;
+}): Promise<{ order: FoodOrderRow; cashTxId: string }> {
+  if (!input.staffId) throw new Error("Select a Cashbook staff member.");
+  const amount = Math.round((Number(input.order.total) || 0) * 100) / 100;
+  if (!(amount > 0)) throw new Error("Order total must be greater than zero.");
+  if (input.order.status === "cancelled") throw new Error("Cancelled orders cannot be collected.");
+
+  const pid = resolveConcretePropertyId(input.order.property_id);
+  const cashTx = await createCashTx({
+    property_id: pid,
+    kind: "collection",
+    type_name: "Food Charges",
+    staff_id: input.staffId,
+    staff_name: input.staffName,
+    amount,
+    guest_name: input.order.guest_name,
+    guest_mobile: input.order.phone,
+    room_number: input.order.room_number,
+    description: `Walk-In Food #${input.order.order_reference} (${input.mode})`,
+    notes: [
+      input.reference?.trim() ? `Ref: ${input.reference.trim()}` : null,
+      input.notes?.trim() || null,
+    ]
+      .filter(Boolean)
+      .join(" · ") || null,
+  });
+
+  const nowIso = new Date().toISOString();
+  const noteTag = `Paid Direct (${input.mode})${input.reference?.trim() ? ` · Ref: ${input.reference.trim()}` : ""}`;
+  const mergedNotes = input.order.notes ? `${input.order.notes} | ${noteTag}` : noteTag;
+
+  const { data: updated, error } = await supabase
+    .from("food_orders" as any)
+    .update({
+      status: "paid_direct",
+      notes: mergedNotes,
+      updated_at: nowIso,
+    } as any)
+    .eq("id", input.order.id)
+    .select()
+    .single();
+  if (error) throw error;
+
+  return { order: updated as unknown as FoodOrderRow, cashTxId: cashTx.id };
 }
 
 export const KITCHEN_VENDOR_PAYOUT_TYPE = "Kitchen Vendor Payout";

@@ -223,6 +223,7 @@ export type CopilotStayOp =
         guestPrice: number;
         kitchenId: string;
         kitchenName: string;
+        notes?: string | null;
       }>;
       subtotal: number;
       taxes: number;
@@ -806,7 +807,7 @@ export async function buildFoodOrderPreview(
   bookingId: string,
   opts: {
     roomNumber?: string | null;
-    items: Array<{ name: string; quantity: number }>;
+    items: Array<{ name: string; quantity: number; notes?: string | null }>;
     notes?: string | null;
     propertyId?: string | null;
   },
@@ -837,10 +838,12 @@ export async function buildFoodOrderPreview(
     guestPrice: number;
     kitchenId: string;
     kitchenName: string;
+    notes?: string | null;
   }> = [];
 
   for (const req of opts.items) {
     const qty = Math.max(1, Math.floor(Number(req.quantity) || 1));
+    const itemNote = req.notes?.trim() || null;
     const found = matchCopilotMenuItem(req.name, menuList, activeKitchenIds);
     if (!found) {
       throw new Error(`Could not find "${req.name}" in approved available dishes.`);
@@ -848,6 +851,7 @@ export async function buildFoodOrderPreview(
     const existing = matchedItems.find((m) => m.menuItemId === found.id);
     if (existing) {
       existing.quantity += qty;
+      if (itemNote) existing.notes = existing.notes ? `${existing.notes}; ${itemNote}` : itemNote;
     } else {
       matchedItems.push({
         menuItemId: found.id,
@@ -856,6 +860,7 @@ export async function buildFoodOrderPreview(
         guestPrice: Number(found.guest_price ?? 0),
         kitchenId: found.kitchen_id,
         kitchenName: kitchenById.get(found.kitchen_id)?.name || "Kitchen",
+        ...(itemNote ? { notes: itemNote } : {}),
       });
     }
   }
@@ -865,6 +870,7 @@ export async function buildFoodOrderPreview(
     DEFAULT_FOOD_GST_RATE,
   );
   const kotsCount = new Set(matchedItems.map((it) => it.kitchenId)).size;
+  const occupantPhone = String((b as any).guest_phone || b.phone || "").trim();
 
   return {
     kind: "food_order",
@@ -874,7 +880,7 @@ export async function buildFoodOrderPreview(
     label: bookingLabel(b),
     guest_name: b.guest_name,
     room_number: roomNumber,
-    phone: b.phone ?? "",
+    phone: occupantPhone,
     items: matchedItems,
     subtotal: totals.subtotal,
     taxes: totals.taxes,
@@ -1141,10 +1147,14 @@ export async function executeStayOp(
     }
     return;
   } else if (op.kind === "food_order") {
+    const guestPhone = (op.phone || "").trim();
+    if (guestPhone.replace(/\D/g, "").length < 8) {
+      throw new Error("Guest mobile number is required on the booking before placing a food order.");
+    }
     const payload = {
       property_id: op.propertyId,
       guest_name: op.guest_name,
-      phone: op.phone || "9985908131",
+      phone: guestPhone,
       room_number: op.room_number || null,
       booking_reference: op.bookingReference || null,
       notes: op.notes ?? null,
@@ -1152,6 +1162,7 @@ export async function executeStayOp(
       items: op.items.map((it) => ({
         menu_item_id: it.menuItemId,
         quantity: it.quantity,
+        notes: it.notes?.trim() || null,
       })),
     };
     const submitFn = opts.createFoodOrderFn
@@ -1160,14 +1171,32 @@ export async function executeStayOp(
           const { createPublicFoodOrderFn } = await import("@/lib/food-ordering.functions");
           return createPublicFoodOrderFn({ data: d } as any);
         };
-    await submitFn(payload);
+    const res = await submitFn(payload);
+    let kitchens: KitchenRow[] = [];
+    try {
+      kitchens = await listKitchens(op.propertyId);
+    } catch {
+      kitchens = [];
+    }
     qc.invalidateQueries({ queryKey: ["food-orders"] });
     qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
     qc.invalidateQueries({ queryKey: ["booking-charges", op.bookingId] });
+    if (op.bookingId) {
+      await refreshAfterBookingMutation(qc, op.bookingId);
+    }
+    qc.invalidateQueries();
+    return {
+      foodOrderResult: {
+        order: res?.order ?? null,
+        kots: (res?.kots ?? []) as Array<{ id: string; kitchen_id: string; kot_reference: string; order_reference: string }>,
+        kitchens,
+      },
+    };
   }
 
   if (op.bookingId) {
     await refreshAfterBookingMutation(qc, op.bookingId);
   }
   qc.invalidateQueries();
+  return undefined;
 }
