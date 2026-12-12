@@ -229,7 +229,7 @@ function KitchenQueuePage() {
   }, [kotsQ.data, statusFilter]);
 
   return (
-    <div className="min-h-screen pb-10">
+    <div className="min-h-screen pb-28 md:pb-8">
       <Topbar title="Kitchen Queue" subtitle="Live KOT Tickets & Preparation Console" />
 
       <div className="max-w-6xl mx-auto px-4 md:px-6 pt-5 space-y-5">

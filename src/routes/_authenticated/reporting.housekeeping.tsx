@@ -297,8 +297,8 @@ function HousekeepingReportingPage() {
               </button>
             )}
           </div>
-          <div className="luxe-card rounded-xl overflow-hidden">
-            <table className="w-full text-sm">
+          <div className="luxe-card rounded-xl overflow-x-auto">
+            <table className="w-full min-w-[520px] text-sm">
               <thead className="bg-secondary/30 text-[11px] uppercase tracking-wider text-muted-foreground">
                 <tr>
                   <th className="text-left px-3 py-2">Date</th>

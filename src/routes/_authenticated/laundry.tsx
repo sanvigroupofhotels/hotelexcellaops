@@ -458,7 +458,9 @@ function PickupScreen({ businessDate, onClose, me }: {
         </div>
 
         <div className="luxe-card rounded-lg overflow-hidden">
-          <div className="grid grid-cols-12 items-center gap-2 px-4 py-2 border-b border-border text-[10px] uppercase tracking-wider text-muted-foreground">
+          <div className="overflow-x-auto">
+            <div className="min-w-[380px]">
+          <div className="grid grid-cols-12 items-center gap-2 px-3 sm:px-4 py-2 border-b border-border text-[10px] uppercase tracking-wider text-muted-foreground">
             <div className="col-span-5">Linen Type</div>
             <div className="col-span-2 text-right">HEOS</div>
             <div className="col-span-2 text-right">Prev</div>
@@ -470,10 +472,10 @@ function PickupScreen({ businessDate, onClose, me }: {
             </div>
           )}
           {activeRows.map((r) => (
-            <div key={r.linen_type_id} className="grid grid-cols-12 items-center gap-2 px-4 py-2.5 border-b border-border/60 text-sm">
-              <div className="col-span-5">{r.linen_name}</div>
-              <div className="col-span-2 text-right text-muted-foreground">{r.heos_queue}</div>
-              <div className="col-span-2 text-right text-amber-500">{r.prev_missing || "—"}</div>
+            <div key={r.linen_type_id} className="grid grid-cols-12 items-center gap-2 px-3 sm:px-4 py-2.5 border-b border-border/60 text-sm">
+              <div className="col-span-5 truncate">{r.linen_name}</div>
+              <div className="col-span-2 text-right text-muted-foreground tabular-nums">{r.heos_queue}</div>
+              <div className="col-span-2 text-right text-amber-500 tabular-nums">{r.prev_missing || "—"}</div>
               <div className="col-span-3 text-right">
                 <input
                   type="number"
@@ -482,28 +484,28 @@ function PickupScreen({ businessDate, onClose, me }: {
                   max={r.heos_queue}
                   value={sent[r.linen_type_id] ?? 0}
                   onChange={(e) => setSent((s) => ({ ...s, [r.linen_type_id]: Number(e.target.value) }))}
-                  className="w-20 bg-input/60 border border-border rounded-md px-2 py-1 text-right text-sm"
+                  className="w-16 sm:w-20 bg-input/60 border border-border rounded-md px-2 py-1 text-right text-sm"
                 />
               </div>
             </div>
           ))}
           {activeRows.length > 0 && (
-            <div className="px-4 py-2 grid grid-cols-12 items-center gap-2 text-[11px] bg-muted/20">
+            <div className="px-3 sm:px-4 py-2 grid grid-cols-12 items-center gap-2 text-[11px] bg-muted/20">
               <div className="col-span-5 text-muted-foreground">Totals</div>
-              <div className="col-span-2 text-right">{totals.heos}</div>
+              <div className="col-span-2 text-right tabular-nums">{totals.heos}</div>
               <div className="col-span-2 text-right"></div>
-              <div className="col-span-3 text-right font-medium text-gold">{totals.sentTotal}</div>
+              <div className="col-span-3 text-right font-medium text-gold tabular-nums">{totals.sentTotal}</div>
             </div>
           )}
           {/* Manual entries — linen not in today's queue but physically handed over. */}
           {manualRows.length > 0 && (
             <>
-              <div className="px-4 py-1.5 text-[10px] uppercase tracking-wider text-muted-foreground border-t border-border/60 bg-muted/10">
+              <div className="px-3 sm:px-4 py-1.5 text-[10px] uppercase tracking-wider text-muted-foreground border-t border-border/60 bg-muted/10">
                 Manual entries (not in queue)
               </div>
               {manualRows.map((l) => (
-                <div key={l.id} className="grid grid-cols-12 items-center gap-2 px-4 py-2.5 border-b border-border/60 text-sm">
-                  <div className="col-span-5">{l.name}</div>
+                <div key={l.id} className="grid grid-cols-12 items-center gap-2 px-3 sm:px-4 py-2.5 border-b border-border/60 text-sm">
+                  <div className="col-span-5 truncate">{l.name}</div>
                   <div className="col-span-2 text-right text-muted-foreground"></div>
                   <div className="col-span-2 text-right text-muted-foreground"></div>
                   <div className="col-span-3 text-right flex items-center justify-end gap-1">
@@ -515,12 +517,12 @@ function PickupScreen({ businessDate, onClose, me }: {
                         const raw = e.target.value;
                         setManualSent((s) => ({ ...s, [l.id]: raw === "" ? 0 : Math.max(0, Number(raw)) }));
                       }}
-                      className="w-16 bg-input/60 border border-border rounded-md px-2 py-1 text-right text-sm"
+                      className="w-14 sm:w-16 bg-input/60 border border-border rounded-md px-2 py-1 text-right text-sm"
                     />
                     <button
                       type="button"
                       onClick={() => setManualSent((s) => { const n = { ...s }; delete n[l.id]; return n; })}
-                      className="p-1 rounded-md text-muted-foreground hover:text-red-500"
+                      className="p-1.5 rounded-md text-muted-foreground hover:text-red-500"
                       aria-label="Remove manual entry"
                     ><XCircle className="h-3.5 w-3.5" /></button>
                   </div>
@@ -528,6 +530,8 @@ function PickupScreen({ businessDate, onClose, me }: {
               ))}
             </>
           )}
+            </div>
+          </div>
           {availableForManual.length > 0 && (
             <div className="border-t border-border/60">
               {!manualPickerOpen ? (
@@ -788,7 +792,7 @@ function BatchDetailScreen({ batchId, onClose }: { batchId: string; onClose: () 
           ))}
           <div className="luxe-card rounded-lg p-3 text-xs bg-muted/20">
             <div className="font-medium mb-2">Totals</div>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <TotalCell label="HEOS" value={totals.heos} />
               <TotalCell label="Sent" value={totals.sent} />
               <TotalCell label="In-house" value={totals.inHouse} tone="gold" />
@@ -881,7 +885,7 @@ function LinenLineCard({ l, state }: { l: LaundryBatchLineRow; state: LaundryBat
   return (
     <div className="luxe-card rounded-lg p-3 space-y-2">
       <div className="font-medium text-sm">{l.linen_name_at_time}</div>
-      <div className="grid grid-cols-4 gap-2 text-[11px]">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
         <StatCell label="HEOS" value={l.qty_heos_queue} />
         <StatCell label="Sent" value={l.qty_sent} />
         <StatCell label="In-house" value={l.qty_in_house} tone="gold" />
@@ -1025,7 +1029,9 @@ function ReturnScreen({ batch, lines, me, onClose, onDone }: {
         </div>
 
         <div className="luxe-card rounded-lg overflow-hidden">
-          <div className="grid grid-cols-12 gap-2 px-4 py-2 border-b border-border text-[10px] uppercase tracking-wider text-muted-foreground">
+          <div className="overflow-x-auto">
+            <div className="min-w-[360px]">
+          <div className="grid grid-cols-12 gap-2 px-3 sm:px-4 py-2 border-b border-border text-[10px] uppercase tracking-wider text-muted-foreground">
             <div className="col-span-5">Linen</div>
             <div className="col-span-2 text-right">Sent</div>
             <div className="col-span-2 text-right">OK</div>
@@ -1039,17 +1045,17 @@ function ReturnScreen({ batch, lines, me, onClose, onDone }: {
               <div key={l.id} className="border-b border-border/60 last:border-0">
                 <button
                   onClick={() => setExpanded((e) => ({ ...e, [l.id]: !e[l.id] }))}
-                  className="w-full grid grid-cols-12 items-center gap-2 px-4 py-2.5 text-sm text-left hover:bg-muted/10"
+                  className="w-full grid grid-cols-12 items-center gap-2 px-3 sm:px-4 py-2.5 text-sm text-left hover:bg-muted/10"
                 >
-                  <div className="col-span-5">{l.linen_name_at_time}</div>
-                  <div className="col-span-2 text-right text-muted-foreground">{l.qty_sent}</div>
-                  <div className={cn("col-span-2 text-right font-medium", issues > 0 ? "text-emerald-500" : "text-gold")}>{d.ok}</div>
+                  <div className="col-span-5 truncate">{l.linen_name_at_time}</div>
+                  <div className="col-span-2 text-right text-muted-foreground tabular-nums">{l.qty_sent}</div>
+                  <div className={cn("col-span-2 text-right font-medium tabular-nums", issues > 0 ? "text-emerald-500" : "text-gold")}>{d.ok}</div>
                   <div className={cn("col-span-3 text-right text-xs", issues > 0 ? "text-red-500" : "text-muted-foreground")}>
                     {issues > 0 ? `${issues} issue${issues === 1 ? "" : "s"}` : "—"}
                   </div>
                 </button>
                 {isOpen && (
-                  <div className="grid grid-cols-3 gap-2 px-4 pb-3">
+                  <div className="grid grid-cols-3 gap-2 px-3 sm:px-4 pb-3">
                     {(["short", "damaged", "lost"] as const).map((b) => (
                       <div key={b}>
                         <label className="text-[10px] uppercase tracking-wider text-muted-foreground">{b}</label>
@@ -1069,12 +1075,14 @@ function ReturnScreen({ batch, lines, me, onClose, onDone }: {
               </div>
             );
           })}
-          <div className="grid grid-cols-12 gap-2 px-4 py-2 bg-muted/20 text-xs font-medium">
+          <div className="grid grid-cols-12 gap-2 px-3 sm:px-4 py-2 bg-muted/20 text-xs font-medium">
             <div className="col-span-5">Totals</div>
-            <div className="col-span-2 text-right">{totals.sent}</div>
-            <div className="col-span-2 text-right text-gold">{totals.ok}</div>
-            <div className="col-span-3 text-right text-muted-foreground">
+            <div className="col-span-2 text-right tabular-nums">{totals.sent}</div>
+            <div className="col-span-2 text-right text-gold tabular-nums">{totals.ok}</div>
+            <div className="col-span-3 text-right text-muted-foreground tabular-nums">
               {totals.short}s · {totals.dmg}d · {totals.lost}l
+            </div>
+          </div>
             </div>
           </div>
         </div>
@@ -1183,7 +1191,7 @@ function EditReturnScreen({ batch, lines, me, onClose, onDone }: {
                     {total}/{l.qty_sent}
                   </div>
                 </div>
-                <div className="grid grid-cols-4 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {(["ok", "short", "damaged", "lost"] as const).map((k) => (
                     <div key={k}>
                       <label className="text-[10px] uppercase tracking-wider text-muted-foreground">{k}</label>

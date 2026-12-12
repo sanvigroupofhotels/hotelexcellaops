@@ -367,7 +367,7 @@ function LineItemRow({
               </span>
             )}
           </div>
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
             {[1, 2, 3, 4].map((gp) => {
               const active = guestsPerRoom === gp;
               return (
@@ -457,7 +457,7 @@ function LineItemRow({
           )}
           <div className="rounded-md bg-card/40 border border-border p-3">
             <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-2">Pet</div>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {PET_OPTIONS.map((p) => (
                 <button
                   key={p.value}

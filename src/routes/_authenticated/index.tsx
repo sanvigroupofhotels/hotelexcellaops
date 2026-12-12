@@ -260,7 +260,7 @@ function HomePage() {
   return (
     <>
       <Topbar title="Home" subtitle="Operational command centre — today at a glance" />
-      <div className="px-4 md:px-8 py-6 md:py-8 space-y-6 max-w-[1400px]">
+      <div className="px-4 md:px-8 py-6 pb-28 md:pb-8 space-y-6 max-w-[1400px]">
         {/* Compact Welcome Summary */}
         <motion.section
           initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3 }}

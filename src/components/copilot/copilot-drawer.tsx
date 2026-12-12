@@ -827,21 +827,21 @@ export function CopilotDrawer() {
                 {activeProperty?.name ?? "Hotel Excella"}
               </span>
             </SheetTitle>
-            <div className="flex items-center gap-2 pt-1">
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
               {LANGS.map((l) => (
                 <button key={l.key} onClick={() => c.setLang(l.key)}
-                  className={`px-2.5 py-1 rounded-full text-xs border ${c.lang === l.key ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground"}`}>
+                  className={`h-9 px-2.5 rounded-full text-xs border inline-flex items-center ${c.lang === l.key ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground"}`}>
                   {l.label}
                 </button>
               ))}
-              <Button size="icon" variant="ghost" className="ml-auto h-7 w-7" aria-label={c.voiceOn ? "Mute voice replies" : "Speak replies"}
+              <Button size="icon" variant="ghost" className="ml-auto h-9 w-9 p-2" aria-label={c.voiceOn ? "Mute voice replies" : "Speak replies"}
                 onClick={() => { if (c.voiceOn) window.speechSynthesis?.cancel(); c.setVoiceOn(!c.voiceOn); }}>
                 {c.voiceOn ? <Volume2 className="h-4 w-4 text-gold" /> : <VolumeX className="h-4 w-4" />}
               </Button>
-              <Button size="sm" variant={showRecent ? "secondary" : "ghost"} className="h-7 text-xs px-2" onClick={() => setShowRecent(!showRecent)}>
+              <Button size="sm" variant={showRecent ? "secondary" : "ghost"} className="h-9 text-xs px-2.5" onClick={() => setShowRecent(!showRecent)}>
                 <History className="h-3.5 w-3.5 mr-1" /> Recent
               </Button>
-              <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={c.clearSession}>
+              <Button size="sm" variant="ghost" className="h-9 text-xs px-2.5" onClick={c.clearSession}>
                 <RotateCcw className="h-3.5 w-3.5 mr-1" /> New Session
               </Button>
             </div>

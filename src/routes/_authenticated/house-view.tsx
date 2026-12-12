@@ -782,7 +782,7 @@ function HouseView() {
     <>
       <LongPressDebugOverlay />
 
-      <Topbar title="House View" subtitle={`${activeProperty?.name ?? "Hotel"} · Business Date: ${todayLabel}${businessDate && businessDate !== dateKey(new Date()) ? ` · System: ${systemLabel}` : ""}`}
+      <Topbar title="House View" hideOnMobile subtitle={`${activeProperty?.name ?? "Hotel"} · Business Date: ${todayLabel}${businessDate && businessDate !== dateKey(new Date()) ? ` · System: ${systemLabel}` : ""}`}
         search={false}
         action={
           <Button variant="outline" onClick={() => setAuditOpen(true)}
@@ -791,7 +791,7 @@ function HouseView() {
             <ShieldCheck className="h-3.5 w-3.5" /> Night Audit
           </Button>
         } />
-      <div className="px-3 md:px-6 pt-1.5 md:pt-3 pb-6 md:pb-4 max-w-[1600px] space-y-1.5 md:space-y-3">
+      <div className="px-3 md:px-6 pt-1.5 md:pt-3 pb-28 md:pb-6 max-w-[1600px] space-y-1.5 md:space-y-3">
 
         <NightAuditPendingBanner onOpen={() => setAuditOpen(true)} businessDate={businessDate} />
 
@@ -869,11 +869,11 @@ function HouseView() {
                       <Button variant="ghost"
                         type="button"
                         onClick={(e) => { e.stopPropagation(); setLegendDialogOpen(true); }}
-                        className="md:hidden h-4 gap-0 p-0 text-[9px] normal-case tracking-normal text-muted-foreground hover:text-gold hover:bg-gold-soft/30"
+                        className="md:hidden h-8 px-2 gap-1 text-xs normal-case tracking-normal text-muted-foreground hover:text-gold hover:bg-gold-soft/30"
                         title="Show legend"
                         aria-label="Show legend"
                       >
-                        Legend <ChevronDown className="h-2.5 w-2.5" />
+                        Legend <ChevronDown className="h-3 w-3" />
                       </Button>
                     </div>
                   </th>

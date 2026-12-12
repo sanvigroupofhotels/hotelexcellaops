@@ -632,7 +632,7 @@ function BookingDetail() {
 
   return (
     <>
-      <Topbar title="Booking" subtitle={b.booking_reference} />
+      <Topbar title="Booking" hideOnMobile subtitle={b.booking_reference} />
       <div className="md:hidden sticky top-0 z-30 flex items-center gap-2 bg-background/90 backdrop-blur border-b border-border px-3 py-2 print:hidden">
         <div className="min-w-0 flex-1">
           <div className="font-display text-sm truncate">{b.guest_name}</div>
@@ -674,13 +674,13 @@ function BookingDetail() {
           <Link to="/bookings" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
             <ArrowLeft className="h-4 w-4" /> All bookings
           </Link>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto pb-1.5 sm:pb-0 sm:flex-wrap whitespace-nowrap">
             <button onClick={() => cardRef.current && shareQuoteImage(cardRef.current, b as any, bookingBranding.name)}
-              className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2.5 text-sm hover:border-gold/40">
+              className="shrink-0 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 sm:px-4 py-2 text-xs sm:text-sm hover:border-gold/40">
               <Share2 className="h-4 w-4 text-gold" /> Share Image
             </button>
             <button onClick={() => setInvoiceOpen(true)}
-              className="inline-flex items-center gap-2 rounded-md border border-gold/50 bg-card px-4 py-2.5 text-sm hover:border-gold">
+              className="shrink-0 inline-flex items-center gap-2 rounded-md border border-gold/50 bg-card px-3 sm:px-4 py-2 text-xs sm:text-sm hover:border-gold">
               <FileText className="h-4 w-4 text-gold" /> {isCheckedOut || b.status === "Stay Completed" ? "Invoice" : "Proforma Invoice"}
             </button>
             <button
@@ -690,17 +690,17 @@ function BookingDetail() {
                   () => toast.error("Copy failed"),
                 );
               }}
-              className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2.5 text-sm hover:border-gold/40">
+              className="shrink-0 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 sm:px-4 py-2 text-xs sm:text-sm hover:border-gold/40">
               <Copy className="h-4 w-4 text-gold" /> Copy
             </button>
             <Link to="/bookings/$id/edit" params={{ id }}
-              className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2.5 text-sm hover:border-gold/40">
+              className="shrink-0 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 sm:px-4 py-2 text-xs sm:text-sm hover:border-gold/40">
               <Pencil className="h-4 w-4 text-gold" /> Edit
             </Link>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
-                  className="inline-flex items-center justify-center rounded-md border border-border bg-card px-3 py-2.5 text-sm hover:border-gold/40"
+                  className="shrink-0 inline-flex h-9 w-9 items-center justify-center rounded-md border border-border bg-card p-2 text-sm hover:border-gold/40"
                   aria-label="More actions"
                 >
                   <MoreVertical className="h-4 w-4 text-gold" />

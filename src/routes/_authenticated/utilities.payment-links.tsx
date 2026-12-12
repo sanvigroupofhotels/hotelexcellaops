@@ -69,7 +69,7 @@ function PaymentLinksPage() {
 
   return (
     <div>
-      <Topbar title="Payment Links" subtitle="Standalone Razorpay links for advances and dues"
+      <Topbar title="Payment Links" hideOnMobile subtitle="Standalone Razorpay links for advances and dues"
         action={<PaymentLinkDialog trigger={<Button size="sm" className="hidden md:inline-flex"><Plus className="h-4 w-4" />Create Payment Link</Button>} />} />
       <div className="space-y-4 p-4 md:p-6">
         <div className="md:hidden">

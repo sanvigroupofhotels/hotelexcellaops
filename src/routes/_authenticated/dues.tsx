@@ -276,8 +276,8 @@ function DuesPage() {
             </div>
 
             {/* Desktop table */}
-            <div className="hidden md:block luxe-card rounded-xl overflow-hidden">
-              <table className="w-full text-sm">
+            <div className="hidden md:block luxe-card rounded-xl overflow-x-auto">
+              <table className="w-full min-w-[700px] text-sm">
                 <thead className="bg-secondary/50 text-xs uppercase tracking-wider text-muted-foreground">
                   <tr>
                     <Th>Guest</Th>

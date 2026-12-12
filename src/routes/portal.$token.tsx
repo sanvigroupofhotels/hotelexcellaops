@@ -320,8 +320,8 @@ function GuestPortal() {
       {splashBanner}
       <div className="min-h-screen bg-background py-8 px-4 animate-in fade-in slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
       <div className="max-w-xl mx-auto space-y-4">
-        <header className="flex items-center justify-between gap-3 px-1">
-          <div className="min-w-0">
+        <header className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3 px-1">
+          <div className="min-w-0 flex-1">
             <div className="font-display text-lg text-gold truncate">Welcome to {propertyName}</div>
             {propertyAddress && (
               <div className="text-[11px] text-muted-foreground truncate">{propertyAddress}</div>
@@ -332,7 +332,7 @@ function GuestPortal() {
               <a
                 href={`tel:${receptionPhoneTel}`}
                 aria-label={`Call ${propertyName} reception`}
-                className="inline-flex items-center gap-1 rounded-md border border-gold/40 bg-gold-soft/30 px-2.5 py-1.5 text-xs font-medium hover:bg-gold-soft/50"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-gold/40 bg-gold-soft/30 px-3 text-xs font-medium hover:bg-gold-soft/50"
               >
                 <Phone className="h-3.5 w-3.5 text-gold" /> Call
               </a>
@@ -343,7 +343,7 @@ function GuestPortal() {
                 target="_blank"
                 rel="noopener noreferrer"
                 aria-label={`WhatsApp ${propertyName} reception`}
-                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 px-2.5 py-1.5 text-xs font-medium hover:bg-emerald-500/20"
+                className="inline-flex h-9 items-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 px-3 text-xs font-medium hover:bg-emerald-500/20"
               >
                 <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
               </a>
