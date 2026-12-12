@@ -75,7 +75,7 @@ export function canAccessHomepageFaceKiosk(opts: {
   activeKitchenType?: string | null;
 }): boolean {
   const role = opts.role;
-  if (!role) return false;
+  if (!role || role === "kitchen_staff") return false;
   if ((opts.isKitchen || role === "kitchen") && opts.activeKitchenType === "third_party") {
     return false;
   }

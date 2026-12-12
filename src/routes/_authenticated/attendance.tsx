@@ -11,11 +11,14 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
-  listAttendance, upsertAttendance, bulkMarkPresent, deleteAttendance,
+  listAttendance, upsertAttendance, bulkMarkPresent, deleteAttendance, recordManualAttendance,
   listStaffHr, listStaffShifts, listLeaveRequests, reviewLeaveRequest, signedKioskMediaUrl,
   getPayrollMonthLock, evaluatePunchAgainstShift, isScheduledWeekOff, monthRange, monthKey,
-  type AttendanceRow, type AttendanceStatus, type StaffHrRow,
+  type AttendanceRow, type AttendanceStatus, type RollCallStatus, type StaffHrRow,
 } from "@/lib/staff-hr-api";
+import { getRollcallVisualStatus, groupStaffByDepartment } from "@/lib/hrms-analytics-and-statutory";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { toLocalYMD } from "@/lib/utils";
 import { useUserRole } from "@/hooks/use-role";
 import { useProperty } from "@/context/property-context";
 import { PermissionGate } from "@/components/permission-gate";
@@ -39,6 +42,8 @@ export function AttendancePage() {
   const { isAdmin } = useUserRole();
   const { activePropertyId, isAllPropertiesMode } = useProperty();
   const [monthDate, setMonthDate] = useState(() => { const d = new Date(); d.setDate(1); return d; });
+  const [activeView, setActiveView] = useState<"rollcall" | "muster">("rollcall");
+  const [rollcallDate, setRollcallDate] = useState(() => toLocalYMD());
   const [quickCycle, setQuickCycle] = useState(false);
   const [selectedCell, setSelectedCell] = useState<{ staff: StaffHrRow; date: string; existing: AttendanceRow | null } | null>(null);
   const [leaveDrawerOpen, setLeaveDrawerOpen] = useState(false);
@@ -46,7 +51,9 @@ export function AttendancePage() {
   const month = monthKey(monthDate);
   const range = monthRange(month);
   const numDays = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = toLocalYMD();
+  const rollcallMonth = rollcallDate.slice(0, 7);
+  const rcRange = monthRange(rollcallMonth);
 
   const { data: monthLock } = useQuery({
     queryKey: ["payroll-month-lock", activePropertyId, month],
@@ -67,6 +74,16 @@ export function AttendancePage() {
     queryKey: ["attendance", activePropertyId, range.from, range.to],
     queryFn: () => listAttendance({ from: range.from, to: range.to, propertyId: activePropertyId }),
   });
+  const { data: rollcallAtt = [] } = useQuery({
+    queryKey: ["attendance", activePropertyId, rcRange.from, rcRange.to],
+    queryFn: () => listAttendance({ from: rcRange.from, to: rcRange.to, propertyId: activePropertyId }),
+  });
+  const { data: rollcallMonthLock } = useQuery({
+    queryKey: ["payroll-month-lock", activePropertyId, rollcallMonth],
+    enabled: !isAllPropertiesMode,
+    queryFn: () => getPayrollMonthLock(activePropertyId, rollcallMonth),
+  });
+  const isRollcallLocked = rollcallMonthLock?.status === "locked";
   const { data: leaveRequests = [] } = useQuery({
     queryKey: ["staff-leave-requests", activePropertyId],
     queryFn: () => listLeaveRequests({ propertyId: activePropertyId }),
@@ -99,6 +116,143 @@ export function AttendancePage() {
     onError: (e: any) => toast.error(e.message ?? "Failed"),
   });
 
+  const rollcallByStaffId = useMemo(() => {
+    const m = new Map<string, AttendanceRow>();
+    for (const a of rollcallAtt) {
+      if (a.date === rollcallDate) m.set(a.staff_id, a);
+    }
+    return m;
+  }, [rollcallAtt, rollcallDate]);
+
+  const deptGroups = useMemo(() => groupStaffByDepartment(staff), [staff]);
+
+  const remainingForPresentIds = useMemo(() => {
+    return staff
+      .filter((s) => {
+        const rec = rollcallByStaffId.get(s.id);
+        const vis = getRollcallVisualStatus(rec, s, rollcallDate);
+        return vis === null;
+      })
+      .map((s) => s.id);
+  }, [staff, rollcallByStaffId, rollcallDate]);
+
+  const rollcallTapMut = useMutation({
+    mutationFn: async (input: { staffRow: StaffHrRow; target: RollCallStatus }) => {
+      const isSchedOff = isScheduledWeekOff(
+        rollcallDate,
+        input.staffRow.weekly_off_days,
+        !!input.staffRow.alternate_week_off,
+      );
+      await recordManualAttendance({
+        staff_id: input.staffRow.id,
+        date: rollcallDate,
+        status: input.target,
+        shift_id: input.staffRow.default_shift_id,
+        isScheduledOff: isSchedOff,
+      });
+    },
+    onMutate: async (input) => {
+      const qKey = ["attendance", activePropertyId, rcRange.from, rcRange.to];
+      await qc.cancelQueries({ queryKey: qKey });
+      const prev = qc.getQueryData<AttendanceRow[]>(qKey) ?? [];
+      const isSchedOff = isScheduledWeekOff(
+        rollcallDate,
+        input.staffRow.weekly_off_days,
+        !!input.staffRow.alternate_week_off,
+      );
+      const nextList = prev.filter(
+        (r) => !(r.staff_id === input.staffRow.id && r.date === rollcallDate),
+      );
+      if (!(input.target === "WeekOff" && isSchedOff)) {
+        const existing = prev.find(
+          (r) => r.staff_id === input.staffRow.id && r.date === rollcallDate,
+        );
+        const mappedStatus: AttendanceStatus = input.target === "WeekOff" ? "Leave" : input.target;
+        nextList.push({
+          id: existing?.id ?? `opt-${input.staffRow.id}-${rollcallDate}`,
+          user_id: existing?.user_id ?? "optimistic",
+          staff_id: input.staffRow.id,
+          date: rollcallDate,
+          status: mappedStatus,
+          check_in_time: existing?.check_in_time ?? null,
+          check_out_time: existing?.check_out_time ?? null,
+          shift_id: input.staffRow.default_shift_id ?? null,
+          late_minutes: existing?.late_minutes ?? 0,
+          early_out_minutes: existing?.early_out_minutes ?? 0,
+          overtime_minutes: existing?.overtime_minutes ?? 0,
+          overtime_approved: existing?.overtime_approved ?? false,
+          late_fine_amount: existing?.late_fine_amount ?? 0,
+          punch_method: "manual",
+          selfie_path: existing?.selfie_path ?? null,
+          punch_lat: existing?.punch_lat ?? null,
+          punch_lng: existing?.punch_lng ?? null,
+          geo_verified: existing?.geo_verified ?? false,
+          face_distance: existing?.face_distance ?? null,
+          notes: input.target === "WeekOff" ? "Week Off (Roll-Call)" : existing?.notes ?? null,
+          created_at: existing?.created_at ?? new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        });
+      }
+      qc.setQueryData(qKey, nextList);
+      return { prev, qKey };
+    },
+    onError: (e: any, _vars, ctx) => {
+      if (ctx) qc.setQueryData(ctx.qKey, ctx.prev);
+      toast.error(e?.message ?? "Failed to update attendance");
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["attendance"] });
+    },
+  });
+
+  const markRemainingPresentMut = useMutation({
+    mutationFn: async (ids: string[]) => {
+      if (ids.length === 0) return;
+      await bulkMarkPresent(ids, rollcallDate);
+    },
+    onMutate: async (ids) => {
+      const qKey = ["attendance", activePropertyId, rcRange.from, rcRange.to];
+      await qc.cancelQueries({ queryKey: qKey });
+      const prev = qc.getQueryData<AttendanceRow[]>(qKey) ?? [];
+      const additions: AttendanceRow[] = ids.map((sid) => ({
+        id: `opt-${sid}-${rollcallDate}`,
+        user_id: "optimistic",
+        staff_id: sid,
+        date: rollcallDate,
+        status: "Present",
+        check_in_time: null,
+        check_out_time: null,
+        shift_id: null,
+        late_minutes: 0,
+        early_out_minutes: 0,
+        overtime_minutes: 0,
+        overtime_approved: false,
+        late_fine_amount: 0,
+        punch_method: "manual",
+        selfie_path: null,
+        punch_lat: null,
+        punch_lng: null,
+        geo_verified: false,
+        face_distance: null,
+        notes: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }));
+      qc.setQueryData(qKey, [...prev, ...additions]);
+      return { prev, qKey };
+    },
+    onSuccess: (_d, ids) => {
+      toast.success(`Marked ${ids.length} remaining staff Present`);
+    },
+    onError: (e: any, _ids, ctx) => {
+      if (ctx) qc.setQueryData(ctx.qKey, ctx.prev);
+      toast.error(e?.message ?? "Bulk update failed");
+    },
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["attendance"] });
+    },
+  });
+
   const days = Array.from({ length: numDays }, (_, i) => i + 1);
 
   function shiftMonth(delta: number) {
@@ -121,8 +275,143 @@ export function AttendancePage() {
 
   return (
     <div className="min-h-screen">
-      <Topbar title="Staff Attendance" subtitle="Shift-aware attendance, punch times, overtime & leave approvals" />
+      <Topbar title="Staff Attendance" subtitle="Daily Roll-Call, monthly muster, punch times, overtime & leave approvals" />
       <main className="p-4 md:p-6 max-w-[1600px] mx-auto space-y-4">
+        <Tabs value={activeView} onValueChange={(v) => setActiveView(v as "rollcall" | "muster")}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <TabsList>
+              <TabsTrigger value="rollcall">Daily Roll-Call</TabsTrigger>
+              <TabsTrigger value="muster">Monthly Muster</TabsTrigger>
+            </TabsList>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="outline" size="sm" onClick={() => setLeaveDrawerOpen(true)}>
+                <CalendarClock className="h-4 w-4" /> Leave Requests
+                {pendingLeaves.length > 0 && (
+                  <span className="ml-1 rounded-full bg-gold text-charcoal px-1.5 py-0.5 text-[10px] font-bold">
+                    {pendingLeaves.length}
+                  </span>
+                )}
+              </Button>
+              <Link to="/staff-management/kiosk">
+                <Button variant="outline" size="sm"><ScanFace className="h-4 w-4" /> Face Kiosk</Button>
+              </Link>
+            </div>
+          </div>
+
+          <TabsContent value="rollcall" className="space-y-4 mt-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="date"
+                  aria-label="Roll-Call Date"
+                  value={rollcallDate}
+                  max={today}
+                  onChange={(e) => e.target.value && setRollcallDate(e.target.value)}
+                  className="bg-input/60 border border-border rounded-md px-3 py-1.5 text-sm"
+                />
+                {rollcallDate !== today && (
+                  <Button size="sm" variant="outline" onClick={() => setRollcallDate(today)}>Today</Button>
+                )}
+                <span className="text-xs text-muted-foreground">
+                  {staff.length - remainingForPresentIds.length} / {staff.length} marked
+                </span>
+              </div>
+              {isAdmin && (
+                <Button
+                  size="sm"
+                  onClick={() => markRemainingPresentMut.mutate(remainingForPresentIds)}
+                  disabled={markRemainingPresentMut.isPending || isRollcallLocked || remainingForPresentIds.length === 0}
+                >
+                  <CheckCheck className="h-4 w-4" />
+                  Mark All Remaining as Present ({remainingForPresentIds.length})
+                </Button>
+              )}
+            </div>
+
+            {isRollcallLocked && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-center gap-2">
+                <Lock className="h-4 w-4 text-amber-400" />
+                <b>Payroll Month {rollcallMonth} is Finalized & Locked.</b> Attendance edits are blocked until reopened.
+              </div>
+            )}
+
+            {staff.length === 0 ? (
+              <div className="luxe-card rounded-xl p-10 text-center text-sm text-muted-foreground">
+                No active staff. Add staff in Staff Master.
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {deptGroups.map(([dept, members]) => (
+                  <div key={dept} className="luxe-card rounded-xl overflow-hidden">
+                    <div className="px-4 py-2.5 border-b border-border bg-secondary/30 flex items-center justify-between">
+                      <span className="font-display text-sm text-gold uppercase tracking-wider">{dept}</span>
+                      <span className="text-[11px] text-muted-foreground">{members.length} staff</span>
+                    </div>
+                    <div className="divide-y divide-border/60">
+                      {members.map((s) => {
+                        const rec = rollcallByStaffId.get(s.id);
+                        const activeVis = getRollcallVisualStatus(rec, s, rollcallDate);
+                        const shift = s.default_shift_id ? shiftById.get(s.default_shift_id) : undefined;
+                        const btnOpts: Array<{
+                          target: RollCallStatus;
+                          code: string;
+                          label: string;
+                          activeCls: string;
+                        }> = [
+                          { target: "Present", code: "P", label: "Present", activeCls: "bg-emerald-500/25 border-emerald-500/60 text-emerald-300" },
+                          { target: "HalfDay", code: "HD", label: "Half Day", activeCls: "bg-amber-500/25 border-amber-500/60 text-amber-300" },
+                          { target: "Absent", code: "AB", label: "Absent", activeCls: "bg-red-500/25 border-red-500/60 text-red-300" },
+                          { target: "WeekOff", code: "WO", label: "Week Off", activeCls: "bg-purple-500/25 border-purple-500/60 text-purple-300" },
+                        ];
+                        return (
+                          <div key={s.id} className="p-3 sm:px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                            <div className="min-w-0">
+                              <div className="font-medium text-sm truncate">{s.name}</div>
+                              <div className="text-[11px] text-muted-foreground flex flex-wrap items-center gap-2">
+                                <span>{s.designation ?? "Staff"}</span>
+                                {shift && <span>· {shift.name}</span>}
+                                {rec?.check_in_time && (
+                                  <span className="text-gold">
+                                    · In {rec.check_in_time.slice(0, 5)}
+                                    {rec.check_out_time ? ` / Out ${rec.check_out_time.slice(0, 5)}` : ""}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-4 sm:flex items-center gap-1.5 shrink-0">
+                              {btnOpts.map((opt) => {
+                                const isActive = activeVis === opt.target;
+                                return (
+                                  <button
+                                    key={opt.target}
+                                    type="button"
+                                    disabled={!isAdmin || isRollcallLocked}
+                                    onClick={() => rollcallTapMut.mutate({ staffRow: s, target: opt.target })}
+                                    className={cn(
+                                      "h-9 px-2.5 rounded-md border text-xs font-medium transition whitespace-nowrap disabled:opacity-40",
+                                      isActive
+                                        ? opt.activeCls
+                                        : "border-border bg-card text-muted-foreground hover:text-foreground hover:border-gold/40",
+                                    )}
+                                    title={`Mark ${opt.label}`}
+                                  >
+                                    <span className="font-bold">{opt.code}</span>
+                                    <span className="hidden md:inline"> · {opt.label}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="muster" className="space-y-4 mt-4">
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
             <Button variant="ghost" size="icon" onClick={() => shiftMonth(-1)}><ChevronLeft className="h-4 w-4" /></Button>
@@ -138,17 +427,6 @@ export function AttendancePage() {
             <label className="flex items-center gap-1.5 text-xs text-muted-foreground border border-border rounded-md px-2.5 py-1.5">
               <Switch checked={quickCycle} onCheckedChange={setQuickCycle} /> Quick Cycle
             </label>
-            <Button variant="outline" size="sm" onClick={() => setLeaveDrawerOpen(true)}>
-              <CalendarClock className="h-4 w-4" /> Leave Requests
-              {pendingLeaves.length > 0 && (
-                <span className="ml-1 rounded-full bg-gold text-charcoal px-1.5 py-0.5 text-[10px] font-bold">
-                  {pendingLeaves.length}
-                </span>
-              )}
-            </Button>
-            <Link to="/staff-management/kiosk">
-              <Button variant="outline" size="sm"><ScanFace className="h-4 w-4" /> Face Kiosk</Button>
-            </Link>
             {isAdmin && (
               <Button size="sm" onClick={() => markAllToday.mutate()} disabled={markAllToday.isPending || isMonthLocked}>
                 <CheckCheck className="h-4 w-4" /> Mark all Present (today)
@@ -262,6 +540,8 @@ export function AttendancePage() {
             </tbody>
           </table>
         </div>
+          </TabsContent>
+        </Tabs>
       </main>
 
       {selectedCell && (
