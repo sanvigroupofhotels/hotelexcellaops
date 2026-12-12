@@ -5,7 +5,16 @@ import { toast } from "sonner";
 import { Plus, Phone, MapPin, MessageCircle, X, Loader2, Trash2, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUserRole } from "@/hooks/use-role";
-import { listVendors, createVendor, updateVendor, deleteVendor, type VendorRow, type VendorInput } from "@/lib/vendors-api";
+import {
+  listVendors,
+  createVendor,
+  updateVendor,
+  deleteVendor,
+  deriveVendorTaxFromGstin,
+  formatVendorTaxSummary,
+  type VendorRow,
+  type VendorInput,
+} from "@/lib/vendors-api";
 import { phoneToWaDigits } from "@/lib/phone";
 import { PhoneField } from "@/components/phone-field";
 
@@ -20,11 +29,17 @@ function VendorsPage() {
   const [creating, setCreating] = useState(false);
   const { data: rows = [], isLoading } = useQuery({ queryKey: ["vendors"], queryFn: () => listVendors() });
 
-  const filtered = rows.filter((v) =>
-    !search || v.name.toLowerCase().includes(search.toLowerCase()) ||
-    v.contact_person.toLowerCase().includes(search.toLowerCase()) ||
-    v.phone.includes(search),
-  );
+  const filtered = rows.filter((v) => {
+    if (!search) return true;
+    const q = search.toLowerCase();
+    return (
+      v.name.toLowerCase().includes(q) ||
+      v.contact_person.toLowerCase().includes(q) ||
+      v.phone.includes(search) ||
+      (v.gstin ?? "").toLowerCase().includes(q) ||
+      (v.pan ?? "").toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="space-y-3">
@@ -56,6 +71,11 @@ function VendorsPage() {
                   {!v.active && <span className="text-[10px] text-muted-foreground">(inactive)</span>}
                 </div>
                 <div className="text-[11px] text-muted-foreground mt-0.5">{v.contact_person} · {v.phone}</div>
+                {formatVendorTaxSummary(v) && (
+                  <div className="mt-1 inline-flex items-center rounded border border-gold/25 bg-gold-soft/20 px-1.5 py-0.5 text-[10px] font-mono text-gold">
+                    {formatVendorTaxSummary(v)}
+                  </div>
+                )}
               </button>
               <div className="flex items-center gap-1.5 mt-2.5">
                 <a href={`tel:${v.phone}`} className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md border border-gold/40 text-gold px-2 py-1.5 text-[11px]">
@@ -96,13 +116,37 @@ function VendorDialog({ vendor, onClose }: { vendor?: VendorRow; onClose: () => 
   const [address, setAddress] = useState(vendor?.address ?? "");
   const [maps, setMaps] = useState(vendor?.maps_url ?? "");
   const [notes, setNotes] = useState(vendor?.notes ?? "");
+  const [gstin, setGstin] = useState(vendor?.gstin ?? "");
+  const [pan, setPan] = useState(vendor?.pan ?? "");
+  const [stateCode, setStateCode] = useState(vendor?.state_code ?? "");
   const [active, setActive] = useState(vendor?.active ?? true);
+
+  const gstinInvalid = Boolean(gstin.trim()) && !deriveVendorTaxFromGstin(gstin).valid;
+
+  const handleGstinChange = (raw: string) => {
+    const upper = raw.toUpperCase();
+    setGstin(upper);
+    const derived = deriveVendorTaxFromGstin(upper);
+    if (derived.valid && derived.gstin) {
+      if (derived.state_code) setStateCode(derived.state_code);
+      if (derived.pan) setPan(derived.pan);
+    }
+  };
 
   const save = useMutation({
     mutationFn: async () => {
       const payload: VendorInput = {
-        name, contact_person: contact, phone, alt_phones: alt.filter((x) => x.trim()),
-        address: address || null, maps_url: maps || null, notes: notes || null, active,
+        name,
+        contact_person: contact,
+        phone,
+        alt_phones: alt.filter((x) => x.trim()),
+        address: address || null,
+        maps_url: maps || null,
+        notes: notes || null,
+        gstin: gstin.trim().toUpperCase() || null,
+        pan: pan.trim().toUpperCase() || null,
+        state_code: stateCode.trim() || null,
+        active,
       };
       if (vendor) await updateVendor(vendor.id, payload);
       else await createVendor(payload);
@@ -158,6 +202,43 @@ function VendorDialog({ vendor, onClose }: { vendor?: VendorRow; onClose: () => 
           <Field label="Google Maps Link">
             <input className={inputCls} value={maps ?? ""} onChange={(e) => setMaps(e.target.value)} placeholder="https://maps.google.com/…" />
           </Field>
+          <div className="border-t border-border pt-3 space-y-3">
+            <div className={labelCls}>Tax &amp; GST Identity</div>
+            <Field label="GSTIN (15 chars)">
+              <input
+                className={cn(inputCls, "font-mono uppercase")}
+                maxLength={15}
+                value={gstin}
+                onChange={(e) => handleGstinChange(e.target.value)}
+                placeholder="37AAAAA0000A1Z5"
+              />
+              {gstinInvalid && (
+                <div className="text-[10px] text-destructive mt-0.5">
+                  Enter a valid 15-character GSTIN or leave blank.
+                </div>
+              )}
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="PAN (10 chars)">
+                <input
+                  className={cn(inputCls, "font-mono uppercase")}
+                  maxLength={10}
+                  value={pan}
+                  onChange={(e) => setPan(e.target.value.toUpperCase())}
+                  placeholder="AAAAA0000A"
+                />
+              </Field>
+              <Field label="GST State Code">
+                <input
+                  className={cn(inputCls, "font-mono")}
+                  maxLength={2}
+                  value={stateCode}
+                  onChange={(e) => setStateCode(e.target.value.replace(/[^0-9]/g, "").slice(0, 2))}
+                  placeholder="37"
+                />
+              </Field>
+            </div>
+          </div>
           <Field label="Notes">
             <textarea className={cn(inputCls, "min-h-[60px]")} value={notes ?? ""} onChange={(e) => setNotes(e.target.value)} />
           </Field>

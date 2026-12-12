@@ -17,6 +17,7 @@
 import { supabase } from "@/integrations/supabase/client";
 
 export type NotificationEventType =
+  | "lead_created"
   | "lead_abandoned"
   | "booking_created"
   | "booking_cancelled"

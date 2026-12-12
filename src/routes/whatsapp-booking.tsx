@@ -224,10 +224,15 @@ function WhatsAppBooking() {
     earlySlot === "before-6" ? exactArrival : null,
     lateSlot === "after-4pm" ? exactDeparture : null,
   );
+  const extraAdultsTotal = estimate
+    ? estimate.items.reduce((sum, item) => sum + (Number(item.extra_adults) || 0), 0)
+    : 0;
+  const extrasNote = extraAdultsTotal > 0 ? `; Extra Adults: ${extraAdultsTotal}` : "";
   const leadPayload = estimate && canCaptureWhatsAppLead(name, phone, roomsReq, checkIn, checkOut) ? JSON.stringify({
     guest_name: name.trim().length >= 2 ? name.trim() : "WhatsApp enquiry", phone, check_in: checkIn, check_out: checkOut, adults: effectiveAdults, children, rooms: roomsReq,
     room_type_name: estimate.summary, estimated_total: estimate.pricing.total, source_channel: "WhatsApp",
-    notes: `[${hotelName}] Unsubmitted WhatsApp quote request. ${timingLabels.checkIn}; ${timingLabels.checkOut}`,
+    property_id: propertyId,
+    notes: `[${hotelName}] Unsubmitted WhatsApp quote request. ${timingLabels.checkIn}; ${timingLabels.checkOut}${extrasNote}`,
   }) : null;
   const showPrice = canShowWhatsAppPrice(phone, roomsReq) && !!leadPayload && capturedPayload === leadPayload;
 
@@ -320,7 +325,8 @@ function WhatsAppBooking() {
       });
       setPendingDraft(draft);
       const conf = await confirmPayAtHotel({ data: { booking_id: draft.booking_id } });
-      const msg = `Hi ${hotelName}, please send me your best direct quote.\nRef: ${conf.reference}\nName: ${name.trim()}\nMobile: ${digits}\nStay: ${checkIn} to ${checkOut}\nRoom: ${label}\nGuests: ${effectiveAdults} adults, ${children} children\nPublished rate: ${fmtINR(draft.total)} (incl. GST)\nCheck-in: ${timing.checkIn}\nCheck-out: ${timing.checkOut}\nPlease share your best discounted price.`;
+      const extraLine = extraAdultsTotal > 0 ? `\nExtra Adults: ${extraAdultsTotal}` : "";
+      const msg = `Hi ${hotelName}, please send me your best direct quote.\nRef: ${conf.reference}\nName: ${name.trim()}\nMobile: ${digits}\nStay: ${checkIn} to ${checkOut}\nRoom: ${label}\nGuests: ${effectiveAdults} adults, ${children} children${extraLine}\nPublished rate: ${fmtINR(draft.total)} (incl. GST)\nCheck-in: ${timing.checkIn}\nCheck-out: ${timing.checkOut}\nPlease share your best discounted price.`;
       const link = waLink(receptionWa, msg);
       setDone({ ref: conf.reference, link });
       window.location.href = link;

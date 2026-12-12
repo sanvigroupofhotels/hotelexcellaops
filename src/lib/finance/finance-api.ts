@@ -241,19 +241,38 @@ export async function createFinanceExpense(input: FinanceExpenseInput): Promise<
   return data as unknown as FinanceExpenseRow;
 }
 
-export async function updateFinanceExpense(
-  id: string,
+export function buildFinanceExpenseUpdatePayload(
   patch: Partial<FinanceExpenseInput> & { active?: boolean },
-): Promise<FinanceExpenseRow> {
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) throw new Error("Not signed in");
-
+  updatedBy: string,
+): Record<string, unknown> {
   const next: Record<string, unknown> = {
     ...patch,
-    updated_by: user.id,
+    updated_by: updatedBy,
   };
+  if (patch.expense_date !== undefined && patch.expense_date) {
+    next.expense_date = patch.expense_date.slice(0, 10);
+  }
+  if (patch.invoice_date !== undefined) {
+    next.invoice_date = patch.invoice_date ? patch.invoice_date.slice(0, 10) : null;
+  }
+  if (patch.vendor_name !== undefined) {
+    next.vendor_name = patch.vendor_name?.trim() || null;
+  }
+  if (patch.category_name !== undefined && patch.category_name != null) {
+    next.category_name = patch.category_name.trim();
+  }
+  if (patch.itr_head !== undefined && patch.itr_head != null) {
+    next.itr_head = patch.itr_head.trim();
+  }
+  if (patch.description !== undefined) {
+    next.description = patch.description?.trim() || null;
+  }
+  if (patch.invoice_number !== undefined) {
+    next.invoice_number = patch.invoice_number?.trim() || null;
+  }
+  if (patch.notes !== undefined) {
+    next.notes = patch.notes?.trim() || null;
+  }
   if (patch.vendor_gstin !== undefined) {
     const clean = patch.vendor_gstin?.trim().toUpperCase() || null;
     next.vendor_gstin = clean;
@@ -261,7 +280,46 @@ export async function updateFinanceExpense(
       next.vendor_state_code = extractStateCodeFromGstin(clean);
     }
   }
-  const { data, error } = await financeDb(supabase)
+  if (patch.tds_amount !== undefined) {
+    next.tds_amount = roundMoney(Math.max(0, Number(patch.tds_amount ?? 0)));
+  }
+  if (
+    patch.base_amount !== undefined &&
+    patch.gst_rate_percent !== undefined &&
+    patch.supply_type !== undefined &&
+    patch.cgst_amount === undefined &&
+    patch.sgst_amount === undefined &&
+    patch.igst_amount === undefined
+  ) {
+    const computed = computeExpenseTaxBreakdown({
+      base_amount: patch.base_amount,
+      gst_rate_percent: patch.gst_rate_percent,
+      supply_type: patch.supply_type,
+    });
+    next.base_amount = computed.base_amount;
+    next.gst_rate_percent = computed.gst_rate_percent;
+    next.cgst_amount = computed.cgst_amount;
+    next.sgst_amount = computed.sgst_amount;
+    next.igst_amount = computed.igst_amount;
+    if (patch.total_amount === undefined) {
+      next.total_amount = computed.total_amount;
+    }
+  }
+  return next;
+}
+
+export async function updateFinanceExpense(
+  id: string,
+  patch: Partial<FinanceExpenseInput> & { active?: boolean },
+  client: Db = supabase,
+): Promise<FinanceExpenseRow> {
+  const {
+    data: { user },
+  } = await client.auth.getUser();
+  if (!user) throw new Error("Not signed in");
+
+  const next = buildFinanceExpenseUpdatePayload(patch, user.id);
+  const { data, error } = await financeDb(client)
     .from("finance_expenses")
     .update(next)
     .eq("id", id)

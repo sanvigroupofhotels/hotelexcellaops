@@ -1,5 +1,12 @@
 import { supabase } from "@/integrations/supabase/client";
 import { normalizeOrThrow, normalizePhoneNumber } from "@/lib/phone";
+import {
+  extractPanFromGstin,
+  extractStateCodeFromGstin,
+  isValidGstin,
+  panSchema,
+  stateCodeSchema,
+} from "@/lib/finance/tax-identity";
 
 export interface VendorRow {
   id: string;
@@ -34,6 +41,48 @@ export interface VendorInput {
   active?: boolean;
 }
 
+const STATE_ABBR_BY_CODE: Record<string, string> = {
+  "07": "DL",
+  "27": "MH",
+  "29": "KA",
+  "32": "KL",
+  "33": "TN",
+  "36": "TS",
+  "37": "AP",
+};
+
+/** Derive 2-digit GST state code and 10-char PAN from a valid 15-char GSTIN. */
+export function deriveVendorTaxFromGstin(rawGstin?: string | null): {
+  gstin: string | null;
+  pan: string | null;
+  state_code: string | null;
+  valid: boolean;
+} {
+  const gstin = rawGstin?.trim().toUpperCase() || null;
+  if (!gstin) return { gstin: null, pan: null, state_code: null, valid: true };
+  if (!isValidGstin(gstin)) return { gstin, pan: null, state_code: null, valid: false };
+  return {
+    gstin,
+    pan: extractPanFromGstin(gstin),
+    state_code: extractStateCodeFromGstin(gstin),
+    valid: true,
+  };
+}
+
+/** Format vendor tax badge line e.g. `GSTIN: 37AAAAA0000A1Z5 · PAN: AAAAA0000A · AP (37)`. */
+export function formatVendorTaxSummary(
+  v: Pick<VendorRow, "gstin" | "pan" | "state_code">,
+): string | null {
+  const parts: string[] = [];
+  if (v.gstin) parts.push(`GSTIN: ${v.gstin}`);
+  if (v.pan) parts.push(`PAN: ${v.pan}`);
+  if (v.state_code) {
+    const abbr = STATE_ABBR_BY_CODE[v.state_code];
+    parts.push(abbr ? `${abbr} (${v.state_code})` : `State (${v.state_code})`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 function clean(input: VendorInput) {
   const name = input.name?.trim();
   const contact_person = input.contact_person?.trim();
@@ -44,8 +93,14 @@ function clean(input: VendorInput) {
     .map((p) => normalizePhoneNumber(p))
     .filter((p) => /^\+91\d{10}$/.test(p));
   const gstin = input.gstin?.trim().toUpperCase() || null;
-  const pan = input.pan?.trim().toUpperCase() || null;
-  const state_code = input.state_code?.trim() || (gstin && /^[0-9]{2}/.test(gstin) ? gstin.slice(0, 2) : null);
+  if (gstin && !isValidGstin(gstin)) {
+    throw new Error("Enter a valid 15-character GSTIN (e.g. 37AAAAA0000A1Z5), or leave blank.");
+  }
+  const derived = deriveVendorTaxFromGstin(gstin);
+  const rawPan = input.pan?.trim().toUpperCase() || derived.pan || "";
+  const pan = panSchema.parse(rawPan) || null;
+  const rawState = input.state_code?.trim() || derived.state_code || "";
+  const state_code = stateCodeSchema.parse(rawState) || null;
   const out: Record<string, unknown> = {
     name,
     contact_person,
@@ -55,7 +110,7 @@ function clean(input: VendorInput) {
     maps_url: input.maps_url?.trim() || null,
     notes: input.notes?.trim() || null,
     ...(input.gstin !== undefined ? { gstin } : {}),
-    ...(input.pan !== undefined ? { pan } : {}),
+    ...(input.pan !== undefined || input.gstin !== undefined ? { pan } : {}),
     ...(input.state_code !== undefined || input.gstin !== undefined ? { state_code } : {}),
     active: input.active ?? true,
   };

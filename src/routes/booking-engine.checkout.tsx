@@ -23,9 +23,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
-import { ArrowLeft, Loader2, BedDouble, CalendarDays, Users } from "lucide-react";
+import { ArrowLeft, Loader2, BedDouble, CalendarDays, Users, MessageCircle } from "lucide-react";
 import { PhoneField } from "@/components/phone-field";
 import { validatePhoneNumber } from "@/lib/phone";
+import { buildLeadReceptionWhatsappUrl } from "@/lib/whatsapp-inbox-tools";
 
 const Schema = z.object({
   check_in: z.string().optional(),
@@ -53,6 +54,7 @@ function CheckoutPage() {
   const [email, setEmail] = useState("");
   const [requests, setRequests] = useState("");
   const [hydrated, setHydrated] = useState(false);
+  const [receptionWaUrl, setReceptionWaUrl] = useState<string | null>(null);
 
   const createDraft = useServerFn(createDraftBooking);
   const updateGuest = useServerFn(updateDraftGuestDetails);
@@ -92,7 +94,7 @@ function CheckoutPage() {
     if (n.length < 2) return;
     if (!/^\+?\d{10,14}$/.test(p)) return;
     if (!stay.check_in || !stay.check_out || !stay.room_type) return;
-    const key = `${n}|${p}|${stay.check_in}|${stay.check_out}|${stay.room_type}`;
+    const key = `${n}|${p}|${stay.check_in}|${stay.check_out}|${stay.room_type}|${cfg?.property_id ?? ""}|${requests.trim()}`;
     if (key === lastLeadKeyRef.current) return;
     const t = setTimeout(() => {
       lastLeadKeyRef.current = key;
@@ -100,10 +102,14 @@ function CheckoutPage() {
         guest_name: n, phone: p, email: email.trim() || undefined,
         check_in: stay.check_in, check_out: stay.check_out,
         adults: stay.guests, rooms: 1, room_type_name: stay.room_type,
-      } }).catch(() => { /* best-effort */ });
+        notes: requests.trim() || undefined,
+        property_id: cfg?.property_id,
+      } }).then((res) => {
+        if (res?.whatsapp_dispatch_url) setReceptionWaUrl(res.whatsapp_dispatch_url);
+      }).catch(() => { /* best-effort */ });
     }, 900);
     return () => clearTimeout(t);
-  }, [name, phone, email, stay.check_in, stay.check_out, stay.room_type, stay.guests, upsertLead, search.booking_id]);
+  }, [name, phone, email, requests, cfg?.property_id, stay.check_in, stay.check_out, stay.room_type, stay.guests, upsertLead, search.booking_id]);
 
   const draftMut = useMutation({
     mutationFn: async () => {
@@ -214,6 +220,33 @@ function CheckoutPage() {
             <div>
               <Label className="text-xs">Special Requests</Label>
               <Textarea value={requests} onChange={(e) => setRequests(e.target.value)} placeholder="Early check-in, high floor, etc. (optional)" rows={2} />
+            </div>
+            <div className="pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-border/60 text-xs text-muted-foreground">
+              <span>Need help or bespoke group pricing?</span>
+              <a
+                href={
+                  receptionWaUrl ??
+                  buildLeadReceptionWhatsappUrl(
+                    {
+                      guest_name: name.trim() || "Guest",
+                      phone: phone.trim(),
+                      check_in: stay.check_in,
+                      check_out: stay.check_out,
+                      adults: stay.guests,
+                      rooms: 1,
+                      room_type_name: stay.room_type,
+                      notes: requests.trim() || null,
+                      property_id: cfg?.property_id,
+                    },
+                    cfg?.hotel.name,
+                  )
+                }
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 text-emerald-400 hover:underline font-medium"
+              >
+                <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Reception (+91 9985908131)
+              </a>
             </div>
           </Card>
         </>
