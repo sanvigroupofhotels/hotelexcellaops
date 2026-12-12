@@ -269,6 +269,35 @@ export async function splitAssignment(
         summary: `Room moved: ${(fromRoom as any)?.room_number ?? "?"} → ${(toRoom as any)?.room_number ?? "?"}`,
         metadata: { effective_date: effective_date ?? null },
       } as any);
+
+      // Sync room_number on all active (non-delivered, non-cancelled) food orders & KOTs
+      // so kitchens never deliver an in-flight meal to the vacated room.
+      const oldRoomNum = String((fromRoom as any)?.room_number ?? "").trim();
+      const newRoomNum = String((toRoom as any)?.room_number ?? "").trim();
+      if (newRoomNum && oldRoomNum !== newRoomNum) {
+        try {
+          const nowIso = new Date().toISOString();
+          const { data: activeOrders } = await supabase
+            .from("food_orders" as any)
+            .select("id,room_number,status")
+            .eq("booking_id", booking_id)
+            .not("status", "in", "(delivered,cancelled)");
+          const matchingOrderIds = ((activeOrders ?? []) as unknown as Array<{ id: string; room_number?: string | null }>)
+            .filter((o) => !oldRoomNum || !o.room_number || String(o.room_number).trim() === oldRoomNum)
+            .map((o) => o.id);
+          if (matchingOrderIds.length > 0) {
+            await supabase
+              .from("food_orders" as any)
+              .update({ room_number: newRoomNum, updated_at: nowIso } as any)
+              .in("id", matchingOrderIds);
+            await supabase
+              .from("food_order_kots" as any)
+              .update({ room_number: newRoomNum, updated_at: nowIso } as any)
+              .in("order_id", matchingOrderIds)
+              .not("status", "in", "(delivered,cancelled)");
+          }
+        } catch { /* non-blocking room sync */ }
+      }
     } catch { /* non-blocking */ }
   }
 

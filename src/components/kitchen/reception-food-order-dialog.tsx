@@ -115,14 +115,25 @@ export function ReceptionFoodOrderDialog({
     queryKey: ["reception-food-bookings", propertyId],
     enabled: open,
     queryFn: async (): Promise<CheckedInBookingOption[]> => {
-      const [{ data: bkRows }, { data: itemRows }, { data: roomRows }] = await Promise.all([
+      const todayYmd = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+      const [{ data: checkedInRows }, { data: arrivalRows }, { data: itemRows }, { data: roomRows }] = await Promise.all([
         supabase
           .from("bookings" as any)
-          .select("id,booking_reference,guest_name,phone,status")
+          .select("id,booking_reference,guest_name,phone,status,check_in")
           .eq("property_id", propertyId)
-          .in("status", ["Checked-In", "Confirmed", "Advance Paid", "Full Paid"])
+          .eq("status", "Checked-In")
           .is("deleted_at", null)
           .order("check_in", { ascending: false })
+          .limit(60),
+        supabase
+          .from("bookings" as any)
+          .select("id,booking_reference,guest_name,phone,status,check_in")
+          .eq("property_id", propertyId)
+          .in("status", ["Confirmed", "Advance Paid", "Full Paid", "Pending"])
+          .is("deleted_at", null)
+          .lte("check_in", todayYmd)
+          .gte("check_out", todayYmd)
+          .order("check_in", { ascending: true })
           .limit(60),
         supabase
           .from("booking_items" as any)
@@ -130,6 +141,13 @@ export function ReceptionFoodOrderDialog({
           .in("item_status", ["Checked-In", "Confirmed", "Advance Paid", "Full Paid", "Pending"]),
         supabase.from("rooms" as any).select("id,room_number").eq("property_id", propertyId),
       ]);
+      const seenIds = new Set<string>();
+      const bkRows: any[] = [];
+      for (const b of [...((checkedInRows ?? []) as any[]), ...((arrivalRows ?? []) as any[])]) {
+        if (seenIds.has(b.id)) continue;
+        seenIds.add(b.id);
+        bkRows.push(b);
+      }
       const roomById = new Map<string, string>(
         ((roomRows ?? []) as any[]).map((r) => [r.id, String(r.room_number)]),
       );
@@ -191,7 +209,20 @@ export function ReceptionFoodOrderDialog({
   );
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setCreatedResult(null);
+      setCart({});
+      setNotes("");
+      setDishSearch("");
+      setBookingSearch("");
+      setGuestName("");
+      setPhone("");
+      setRoomNumber("");
+      setSelectedItemId("");
+      setSelectedBookingId(defaultBookingId ?? "");
+      setIsWalkIn(false);
+      return;
+    }
     setCreatedResult(null);
     setCart({});
     setNotes("");
@@ -199,6 +230,14 @@ export function ReceptionFoodOrderDialog({
     if (defaultBookingId) {
       setIsWalkIn(false);
       setSelectedBookingId(defaultBookingId);
+    } else {
+      setIsWalkIn(false);
+      setSelectedBookingId("");
+      setBookingSearch("");
+      setGuestName("");
+      setPhone("");
+      setRoomNumber("");
+      setSelectedItemId("");
     }
   }, [open, defaultBookingId]);
 

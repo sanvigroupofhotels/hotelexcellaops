@@ -27,7 +27,12 @@ import { useAssignedKitchenId, useUserRole } from "@/hooks/use-role";
 import { supabase } from "@/integrations/supabase/client";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { buildKitchenKotMessage, getKotElapsedSla, type KotStatus } from "@/lib/food-ordering-core";
-import { adjustKotItemsFn, getKotGuestWhatsAppLinkFn, rejectKotOutOfStockFn } from "@/lib/food-ordering.functions";
+import {
+  adjustKotItemsFn,
+  getKotGuestWhatsAppLinkFn,
+  getVendorPayoutLedgerFn,
+  rejectKotOutOfStockFn,
+} from "@/lib/food-ordering.functions";
 import {
   listKitchenKots,
   listKitchens,
@@ -57,6 +62,33 @@ function inr(n: number) {
   return `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
 }
 
+export async function copyTextWithFallback(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to execCommand textarea fallback
+    }
+  }
+  if (typeof document === "undefined") return false;
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    ta.style.left = "-9999px";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 const STATUS_BADGE: Record<KotStatus, { label: string; cls: string }> = {
   new: { label: "New Ticket", cls: "border-amber-500/40 bg-amber-500/15 text-amber-400" },
   sent_to_kitchen: { label: "Sent to Kitchen", cls: "border-gold/40 bg-gold-soft text-gold" },
@@ -72,6 +104,7 @@ function KitchenQueuePage() {
   const { isKitchen } = useUserRole();
   const { data: assignedKitchenId } = useAssignedKitchenId();
   const [selectedKitchenId, setSelectedKitchenId] = useState<string>("");
+  const [viewTab, setViewTab] = useState<"queue" | "payouts">("queue");
   const [statusFilter, setStatusFilter] = useState<"active" | "completed" | "all">("active");
   const { soundEnabled, soundRef, toggleSound, triggerChimeIfEnabled } = useKdsAudio();
   const [notifyingKotId, setNotifyingKotId] = useState<string | null>(null);
@@ -83,6 +116,7 @@ function KitchenQueuePage() {
   const getGuestWaLink = useServerFn(getKotGuestWhatsAppLinkFn);
   const adjustKotItems = useServerFn(adjustKotItemsFn);
   const rejectKot = useServerFn(rejectKotOutOfStockFn);
+  const fetchVendorPayouts = useServerFn(getVendorPayoutLedgerFn);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
@@ -170,6 +204,18 @@ function KitchenQueuePage() {
     refetchInterval: 30_000,
   });
 
+  const payoutsQ = useQuery({
+    queryKey: ["vendor-payouts", propertyId, effectiveKitchenId ?? "all"],
+    queryFn: () =>
+      fetchVendorPayouts({
+        data: {
+          property_id: propertyId,
+          kitchen_id: effectiveKitchenId ?? null,
+        },
+      }),
+    enabled: viewTab === "payouts",
+  });
+
   const menuQ = useQuery({
     queryKey: ["menu-items", propertyId, effectiveKitchenId ?? "all", "kds-stock"],
     queryFn: () => listMenuItems({ propertyId, kitchenId: effectiveKitchenId ?? null }),
@@ -238,7 +284,30 @@ function KitchenQueuePage() {
         {/* Controls Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            {(["active", "completed", "all"] as const).map((tab) => (
+            <div className="inline-flex rounded-lg border border-border bg-card p-0.5 mr-1">
+              <button
+                type="button"
+                onClick={() => setViewTab("queue")}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-xs font-medium transition",
+                  viewTab === "queue" ? "bg-gold-soft text-gold" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Live KOTs
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewTab("payouts")}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-xs font-medium transition",
+                  viewTab === "payouts" ? "bg-gold-soft text-gold" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                My Payouts
+              </button>
+            </div>
+
+            {viewTab === "queue" && (["active", "completed", "all"] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -282,7 +351,75 @@ function KitchenQueuePage() {
           </div>
         </div>
 
-        {kotsQ.isLoading ? (
+        {viewTab === "payouts" ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="luxe-card rounded-xl p-4">
+                <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Pending Payout (Delivered KOTs)</div>
+                <div className="font-display text-2xl text-gold mt-1">
+                  {inr(payoutsQ.data?.pendingPayoutAmount ?? 0)}
+                </div>
+                <div className="text-xs text-muted-foreground mt-0.5">
+                  {payoutsQ.data?.pendingPayoutKotCount ?? 0} delivered KOT(s) awaiting settlement
+                </div>
+              </div>
+              <div className="luxe-card rounded-xl p-4">
+                <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Total Settled Payouts</div>
+                <div className="font-display text-2xl text-emerald-400 mt-1">
+                  {inr((payoutsQ.data?.settlements ?? []).reduce((s, r) => s + Number(r.amount_paid || 0), 0))}
+                </div>
+                <div className="text-xs text-muted-foreground mt-0.5">
+                  {(payoutsQ.data?.settlements ?? []).length} settlement batch(es)
+                </div>
+              </div>
+            </div>
+
+            {payoutsQ.isLoading ? (
+              <div className="luxe-card rounded-xl p-10 flex justify-center">
+                <Loader2 className="h-6 w-6 animate-spin text-gold" />
+              </div>
+            ) : (payoutsQ.data?.settlements?.length ?? 0) === 0 ? (
+              <div className="luxe-card rounded-xl p-10 text-center text-xs text-muted-foreground">
+                No vendor settlements recorded yet.
+              </div>
+            ) : (
+              <div className="luxe-card rounded-xl overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="border-b border-border bg-card/60 text-[10px] uppercase tracking-wider text-muted-foreground">
+                      <tr>
+                        <th className="text-left px-4 py-3">Settlement Date</th>
+                        <th className="text-left px-4 py-3">Period</th>
+                        <th className="text-left px-4 py-3">UTR / Payment Ref</th>
+                        <th className="text-right px-4 py-3">KOTs Settled</th>
+                        <th className="text-right px-4 py-3">Amount Paid</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60">
+                      {payoutsQ.data!.settlements.map((s) => (
+                        <tr key={s.id} className="hover:bg-card/40">
+                          <td className="px-4 py-3 whitespace-nowrap">
+                            {new Date(s.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
+                          </td>
+                          <td className="px-4 py-3 whitespace-nowrap text-muted-foreground">
+                            {s.period_from && s.period_to ? `${s.period_from} → ${s.period_to}` : "—"}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-[11px]">
+                            {s.payment_reference || "Cash"}
+                          </td>
+                          <td className="px-4 py-3 text-right tabular-nums">{s.kot_count}</td>
+                          <td className="px-4 py-3 text-right font-semibold text-emerald-400 tabular-nums">
+                            {inr(s.amount_paid)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : kotsQ.isLoading ? (
           <div className="luxe-card rounded-xl p-12 flex justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-gold" />
           </div>
@@ -400,13 +537,14 @@ function KitchenQueuePage() {
                                 <span className="w-5 text-center text-xs font-mono tabular-nums">{draftQty}</span>
                                 <button
                                   type="button"
+                                  disabled={draftQty >= it.quantity}
                                   onClick={() =>
                                     setItemQtyDraft((prev) => ({
                                       ...prev,
-                                      [it.id]: Math.min(50, (prev[it.id] ?? it.quantity) + 1),
+                                      [it.id]: Math.min(it.quantity, (prev[it.id] ?? it.quantity) + 1),
                                     }))
                                   }
-                                  className="rounded border border-border p-1 hover:border-gold/50"
+                                  className="rounded border border-border p-1 hover:border-gold/50 disabled:opacity-40"
                                 >
                                   <Plus className="h-3 w-3" />
                                 </button>
@@ -572,12 +710,16 @@ function KitchenQueuePage() {
                             })),
                             vendorTotal: kot.vendor_total,
                           });
-                          await navigator.clipboard?.writeText(msg).catch(() => {});
-                          toast.success(`Copied KOT ${kot.kot_reference}`);
+                          const copied = await copyTextWithFallback(msg);
+                          if (copied) {
+                            toast.success(`Copied KOT ${kot.kot_reference}`);
+                          } else {
+                            toast.error("Clipboard blocked — please copy manually.");
+                          }
                         }}
                         className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs font-medium hover:border-gold/50"
                       >
-                        <Copy className="h-3.5 w-3.5 text-gold" /> Copy KOT
+                        <Copy className="h-3.5 w-3.5 text-gold" /> Copy KOT Summary
                       </button>
 
                       {(kot.status === "preparing" || kot.status === "ready") &&

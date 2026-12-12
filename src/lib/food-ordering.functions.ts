@@ -17,6 +17,7 @@ import {
   createPublicFoodOrderSchema,
   fetchPublicFoodMenuServer,
   generateKotGuestWhatsAppLinkServer,
+  getVendorPayoutLedgerServer,
   rejectKotOutOfStockServer,
   settleVendorWithExpenseServer,
 } from "@/lib/food-ordering-server";
@@ -218,36 +219,60 @@ export const getKotGuestWhatsAppLinkFn = createServerFn({ method: "POST" })
   });
 
 export const getPortalFoodOrdersFn = createServerFn({ method: "GET" })
-  .inputValidator((input) => z.object({ token: z.string().min(8) }).parse(input))
+  .inputValidator((input) => z.object({ token: z.string().min(6) }).parse(input))
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: tok } = await supabaseAdmin
-      .from("booking_tokens")
-      .select("booking_id,expires_at")
-      .eq("token", data.token)
-      .maybeSingle();
-    if (!tok || (tok.expires_at && new Date(tok.expires_at).getTime() < Date.now())) {
+    const { resolvePortalRef } = await import("@/lib/portal.functions");
+    let bookingId: string;
+    try {
+      const resolved = await resolvePortalRef(data.token);
+      bookingId = String((resolved.booking as any)?.id ?? "");
+      if (!bookingId) return [];
+    } catch {
       return [];
     }
     const { data: orders } = await supabaseAdmin
       .from("food_orders" as any)
       .select("id,order_reference,room_number,subtotal,tax_rate,taxes,total,status,folio_charge_id,folio_posted_at,created_at")
-      .eq("booking_id", tok.booking_id)
+      .eq("booking_id", bookingId)
       .order("created_at", { ascending: false })
       .limit(10);
     const orderRows = (orders ?? []) as unknown as Array<Partial<FoodOrderRow> & { id: string }>;
     if (orderRows.length === 0) return [];
-    const { data: items } = await supabaseAdmin
-      .from("food_order_items" as any)
-      .select("order_id,item_name,quantity")
-      .in("order_id", orderRows.map((o) => o.id));
-    const itemsByOrder = new Map<string, Array<{ item_name: string; quantity: number }>>();
-    for (const it of (items ?? []) as unknown as Array<{ order_id: string; item_name: string; quantity: number }>) {
+    const orderIds = orderRows.map((o) => o.id);
+    const [{ data: items }, { data: kots }] = await Promise.all([
+      supabaseAdmin
+        .from("food_order_items" as any)
+        .select("order_id,kot_id,item_name,quantity,guest_line_total")
+        .in("order_id", orderIds),
+      supabaseAdmin
+        .from("food_order_kots" as any)
+        .select("id,order_id,kot_reference,status,created_at")
+        .in("order_id", orderIds),
+    ]);
+
+    const kotsByOrder = new Map<string, Array<{ id: string; kot_reference: string; status: string }>>();
+    const cancelledKotIds = new Set<string>();
+    for (const k of (kots ?? []) as unknown as Array<{ id: string; order_id: string; kot_reference: string; status: string }>) {
+      if (k.status === "cancelled") cancelledKotIds.add(k.id);
+      const arr = kotsByOrder.get(k.order_id) ?? [];
+      arr.push({ id: k.id, kot_reference: k.kot_reference, status: k.status });
+      kotsByOrder.set(k.order_id, arr);
+    }
+
+    const itemsByOrder = new Map<string, Array<{ item_name: string; quantity: number; guest_line_total?: number }>>();
+    for (const it of (items ?? []) as unknown as Array<{ order_id: string; kot_id?: string | null; item_name: string; quantity: number; guest_line_total?: number }>) {
+      // Filter out items belonging to cancelled KOTs so the guest never sees cancelled items on their active summary
+      if (it.kot_id && cancelledKotIds.has(it.kot_id)) continue;
       const arr = itemsByOrder.get(it.order_id) ?? [];
-      arr.push({ item_name: it.item_name, quantity: it.quantity });
+      arr.push({ item_name: it.item_name, quantity: it.quantity, guest_line_total: it.guest_line_total });
       itemsByOrder.set(it.order_id, arr);
     }
-    return orderRows.map((o) => ({ ...o, items: itemsByOrder.get(o.id) ?? [] }));
+    return orderRows.map((o) => ({
+      ...o,
+      kots: kotsByOrder.get(o.id) ?? [],
+      items: itemsByOrder.get(o.id) ?? [],
+    }));
   });
 
 /**
@@ -278,5 +303,41 @@ export const settleVendorWithExpenseServerFn = createServerFn({ method: "POST" }
     return settleVendorWithExpenseServer(context.supabase as any, {
       ...data,
       createdBy: context.userId,
+    });
+  });
+
+/**
+ * Vendor-safe payout ledger for `/kitchen` "My Payouts" tab.
+ * Exposes settlement period, date, UTR/reference, KOT count, and amount paid —
+ * strictly hiding hotel margins and guest selling prices.
+ */
+export const getVendorPayoutLedgerFn = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input?: { property_id?: string | null; kitchen_id?: string | null }) =>
+    z
+      .object({
+        property_id: z.string().trim().optional().nullable(),
+        kitchen_id: z.string().uuid().optional().nullable(),
+      })
+      .parse(input ?? {}),
+  )
+  .handler(async ({ data, context }) => {
+    const [{ data: roleRows, error: roleErr }, { data: profile }] = await Promise.all([
+      context.supabase.from("user_roles").select("role").eq("user_id", context.userId),
+      context.supabase
+        .from("profiles")
+        .select("assigned_kitchen_id,assigned_property_id")
+        .eq("id", context.userId)
+        .maybeSingle(),
+    ]);
+    if (roleErr) throw new Error(roleErr.message);
+    const callerRoles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => r.role);
+
+    return getVendorPayoutLedgerServer({
+      propertyId: data.property_id ?? null,
+      kitchenId: data.kitchen_id ?? null,
+      callerRoles,
+      assignedKitchenId: (profile as any)?.assigned_kitchen_id ?? null,
+      assignedPropertyId: (profile as any)?.assigned_property_id ?? null,
     });
   });
