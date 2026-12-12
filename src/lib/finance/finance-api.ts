@@ -239,6 +239,60 @@ export async function uploadFinanceAttachment(
   return path;
 }
 
+export async function signedFinanceAttachmentUrl(
+  path: string | null | undefined,
+  expiresInSeconds = 300,
+): Promise<string | null> {
+  if (!path) return null;
+  const { data, error } = await supabase.storage
+    .from(FINANCE_ATTACHMENTS_BUCKET)
+    .createSignedUrl(path, expiresInSeconds);
+  if (error) return null;
+  return data?.signedUrl ?? null;
+}
+
+export interface UnlinkedCashExpenseCandidate {
+  tx: CashTxRow;
+  suggestedDraft: FinanceExpenseInput;
+}
+
+export async function listUnlinkedCashExpensesForSync(opts: {
+  propertyId: string;
+  from: string;
+  to: string;
+}): Promise<UnlinkedCashExpenseCandidate[]> {
+  const propertyId = resolveConcretePropertyId(opts.propertyId);
+  const [cashRows, existingExpenses, expenseTypes] = await Promise.all([
+    listCashTx({
+      propertyId,
+      from: `${opts.from}T00:00:00.000Z`,
+      to: `${opts.to}T23:59:59.999Z`,
+    }),
+    listFinanceExpenses({ propertyId, from: opts.from, to: opts.to, includeInactive: true }),
+    listExpenseTypes(false),
+  ]);
+
+  const linkedIds = new Set(
+    existingExpenses.map((e) => e.source_cash_tx_id).filter((x): x is string => Boolean(x)),
+  );
+  const typeByName = new Map(
+    (expenseTypes as unknown as ExpenseTypeMappingLike[]).map((et) => [
+      et.name.trim().toLowerCase(),
+      et,
+    ]),
+  );
+
+  return cashRows
+    .filter((tx) => tx.active && tx.kind === "expense" && !linkedIds.has(tx.id))
+    .map((tx) => {
+      const et = typeByName.get((tx.type_name || "").trim().toLowerCase()) ?? null;
+      return {
+        tx,
+        suggestedDraft: mapCashTxToFinanceExpenseDraft(tx, et),
+      };
+    });
+}
+
 /**
  * Idempotently sync unlinked active Cash Book expense entries into `finance_expenses`
  * for a property and date range. Uses `source_cash_tx_id` UNIQUE constraint to prevent duplicates.
@@ -461,6 +515,16 @@ export async function loadPropertyMonthlyGstSummary(
     expenses,
     periodRow,
   });
+}
+
+export async function loadAllPropertiesMonthlyGstSummaries(
+  periodMonth: string,
+  client: Db = supabase,
+): Promise<GstPeriodSummary[]> {
+  const properties = await listPropertiesTaxInfo(client);
+  return Promise.all(
+    properties.map((p) => loadPropertyMonthlyGstSummary(p.id, periodMonth, client)),
+  );
 }
 
 // ============================================================================
