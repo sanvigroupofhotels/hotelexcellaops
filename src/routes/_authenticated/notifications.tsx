@@ -14,6 +14,7 @@ import {
 import { Bell, Search, Check, CheckCheck, Trash2, Loader2, X, Filter } from "lucide-react";
 import { FoodOrderNotificationActions } from "@/components/food-order-notification-actions";
 import { useProperty } from "@/context/property-context";
+import { useUserRole } from "@/hooks/use-role";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
@@ -31,13 +32,14 @@ export const Route = createFileRoute("/_authenticated/notifications")({
  */
 function NotificationCenter() {
   const qc = useQueryClient();
+  const { isKitchen } = useUserRole();
   const { activePropertyId, activeProperty, isAllPropertiesMode } = useProperty();
   const [status, setStatus] = useState<"active" | "unread" | "read" | "dismissed">("active");
   const [type, setType] = useState<string>("");
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
-  const { data: items = [], isLoading } = useQuery({
+  const { data: rawItems = [], isLoading } = useQuery({
     queryKey: ["notifications", "center", activePropertyId, status, type, search],
     queryFn: () => listAllNotifications({
       status,
@@ -48,6 +50,20 @@ function NotificationCenter() {
     }),
     staleTime: 30_000,
   });
+
+  const items = useMemo(
+    () =>
+      isKitchen
+        ? rawItems.filter(
+            (n) =>
+              n.entity_type === "food_order" ||
+              n.entity_type === "food_kot" ||
+              n.type.startsWith("food_") ||
+              n.type.includes("menu"),
+          )
+        : rawItems,
+    [rawItems, isKitchen],
+  );
 
   // Derive available types from what we can see.
   const availableTypes = useMemo(() => {
@@ -210,6 +226,7 @@ function NotificationCenter() {
                 <NotificationRow
                   key={n.id}
                   n={n}
+                  isKitchen={isKitchen}
                   showPropertyBadge={isAllPropertiesMode}
                   selected={selected.has(n.id)}
                   onToggle={() => toggleSelect(n.id)}
@@ -225,14 +242,21 @@ function NotificationCenter() {
 }
 
 function NotificationRow({
-  n, showPropertyBadge, selected, onToggle, onRead,
+  n, showPropertyBadge, isKitchen, selected, onToggle, onRead,
 }: {
   n: NotificationRowType;
   showPropertyBadge?: boolean;
+  isKitchen?: boolean;
   selected: boolean;
   onToggle: () => void;
   onRead: () => void;
 }) {
+  const displayBody = isKitchen
+    ? n.body
+        .split("\n")
+        .filter((line) => !/^total:\s*₹/i.test(line.trim()))
+        .join("\n")
+    : n.body;
 
   const href = notificationHref(n);
   const isUnread = n.status === "unread";
@@ -274,9 +298,9 @@ function NotificationRow({
           </div>
         </div>
         <div className="text-xs text-muted-foreground whitespace-pre-line mt-0.5 line-clamp-3">
-          {n.body}
+          {displayBody}
         </div>
-        {n.entity_type === "food_order" && n.entity_id && (
+        {!isKitchen && n.entity_type === "food_order" && n.entity_id && (
           <FoodOrderNotificationActions orderId={n.entity_id} propertyId={n.property_id} />
         )}
         {isUnread && (

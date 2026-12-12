@@ -15,7 +15,10 @@ import { Input } from "@/components/ui/input";
 import { formatGuestParty } from "@/lib/pricing";
 import { isDayUse } from "@/lib/day-use";
 import { useProperty } from "@/context/property-context";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { compressUploadImage } from "@/lib/compress-upload-image";
+import { buildKitchenKotMessage, buildKitchenKotWhatsAppLink } from "@/lib/food-ordering-core";
+import { markKotSentToKitchen } from "@/lib/food-ordering-api";
 
 const COPILOT_MAX_IMAGE_EDGE = 1280;
 const COPILOT_JPEG_QUALITY = 0.82;
@@ -274,21 +277,90 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
         <div className="rounded-md bg-secondary/40 p-2 text-xs text-muted-foreground line-clamp-3 whitespace-pre-line">{op.messagePreview}</div>
       </>)}
       {op.kind === "food_order" && (<>
+        <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2">
+          <span>{op.room_number ? `Room ${op.room_number}` : "Walk-In / Unassigned"}</span>
+          {m.foodOrderResult?.order?.order_reference && (
+            <span className="font-mono font-semibold text-gold">#{m.foodOrderResult.order.order_reference}</span>
+          )}
+          {done && (
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${m.foodOrderResult?.order?.folio_charge_id ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30" : "bg-amber-500/15 text-amber-400 border border-amber-500/30"}`}>
+              {m.foodOrderResult?.order?.folio_charge_id ? "Posted to Folio" : "Pending Folio Post"}
+            </span>
+          )}
+        </div>
         <div className="space-y-1 rounded-md border border-border/60 bg-secondary/20 p-2 text-xs">
           {op.items.map((it) => (
-            <div key={it.menuItemId} className="flex items-center justify-between gap-2">
-              <span className="truncate">
-                {it.quantity}× {it.name}{" "}
-                <span className="text-[10px] text-muted-foreground">({it.kitchenName})</span>
-              </span>
-              <span className="tabular-nums">{inr(it.guestPrice * it.quantity)}</span>
+            <div key={it.menuItemId} className="space-y-0.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate">
+                  {it.quantity}× {it.name}{" "}
+                  <span className="text-[10px] text-muted-foreground">({it.kitchenName})</span>
+                </span>
+                <span className="tabular-nums">{inr(it.guestPrice * it.quantity)}</span>
+              </div>
+              {it.notes && <div className="text-[10px] text-amber-400 pl-3">Note: {it.notes}</div>}
             </div>
           ))}
+          {op.notes && <div className="text-[10px] text-muted-foreground pt-1 border-t border-border/40">Order Note: {op.notes}</div>}
         </div>
         <div className="text-xs text-muted-foreground">
           Subtotal {inr(op.subtotal)} + 5% Food GST {inr(op.taxes)} · Splits into {op.kotsCount} KOT{op.kotsCount === 1 ? "" : "s"}
         </div>
         <div className="font-semibold text-gold">Total {inr(op.total)}</div>
+        {done && (m.foodOrderResult?.kots?.length ?? 0) > 0 && (
+          <div className="space-y-1.5 pt-1 border-t border-border/50">
+            <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Dispatch KOTs via WhatsApp</div>
+            <div className="flex flex-wrap gap-1.5">
+              {m.foodOrderResult!.kots.map((kot) => {
+                const kitchen = m.foodOrderResult!.kitchens.find((k) => k.id === kot.kitchen_id);
+                const kName = kitchen?.name || op.items.find((it) => it.kitchenId === kot.kitchen_id)?.kitchenName || "Kitchen";
+                const kItems = op.items.filter((it) => it.kitchenId === kot.kitchen_id);
+                return (
+                  <Button
+                    key={kot.id}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2.5 text-[11px]"
+                    onClick={async () => {
+                      const msg = buildKitchenKotMessage({
+                        hotelName: getPropertyDisplayName(op.propertyId),
+                        kitchenName: kName,
+                        kitchenType: kitchen?.kitchen_type || "in_house",
+                        kotReference: kot.kot_reference,
+                        orderReference: kot.order_reference,
+                        roomNumber: op.room_number || null,
+                        guestName: op.guest_name,
+                        notes: op.notes ?? null,
+                        items: kItems.map((it) => ({
+                          quantity: it.quantity,
+                          item_name: it.name,
+                          vendor_line_total: 0,
+                          notes: it.notes ?? null,
+                        })),
+                        vendorTotal: Number(kot.vendor_total ?? 0),
+                      });
+                      try {
+                        await markKotSentToKitchen(kot.id, "Copilot");
+                      } catch {
+                        // non-fatal status stamp
+                      }
+                      if (kitchen?.whatsapp_phone?.trim()) {
+                        window.open(buildKitchenKotWhatsAppLink(kitchen.whatsapp_phone, msg), "_blank", "noopener,noreferrer");
+                        toast.success(`Opened WhatsApp KOT for ${kName}`);
+                      } else {
+                        await navigator.clipboard?.writeText(msg).catch(() => {});
+                        toast.success(`Copied KOT ${kot.kot_reference} (WhatsApp number not set)`);
+                      }
+                    }}
+                  >
+                    <Send className="h-3 w-3 mr-1" /> Send to {kName}
+                  </Button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </>)}
       {done ? (
         <div className="flex flex-wrap items-center gap-3">

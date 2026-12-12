@@ -442,8 +442,8 @@ function GuestPortal() {
             roomNumber={b.roomNumber}
             phone={b.phone}
             propertyId={b.propertyId}
-            propertyName={b.propertyName}
-            propertyPhone={b.propertyPhone}
+            propertyName={b.property?.name ?? (b as any).propertyName}
+            propertyPhone={b.property?.phone ?? (b as any).propertyPhone}
           />
         )}
 

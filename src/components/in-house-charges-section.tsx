@@ -34,7 +34,13 @@ const inr = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString("en-I
 const fmtDateTime = (s: string) =>
   new Date(s).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" });
 
-export function InHouseChargesSection({ bookingId }: { bookingId: string }) {
+export function InHouseChargesSection({
+  bookingId,
+  propertyId,
+}: {
+  bookingId: string;
+  propertyId?: string | null;
+}) {
   const qc = useQueryClient();
   const { isAdmin } = useUserRole();
   // Single source of truth: Charge Catalog (Operations → Charge Catalog).
@@ -224,6 +230,7 @@ export function InHouseChargesSection({ bookingId }: { bookingId: string }) {
       <ReceptionFoodOrderDialog
         open={foodModalOpen}
         onClose={() => setFoodModalOpen(false)}
+        propertyId={propertyId}
         defaultBookingId={bookingId}
         onCreated={() => {
           qc.invalidateQueries({ queryKey: ["booking-charges", bookingId] });

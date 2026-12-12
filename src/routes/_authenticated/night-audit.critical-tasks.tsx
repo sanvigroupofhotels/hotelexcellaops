@@ -18,6 +18,8 @@ import { logBookingActivity } from "@/lib/booking-activities-api";
 import { listRooms } from "@/lib/rooms-api";
 import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
 import { performNightAuditNow } from "@/lib/perform-night-audit";
+import { FoodOrderCheckoutBlockerDialog } from "@/components/kitchen/food-order-checkout-blocker-dialog";
+import type { ActiveFoodOrderBlockerItem } from "@/lib/checkout-validation";
 import { useUserRole } from "@/hooks/use-role";
 import { useProperty } from "@/context/property-context";
 import { BOOKING_CANCELLATION_DENIED } from "@/lib/booking-cancellation-access";
@@ -76,6 +78,7 @@ function CriticalTasksPage() {
 
   const [cancelId, setCancelId] = useState<string | null>(null);
   const [coId, setCoId] = useState<string | null>(null);
+  const [foodBlocker, setFoodBlocker] = useState<{ bookingId: string; order: ActiveFoodOrderBlockerItem } | null>(null);
   const [payFor, setPayFor] = useState<{ id: string; customerId: string | null; maxAmount: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [pendingDialog, setPendingDialog] = useState<{ ci: number; co: number } | null>(null);
@@ -144,7 +147,12 @@ function CriticalTasksPage() {
         qc.invalidateQueries({ queryKey: [k] });
       }
     } catch (e: any) {
-      toast.error(e?.message ?? "Could not check out");
+      if (e?.code === "ACTIVE_FOOD_ORDER_BLOCKER" && e?.foodOrder) {
+        setFoodBlocker({ bookingId: coId, order: e.foodOrder });
+        setCoId(null);
+      } else {
+        toast.error(e?.message ?? "Could not check out");
+      }
     } finally { setBusy(false); }
   };
 
@@ -301,6 +309,20 @@ function CriticalTasksPage() {
 
       {/* Shared check-in dialogs */}
       {checkIn.dialogs}
+
+      {/* Active food order checkout blocker */}
+      <FoodOrderCheckoutBlockerDialog
+        blocker={foodBlocker?.order ?? null}
+        bookingId={foodBlocker?.bookingId ?? ""}
+        onClose={() => setFoodBlocker(null)}
+        onResolved={() => {
+          const target = foodBlocker?.bookingId ?? null;
+          setFoodBlocker(null);
+          qc.invalidateQueries({ queryKey: ["night-audit-pending"] });
+          qc.invalidateQueries({ queryKey: ["bookings"] });
+          if (target) setCoId(target);
+        }}
+      />
 
       {/* Cancel confirm */}
       <AlertDialog open={!!cancelId} onOpenChange={(o) => !o && setCancelId(null)}>

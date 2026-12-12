@@ -25,6 +25,8 @@ import { BlockRoomDialog } from "@/components/block-room-dialog";
 import { useCheckInController } from "@/lib/check-in-flow";
 import { useUserRole } from "@/hooks/use-role";
 import { ChargeFormDialog } from "@/components/in-house-charges-section";
+import { FoodOrderCheckoutBlockerDialog } from "@/components/kitchen/food-order-checkout-blocker-dialog";
+import type { ActiveFoodOrderBlockerItem } from "@/lib/checkout-validation";
 import { useChargeCategories } from "@/hooks/use-charge-categories";
 import { MetricCard, Money } from "@/components/money";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -1359,6 +1361,7 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
   const [payOpen, setPayOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [chargeOpen, setChargeOpen] = useState(false);
+  const [foodBlocker, setFoodBlocker] = useState<ActiveFoodOrderBlockerItem | null>(null);
   const issueToken = useServerFn(issueBookingToken);
   const { values: chargeCategories } = useChargeCategories();
   const isCheckedOut = status === "Checked-Out" || status === "Stay Completed";
@@ -1421,7 +1424,13 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
       await refreshRoomState();
       onClose();
     },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e: any) => {
+      if (e?.code === "ACTIVE_FOOD_ORDER_BLOCKER" && e?.foodOrder) {
+        setFoodBlocker(e.foodOrder);
+        return;
+      }
+      toast.error(e.message);
+    },
   });
   const noShowMut = useMutation({
     mutationFn: async () => {
@@ -1608,6 +1617,17 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
       categories={chargeCategories}
       editing={null}
       defaultItemId={(b as any)._itemId ?? null}
+    />
+
+    <FoodOrderCheckoutBlockerDialog
+      blocker={foodBlocker}
+      bookingId={b.id}
+      onClose={() => setFoodBlocker(null)}
+      onResolved={() => {
+        setFoodBlocker(null);
+        void refreshRoomState();
+        checkOutMut.mutate();
+      }}
     />
 
     {checkIn.dialogs}

@@ -203,7 +203,7 @@ export type CopilotOp =
       kind: "food_order";
       target?: string | null;
       room_number?: string | null;
-      items: Array<{ name: string; quantity: number }>;
+      items: Array<{ name: string; quantity: number; notes?: string | null }>;
       notes?: string | null;
     };
 
@@ -342,10 +342,14 @@ export function parseCopilotOpFromModel(
     case "food_order": {
       const rawItems = Array.isArray(o.items) ? o.items : [];
       const items = rawItems
-        .map((it: any) => ({
-          name: String(it?.name ?? it?.item ?? "").trim().slice(0, 120),
-          quantity: Math.max(1, Math.min(50, Math.floor(Number(it?.quantity ?? it?.qty ?? 1) || 1))),
-        }))
+        .map((it: any) => {
+          const itemNote = str(it?.notes ?? it?.note, 160);
+          return {
+            name: String(it?.name ?? it?.item ?? "").trim().slice(0, 120),
+            quantity: Math.max(1, Math.min(50, Math.floor(Number(it?.quantity ?? it?.qty ?? 1) || 1))),
+            ...(itemNote ? { notes: itemNote } : {}),
+          };
+        })
         .filter((it) => it.name.length > 0);
       const roomNum = str(o.room_number ?? o.room, 24);
       return {
@@ -405,8 +409,8 @@ Decide intent:
   op fields: target, reason (string or null), is_no_show (boolean).
 - "whatsapp_share": share invoice, portal link, confirmation, or payment link on WhatsApp (e.g. "Send invoice to Ravi on WhatsApp", "Share payment link for ₹3,000 with guest").
   op fields: target, share_type ("invoice"|"payment_link"|"confirmation"), amount (number or null).
-- "food_order": order food items from the property dining menu for a guest/room (e.g. "Order 2 chicken biryani and 1 tea for room 204").
-  op fields: room_number (string or null), target (e.g. "Room 204" or guest name/mobile; null = active booking), items (array of {name: string, quantity: integer}), notes (string or null).
+- "food_order": order food items from the property dining menu for a guest/room (e.g. "Order 2 chicken biryani and 1 tea for room 204", "Order 2 masala dosa less spicy for room 201").
+  op fields: room_number (string or null), target (e.g. "Room 204" or guest name/mobile; null = active booking), items (array of {name: string, quantity: integer, notes?: string | null}), notes (string or null).
 - "create" for new bookings. Before creating, if this guest was just booked in this chat, prefer update.
 - "chat" for anything else.
 
@@ -597,6 +601,7 @@ export const copilotParse = createServerFn({ method: "POST" })
         "housekeeping_status",
         "cancel_booking",
         "whatsapp_share",
+        "food_order",
       ] as const;
       if (opKinds.includes(p.intent)) {
         const o = p.op ?? p[p.intent] ?? {};

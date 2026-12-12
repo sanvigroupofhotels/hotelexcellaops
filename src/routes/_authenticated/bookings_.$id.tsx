@@ -23,6 +23,8 @@ import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
 import { InvoiceDialog, CompanyBillingDialog } from "@/components/invoice-dialog";
 import { InHouseChargesSection } from "@/components/in-house-charges-section";
 import { SecurityDepositCard } from "@/components/security-deposit-card";
+import { FoodOrderCheckoutBlockerDialog } from "@/components/kitchen/food-order-checkout-blocker-dialog";
+import type { ActiveFoodOrderBlockerItem } from "@/lib/checkout-validation";
 import { type WhatsAppTemplate } from "@/components/whatsapp-menu";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -124,6 +126,10 @@ function BookingDetail() {
   const isAuditSuperAdmin = isAuditSuperAdminEmail(authUser?.email);
   const hideBookingActivity = useServerFn(softDeleteAuditEntryFn);
   const [hidingActivityId, setHidingActivityId] = useState<string | null>(null);
+  const [foodCheckoutBlocker, setFoodCheckoutBlocker] = useState<{
+    order: ActiveFoodOrderBlockerItem;
+    retry: () => void;
+  } | null>(null);
   const activePropertyId = useActivePropertyId();
   const { properties, setActivePropertyId, isLoading: propertyLoading } = useProperty();
   const currentStaff = useCurrentStaff();
@@ -189,7 +195,13 @@ function BookingDetail() {
         toast.success("Status updated");
       }
     },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e: any) => {
+      if (e?.code === "ACTIVE_FOOD_ORDER_BLOCKER" && e?.foodOrder) {
+        setFoodCheckoutBlocker({ order: e.foodOrder, retry: () => status.mutate("Checked-Out" as any) });
+        return;
+      }
+      toast.error(e.message);
+    },
   });
 
   const overrideCheckout = useMutation({
@@ -231,7 +243,13 @@ function BookingDetail() {
 
     },
     onSuccess: () => { invalidateAll(); toast.warning("Checked-out with outstanding balance (override recorded)"); },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e: any) => {
+      if (e?.code === "ACTIVE_FOOD_ORDER_BLOCKER" && e?.foodOrder) {
+        setFoodCheckoutBlocker({ order: e.foodOrder, retry: () => status.mutate("Checked-Out" as any) });
+        return;
+      }
+      toast.error(e.message);
+    },
   });
 
   const revertCheckIn = useMutation({
@@ -472,7 +490,13 @@ function BookingDetail() {
       await runCheckoutWithOverride(id, canManage, (o) => checkOutBookingItem(itemId, o));
     },
     onSuccess: () => { invalidateAll(); qc.invalidateQueries({ queryKey: ["booking-item-activities", id] }); toast.success("Room item checked out"); },
-    onError: (e: any) => toast.error(e?.message ?? "Could not check out room item"),
+    onError: (e: any) => {
+      if (e?.code === "ACTIVE_FOOD_ORDER_BLOCKER" && e?.foodOrder) {
+        setFoodCheckoutBlocker({ order: e.foodOrder, retry: () => void invalidateAll() });
+        return;
+      }
+      toast.error(e?.message ?? "Could not check out room item");
+    },
   });
   const itemRemoveRoom = useMutation({
     mutationFn: (input: { itemId: string; assignmentId: string }) => removeRoomFromBookingItem(input),
@@ -831,8 +855,22 @@ function BookingDetail() {
                   && !!businessDate && b.check_out < businessDate;
                 const canCheckOut = b.status === "Checked-In";
                 const canCancel = !["Checked-In", "Checked-Out", "Cancelled", "No-Show"].includes(b.status as any);
-                const handleCheckOutClick = () => {
+                const handleCheckOutClick = async () => {
                   if (!confirmEarlyCheckout(`Booking ${b.booking_reference} (${b.guest_name})`, b.check_out, businessDate)) return;
+                  try {
+                    const { validateCheckout } = await import("@/lib/checkout-validation");
+                    const check = await validateCheckout(id);
+                    const foodBlocker = check.blockers.find((bl) => bl.code === "ACTIVE_FOOD_ORDER_BLOCKER");
+                    if (foodBlocker?.foodOrder) {
+                      setFoodCheckoutBlocker({
+                        order: foodBlocker.foodOrder,
+                        retry: () => void handleCheckOutClick(),
+                      });
+                      return;
+                    }
+                  } catch {
+                    // Fall through to standard flow
+                  }
                   // Block overpayment — but offer to process refund inline.
                   if (overpaid > 0) {
                     setRefundAmount(overpaid);
@@ -919,7 +957,7 @@ function BookingDetail() {
               })()}
             </div>
 
-            <InHouseChargesSection bookingId={id} />
+            <InHouseChargesSection bookingId={id} propertyId={b.property_id} />
 
             <SecurityDepositCard booking={b} onMutated={invalidateAll} />
 
@@ -1136,6 +1174,18 @@ function BookingDetail() {
           />
         </AlertDialogContent>
       </AlertDialog>
+
+      <FoodOrderCheckoutBlockerDialog
+        blocker={foodCheckoutBlocker?.order ?? null}
+        bookingId={id}
+        onClose={() => setFoodCheckoutBlocker(null)}
+        onResolved={() => {
+          const retryFn = foodCheckoutBlocker?.retry;
+          setFoodCheckoutBlocker(null);
+          void invalidateAll();
+          retryFn?.();
+        }}
+      />
 
       {/* Revert Check-In */}
       <AlertDialog open={revertInOpen} onOpenChange={setRevertInOpen}>

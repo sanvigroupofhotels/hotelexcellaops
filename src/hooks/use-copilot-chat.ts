@@ -47,11 +47,38 @@ export type WalkInAttachedDoc = {
 export type CopilotPreviewWithDoc = CopilotPreview & { attachedIdDoc?: WalkInAttachedDoc | null };
 
 export type CopilotLang = "en-IN" | "te-IN" | "hi-IN";
+export type CopilotFoodOrderResult = {
+  order: {
+    id: string;
+    order_reference: string;
+    room_number: string | null;
+    guest_name: string;
+    total: number;
+    folio_charge_id: string | null;
+    notes: string | null;
+    created_at?: string;
+  } | null;
+  kots: Array<{
+    id: string;
+    kitchen_id: string;
+    kot_reference: string;
+    order_reference: string;
+    vendor_total?: number;
+  }>;
+  kitchens: Array<{
+    id: string;
+    name: string;
+    kitchen_type: "in_house" | "third_party";
+    whatsapp_phone: string;
+  }>;
+};
+
 export type CopilotMessage = {
   id: string; role: "user" | "assistant"; text: string; image?: string | null; at: number;
   preview?: CopilotPreviewWithDoc; bookingId?: string; status?: "pending" | "created" | "dismissed" | "applied";
   update?: CopilotUpdatePreview; matches?: CopilotMatch[]; pendingUpdate?: CopilotUpdate;
   stay?: CopilotStayOp; pendingOp?: CopilotOp;
+  foodOrderResult?: CopilotFoodOrderResult;
 };
 
 export const COPILOT_SESSION_KEY = "heos-copilot-session-v1";
@@ -488,9 +515,19 @@ export function useCopilotChat() {
   ) => {
     const msg = messages.find((m) => m.id === msgId);
     if (!msg?.stay) return;
-    await executeStayOp(msg.stay, { ...opts, userEmail: authUser?.email ?? null }, qc);
+    const opRes = await executeStayOp(msg.stay, { ...opts, userEmail: authUser?.email ?? null }, qc);
+    const foodOrderResult = (opRes as any)?.foodOrderResult as CopilotFoodOrderResult | undefined;
     setMessages((prev) =>
-      prev.map((m) => (m.id === msgId ? { ...m, status: "applied", bookingId: msg.stay!.bookingId ?? undefined } : m)),
+      prev.map((m) =>
+        m.id === msgId
+          ? {
+              ...m,
+              status: "applied",
+              bookingId: msg.stay!.bookingId ?? undefined,
+              ...(foodOrderResult ? { foodOrderResult } : {}),
+            }
+          : m,
+      ),
     );
     const s = msg.stay;
     const summaryByKind: Record<CopilotStayOp["kind"], string> = {
