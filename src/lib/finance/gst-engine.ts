@@ -238,7 +238,8 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
           ? Number((ch as { taxable_amount?: number | null }).taxable_amount)
           : Math.max(0, Number(ch.amount || 0) - chTax),
       );
-      const chRate = Number((ch as { tax_rate?: number | null }).tax_rate ?? 0);
+      const rawChRate = Number((ch as { tax_rate?: number | null }).tax_rate ?? 0);
+      const chRate = rawChRate > 1 ? rawChRate / 100 : rawChRate;
       const chRatePct = roundMoney(chRate * 100);
       const [cCgst, cSgst] = splitInvoiceGst(chTax, chRate);
       const { sac, desc } = inferChargeSacAndDesc(ch);

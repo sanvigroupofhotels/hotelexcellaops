@@ -173,6 +173,7 @@ describe("Batch 2: Vendor Settlement Smart Routing, KDS Audio Chime, CSV Upsert 
       {
         dbClient: upiDb,
         createCashTxFn: upiCashMock,
+        createFinanceExpenseFn: vi.fn().mockResolvedValue({ id: "fe-1" } as any),
         userId: "admin-1",
       },
     );

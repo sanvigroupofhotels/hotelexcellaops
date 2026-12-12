@@ -17,6 +17,7 @@ import {
   createPublicFoodOrderSchema,
   fetchPublicFoodMenuServer,
   generateKotGuestWhatsAppLinkServer,
+  rejectKotOutOfStockServer,
 } from "@/lib/food-ordering-server";
 
 export const getPublicFoodMenuFn = createServerFn({ method: "GET" })
@@ -148,6 +149,38 @@ export const adjustKotItemsFn = createServerFn({ method: "POST" })
     return adjustKotItemsServer({
       kotId: data.kot_id,
       updates: data.updates,
+      callerRoles,
+      assignedKitchenId: (prof as any)?.assigned_kitchen_id ?? null,
+      actorName: (prof as any)?.display_name || (prof as any)?.email || "Kitchen",
+    });
+  });
+
+export const rejectKotOutOfStockFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        kot_id: z.string().uuid(),
+        reason: z.string().trim().min(2).max(240),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const [{ data: roleRows, error: roleErr }, { data: prof }] = await Promise.all([
+      context.supabase.from("user_roles").select("role").eq("user_id", context.userId),
+      supabaseAdmin
+        .from("profiles")
+        .select("display_name,email,assigned_kitchen_id")
+        .eq("id", context.userId)
+        .maybeSingle(),
+    ]);
+    if (roleErr) throw new Error(roleErr.message);
+    const callerRoles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => r.role);
+
+    return rejectKotOutOfStockServer({
+      kotId: data.kot_id,
+      reason: data.reason,
       callerRoles,
       assignedKitchenId: (prof as any)?.assigned_kitchen_id ?? null,
       actorName: (prof as any)?.display_name || (prof as any)?.email || "Kitchen",

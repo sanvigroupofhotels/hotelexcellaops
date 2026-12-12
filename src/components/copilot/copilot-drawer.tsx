@@ -78,6 +78,8 @@ type StayOpts = {
   guestName?: string;
   address?: string;
   side?: "front" | "back";
+  bookingItemId?: string | null;
+  roomNumber?: string | null;
 };
 const MODES = ["Cash", "UPI", "Card"];
 const DOC_TYPES = ["Aadhaar", "Passport", "Driving License", "PAN", "Other"] as const;
@@ -96,6 +98,8 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
   const [docSide, setDocSide] = useState<"front" | "back">(op.kind === "guest_id_doc" ? op.side : "front");
   const [shiftRoomId, setShiftRoomId] = useState(op.kind === "room_shift" ? (op.toRoomId ?? "") : "");
   const [cancelReason, setCancelReason] = useState(op.kind === "cancel_booking" ? op.reason : "");
+  const [foodRoomNumber, setFoodRoomNumber] = useState(op.kind === "food_order" ? op.room_number : "");
+  const [foodItemId, setFoodItemId] = useState(op.kind === "food_order" ? (op.bookingItemId ?? "") : "");
   const run = async (o: StayOpts) => { setBusy(true); try { await onConfirm(o); } finally { setBusy(false); } };
   const done = m.status === "applied", gone = m.status === "dismissed";
   const titles: Record<typeof op.kind, string> = {
@@ -278,7 +282,7 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
       </>)}
       {op.kind === "food_order" && (<>
         <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2">
-          <span>{op.room_number ? `Room ${op.room_number}` : "Walk-In / Unassigned"}</span>
+          <span>{(foodRoomNumber || op.room_number) ? `Room ${foodRoomNumber || op.room_number}` : "Walk-In / Unassigned"}</span>
           {m.foodOrderResult?.order?.order_reference && (
             <span className="font-mono font-semibold text-gold">#{m.foodOrderResult.order.order_reference}</span>
           )}
@@ -288,6 +292,27 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
             </span>
           )}
         </div>
+        {!done && (op.rooms?.length ?? 0) > 1 && (
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Room:</span>
+            {op.rooms!.map((slot) => {
+              const active = (foodItemId || op.bookingItemId) === slot.itemId;
+              return (
+                <button
+                  key={slot.itemId}
+                  type="button"
+                  onClick={() => {
+                    setFoodItemId(slot.itemId);
+                    setFoodRoomNumber(slot.roomNumber);
+                  }}
+                  className={`px-2 py-0.5 rounded-full border text-[11px] ${active ? "bg-primary text-primary-foreground border-primary" : "border-border"}`}
+                >
+                  Room {slot.roomNumber}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="space-y-1 rounded-md border border-border/60 bg-secondary/20 p-2 text-xs">
           {op.items.map((it) => (
             <div key={it.menuItemId} className="space-y-0.5">
@@ -329,7 +354,7 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
                         kitchenType: kitchen?.kitchen_type || "in_house",
                         kotReference: kot.kot_reference,
                         orderReference: kot.order_reference,
-                        roomNumber: op.room_number || null,
+                        roomNumber: (foodRoomNumber || op.room_number) || null,
                         guestName: op.guest_name,
                         notes: op.notes ?? null,
                         items: kItems.map((it) => ({
@@ -447,7 +472,14 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
             </Button>
           )}
           {op.kind === "food_order" && (
-            <Button size="sm" disabled={busy} onClick={() => run({})}>
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() => run({
+                bookingItemId: foodItemId || op.bookingItemId || null,
+                roomNumber: foodRoomNumber || op.room_number || null,
+              })}
+            >
               {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm Food Order &amp; Post to Folio
             </Button>
           )}

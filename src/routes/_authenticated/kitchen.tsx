@@ -17,6 +17,7 @@ import {
   UtensilsCrossed,
   Volume2,
   VolumeX,
+  XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Topbar } from "@/components/topbar";
@@ -24,8 +25,8 @@ import { useActivePropertyId } from "@/context/property-context";
 import { useAssignedKitchenId, useUserRole } from "@/hooks/use-role";
 import { supabase } from "@/integrations/supabase/client";
 import { getPropertyDisplayName } from "@/lib/property-domain";
-import { buildKitchenKotMessage, type KotStatus } from "@/lib/food-ordering-core";
-import { adjustKotItemsFn, getKotGuestWhatsAppLinkFn } from "@/lib/food-ordering.functions";
+import { buildKitchenKotMessage, getKotElapsedSla, type KotStatus } from "@/lib/food-ordering-core";
+import { adjustKotItemsFn, getKotGuestWhatsAppLinkFn, rejectKotOutOfStockFn } from "@/lib/food-ordering.functions";
 import {
   listKitchenKots,
   listKitchens,
@@ -74,8 +75,32 @@ function KitchenQueuePage() {
   const [notifyingKotId, setNotifyingKotId] = useState<string | null>(null);
   const [editingKotId, setEditingKotId] = useState<string | null>(null);
   const [itemQtyDraft, setItemQtyDraft] = useState<Record<string, number>>({});
+  const [rejectTarget, setRejectTarget] = useState<KitchenKotWithItems | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const getGuestWaLink = useServerFn(getKotGuestWhatsAppLinkFn);
   const adjustKotItems = useServerFn(adjustKotItemsFn);
+  const rejectKot = useServerFn(rejectKotOutOfStockFn);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const rejectMut = useMutation({
+    mutationFn: ({ kotId, reason }: { kotId: string; reason: string }) =>
+      rejectKot({ data: { kot_id: kotId, reason } }),
+    onSuccess: () => {
+      setRejectTarget(null);
+      setRejectReason("");
+      qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
+      qc.invalidateQueries({ queryKey: ["food-orders"] });
+      qc.invalidateQueries({ queryKey: ["bookings"] });
+      qc.invalidateQueries({ queryKey: ["notifications"] });
+      toast.success("KOT rejected, folio reversed & Reception alerted");
+    },
+    onError: (e: any) => toast.error(e?.message || "Could not reject KOT"),
+  });
 
   const adjustMut = useMutation({
     mutationFn: ({ kotId, updates }: { kotId: string; updates: Array<{ item_id: string; quantity: number }> }) =>
@@ -297,10 +322,26 @@ function KitchenQueuePage() {
                       </span>
                     </div>
 
-                    <div className="text-[11px] text-muted-foreground flex items-center gap-1.5">
-                      <Clock className="h-3 w-3" />
-                      {new Date(kot.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                      {kot.sent_by_name && <span>· Dispatched by {kot.sent_by_name}</span>}
+                    <div className="text-[11px] text-muted-foreground flex flex-wrap items-center justify-between gap-1.5">
+                      <span className="flex items-center gap-1.5">
+                        <Clock className="h-3 w-3" />
+                        {new Date(kot.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                        {kot.sent_by_name && <span>· Dispatched by {kot.sent_by_name}</span>}
+                      </span>
+                      {kot.status !== "delivered" && kot.status !== "cancelled" && (() => {
+                        const sla = getKotElapsedSla(kot.created_at, nowMs);
+                        const slaCls =
+                          sla.tier === "critical"
+                            ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                            : sla.tier === "warn"
+                              ? "border-amber-500/40 bg-amber-500/15 text-amber-400"
+                              : "border-emerald-500/40 bg-emerald-500/10 text-emerald-400";
+                        return (
+                          <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-mono tabular-nums", slaCls)}>
+                            {sla.label}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     {/* Dish Lines — strictly vendor-side pricing ONLY (no guest markup exposed!) */}
@@ -539,6 +580,18 @@ function KitchenQueuePage() {
                               : "WhatsApp Guest"}
                           </button>
                         )}
+                      {(kot.status === "new" || kot.status === "sent_to_kitchen" || kot.status === "preparing") && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectTarget(kot);
+                            setRejectReason("Items out of stock");
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-400 hover:bg-rose-500/20"
+                        >
+                          <XCircle className="h-3.5 w-3.5" /> Cancel / Reject Order
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -547,6 +600,75 @@ function KitchenQueuePage() {
           </div>
         )}
       </div>
+
+      {rejectTarget && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="text-[11px] uppercase tracking-wider text-rose-400">Reject Kitchen Ticket</div>
+                <h3 className="font-display text-lg">
+                  {rejectTarget.kot_reference} · {rejectTarget.room_number ? `Room ${rejectTarget.room_number}` : rejectTarget.guest_name}
+                </h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Reverses any posted room folio charge automatically and sends a high-priority alert to Reception.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="rounded-md p-1 text-muted-foreground hover:text-foreground"
+              >
+                <XCircle className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {["Items out of stock", "Kitchen equipment issue", "Kitchen closed / unable to fulfill"].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setRejectReason(preset)}
+                  className={cn(
+                    "rounded-full border px-2.5 py-1 text-[11px] transition",
+                    rejectReason === preset
+                      ? "border-rose-500/50 bg-rose-500/15 text-rose-300"
+                      : "border-border bg-background/50 text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+            <label className="block space-y-1">
+              <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Rejection Reason *</span>
+              <input
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                placeholder="Reason for rejecting order…"
+                className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs"
+              />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setRejectTarget(null)}
+                className="rounded-lg border border-border px-3 py-2 text-xs font-medium"
+              >
+                Keep Ticket
+              </button>
+              <button
+                type="button"
+                disabled={rejectMut.isPending || rejectReason.trim().length < 2}
+                onClick={() => rejectMut.mutate({ kotId: rejectTarget.id, reason: rejectReason.trim() })}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+              >
+                {rejectMut.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Confirm Reject & Reverse Folio
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <FloatingFaceKioskButton />
     </div>

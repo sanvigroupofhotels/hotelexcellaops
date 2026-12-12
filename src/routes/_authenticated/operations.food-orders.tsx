@@ -6,6 +6,7 @@ import {
   Banknote,
   CheckCircle2,
   ChefHat,
+  Clock,
   Copy,
   Loader2,
   MessageCircle,
@@ -39,6 +40,7 @@ import {
   buildVendorSettlementWhatsAppLink,
   buildVendorSettlementWhatsAppMessage,
   FOOD_SAC_CODE,
+  getKotElapsedSla,
   type VendorSettlementSummary,
 } from "@/lib/food-ordering-core";
 import {
@@ -83,6 +85,12 @@ function FoodOrdersOperationsPage() {
   const [newOrderOpen, setNewOrderOpen] = useState(false);
   const [payoutTarget, setPayoutTarget] = useState<VendorSettlementSummary | null>(null);
   const [cancelTarget, setCancelTarget] = useState<FoodOrderWithKots | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
   const [collectTarget, setCollectTarget] = useState<FoodOrderWithKots | null>(null);
   const { soundEnabled, soundRef, toggleSound, triggerChimeIfEnabled } = useKdsAudio();
 
@@ -423,9 +431,26 @@ function FoodOrdersOperationsPage() {
                                   <span>{k.kitchen?.name || "Kitchen"}</span>
                                   <span className="font-mono text-[10px] text-muted-foreground">({k.kot_reference})</span>
                                 </div>
-                                <span className="rounded-full border border-border px-2 py-0.5 text-[10px] capitalize">
-                                  {k.status.replace(/_/g, " ")}
-                                </span>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  {k.status !== "delivered" && k.status !== "cancelled" && (() => {
+                                    const sla = getKotElapsedSla(k.created_at, nowMs);
+                                    const slaCls =
+                                      sla.tier === "critical"
+                                        ? "border-rose-500/40 bg-rose-500/15 text-rose-400"
+                                        : sla.tier === "warn"
+                                          ? "border-amber-500/40 bg-amber-500/15 text-amber-400"
+                                          : "border-emerald-500/40 bg-emerald-500/10 text-emerald-400";
+                                    return (
+                                      <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-mono tabular-nums", slaCls)}>
+                                        <Clock className="h-2.5 w-2.5" />
+                                        {sla.label}
+                                      </span>
+                                    );
+                                  })()}
+                                  <span className="rounded-full border border-border px-2 py-0.5 text-[10px] capitalize">
+                                    {k.status.replace(/_/g, " ")}
+                                  </span>
+                                </div>
                               </div>
                               <div className="space-y-1 text-[11px] text-muted-foreground">
                                 {k.items.map((it) => {

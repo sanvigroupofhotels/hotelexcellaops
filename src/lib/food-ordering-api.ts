@@ -7,6 +7,7 @@ import { createBookingCharge } from "@/lib/booking-charges-api";
 import { logBookingActivity } from "@/lib/booking-activities-api";
 import { createCashTx, softDeleteCashTx, uploadCashTxAttachment } from "@/lib/cash-api";
 import { getActiveAuditClose, isTxLocked } from "@/lib/cash-audit-api";
+import { createFinanceExpense } from "@/lib/finance/finance-api";
 import { emitMenuPriceChangedAlert, emitNotification } from "@/lib/notification-engine";
 import {
   buildVendorSettlementSummary,
@@ -599,6 +600,7 @@ export async function linkFoodOrderBooking(orderId: string, bookingId: string): 
 export async function postFoodOrderToFolio(opts: {
   orderId: string;
   bookingId?: string | null;
+  itemId?: string | null;
   addedBy?: string | null;
 }): Promise<{ chargeId: string; order: FoodOrderRow }> {
   const { data: orderData, error: oErr } = await supabase
@@ -619,15 +621,47 @@ export async function postFoodOrderToFolio(opts: {
     throw new Error("Select a checked-in booking before posting this food order to the folio.");
   }
 
-  const pct = Math.round((Number(order.tax_rate) || DEFAULT_FOOD_GST_RATE) * 100);
+  let resolvedItemId = opts.itemId ?? null;
+  if (!resolvedItemId && order.room_number?.trim()) {
+    try {
+      const { data: roomMatch } = await supabase
+        .from("rooms" as any)
+        .select("id")
+        .eq("property_id", order.property_id)
+        .ilike("room_number", order.room_number.trim())
+        .maybeSingle();
+      if ((roomMatch as any)?.id) {
+        const { data: itemMatch } = await supabase
+          .from("booking_items" as any)
+          .select("id")
+          .eq("booking_id", targetBookingId)
+          .eq("assigned_room_id", (roomMatch as any).id)
+          .limit(1)
+          .maybeSingle();
+        resolvedItemId = (itemMatch as any)?.id ?? null;
+      }
+    } catch {
+      resolvedItemId = null;
+    }
+  }
+
+  const taxRate = Number(order.tax_rate) > 1 ? Number(order.tax_rate) / 100 : (Number(order.tax_rate) || DEFAULT_FOOD_GST_RATE);
+  const pct = Math.round(taxRate * 100);
+  const halfTax = Math.round((Number(order.taxes) / 2) * 100) / 100;
+  const sgstAmt = Math.round((Number(order.taxes) - halfTax) * 100) / 100;
   const charge = await createBookingCharge({
     booking_id: targetBookingId,
+    item_id: resolvedItemId,
     category: "Food",
     other_description: `Room Service · #${order.order_reference}`,
     quantity: 1,
     unit_price: Number(order.total),
+    sac_code: FOOD_SAC_CODE,
+    tax_rate: taxRate,
+    taxable_amount: Number(order.subtotal),
+    tax_amount: Number(order.taxes),
     added_by: opts.addedBy?.trim() || "Front Desk",
-    notes: `SAC ${FOOD_SAC_CODE} · Order #${order.order_reference} · Subtotal ₹${Math.round(order.subtotal)} + Food GST (${pct}%) ₹${Math.round(order.taxes)}`,
+    notes: `SAC ${FOOD_SAC_CODE} · Order #${order.order_reference} · Subtotal ₹${Math.round(order.subtotal)} + Food GST (${pct}%: CGST ₹${halfTax} + SGST ₹${sgstAmt})`,
   });
 
   const nowIso = new Date().toISOString();
@@ -774,6 +808,7 @@ export async function recordVendorSettlementPayout(
     softDeleteCashTxFn?: typeof softDeleteCashTx;
     uploadCashTxAttachmentFn?: typeof uploadCashTxAttachment;
     getActiveAuditCloseFn?: typeof getActiveAuditClose;
+    createFinanceExpenseFn?: typeof createFinanceExpense;
     userId?: string | null;
   },
 ): Promise<{ settlement: VendorSettlementRow; cashTxId: string | null }> {
@@ -782,6 +817,7 @@ export async function recordVendorSettlementPayout(
   const deleteCash = deps?.softDeleteCashTxFn ?? softDeleteCashTx;
   const uploadAttach = deps?.uploadCashTxAttachmentFn ?? uploadCashTxAttachment;
   const getAuditClose = deps?.getActiveAuditCloseFn ?? getActiveAuditClose;
+  const recordFinanceExpense = deps?.createFinanceExpenseFn ?? createFinanceExpense;
 
   const pid = resolveConcretePropertyId(input.propertyId);
   const paymentMode: VendorPayoutMode = input.paymentMode ?? "Cash";
@@ -794,22 +830,29 @@ export async function recordVendorSettlementPayout(
     throw new Error(`Enter the UTR / transaction reference for ${paymentMode} payouts.`);
   }
 
-  const candidateIds = input.kots
-    .filter((k) => !k.settlement_id && k.status !== "cancelled")
-    .map((k) => k.id);
-  if (candidateIds.length === 0) throw new Error("No unsettled KOTs selected for payout.");
+  const nonDelivered = input.kots.filter((k) => k.status !== "delivered" && k.status !== "cancelled");
+  if (nonDelivered.length > 0) {
+    throw new Error("Only delivered KOTs can be settled. Mark pending KOTs as delivered first.");
+  }
 
-  // Re-verify live unsettled KOTs from DB to guard against double-settlements
+  const candidateIds = input.kots
+    .filter((k) => !k.settlement_id && k.status === "delivered")
+    .map((k) => k.id);
+  if (candidateIds.length === 0) throw new Error("No unsettled delivered KOTs selected for payout.");
+
+  // Re-verify live unsettled & delivered KOTs from DB to guard against double-settlements
   const { data: liveUnsettled, error: liveErr } = await client
     .from("food_order_kots" as any)
     .select("*")
     .in("id", candidateIds)
     .is("settlement_id", null)
-    .neq("status", "cancelled");
+    .eq("status", "delivered");
   if (liveErr) throw liveErr;
-  const eligibleKots = (liveUnsettled ?? []) as unknown as FoodOrderKotRow[];
+  const eligibleKots = ((liveUnsettled ?? []) as unknown as FoodOrderKotRow[]).filter(
+    (k) => !k.settlement_id && k.status === "delivered",
+  );
   if (eligibleKots.length === 0) {
-    throw new Error("Selected KOTs have already been settled.");
+    throw new Error("Selected KOTs are not delivered or have already been settled.");
   }
 
   const occurredIso = input.occurredAt?.trim()
@@ -898,6 +941,7 @@ export async function recordVendorSettlementPayout(
     .update({ settlement_id: settlement.id, updated_at: new Date().toISOString() } as any)
     .in("id", eligibleKots.map((k) => k.id))
     .is("settlement_id", null)
+    .eq("status", "delivered")
     .select("id");
 
   if (linkErr || !linkedKots || linkedKots.length === 0) {
@@ -906,8 +950,39 @@ export async function recordVendorSettlementPayout(
     throw linkErr ?? new Error("Double-settlement prevented: KOTs were already claimed by another settlement.");
   }
 
+  // Sync UPI / Bank Transfer payouts directly to finance_expenses for P&L / CA ledger
+  if (paymentMode === "UPI" || paymentMode === "Bank Transfer") {
+    const rawTaxSum = Math.round(eligibleKots.reduce((s, k) => s + (Number(k.vendor_tax) || 0), 0) * 100) / 100;
+    const taxPortion = vendorPayable > 0 ? Math.round((rawTaxSum / vendorPayable) * amountPaid * 100) / 100 : 0;
+    const cgst = Math.round((taxPortion / 2) * 100) / 100;
+    const sgst = Math.round((taxPortion - cgst) * 100) / 100;
+    const baseAmt = Math.round((amountPaid - taxPortion) * 100) / 100;
+    await recordFinanceExpense({
+      property_id: pid,
+      expense_date: occurredIso.slice(0, 10),
+      vendor_name: input.kitchen.name,
+      category_name: KITCHEN_VENDOR_PAYOUT_TYPE,
+      itr_head: "Kitchen Purchases",
+      description: `${input.kitchen.name} payout (${eligibleKots.length} KOTs${periodFrom ? ` · ${periodFrom} to ${periodTo}` : ""})`,
+      invoice_number: input.paymentReference?.trim() || null,
+      invoice_date: occurredIso.slice(0, 10),
+      payment_mode: paymentMode,
+      supply_type: "intra",
+      gst_rate_percent: taxPortion > 0 ? Number(input.kitchen.vendor_tax_percent || 0) : 0,
+      base_amount: baseAmt,
+      cgst_amount: cgst,
+      sgst_amount: sgst,
+      igst_amount: 0,
+      total_amount: amountPaid,
+      itc_eligible: false,
+      notes: combinedNotes,
+    });
+  }
+
   return { settlement, cashTxId };
 }
+
+export const settleKitchenKots = recordVendorSettlementPayout;
 
 export async function markKotGuestNotified(
   kotId: string,

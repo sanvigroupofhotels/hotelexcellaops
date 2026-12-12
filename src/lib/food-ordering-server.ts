@@ -45,6 +45,8 @@ export const createPublicFoodOrderSchema = z.object({
     .optional()
     .default("order_food"),
   booking_reference: z.string().trim().max(40).optional().nullable(),
+  booking_item_id: z.string().uuid().optional().nullable(),
+  walk_in: z.boolean().optional().default(false),
   external_order_id: z.string().trim().max(120).optional().nullable(),
   items: z
     .array(
@@ -58,7 +60,7 @@ export const createPublicFoodOrderSchema = z.object({
     .max(60),
 });
 
-export type CreatePublicFoodOrderInput = z.infer<typeof createPublicFoodOrderSchema>;
+export type CreatePublicFoodOrderInput = z.input<typeof createPublicFoodOrderSchema>;
 
 function genOrderRef(prefix?: string | null, propertyId?: string | null): string {
   const rnd = Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -159,16 +161,30 @@ export interface FoodOrderBookingMatchResult {
   bookingId: string | null;
   bookingUserId: string | null;
   bookingStatus: string | null;
+  bookingItemId: string | null;
   matchedViaMobilePreCheckin: boolean;
   notes: string | null;
 }
 
+const NON_MATCHABLE_BOOKING_STATUSES = new Set([
+  "Cancelled",
+  "No-Show",
+  "Checked-Out",
+  "Stay Completed",
+]);
+const PRECHECKIN_ELIGIBLE_STATUSES = new Set([
+  "Confirmed",
+  "Advance Paid",
+  "Full Paid",
+  "Pending",
+]);
+
 /**
  * 4-tier Smart Room + Mobile Booking Lookup Hierarchy:
- *  0) Explicit booking_reference
+ *  0) Explicit booking_reference (Checked-In or overlapping today; rejects Cancelled/Checked-Out/Future)
  *  1) Room currently Checked-In in PMS (flags co-guest note if mobile differs)
- *  2) Pre-check-in Confirmed/Guaranteed/Pending booking overlapping today with matching 10-digit mobile
- *  3) Fallback Checked-In / today Confirmed booking matching guest mobile
+ *  2) Pre-check-in Confirmed/Advance Paid/Full Paid/Pending booking overlapping today with matching 10-digit mobile
+ *  3) Fallback Checked-In / today pre-check-in booking matching guest mobile
  *  4) Unmatched Walk-In (leaves booking_id = null + flags Direct Collection on Delivery)
  */
 export async function resolveFoodOrderBookingMatchServer(
@@ -176,10 +192,12 @@ export async function resolveFoodOrderBookingMatchServer(
   input: {
     propertyId: string;
     bookingReference?: string | null;
+    bookingItemId?: string | null;
     roomNumber?: string | null;
     phone: string;
     guestName: string;
     existingNotes?: string | null;
+    walkIn?: boolean;
     todayYmd?: string;
   },
 ): Promise<FoodOrderBookingMatchResult> {
@@ -187,26 +205,52 @@ export async function resolveFoodOrderBookingMatchServer(
   const todayYmd = input.todayYmd || getHotelTodayYmd();
   let orderNotes = input.existingNotes?.trim() || null;
 
+  if (input.walkIn) {
+    return {
+      bookingId: null,
+      bookingUserId: null,
+      bookingStatus: null,
+      bookingItemId: null,
+      matchedViaMobilePreCheckin: false,
+      notes: appendOrderNote(orderNotes, "Direct Collection on Delivery (Walk-In)"),
+    };
+  }
+
   let matchedBookingId: string | null = null;
   let matchedBookingUserId: string | null = null;
   let matchedBookingStatus: string | null = null;
+  let matchedBookingItemId: string | null = input.bookingItemId ?? null;
   let matchedViaMobilePreCheckin = false;
+  let matchedRoomRowId: string | null = null;
 
-  // Match 0: Explicit booking reference
+  const isActiveTodayWindow = (ciRaw?: string | null, coRaw?: string | null) => {
+    const ci = String(ciRaw ?? "").slice(0, 10);
+    const co = String(coRaw ?? "").slice(0, 10);
+    return (!ci || ci <= todayYmd) && (!co || co >= todayYmd);
+  };
+
+  // Match 0: Explicit booking reference — must be Checked-In or active today (never Cancelled/Checked-Out/far future)
   if (input.bookingReference) {
     const { data: bByRef } = await db
       .from("bookings")
-      .select("id,user_id,status")
+      .select("id,user_id,status,check_in,check_out")
       .eq("property_id", input.propertyId)
       .eq("booking_reference", input.bookingReference)
       .is("deleted_at", null)
       .maybeSingle();
-    matchedBookingId = bByRef?.id ?? null;
-    matchedBookingUserId = bByRef?.user_id ?? null;
-    matchedBookingStatus = bByRef?.status ?? null;
+    const refStatus = String(bByRef?.status ?? "");
+    const refEligible =
+      Boolean(bByRef?.id) &&
+      !NON_MATCHABLE_BOOKING_STATUSES.has(refStatus) &&
+      (refStatus === "Checked-In" || isActiveTodayWindow(bByRef?.check_in, bByRef?.check_out));
+    if (refEligible) {
+      matchedBookingId = bByRef.id;
+      matchedBookingUserId = bByRef.user_id ?? null;
+      matchedBookingStatus = bByRef.status ?? null;
+    }
   }
 
-  // Match 1 & 2: Room-based lookup (Checked-In first, then Confirmed/today + mobile verification)
+  // Match 1 & 2: Room-based lookup (Checked-In first, then Confirmed/Advance Paid/Full Paid today + mobile verification)
   if (!matchedBookingId && input.roomNumber?.trim()) {
     const cleanRoom = input.roomNumber.trim();
     const { data: roomRow } = await db
@@ -215,11 +259,12 @@ export async function resolveFoodOrderBookingMatchServer(
       .eq("property_id", input.propertyId)
       .ilike("room_number", cleanRoom)
       .maybeSingle();
+    matchedRoomRowId = roomRow?.id ?? null;
 
     if (roomRow?.id) {
       const { data: itemMatch } = await db
         .from("booking_items")
-        .select("booking_id, bookings!inner(id,user_id,status,phone,property_id,deleted_at)")
+        .select("id,booking_id, bookings!inner(id,user_id,status,phone,property_id,deleted_at)")
         .eq("assigned_room_id", roomRow.id)
         .eq("item_status", "Checked-In")
         .eq("bookings.property_id", input.propertyId)
@@ -231,6 +276,7 @@ export async function resolveFoodOrderBookingMatchServer(
         matchedBookingId = itemMatch.booking_id;
         matchedBookingUserId = itemMatch.bookings?.user_id ?? null;
         matchedBookingStatus = itemMatch.bookings?.status ?? "Checked-In";
+        matchedBookingItemId = matchedBookingItemId ?? itemMatch.id ?? null;
         const bookedLast10 = normalizeLast10Phone(itemMatch.bookings?.phone);
         if (last10.length === 10 && bookedLast10 && bookedLast10 !== last10) {
           orderNotes = appendOrderNote(orderNotes, `Ordered by ${input.guestName.trim()} (${input.phone})`);
@@ -238,12 +284,12 @@ export async function resolveFoodOrderBookingMatchServer(
       }
     }
 
-    // Match 2: Room is not yet Checked-In — check Confirmed/Guaranteed/Pending for today matching guest mobile
+    // Match 2: Room is not yet Checked-In — check pre-check-in statuses for today matching guest mobile
     if (!matchedBookingId && last10.length === 10) {
       if (roomRow?.id) {
         const { data: preItems } = await db
           .from("booking_items")
-          .select("booking_id, bookings!inner(id,user_id,status,phone,check_in,check_out,property_id,deleted_at)")
+          .select("id,booking_id, bookings!inner(id,user_id,status,phone,check_in,check_out,property_id,deleted_at)")
           .eq("assigned_room_id", roomRow.id)
           .eq("bookings.property_id", input.propertyId)
           .is("bookings.deleted_at", null);
@@ -251,10 +297,8 @@ export async function resolveFoodOrderBookingMatchServer(
         const matchedPreItem = ((preItems ?? []) as any[]).find((row) => {
           const bk = row?.bookings;
           if (!bk) return false;
-          if (!["Confirmed", "Guaranteed", "Pending"].includes(String(bk.status ?? ""))) return false;
-          const ci = String(bk.check_in ?? "").slice(0, 10);
-          const co = String(bk.check_out ?? "").slice(0, 10);
-          const inWindow = (!ci || ci <= todayYmd) && (!co || co >= todayYmd);
+          if (!PRECHECKIN_ELIGIBLE_STATUSES.has(String(bk.status ?? ""))) return false;
+          const inWindow = isActiveTodayWindow(bk.check_in, bk.check_out);
           return inWindow && normalizeLast10Phone(bk.phone) === last10;
         });
 
@@ -262,6 +306,7 @@ export async function resolveFoodOrderBookingMatchServer(
           matchedBookingId = matchedPreItem.bookings.id ?? matchedPreItem.booking_id;
           matchedBookingUserId = matchedPreItem.bookings.user_id ?? null;
           matchedBookingStatus = matchedPreItem.bookings.status ?? "Confirmed";
+          matchedBookingItemId = matchedBookingItemId ?? matchedPreItem.id ?? null;
           matchedViaMobilePreCheckin = true;
         }
       }
@@ -271,7 +316,7 @@ export async function resolveFoodOrderBookingMatchServer(
           .from("bookings")
           .select("id,user_id,status,phone,check_in,check_out")
           .eq("property_id", input.propertyId)
-          .in("status", ["Confirmed", "Guaranteed", "Pending"])
+          .in("status", [...PRECHECKIN_ELIGIBLE_STATUSES])
           .lte("check_in", todayYmd)
           .gte("check_out", todayYmd)
           .is("deleted_at", null)
@@ -311,7 +356,7 @@ export async function resolveFoodOrderBookingMatchServer(
         .from("bookings")
         .select("id,user_id,status,phone,check_in,check_out")
         .eq("property_id", input.propertyId)
-        .eq("status", "Confirmed")
+        .in("status", [...PRECHECKIN_ELIGIBLE_STATUSES])
         .lte("check_in", todayYmd)
         .gte("check_out", todayYmd)
         .is("deleted_at", null)
@@ -327,6 +372,34 @@ export async function resolveFoodOrderBookingMatchServer(
     }
   }
 
+  // Resolve bookingItemId when a multi-room booking matches by reference + roomNumber
+  if (matchedBookingId && !matchedBookingItemId && input.roomNumber?.trim()) {
+    try {
+      let rId = matchedRoomRowId;
+      if (!rId) {
+        const { data: roomRow } = await db
+          .from("rooms")
+          .select("id")
+          .eq("property_id", input.propertyId)
+          .ilike("room_number", input.roomNumber.trim())
+          .maybeSingle();
+        rId = roomRow?.id ?? null;
+      }
+      if (rId) {
+        const { data: itemForRoom } = await db
+          .from("booking_items")
+          .select("id")
+          .eq("booking_id", matchedBookingId)
+          .eq("assigned_room_id", rId)
+          .limit(1)
+          .maybeSingle();
+        matchedBookingItemId = itemForRoom?.id ?? null;
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
   // Match 4: Unmatched / Walk-in
   if (!matchedBookingId) {
     orderNotes = appendOrderNote(
@@ -339,6 +412,7 @@ export async function resolveFoodOrderBookingMatchServer(
     bookingId: matchedBookingId,
     bookingUserId: matchedBookingUserId,
     bookingStatus: matchedBookingStatus,
+    bookingItemId: matchedBookingItemId,
     matchedViaMobilePreCheckin,
     notes: orderNotes,
   };
@@ -451,15 +525,18 @@ export async function createCanonicalFoodOrderServer(
   const match = await resolveFoodOrderBookingMatchServer(supabaseAdmin, {
     propertyId,
     bookingReference: data.booking_reference,
+    bookingItemId: data.booking_item_id,
     roomNumber: data.room_number,
     phone,
     guestName: data.guest_name,
     existingNotes: data.notes,
+    walkIn: Boolean(data.walk_in),
     todayYmd: opts?.todayYmd,
   });
   const matchedBookingId = match.bookingId;
   const matchedBookingUserId = match.bookingUserId;
   const matchedBookingStatus = match.bookingStatus;
+  const matchedBookingItemId = match.bookingItemId;
 
   const orderReference = genOrderRef((propRow as any)?.booking_prefix, propertyId);
   const { data: createdOrder, error: orderErr } = await supabaseAdmin
@@ -486,17 +563,18 @@ export async function createCanonicalFoodOrderServer(
   if (orderErr) throw new Error(orderErr.message);
   let order = createdOrder as unknown as FoodOrderRow;
 
-  // Immediate Folio Auto-Posting if stay is Checked-In OR Confirmed (verified pre-check-in via mobile)
+  // Immediate Folio Auto-Posting if stay is Checked-In OR Pre-Checkin Eligible (verified mobile)
   if (
     matchedBookingId &&
     (matchedBookingStatus === "Checked-In" ||
-      matchedBookingStatus === "Confirmed" ||
+      PRECHECKIN_ELIGIBLE_STATUSES.has(String(matchedBookingStatus ?? "")) ||
       match.matchedViaMobilePreCheckin)
   ) {
     order = await autoPostCheckedInOrderToFolioServer(supabaseAdmin, order, {
       bookingId: matchedBookingId,
       bookingUserId: matchedBookingUserId,
       bookingStatus: matchedBookingStatus,
+      bookingItemId: matchedBookingItemId,
       matchedViaMobilePreCheckin: match.matchedViaMobilePreCheckin,
     });
   }
@@ -715,6 +793,7 @@ export async function autoPostCheckedInOrderToFolioServer(
     bookingId: string;
     bookingUserId?: string | null;
     bookingStatus?: string | null;
+    bookingItemId?: string | null;
     matchedViaMobilePreCheckin?: boolean;
   },
 ): Promise<FoodOrderRow> {
@@ -737,6 +816,7 @@ export async function autoPostCheckedInOrderToFolioServer(
   const chargeRow = buildBookingChargeRow(
     {
       booking_id: match.bookingId,
+      item_id: match.bookingItemId ?? null,
       category: "Food",
       other_description: `Room Service · #${order.order_reference}`,
       quantity: 1,
@@ -1223,5 +1303,200 @@ export async function adjustKotItemsServer(
     kot: (updatedKot as FoodOrderKotRow) ?? kot,
     order: (updatedOrder as FoodOrderRow) ?? order,
     updatedChargeId,
+  };
+}
+
+/**
+ * Kitchen-driven 100% Out-of-Stock Rejection / Order Cancellation.
+ * If this is the sole active KOT on the order, cancels both KOT & parent order,
+ * reverses any linked folio charge, and fires a high-priority alert to Reception.
+ */
+export async function rejectKotOutOfStockServer(
+  input: {
+    kotId: string;
+    reason: string;
+    callerRoles: ReadonlyArray<string>;
+    assignedKitchenId?: string | null;
+    actorName?: string | null;
+  },
+  db?: any,
+): Promise<{
+  kot: FoodOrderKotRow;
+  order: FoodOrderRow;
+  rolledBackChargeId: string | null;
+  cancelledWholeOrder: boolean;
+}> {
+  const canOperateKitchen = input.callerRoles.some((r) =>
+    ["kitchen", "admin", "owner", "fo_staff", "reception"].includes(r),
+  );
+  if (!canOperateKitchen) {
+    throw new Error("Only Kitchen or Operations staff can reject KOT tickets.");
+  }
+  const cleanReason = input.reason.trim();
+  if (cleanReason.length < 2) {
+    throw new Error("Please provide a rejection reason (e.g. Items Out of Stock).");
+  }
+
+  const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+  const { data: kotRow, error: kotErr } = await client
+    .from("food_order_kots")
+    .select("*")
+    .eq("id", input.kotId)
+    .single();
+  if (kotErr || !kotRow) throw new Error("KOT ticket not found.");
+  const kot = kotRow as FoodOrderKotRow;
+
+  if (
+    input.callerRoles.includes("kitchen") &&
+    !canAccessFrontdeskData(input.callerRoles) &&
+    input.assignedKitchenId &&
+    input.assignedKitchenId !== kot.kitchen_id
+  ) {
+    throw new Error("Forbidden: You can only reject tickets for your assigned kitchen.");
+  }
+  if (kot.status === "delivered" || kot.status === "cancelled") {
+    throw new Error(`Cannot reject ticket once it is ${kot.status}.`);
+  }
+
+  const [{ data: orderRow, error: oErr }, { data: siblingKots }] = await Promise.all([
+    client.from("food_orders").select("*").eq("id", kot.order_id).single(),
+    client.from("food_order_kots").select("*").eq("order_id", kot.order_id).neq("id", kot.id),
+  ]);
+  if (oErr || !orderRow) throw new Error("Parent food order not found.");
+  const order = orderRow as FoodOrderRow;
+
+  const activeSiblings = ((siblingKots ?? []) as FoodOrderKotRow[]).filter((k) => k.status !== "cancelled");
+  const nowIso = new Date().toISOString();
+  const actor = input.actorName?.trim() || "Kitchen";
+
+  if (activeSiblings.length === 0) {
+    // Single-KOT (or last active KOT) — cancel whole order + reverse folio charge
+    const rolledBackChargeId = order.folio_charge_id ?? null;
+    if (rolledBackChargeId) {
+      const { error: delErr } = await client.from("booking_charges").delete().eq("id", rolledBackChargeId);
+      if (delErr) throw new Error(delErr.message);
+    }
+
+    const { data: updKot, error: ukErr } = await client
+      .from("food_order_kots")
+      .update({ status: "cancelled", updated_at: nowIso })
+      .eq("id", kot.id)
+      .select()
+      .single();
+    if (ukErr) throw new Error(ukErr.message);
+
+    const rejectNote = `Rejected by Kitchen (${actor}): ${cleanReason}`;
+    const updatedNotes = [order.notes?.trim(), rejectNote].filter(Boolean).join(" · ");
+    const { data: updOrder, error: uoErr } = await client
+      .from("food_orders")
+      .update({
+        status: "cancelled",
+        folio_charge_id: null,
+        folio_posted_at: null,
+        notes: updatedNotes,
+        updated_at: nowIso,
+      })
+      .eq("id", order.id)
+      .select()
+      .single();
+    if (uoErr) throw new Error(uoErr.message);
+
+    if (order.booking_id) {
+      try {
+        await client.from("booking_activities").insert({
+          booking_id: order.booking_id,
+          actor_name: actor,
+          actor_role: "kitchen",
+          action: "booking_updated",
+          notes: `Food Order ${order.order_reference} rejected by Kitchen: ${cleanReason}.${rolledBackChargeId ? " Folio charge reversed." : ""}`,
+          metadata: { food_order_id: order.id, kot_id: kot.id, rolled_back_charge_id: rolledBackChargeId },
+        });
+      } catch {}
+    }
+
+    try {
+      await client.from("notifications").insert({
+        type: "food_order_cancelled",
+        title: `Kitchen Rejected · #${order.order_reference}${order.room_number ? ` (Room ${order.room_number})` : ""}`,
+        body: `Food Order ${order.order_reference} rejected by Kitchen: ${cleanReason}.${rolledBackChargeId ? " Folio charge reversed." : ""}`,
+        entity_type: "food_order",
+        entity_id: order.id,
+        entity_reference: order.order_reference,
+        priority: "high",
+        audience_role: "operations",
+        property_id: order.property_id,
+        status: "unread",
+        metadata: {
+          order_id: order.id,
+          order_reference: order.order_reference,
+          kot_id: kot.id,
+          rolled_back_charge_id: rolledBackChargeId,
+        },
+      });
+    } catch {}
+
+    return {
+      kot: (updKot as FoodOrderKotRow) ?? { ...kot, status: "cancelled" },
+      order: (updOrder as FoodOrderRow) ?? { ...order, status: "cancelled", folio_charge_id: null },
+      rolledBackChargeId,
+      cancelledWholeOrder: true,
+    };
+  }
+
+  // Multi-KOT order where other kitchens still have active items: cancel this KOT and recalculate parent total
+  const otherGuestSubtotal = activeSiblings.reduce((s, k) => s + (Number(k.guest_subtotal) || 0), 0);
+  const foodTaxRate = Number(order.tax_rate) || applyTaxes(100, DEFAULT_FOOD_GST_PERCENT / 100, false).taxRate;
+  const orderPricing = applyTaxes(Math.round(otherGuestSubtotal), foodTaxRate, false);
+
+  const { data: updKot, error: ukErr } = await client
+    .from("food_order_kots")
+    .update({ status: "cancelled", vendor_subtotal: 0, vendor_tax: 0, vendor_total: 0, guest_subtotal: 0, updated_at: nowIso })
+    .eq("id", kot.id)
+    .select()
+    .single();
+  if (ukErr) throw new Error(ukErr.message);
+
+  const { data: updOrder, error: uoErr } = await client
+    .from("food_orders")
+    .update({ subtotal: orderPricing.subtotal, taxes: orderPricing.taxes, total: orderPricing.total, updated_at: nowIso })
+    .eq("id", order.id)
+    .select()
+    .single();
+  if (uoErr) throw new Error(uoErr.message);
+
+  if (order.folio_charge_id) {
+    await client
+      .from("booking_charges")
+      .update({
+        unit_price: orderPricing.total,
+        amount: orderPricing.total,
+        taxable_amount: orderPricing.subtotal,
+        tax_amount: orderPricing.taxes,
+        notes: `SAC ${FOOD_SAC_CODE} · Order #${order.order_reference} (Adjusted after kitchen rejection: ${cleanReason})`,
+      })
+      .eq("id", order.folio_charge_id);
+  }
+
+  try {
+    await client.from("notifications").insert({
+      type: "food_order_cancelled",
+      title: `Partial Kitchen Rejection · #${kot.kot_reference}`,
+      body: `KOT ${kot.kot_reference} (Order ${order.order_reference}) rejected by Kitchen: ${cleanReason}. Remaining order total synced to ₹${Math.round(orderPricing.total)}.`,
+      entity_type: "food_order",
+      entity_id: order.id,
+      entity_reference: order.order_reference,
+      priority: "high",
+      audience_role: "operations",
+      property_id: order.property_id,
+      status: "unread",
+      metadata: { order_id: order.id, kot_id: kot.id },
+    });
+  } catch {}
+
+  return {
+    kot: (updKot as FoodOrderKotRow) ?? { ...kot, status: "cancelled" },
+    order: (updOrder as FoodOrderRow) ?? order,
+    rolledBackChargeId: null,
+    cancelledWholeOrder: false,
   };
 }

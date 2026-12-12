@@ -43,12 +43,18 @@ import { refreshAfterBookingMutation } from "@/lib/booking-pricing-sync";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
+type AssignedRoomSlot = {
+  itemId: string;
+  roomNumber: string;
+};
+
 type CheckedInBookingOption = {
   id: string;
   booking_reference: string;
   guest_name: string;
   phone: string;
   room_number: string | null;
+  rooms: AssignedRoomSlot[];
   status: string;
 };
 
@@ -86,6 +92,7 @@ export function ReceptionFoodOrderDialog({
   const [guestName, setGuestName] = useState("");
   const [phone, setPhone] = useState("");
   const [roomNumber, setRoomNumber] = useState("");
+  const [selectedItemId, setSelectedItemId] = useState<string>("");
   const [dishSearch, setDishSearch] = useState("");
   const [notes, setNotes] = useState("");
   const [cart, setCart] = useState<Record<string, { item: MenuItemRow; qty: number; notes?: string }>>({});
@@ -113,35 +120,42 @@ export function ReceptionFoodOrderDialog({
           .from("bookings" as any)
           .select("id,booking_reference,guest_name,phone,status")
           .eq("property_id", propertyId)
-          .in("status", ["Checked-In", "Confirmed"])
+          .in("status", ["Checked-In", "Confirmed", "Advance Paid", "Full Paid"])
           .is("deleted_at", null)
           .order("check_in", { ascending: false })
           .limit(60),
         supabase
           .from("booking_items" as any)
-          .select("booking_id,assigned_room_id,item_status")
-          .in("item_status", ["Checked-In", "Confirmed"]),
+          .select("id,booking_id,assigned_room_id,item_status")
+          .in("item_status", ["Checked-In", "Confirmed", "Advance Paid", "Full Paid", "Pending"]),
         supabase.from("rooms" as any).select("id,room_number").eq("property_id", propertyId),
       ]);
       const roomById = new Map<string, string>(
         ((roomRows ?? []) as any[]).map((r) => [r.id, String(r.room_number)]),
       );
-      const roomByBooking = new Map<string, string>();
+      const roomsByBooking = new Map<string, AssignedRoomSlot[]>();
       for (const it of (itemRows ?? []) as any[]) {
         if (!it.assigned_room_id) continue;
         const rn = roomById.get(it.assigned_room_id);
-        if (rn && !roomByBooking.has(it.booking_id)) {
-          roomByBooking.set(it.booking_id, rn);
+        if (!rn) continue;
+        const list = roomsByBooking.get(it.booking_id) ?? [];
+        if (!list.some((x) => x.itemId === it.id)) {
+          list.push({ itemId: it.id, roomNumber: rn });
+          roomsByBooking.set(it.booking_id, list);
         }
       }
-      return ((bkRows ?? []) as any[]).map((b) => ({
-        id: b.id,
-        booking_reference: b.booking_reference ?? b.id.slice(0, 8),
-        guest_name: b.guest_name ?? "Guest",
-        phone: b.phone ?? "",
-        room_number: roomByBooking.get(b.id) ?? null,
-        status: b.status,
-      }));
+      return ((bkRows ?? []) as any[]).map((b) => {
+        const rooms = roomsByBooking.get(b.id) ?? [];
+        return {
+          id: b.id,
+          booking_reference: b.booking_reference ?? b.id.slice(0, 8),
+          guest_name: b.guest_name ?? "Guest",
+          phone: b.phone ?? "",
+          room_number: rooms[0]?.roomNumber ?? null,
+          rooms,
+          status: b.status,
+        };
+      });
     },
   });
 
@@ -165,9 +179,10 @@ export function ReceptionFoodOrderDialog({
     const q = bookingSearch.trim().toLowerCase();
     const list = bookingsQ.data ?? [];
     if (!q) return list;
-    return list.filter((b) =>
-      `${b.room_number ?? ""} ${b.guest_name} ${b.booking_reference} ${b.phone}`.toLowerCase().includes(q),
-    );
+    return list.filter((b) => {
+      const allRooms = b.rooms.map((r) => r.roomNumber).join(" ");
+      return `${b.room_number ?? ""} ${allRooms} ${b.guest_name} ${b.booking_reference} ${b.phone}`.toLowerCase().includes(q);
+    });
   }, [bookingsQ.data, bookingSearch]);
 
   const selectedBooking = useMemo(
@@ -191,7 +206,11 @@ export function ReceptionFoodOrderDialog({
     if (!isWalkIn && selectedBooking) {
       setGuestName(selectedBooking.guest_name);
       setPhone(selectedBooking.phone);
-      setRoomNumber(selectedBooking.room_number ?? "");
+      const firstSlot = selectedBooking.rooms[0] ?? null;
+      setRoomNumber(firstSlot?.roomNumber ?? selectedBooking.room_number ?? "");
+      setSelectedItemId(firstSlot?.itemId ?? "");
+    } else if (isWalkIn) {
+      setSelectedItemId("");
     }
   }, [isWalkIn, selectedBooking]);
 
@@ -260,6 +279,8 @@ export function ReceptionFoodOrderDialog({
           phone: cleanPhone,
           room_number: isWalkIn ? null : (roomNumber.trim() || null),
           booking_reference: !isWalkIn && selectedBooking ? selectedBooking.booking_reference : null,
+          booking_item_id: !isWalkIn && selectedItemId ? selectedItemId : null,
+          walk_in: isWalkIn,
           notes: notes.trim() || null,
           source: "reception",
           items: cartLines.map((c) => ({
@@ -497,12 +518,46 @@ export function ReceptionFoodOrderDialog({
                     className="w-full rounded-md border border-border bg-input/60 px-2.5 py-2 text-xs"
                   >
                     <option value="">Select active room / guest booking…</option>
-                    {filteredBookings.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.room_number ? `Room ${b.room_number}` : "Unassigned"} · {b.guest_name} ({b.booking_reference} · {b.status})
-                      </option>
-                    ))}
+                    {filteredBookings.map((b) => {
+                      const roomLabel = b.rooms.length > 1
+                        ? `Rooms ${b.rooms.map((r) => r.roomNumber).join(", ")}`
+                        : b.room_number
+                          ? `Room ${b.room_number}`
+                          : "Unassigned";
+                      return (
+                        <option key={b.id} value={b.id}>
+                          {roomLabel} · {b.guest_name} ({b.booking_reference} · {b.status})
+                        </option>
+                      );
+                    })}
                   </select>
+                  {selectedBooking && selectedBooking.rooms.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <span className="text-[10px] uppercase tracking-wider text-muted-foreground mr-1">
+                        Charge to Room:
+                      </span>
+                      {selectedBooking.rooms.map((slot) => {
+                        const active = selectedItemId === slot.itemId;
+                        return (
+                          <button
+                            key={slot.itemId}
+                            type="button"
+                            onClick={() => {
+                              setSelectedItemId(slot.itemId);
+                              setRoomNumber(slot.roomNumber);
+                            }}
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium border transition ${
+                              active
+                                ? "border-gold bg-gold/15 text-gold"
+                                : "border-border bg-background/60 text-muted-foreground hover:text-foreground"
+                            }`}
+                          >
+                            Room {slot.roomNumber}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
 
