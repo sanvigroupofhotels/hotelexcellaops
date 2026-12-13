@@ -484,6 +484,13 @@
       "when": 1797100000015,
       "tag": "0068_super_admin_universal_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1797143228504,
+      "tag": "0069_safe_super_admin_profile_guard",
+      "breakpoints": true
     }
   ]
 }
