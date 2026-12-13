@@ -2274,8 +2274,13 @@ function BookingCard({ b, items = [], balance, chargesTotal = 0, charges = [], h
   return (
     <div className="luxe-card rounded-2xl p-4 md:p-8 relative overflow-hidden print:border-0 print:shadow-none print:bg-white print:text-black">
       <div className="absolute -right-32 -top-32 h-80 w-80 rounded-full bg-gold/5 blur-3xl pointer-events-none print:hidden" />
+      {headerActions && (
+        <div className="absolute top-3 right-3 z-20 print:hidden">
+          {headerActions}
+        </div>
+      )}
 
-      <div className="relative flex flex-col md:flex-row md:items-center md:justify-between gap-2 pb-3 border-b border-border">
+      <div className="relative flex flex-col md:flex-row md:items-center md:justify-between gap-2 pb-3 border-b border-border pr-10">
         <div className="flex items-center gap-3">
           <div className="h-11 min-w-11 max-w-[130px] px-1 shrink-0 rounded-md gold-gradient flex items-center justify-center overflow-hidden">
             {branding.logo_url && !logoFailed ? (
@@ -2296,12 +2301,9 @@ function BookingCard({ b, items = [], balance, chargesTotal = 0, charges = [], h
             </div>
           </div>
         </div>
-        <div className="flex items-start gap-2.5">
-          <div className="text-left md:text-right text-sm leading-tight">
-            <div><span className="text-muted-foreground">Booking ID:</span> <span className="font-medium">{b.booking_reference}</span></div>
-            <div className="text-xs text-muted-foreground">Created: {new Date(b.created_at).toLocaleDateString("en-IN")}</div>
-          </div>
-          {headerActions}
+        <div className="text-left md:text-right text-sm leading-tight">
+          <div><span className="text-muted-foreground">Booking ID:</span> <span className="font-medium">{b.booking_reference}</span></div>
+          <div className="text-xs text-muted-foreground">Created: {new Date(b.created_at).toLocaleDateString("en-IN")}</div>
         </div>
       </div>
 

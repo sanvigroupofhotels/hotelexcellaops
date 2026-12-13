@@ -352,13 +352,15 @@ function GuestPortal() {
         </header>
 
         <div className="luxe-card rounded-xl p-5">
-          <div className="text-xs uppercase tracking-wider text-gold mb-1">{propertyName} · Booking · {b.reference}</div>
-          <h1 className="font-display text-2xl mb-3">Welcome, {b.guestName}</h1>
-          <div className="grid grid-cols-2 gap-3 text-sm">
-            <StayField label="Check-In" date={b.checkIn} time={b.checkInTime} />
-            <StayField label="Check-Out" date={b.checkOut} time={b.checkOutTime} />
-            <Field label={b.roomType.includes(",") || b.roomType.includes("×") ? "Rooms" : "Room"} value={b.roomType} />
-            <Field label="Guests" value={formatGuestParty(b)} />
+          <div className="text-center">
+            <div className="text-xs uppercase tracking-wider text-gold mb-1">{propertyName} · Booking · {b.reference}</div>
+            <h1 className="font-display text-2xl mb-4">Welcome, {b.guestName}</h1>
+            <div className="grid grid-cols-2 gap-3 text-sm justify-items-center mb-1">
+              <StayField label="Check-In" date={b.checkIn} time={b.checkInTime} />
+              <StayField label="Check-Out" date={b.checkOut} time={b.checkOutTime} />
+              <Field label={b.roomType.includes(",") || b.roomType.includes("×") ? "Rooms" : "Room"} value={b.roomType} />
+              <Field label="Guests" value={formatGuestParty(b)} />
+            </div>
           </div>
           <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-border/60 bg-background/40 p-2.5 text-center">
             <div>

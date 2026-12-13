@@ -120,24 +120,24 @@ export function InHouseChargesSection({
 
   return (
     <div className="luxe-card rounded-xl p-5 space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Receipt className="h-4 w-4 text-gold" />
           <h3 className="font-display text-base">In-House Charges</h3>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ml-auto grid grid-cols-2 gap-2 shrink-0 w-full sm:w-auto sm:min-w-[260px]">
           <button
             type="button"
             onClick={() => setFoodModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-gold/50 bg-gold-soft px-3 py-1.5 text-xs font-medium text-gold hover:bg-gold/20"
+            className="inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-gold/50 bg-gold-soft px-3 text-xs font-medium text-gold hover:bg-gold/20"
           >
-            <UtensilsCrossed className="h-3.5 w-3.5" /> + Order Food
+            <UtensilsCrossed className="h-3.5 w-3.5 shrink-0" /> Order Food
           </button>
           <button
             onClick={() => { setEditing(null); setDefaultItemId(null); setOpenForm(true); }}
-            className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-3 py-1.5 text-xs font-medium text-charcoal"
+            className="inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md gold-gradient px-3 text-xs font-medium text-charcoal"
           >
-            <Plus className="h-3.5 w-3.5" /> Add Charge
+            <Plus className="h-3.5 w-3.5 shrink-0" /> Add Charge
           </button>
         </div>
       </div>
