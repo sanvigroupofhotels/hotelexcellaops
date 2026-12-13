@@ -58,4 +58,26 @@ describe("UI Polish & Responsive Layout Guardrails", () => {
     expect(copilotSrc).toContain("h-9 w-9 p-2");
     expect(copilotSrc).toContain("h-9 text-xs px-2.5");
   });
+
+  it("keeps Finance routes responsive across phone, tablet, and desktop viewports", () => {
+    const shell = read("src/routes/_authenticated/finance.tsx");
+    expect(shell).toContain("shortLabel");
+    expect(shell).toContain("flex-1 sm:flex-initial");
+    expect(shell).toContain("min-h-9");
+
+    for (const file of [
+      "src/routes/_authenticated/finance.tax-summary.tsx",
+      "src/routes/_authenticated/finance.expenses.tsx",
+      "src/routes/_authenticated/finance.pnl.tsx",
+    ]) {
+      const src = read(file);
+      expect(src).toContain("pb-28");
+      expect(src).toContain("md:hidden");
+      expect(src).toContain("hidden md:block overflow-x-auto");
+    }
+
+    expect(read("src/routes/_authenticated/finance.expenses.tsx")).toContain("h-9 w-9 inline-flex items-center justify-center rounded-md border border-border");
+    expect(read("src/routes/_authenticated/finance.tax-summary.tsx")).toContain("grid grid-cols-2 sm:inline-flex w-full sm:w-auto");
+    expect(read("src/routes/_authenticated/finance.pnl.tsx")).toContain("grid grid-cols-2 sm:inline-flex rounded-md border border-border");
+  });
 });

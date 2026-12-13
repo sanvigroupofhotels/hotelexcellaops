@@ -180,8 +180,8 @@ function FinanceExpensesPage() {
         title="Expense Ledger & Cashbook Sync"
         subtitle="Record purchase bills, claim ITC, and import Cash Book expenses without double-counting"
       />
-      <div className="px-4 md:px-8 py-6 space-y-5 max-w-[1600px]">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="px-3 sm:px-4 md:px-8 py-4 md:py-6 pb-28 md:pb-8 space-y-4 md:space-y-5 max-w-[1600px]">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
           <MetricCard label="Total Expenses" value={metrics.total} tone="gold" />
           <MetricCard label="Taxable Base" value={metrics.base} />
           <MetricCard label="Eligible ITC" value={metrics.eligibleItc} tone="success" />
@@ -194,8 +194,8 @@ function FinanceExpensesPage() {
         </div>
 
         {/* Filters & Actions */}
-        <div className="luxe-card rounded-xl p-4 flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-wrap items-end gap-2">
+        <div className="luxe-card rounded-xl p-3.5 sm:p-4 space-y-3">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-end gap-2.5">
             <label className="block space-y-1">
               <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
                 From
@@ -204,7 +204,7 @@ function FinanceExpensesPage() {
                 type="date"
                 value={from}
                 onChange={(e) => setFrom(e.target.value)}
-                className="bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-sm"
+                className="w-full sm:w-auto bg-input/60 border border-border rounded-md px-2.5 py-2 text-sm min-h-10"
               />
             </label>
             <label className="block space-y-1">
@@ -215,7 +215,7 @@ function FinanceExpensesPage() {
                 type="date"
                 value={to}
                 onChange={(e) => setTo(e.target.value)}
-                className="bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-sm"
+                className="w-full sm:w-auto bg-input/60 border border-border rounded-md px-2.5 py-2 text-sm min-h-10"
               />
             </label>
             <label className="block space-y-1">
@@ -225,7 +225,7 @@ function FinanceExpensesPage() {
               <select
                 value={modeFilter}
                 onChange={(e) => setModeFilter(e.target.value)}
-                className="bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-sm"
+                className="w-full sm:w-auto bg-input/60 border border-border rounded-md px-2.5 py-2 text-sm min-h-10"
               >
                 <option value="All">All Modes</option>
                 {PAYMENT_MODES.map((m) => (
@@ -242,7 +242,7 @@ function FinanceExpensesPage() {
               <select
                 value={headFilter}
                 onChange={(e) => setHeadFilter(e.target.value)}
-                className="bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-sm"
+                className="w-full sm:w-auto bg-input/60 border border-border rounded-md px-2.5 py-2 text-sm min-h-10"
               >
                 <option value="All">All ITR Heads</option>
                 {ITR_EXPENSE_HEADS.map((h) => (
@@ -252,32 +252,34 @@ function FinanceExpensesPage() {
                 ))}
               </select>
             </label>
-            <div className="relative">
+            <div className="relative col-span-2 sm:flex-1 sm:min-w-[200px] sm:max-w-xs">
               <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search vendor, GSTIN, invoice…"
-                className="pl-8 w-52"
+                className="pl-8 w-full min-h-10"
               />
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={handleExportCsv}>
-              <Download className="h-3.5 w-3.5 mr-1.5" /> Export CSV
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 pt-2 border-t border-border/50">
+            <Button variant="outline" size="sm" onClick={handleExportCsv} className="min-h-9">
+              <Download className="h-3.5 w-3.5 mr-1.5 shrink-0" /> Export CSV
             </Button>
             {canManage && (
               <>
-                <Button variant="outline" size="sm" onClick={() => setSyncOpen(true)}>
-                  <RefreshCw className="h-3.5 w-3.5 mr-1.5" /> Import from Cashbook
+                <Button variant="outline" size="sm" onClick={() => setSyncOpen(true)} className="min-h-9">
+                  <RefreshCw className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                  <span className="sm:hidden">Cashbook Sync</span>
+                  <span className="hidden sm:inline">Import from Cashbook</span>
                 </Button>
                 <Button
                   size="sm"
-                  className="gold-gradient text-charcoal"
+                  className="col-span-2 sm:col-span-1 min-h-9 gold-gradient text-charcoal sm:ml-auto"
                   onClick={() => setAddOpen(true)}
                 >
-                  <Plus className="h-3.5 w-3.5 mr-1.5" /> Add Expense
+                  <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" /> Add Expense
                 </Button>
               </>
             )}
@@ -297,8 +299,8 @@ function FinanceExpensesPage() {
           </div>
         )}
 
-        {/* Expenses Table */}
-        <section className="luxe-card rounded-xl p-4">
+        {/* Expenses Table / Mobile Cards */}
+        <section className="luxe-card rounded-xl p-3 sm:p-4">
           {expensesQuery.isLoading ? (
             <div className="py-12 flex justify-center">
               <Loader2 className="h-6 w-6 animate-spin text-gold" />
@@ -308,8 +310,133 @@ function FinanceExpensesPage() {
               No finance expenses recorded in this date range.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-xs">
+            <>
+              {/* Phone / Compact Tablet Stacked Card List */}
+              <div className="md:hidden space-y-2.5">
+                {filtered.map((exp: FinanceExpenseRow) => {
+                  const cashRisk = isCashSection40A3Risk(exp.payment_mode, exp.total_amount);
+                  const taxTotal =
+                    Number(exp.cgst_amount || 0) +
+                    Number(exp.sgst_amount || 0) +
+                    Number(exp.igst_amount || 0);
+                  return (
+                    <div
+                      key={exp.id}
+                      className={cn(
+                        "rounded-xl border border-border/70 bg-background/40 p-3 text-xs space-y-2",
+                        cashRisk && "border-amber-500/50 bg-amber-500/15 border-l-4 border-l-amber-500",
+                      )}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-sm truncate">
+                            {exp.vendor_name || exp.category_name || "Expense"}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            {exp.expense_date} · {exp.payment_mode}
+                          </div>
+                          {exp.vendor_gstin && (
+                            <div className="text-[10px] font-mono text-muted-foreground">
+                              {exp.vendor_gstin}
+                            </div>
+                          )}
+                        </div>
+                        <div className="text-right shrink-0 tabular-nums">
+                          <div className="font-semibold text-sm text-gold">
+                            {inr(exp.total_amount)}
+                          </div>
+                          <div className="text-[10px] text-muted-foreground">
+                            Base {inr(exp.base_amount)}
+                            {taxTotal > 0 ? ` · GST ${inr(taxTotal)}` : ""}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-[11px] text-muted-foreground space-y-0.5">
+                        <div>
+                          <span className="text-foreground">{exp.itr_head}</span> · {exp.category_name}
+                        </div>
+                        {(exp.description || exp.invoice_number) && (
+                          <div className="truncate">
+                            {exp.description || ""}
+                            {exp.description && exp.invoice_number ? " · " : ""}
+                            {exp.invoice_number ? <span className="font-mono">Inv: {exp.invoice_number}</span> : ""}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-border/50">
+                        <div className="flex flex-wrap gap-1">
+                          {exp.itc_eligible && (
+                            <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-400">
+                              ITC
+                            </span>
+                          )}
+                          {exp.is_rcm && (
+                            <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-400">
+                              RCM
+                            </span>
+                          )}
+                          {exp.is_capex && (
+                            <span className="rounded border border-gold/40 bg-gold-soft/30 px-1.5 py-0.5 text-[10px] text-gold">
+                              Capex
+                            </span>
+                          )}
+                          {exp.source_cash_tx_id && (
+                            <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              Cashbook
+                            </span>
+                          )}
+                          {cashRisk && (
+                            <span className="rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-300">
+                              40A(3)
+                            </span>
+                          )}
+                        </div>
+                        <div className="inline-flex items-center gap-1">
+                          {exp.attachment_path && (
+                            <button
+                              type="button"
+                              onClick={() => void openAttachment(exp.attachment_path)}
+                              className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-gold"
+                              title="View Attachment"
+                              aria-label="View attachment"
+                            >
+                              <Paperclip className="h-4 w-4" />
+                            </button>
+                          )}
+                          {canManage && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setEditingExpense(exp)}
+                                className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground hover:text-gold"
+                                title="Edit Expense"
+                                aria-label={`Edit expense ${exp.vendor_name || exp.category_name}`}
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteMutation.mutate(exp.id)}
+                                className="h-9 w-9 inline-flex items-center justify-center rounded-md border border-border hover:bg-muted text-muted-foreground hover:text-destructive"
+                                title="Remove Expense"
+                                aria-label="Remove expense"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop / Tablet Landscape Table */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-xs">
                 <thead>
                   <tr className="border-b border-border text-muted-foreground text-left">
                     <th className="py-2 pr-3">Date</th>
@@ -438,7 +565,8 @@ function FinanceExpensesPage() {
                   })}
                 </tbody>
               </table>
-            </div>
+              </div>
+            </>
           )}
         </section>
       </div>
