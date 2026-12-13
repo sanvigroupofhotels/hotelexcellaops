@@ -20,34 +20,34 @@ import {
 import { roomTourUrlForCategory } from "@/lib/whatsapp-pitch";
 
 const PHOTOS = {
-  heroLobby: "https://tryjuice.ai/api/photos/9acdd4ef-1c1b-4cf6-9908-262e9ee9da01/0.jpg",
-  oakRoom: "https://tryjuice.ai/api/photos/9acdd4ef-1c1b-4cf6-9908-262e9ee9da01/3.jpg",
-  mappleRoom: "https://tryjuice.ai/api/photos/9acdd4ef-1c1b-4cf6-9908-262e9ee9da01/4.jpg",
-  staircase: "https://tryjuice.ai/api/photos/9acdd4ef-1c1b-4cf6-9908-262e9ee9da01/5.jpg",
+  heroLobby: "/og-stay-preview.jpg",
+  oakRoom: "/images/hotel-excella/oak-room.jpg",
+  mappleRoom: "/images/hotel-excella/mapple-room.jpg",
+  staircase: "/images/hotel-excella/room-interior.jpg",
   gallery: [
     {
-      src: "https://tryjuice.ai/api/photos/9acdd4ef-1c1b-4cf6-9908-262e9ee9da01/7.jpg",
-      alt: "Warmly lit dining tables with fresh accents",
+      src: "/images/hotel-excella/room-classic.jpg",
+      alt: "Hotel Excella guest room with crisp white linens and warm lighting",
     },
     {
-      src: "https://tryjuice.ai/api/photos/9acdd4ef-1c1b-4cf6-9908-262e9ee9da01/8.jpg",
-      alt: "Marble lobby and reception desk",
+      src: "/images/hotel-excella/room-amenities.jpg",
+      alt: "Hotel Excella room with split AC, smart TV, electric kettle and mini fridge",
     },
     {
-      src: "https://tryjuice.ai/api/photos/9acdd4ef-1c1b-4cf6-9908-262e9ee9da01/9.jpg",
-      alt: "Modern curved exterior facade with palms",
+      src: "/images/hotel-excella/room-wardrobe.jpg",
+      alt: "Hotel Excella room wardrobe, tea station and full-length mirror",
     },
     {
-      src: "https://tryjuice.ai/api/photos/9acdd4ef-1c1b-4cf6-9908-262e9ee9da01/10.jpg",
-      alt: "Quiet landscaped entrance in daylight",
+      src: "/images/hotel-excella/bathroom-vanity.jpg",
+      alt: "Hotel Excella modern dark-tile bathroom with vessel sink and glass partition",
     },
     {
-      src: "https://tryjuice.ai/api/photos/9acdd4ef-1c1b-4cf6-9908-262e9ee9da01/11.jpg",
-      alt: "Multi-storey hotel facade framed by greenery",
+      src: "/images/hotel-excella/bathroom-shower.jpg",
+      alt: "Hotel Excella sanitized bathroom with glass shower enclosure and rain shower",
     },
     {
-      src: "https://tryjuice.ai/api/photos/9acdd4ef-1c1b-4cf6-9908-262e9ee9da01/12.jpg",
-      alt: "Guest lounge with navy sofa and tall windows",
+      src: "/og-stay-preview.jpg",
+      alt: "Hotel Excella modern wood-and-black exterior facade in Visakhapatnam",
     },
   ],
 } as const;
@@ -161,13 +161,13 @@ export function RoomsShowcaseSection({
         <div className="mt-10 grid grid-cols-1 md:grid-cols-2 gap-8">
           {rooms.map((r) => (
             <article key={r.name} className="rounded-2xl border border-[#eae6df] bg-white p-4 md:p-5 shadow-sm flex flex-col">
-              <div className="aspect-[3/2] w-full overflow-hidden rounded-xl bg-[#ddd8d0]">
+              <div className="aspect-[4/3] w-full overflow-hidden rounded-xl bg-[#ddd8d0]">
                 <img
                   src={r.image}
                   alt={r.name}
                   loading="lazy"
                   decoding="async"
-                  className="h-full w-full object-cover transition-transform duration-500 hover:scale-[1.03]"
+                  className="h-full w-full object-cover object-[50%_62%] transition-transform duration-500 hover:scale-[1.03]"
                 />
               </div>
               <div className="p-2 md:p-3 flex-1 flex flex-col">
@@ -285,13 +285,13 @@ export function ExploreVizagSection({ isDefaultProperty }: { isDefaultProperty: 
           </a>
         </div>
         <div className="lg:col-span-6">
-          <div className="aspect-[4/3] overflow-hidden rounded-2xl bg-[#ddd8d0] border border-[#eae6df]">
+          <div className="aspect-[4/5] max-w-md mx-auto overflow-hidden rounded-2xl bg-[#ddd8d0] border border-[#eae6df]">
             <img
               src={PHOTOS.staircase}
-              alt="Hotel Excella stone staircase bathed in warm light"
+              alt="Hotel Excella modern room interior with AC and smart TV"
               loading="lazy"
               decoding="async"
-              className="h-full w-full object-cover"
+              className="h-full w-full object-cover object-center"
             />
           </div>
         </div>
@@ -317,13 +317,13 @@ export function CuratedGallerySection({ isDefaultProperty }: { isDefaultProperty
 
         <div className="grid grid-cols-2 md:grid-cols-3 gap-3 md:gap-5">
           {PHOTOS.gallery.map((g) => (
-            <div key={g.src} className="aspect-[3/2] overflow-hidden rounded-xl bg-[#e6e1da] border border-[#eae6df]">
+            <div key={g.src} className="aspect-[3/4] overflow-hidden rounded-xl bg-[#e6e1da] border border-[#eae6df]">
               <img
                 src={g.src}
                 alt={g.alt}
                 loading="lazy"
                 decoding="async"
-                className="h-full w-full object-cover transition-transform duration-500 hover:scale-[1.03]"
+                className="h-full w-full object-cover object-center transition-transform duration-500 hover:scale-[1.03]"
               />
             </div>
           ))}
