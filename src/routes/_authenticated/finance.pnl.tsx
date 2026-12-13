@@ -91,10 +91,10 @@ function FinancePnlPage() {
         title="Annual P&L & ITR Schedule"
         subtitle="CA-ready Profit & Loss, Capex, and Sec 40A(3) compliance by property PAN or Consolidated Group"
       />
-      <div className="px-4 md:px-8 py-6 space-y-5 max-w-[1600px]">
+      <div className="px-3 sm:px-4 md:px-8 py-4 md:py-6 pb-28 md:pb-8 space-y-4 md:space-y-5 max-w-[1600px]">
         {/* Controls */}
-        <div className="luxe-card rounded-xl p-4 flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-wrap items-end gap-3">
+        <div className="luxe-card rounded-xl p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
+          <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-end gap-3">
             <label className="block space-y-1">
               <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
                 Financial Year
@@ -103,7 +103,7 @@ function FinancePnlPage() {
                 aria-label="Financial Year"
                 value={fyStartYear}
                 onChange={(e) => setFyStartYear(Number(e.target.value))}
-                className="bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+                className="w-full sm:w-auto bg-input/60 border border-border rounded-md px-3 py-2 text-sm min-h-10"
               >
                 {fyOptions.map((opt) => (
                   <option key={opt.year} value={opt.year}>
@@ -118,30 +118,34 @@ function FinancePnlPage() {
                 <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
                   Entity PAN Mode
                 </span>
-                <div className="inline-flex rounded-md border border-border overflow-hidden">
+                <div className="grid grid-cols-2 sm:inline-flex rounded-md border border-border overflow-hidden w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => setScope("single")}
                     className={cn(
-                      "inline-flex items-center gap-1.5 px-3 py-2 text-xs transition",
+                      "inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-10 text-xs transition",
                       scope === "single"
                         ? "bg-gold text-charcoal font-medium"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    <Building2 className="h-3.5 w-3.5" /> Per-Property / Per-PAN
+                    <Building2 className="h-3.5 w-3.5 shrink-0" />
+                    <span className="sm:hidden">Per-PAN</span>
+                    <span className="hidden sm:inline">Per-Property / Per-PAN</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setScope("consolidated")}
                     className={cn(
-                      "inline-flex items-center gap-1.5 px-3 py-2 text-xs transition",
+                      "inline-flex items-center justify-center gap-1.5 px-3 py-2 min-h-10 text-xs transition",
                       scope === "consolidated"
                         ? "bg-gold text-charcoal font-medium"
                         : "text-muted-foreground hover:text-foreground",
                     )}
                   >
-                    <Layers className="h-3.5 w-3.5" /> Consolidated Group View
+                    <Layers className="h-3.5 w-3.5 shrink-0" />
+                    <span className="sm:hidden">Group View</span>
+                    <span className="hidden sm:inline">Consolidated Group View</span>
                   </button>
                 </div>
               </div>
@@ -157,7 +161,7 @@ function FinancePnlPage() {
                   value={selectedPropertyId}
                   disabled={!canSwitchProperty}
                   onChange={(e) => setSelectedPropertyId(e.target.value)}
-                  className="bg-input/60 border border-border rounded-md px-3 py-2 text-sm min-w-[220px]"
+                  className="w-full sm:w-auto sm:min-w-[220px] bg-input/60 border border-border rounded-md px-3 py-2 text-sm min-h-10"
                 >
                   {properties.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -169,7 +173,13 @@ function FinancePnlPage() {
             )}
           </div>
 
-          <Button variant="outline" size="sm" onClick={handleExportCsv} disabled={!report}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleExportCsv}
+            disabled={!report}
+            className="w-full sm:w-auto min-h-9"
+          >
             <Download className="h-3.5 w-3.5 mr-1.5" /> Export CA P&amp;L CSV
           </Button>
         </div>
@@ -208,11 +218,30 @@ function FinancePnlPage() {
 
             {/* Dual-PAN & Consolidated Property Breakdown */}
             <div className="grid gap-4 lg:grid-cols-2">
-              <section className="luxe-card rounded-xl p-5 space-y-3">
+              <section className="luxe-card rounded-xl p-4 sm:p-5 space-y-3">
                 <h3 className="font-display text-lg">
                   {scope === "consolidated" ? "Per-PAN Tax Grouping" : "Active Entity PAN Schedule"}
                 </h3>
-                <div className="overflow-x-auto">
+                <div className="md:hidden space-y-2 tabular-nums">
+                  {report.byPan.map((pg) => (
+                    <div key={pg.pan} className="rounded-lg border border-border/60 p-3 text-xs space-y-1.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-mono font-semibold">
+                            {pg.pan === "UNASSIGNED_PAN" ? "Not Configured" : pg.pan}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">{pg.propertyNames.join(", ")}</div>
+                        </div>
+                        <div className="font-semibold text-gold shrink-0">{inr(pg.netOperatingProfit)}</div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-[11px] pt-1 border-t border-border/40 text-muted-foreground">
+                        <div>Revenue: <span className="text-foreground">{inr(pg.grossRevenueNetOfGst)}</span></div>
+                        <div>Opex: <span className="text-foreground">{inr(pg.operatingExpenses)}</span></div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="border-b border-border text-muted-foreground text-left">
@@ -242,9 +271,9 @@ function FinancePnlPage() {
                 </div>
               </section>
 
-              <section className="luxe-card rounded-xl p-5 space-y-3">
+              <section className="luxe-card rounded-xl p-4 sm:p-5 space-y-3">
                 <h3 className="font-display text-lg">Year-End Tax &amp; Balance Sheet Schedules</h3>
-                <div className="grid grid-cols-2 gap-3 text-xs tabular-nums">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs tabular-nums">
                   <div className="rounded-lg border border-border/60 p-3">
                     <div className="text-muted-foreground">Output GST Collected</div>
                     <div className="text-base font-semibold mt-0.5">
@@ -293,34 +322,54 @@ function FinancePnlPage() {
                   No operating expenses recorded for {report.fyLabel}.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="border-b border-border text-muted-foreground text-left">
-                        <th className="py-2 pr-3">ITR Expense Head</th>
-                        <th className="py-2 px-2 text-right">Entries</th>
-                        <th className="py-2 px-2 text-right">Cash</th>
-                        <th className="py-2 px-2 text-right">Non-Cash (Bank/UPI/OTA)</th>
-                        <th className="py-2 px-2 text-right">ITC Claimed</th>
-                        <th className="py-2 pl-2 text-right">Total P&amp;L Cost</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/50 tabular-nums">
-                      {report.expenseHeads.map((h) => (
-                        <tr key={h.itrHead}>
-                          <td className="py-2 pr-3 font-medium">{h.itrHead}</td>
-                          <td className="py-2 px-2 text-right">{h.entryCount}</td>
-                          <td className="py-2 px-2 text-right">{inr(h.cashAmount)}</td>
-                          <td className="py-2 px-2 text-right">{inr(h.nonCashAmount)}</td>
-                          <td className="py-2 px-2 text-right text-emerald-400">
-                            {inr(h.gstClaimedAsItc)}
-                          </td>
-                          <td className="py-2 pl-2 text-right font-semibold">{inr(h.totalAmount)}</td>
+                <>
+                  <div className="md:hidden space-y-2 tabular-nums">
+                    {report.expenseHeads.map((h) => (
+                      <div key={h.itrHead} className="rounded-lg border border-border/60 p-3 text-xs space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-medium">{h.itrHead}</div>
+                            <div className="text-[11px] text-muted-foreground">{h.entryCount} entr{h.entryCount === 1 ? "y" : "ies"}</div>
+                          </div>
+                          <div className="font-semibold text-gold shrink-0">{inr(h.totalAmount)}</div>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-[11px] pt-1 border-t border-border/40 text-muted-foreground">
+                          <div>Cash: <span className="text-foreground">{inr(h.cashAmount)}</span></div>
+                          <div>Bank: <span className="text-foreground">{inr(h.nonCashAmount)}</span></div>
+                          <div>ITC: <span className="text-emerald-400">{inr(h.gstClaimedAsItc)}</span></div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-border text-muted-foreground text-left">
+                          <th className="py-2 pr-3">ITR Expense Head</th>
+                          <th className="py-2 px-2 text-right">Entries</th>
+                          <th className="py-2 px-2 text-right">Cash</th>
+                          <th className="py-2 px-2 text-right">Non-Cash (Bank/UPI/OTA)</th>
+                          <th className="py-2 px-2 text-right">ITC Claimed</th>
+                          <th className="py-2 pl-2 text-right">Total P&amp;L Cost</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-border/50 tabular-nums">
+                        {report.expenseHeads.map((h) => (
+                          <tr key={h.itrHead}>
+                            <td className="py-2 pr-3 font-medium">{h.itrHead}</td>
+                            <td className="py-2 px-2 text-right">{h.entryCount}</td>
+                            <td className="py-2 px-2 text-right">{inr(h.cashAmount)}</td>
+                            <td className="py-2 px-2 text-right">{inr(h.nonCashAmount)}</td>
+                            <td className="py-2 px-2 text-right text-emerald-400">
+                              {inr(h.gstClaimedAsItc)}
+                            </td>
+                            <td className="py-2 pl-2 text-right font-semibold">{inr(h.totalAmount)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </section>
 
@@ -342,34 +391,49 @@ function FinancePnlPage() {
                   No single cash payments exceeding ₹10,000 found in {report.fyLabel}.
                 </p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="border-b border-border text-muted-foreground text-left">
-                        <th className="py-2 pr-3">Date</th>
-                        <th className="py-2 pr-3">Property</th>
-                        <th className="py-2 pr-3">Source</th>
-                        <th className="py-2 pr-3">Description</th>
-                        <th className="py-2 pl-2 text-right">Cash Amount</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/50 tabular-nums">
-                      {report.cashOver10kAlerts.map((a) => (
-                        <tr key={a.id} className="bg-amber-500/5">
-                          <td className="py-2 pr-3">{a.date}</td>
-                          <td className="py-2 pr-3">{a.propertyId}</td>
-                          <td className="py-2 pr-3">
-                            {a.source === "finance_expense" ? "Expense Ledger" : "Cashbook"}
-                          </td>
-                          <td className="py-2 pr-3">{a.description}</td>
-                          <td className="py-2 pl-2 text-right font-semibold text-amber-400">
-                            {inr(a.amount)}
-                          </td>
+                <>
+                  <div className="md:hidden space-y-2 tabular-nums">
+                    {report.cashOver10kAlerts.map((a) => (
+                      <div key={a.id} className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-1">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-medium truncate">{a.description}</div>
+                          <div className="font-semibold text-amber-400 shrink-0">{inr(a.amount)}</div>
+                        </div>
+                        <div className="text-[11px] text-muted-foreground">
+                          {a.date} · {a.propertyId} · {a.source === "finance_expense" ? "Expense Ledger" : "Cashbook"}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b border-border text-muted-foreground text-left">
+                          <th className="py-2 pr-3">Date</th>
+                          <th className="py-2 pr-3">Property</th>
+                          <th className="py-2 pr-3">Source</th>
+                          <th className="py-2 pr-3">Description</th>
+                          <th className="py-2 pl-2 text-right">Cash Amount</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-border/50 tabular-nums">
+                        {report.cashOver10kAlerts.map((a) => (
+                          <tr key={a.id} className="bg-amber-500/5">
+                            <td className="py-2 pr-3">{a.date}</td>
+                            <td className="py-2 pr-3">{a.propertyId}</td>
+                            <td className="py-2 pr-3">
+                              {a.source === "finance_expense" ? "Expense Ledger" : "Cashbook"}
+                            </td>
+                            <td className="py-2 pr-3">{a.description}</td>
+                            <td className="py-2 pl-2 text-right font-semibold text-amber-400">
+                              {inr(a.amount)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </section>
           </>

@@ -9,9 +9,9 @@ export const Route = createFileRoute("/_authenticated/finance")({
 });
 
 const TABS = [
-  { to: "/finance/tax-summary", label: "GST & Tax Summary", icon: FileSpreadsheet },
-  { to: "/finance/expenses", label: "Expense Ledger", icon: Receipt },
-  { to: "/finance/pnl", label: "Annual P&L / ITR", icon: TrendingUp },
+  { to: "/finance/tax-summary", label: "GST & Tax Summary", shortLabel: "GST / Tax", icon: FileSpreadsheet },
+  { to: "/finance/expenses", label: "Expense Ledger", shortLabel: "Expenses", icon: Receipt },
+  { to: "/finance/pnl", label: "Annual P&L / ITR", shortLabel: "P&L / ITR", icon: TrendingUp },
 ] as const;
 
 function FinanceLayout() {
@@ -36,9 +36,9 @@ function FinanceLayout() {
 
   return (
     <div className="min-h-screen">
-      <div className="border-b border-border bg-card/40 sticky top-0 z-20 backdrop-blur">
-        <div className="px-4 md:px-6 py-3 flex items-center gap-2 overflow-x-auto max-w-[1600px]">
-          <div className="font-display text-sm text-muted-foreground tracking-wider uppercase mr-3 shrink-0">
+      <div className="border-b border-border bg-card/80 sticky top-0 z-20 backdrop-blur">
+        <div className="px-3 sm:px-4 md:px-6 py-2.5 flex items-center gap-1.5 sm:gap-2 max-w-[1600px]">
+          <div className="hidden sm:block font-display text-sm text-muted-foreground tracking-wider uppercase mr-2 shrink-0">
             Finance Engine
           </div>
           {TABS.map((t) => {
@@ -49,13 +49,15 @@ function FinanceLayout() {
                 key={t.to}
                 to={t.to}
                 className={cn(
-                  "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs whitespace-nowrap border transition",
+                  "flex-1 sm:flex-initial inline-flex items-center justify-center sm:justify-start gap-1.5 px-2.5 sm:px-3 min-h-9 py-1.5 rounded-md text-xs whitespace-nowrap border transition",
                   active
-                    ? "bg-gold-soft border-gold/40 text-gold"
+                    ? "bg-gold-soft border-gold/40 text-gold font-medium"
                     : "border-border text-muted-foreground hover:text-foreground",
                 )}
               >
-                <Icon className="h-3.5 w-3.5" /> {t.label}
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="sm:hidden">{t.shortLabel}</span>
+                <span className="hidden sm:inline">{t.label}</span>
               </Link>
             );
           })}

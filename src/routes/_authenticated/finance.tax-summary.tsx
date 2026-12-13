@@ -235,11 +235,11 @@ function FinanceTaxSummaryPage() {
         title="GST & Tax Summary"
         subtitle="Monthly GSTR-1 & GSTR-3B filing workspace per property GSTIN"
       />
-      <div className="px-4 md:px-8 py-6 space-y-5 max-w-[1600px]">
+      <div className="px-3 sm:px-4 md:px-8 py-4 md:py-6 pb-28 md:pb-8 space-y-4 md:space-y-5 max-w-[1600px]">
         {/* Controls bar */}
-        <div className="luxe-card rounded-xl p-4 flex flex-wrap items-end justify-between gap-3">
-          <div className="flex flex-wrap items-end gap-3">
-            <label className="block space-y-1">
+        <div className="luxe-card rounded-xl p-3.5 sm:p-4 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-[minmax(220px,1fr)_auto_auto] gap-3 sm:items-end">
+            <label className="block space-y-1 min-w-0">
               <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">
                 Property / GSTIN
               </span>
@@ -248,7 +248,7 @@ function FinanceTaxSummaryPage() {
                 value={selectedPropertyId}
                 disabled={!canSwitchProperty}
                 onChange={(e) => setSelectedPropertyId(e.target.value)}
-                className="bg-input/60 border border-border rounded-md px-3 py-2 text-sm min-w-[220px]"
+                className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm min-h-10"
               >
                 {canSwitchProperty && (
                   <option value={ALL_PROPERTIES_ID}>All Properties (Compare GSTINs)</option>
@@ -270,12 +270,12 @@ function FinanceTaxSummaryPage() {
                 type="month"
                 value={periodMonth}
                 onChange={(e) => setPeriodMonth(e.target.value)}
-                className="bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+                className="w-full sm:w-auto bg-input/60 border border-border rounded-md px-3 py-2 text-sm min-h-10"
               />
             </label>
 
             {!isAllMode && summary && (
-              <div className="flex items-center gap-2 pb-1">
+              <div className="flex flex-wrap items-center gap-2 sm:pb-1.5">
                 <span
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium",
@@ -296,47 +296,55 @@ function FinanceTaxSummaryPage() {
           </div>
 
           {!isAllMode && summary && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 pt-2 border-t border-border/50">
               <Button
                 variant="outline"
                 size="sm"
                 onClick={handleExportGstr1Excel}
-                className="border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10"
+                className="col-span-2 sm:col-span-1 min-h-9 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10"
               >
-                <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5" /> Export GSTR-1 Excel (CA Format)
+                <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                <span className="sm:hidden">GSTR-1 Excel (CA Format)</span>
+                <span className="hidden sm:inline">Export GSTR-1 Excel (CA Format)</span>
               </Button>
-              <Button variant="outline" size="sm" onClick={handleExportGstr1Csv}>
-                <Download className="h-3.5 w-3.5 mr-1.5" /> Export GSTR-1 CSV
+              <Button variant="outline" size="sm" onClick={handleExportGstr1Csv} className="min-h-9">
+                <Download className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                <span className="sm:hidden">GSTR-1 CSV</span>
+                <span className="hidden sm:inline">Export GSTR-1 CSV</span>
               </Button>
-              <Button variant="outline" size="sm" onClick={handleExportGstr3BCsv}>
-                <Download className="h-3.5 w-3.5 mr-1.5" /> Export GSTR-3B CSV
+              <Button variant="outline" size="sm" onClick={handleExportGstr3BCsv} className="min-h-9">
+                <Download className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                <span className="sm:hidden">GSTR-3B CSV</span>
+                <span className="hidden sm:inline">Export GSTR-3B CSV</span>
               </Button>
-              <Button variant="outline" size="sm" onClick={handleExportGstr3BPdf}>
-                <FileText className="h-3.5 w-3.5 mr-1.5" /> GSTR-3B PDF
+              <Button variant="outline" size="sm" onClick={handleExportGstr3BPdf} className="min-h-9">
+                <FileText className="h-3.5 w-3.5 mr-1.5 shrink-0" /> GSTR-3B PDF
               </Button>
               {canManage && status === "draft" && (
                 <Button
                   size="sm"
                   variant="outline"
+                  className="min-h-9"
                   disabled={saveAdjustmentsMutation.isPending}
                   onClick={() => saveAdjustmentsMutation.mutate("reviewed")}
                 >
-                  <ShieldCheck className="h-3.5 w-3.5 mr-1.5" /> Mark Reviewed
+                  <ShieldCheck className="h-3.5 w-3.5 mr-1.5 shrink-0" /> Mark Reviewed
                 </Button>
               )}
               {canManage && status !== "filed" && (
                 <Button
                   size="sm"
-                  className="gold-gradient text-charcoal"
+                  className="col-span-2 sm:col-span-1 min-h-9 gold-gradient text-charcoal sm:ml-auto"
                   onClick={() => setFileDialogOpen(true)}
                 >
-                  <Lock className="h-3.5 w-3.5 mr-1.5" /> Mark Filed
+                  <Lock className="h-3.5 w-3.5 mr-1.5 shrink-0" /> Mark Filed
                 </Button>
               )}
               {canManage && status === "filed" && (
                 <Button
                   size="sm"
                   variant="outline"
+                  className="col-span-2 sm:col-span-1 min-h-9 sm:ml-auto"
                   disabled={saveAdjustmentsMutation.isPending}
                   onClick={() => saveAdjustmentsMutation.mutate("draft")}
                 >
@@ -410,7 +418,7 @@ function FinanceTaxSummaryPage() {
             </div>
 
             {/* Top GSTR-3B Metrics */}
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
               <MetricCard
                 label="Total Turnover (Ex-GST)"
                 value={summary.gstr3b.totalTurnover}
@@ -433,12 +441,14 @@ function FinanceTaxSummaryPage() {
                 value={summary.gstr3b.otaTcsCredit}
                 sublabel="Deducted by MakeMyTrip / Booking / etc."
               />
-              <MetricCard
-                label="Net Cash Tax Payable"
-                value={summary.gstr3b.netCashTaxPayable}
-                tone={summary.gstr3b.netCashTaxPayable > 0 ? "warning" : "success"}
-                sublabel={`CGST ${inr(summary.gstr3b.netCgstPayable)} · SGST ${inr(summary.gstr3b.netSgstPayable)}`}
-              />
+              <div className="col-span-2 md:col-span-2 lg:col-span-1">
+                <MetricCard
+                  label="Net Cash Tax Payable"
+                  value={summary.gstr3b.netCashTaxPayable}
+                  tone={summary.gstr3b.netCashTaxPayable > 0 ? "warning" : "success"}
+                  sublabel={`CGST ${inr(summary.gstr3b.netCgstPayable)} · SGST ${inr(summary.gstr3b.netSgstPayable)}`}
+                />
+              </div>
             </div>
 
             {/* Cash Section 40A(3) Compliance Alert */}
@@ -457,7 +467,27 @@ function FinanceTaxSummaryPage() {
                     </p>
                   </div>
                 </div>
-                <div className="overflow-x-auto">
+                <div className="md:hidden space-y-2">
+                  {summary.cashOver10kExpenses.map((exp) => (
+                    <div
+                      key={exp.id}
+                      className="rounded-lg border border-amber-500/40 bg-amber-500/15 p-3 text-xs text-amber-100 space-y-1"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="font-medium truncate">{exp.vendor_name || "—"}</div>
+                        <div className="font-semibold text-amber-300 tabular-nums shrink-0">
+                          {inr(exp.total_amount)}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-amber-200/80">
+                        <span>{exp.expense_date}</span>
+                        <span>· {exp.itr_head}</span>
+                        {exp.invoice_number && <span className="font-mono">· {exp.invoice_number}</span>}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="border-b border-amber-500/30 text-amber-200/80 text-left">
@@ -488,7 +518,7 @@ function FinanceTaxSummaryPage() {
 
             {/* GSTR-3B Tax Summary + Monthly Adjustments */}
             <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-              <section className="luxe-card rounded-xl p-5 space-y-3">
+              <section className="luxe-card rounded-xl p-4 sm:p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <div>
                     <h3 className="font-display text-lg">GSTR-3B Tax Summary</h3>
@@ -499,7 +529,37 @@ function FinanceTaxSummaryPage() {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto">
+                {/* Mobile card view */}
+                <div className="md:hidden space-y-2 tabular-nums">
+                  {buildGstr3BSummaryRows(summary)
+                    .filter((r) => r.Table !== "Non-GST")
+                    .map((row) => (
+                      <div
+                        key={row.Table + row.Particulars}
+                        className={cn(
+                          "rounded-lg border border-border/60 p-3 text-xs space-y-1.5",
+                          row.Table === "Payable" && "border-gold/50 bg-gold-soft/20 text-gold",
+                        )}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-mono text-muted-foreground mr-1.5">
+                              {row.Table}
+                            </span>
+                            <span className="font-medium">{row.Particulars}</span>
+                          </div>
+                          <span className="font-semibold shrink-0">{inr(row.Total)}</span>
+                        </div>
+                        <div className="grid grid-cols-3 gap-2 text-[11px] text-muted-foreground pt-1 border-t border-border/40">
+                          <div>CGST: <span className="text-foreground">{inr(row.CGST)}</span></div>
+                          <div>SGST: <span className="text-foreground">{inr(row.SGST)}</span></div>
+                          <div>IGST: <span className="text-foreground">{inr(row.IGST)}</span></div>
+                        </div>
+                      </div>
+                    ))}
+                </div>
+
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead>
                       <tr className="border-b border-border text-muted-foreground text-left">
@@ -541,14 +601,14 @@ function FinanceTaxSummaryPage() {
                 </div>
               </section>
 
-              <section className="luxe-card rounded-xl p-5 space-y-3">
+              <section className="luxe-card rounded-xl p-4 sm:p-5 space-y-3">
                 <div>
                   <h3 className="font-display text-lg">Monthly Adjustments</h3>
                   <p className="text-xs text-muted-foreground">
                     Enter portal credits or GSTR-2B differences for {periodMonth}.
                   </p>
                 </div>
-                <div className="grid grid-cols-2 gap-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <label className="space-y-1">
                     <span className="text-muted-foreground">OTA TCS Credit (₹)</span>
                     <Input
@@ -621,27 +681,27 @@ function FinanceTaxSummaryPage() {
             </div>
 
             {/* GSTR-1 Schedule Tabs */}
-            <section className="luxe-card rounded-xl p-5">
+            <section className="luxe-card rounded-xl p-3.5 sm:p-5">
               <Tabs defaultValue="b2b">
-                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-4">
                   <div>
-                    <h3 className="font-display text-lg">GSTR-1 Outward & Inward Schedule</h3>
+                    <h3 className="font-display text-lg">GSTR-1 Outward &amp; Inward Schedule</h3>
                     <p className="text-xs text-muted-foreground">
                       Table 4 (B2B), Table 7 (B2C), Table 9B (Credit Notes), Table 12 (HSN / SAC)
                     </p>
                   </div>
-                  <TabsList>
-                    <TabsTrigger value="b2b">
+                  <TabsList className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto h-auto gap-1 p-1">
+                    <TabsTrigger value="b2b" className="text-xs min-h-9">
                       Table 4 · B2B ({summary.b2bInvoices.length})
                     </TabsTrigger>
-                    <TabsTrigger value="b2c">
+                    <TabsTrigger value="b2c" className="text-xs min-h-9">
                       Table 7 · B2C ({summary.b2cSummary.length})
                     </TabsTrigger>
-                    <TabsTrigger value="cdnr">
-                      Table 9B · Credit Notes ({summary.creditNotes.length})
+                    <TabsTrigger value="cdnr" className="text-xs min-h-9">
+                      9B · Credits ({summary.creditNotes.length})
                     </TabsTrigger>
-                    <TabsTrigger value="sac">
-                      Table 12 · HSN/SAC ({summary.sacSummary.length})
+                    <TabsTrigger value="sac" className="text-xs min-h-9">
+                      12 · HSN/SAC ({summary.sacSummary.length})
                     </TabsTrigger>
                   </TabsList>
                 </div>
@@ -787,6 +847,7 @@ function AllPropertiesGstView({
               <Button
                 size="sm"
                 variant="outline"
+                className="w-full sm:w-auto min-h-9"
                 onClick={() => onSelectProperty(s.property.propertyId)}
               >
                 Open GSTIN Filing Workspace
@@ -808,41 +869,66 @@ function B2BTable({ summary }: { summary: GstPeriodSummary }) {
     );
   }
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="border-b border-border text-muted-foreground text-left">
-            <th className="py-2 pr-3">Invoice / Folio</th>
-            <th className="py-2 pr-3">Date</th>
-            <th className="py-2 pr-3">Company / Guest</th>
-            <th className="py-2 pr-3">Customer GSTIN</th>
-            <th className="py-2 px-2">PoS</th>
-            <th className="py-2 px-2 text-right">Taxable</th>
-            <th className="py-2 px-2 text-right">CGST</th>
-            <th className="py-2 px-2 text-right">SGST</th>
-            <th className="py-2 pl-2 text-right">Total</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border/50 tabular-nums">
-          {summary.b2bInvoices.map((inv) => (
-            <tr key={inv.bookingId}>
-              <td className="py-2 pr-3 font-medium">
-                <div>{inv.invoiceNumber}</div>
-                <div className="text-[10px] text-muted-foreground">{inv.bookingReference}</div>
-              </td>
-              <td className="py-2 pr-3">{inv.invoiceDate}</td>
-              <td className="py-2 pr-3">{inv.companyName}</td>
-              <td className="py-2 pr-3 font-mono">{inv.customerGstin}</td>
-              <td className="py-2 px-2">{inv.placeOfSupplyCode}</td>
-              <td className="py-2 px-2 text-right">{inr(inv.taxableValue)}</td>
-              <td className="py-2 px-2 text-right">{inr(inv.cgst)}</td>
-              <td className="py-2 px-2 text-right">{inr(inv.sgst)}</td>
-              <td className="py-2 pl-2 text-right font-medium">{inr(inv.invoiceTotal)}</td>
+    <>
+      <div className="md:hidden space-y-2 tabular-nums">
+        {summary.b2bInvoices.map((inv) => (
+          <div key={inv.bookingId} className="rounded-lg border border-border/60 p-3 text-xs space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-medium truncate">{inv.companyName}</div>
+                <div className="text-[11px] font-mono text-muted-foreground">{inv.customerGstin}</div>
+              </div>
+              <div className="font-semibold text-gold shrink-0">{inr(inv.invoiceTotal)}</div>
+            </div>
+            <div className="flex flex-wrap gap-x-2 text-[11px] text-muted-foreground">
+              <span>{inv.invoiceNumber}</span>
+              <span>· {inv.invoiceDate}</span>
+              <span>· PoS {inv.placeOfSupplyCode}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-[11px] pt-1 border-t border-border/40 text-muted-foreground">
+              <div>Taxable: <span className="text-foreground">{inr(inv.taxableValue)}</span></div>
+              <div>CGST: <span className="text-foreground">{inr(inv.cgst)}</span></div>
+              <div>SGST: <span className="text-foreground">{inr(inv.sgst)}</span></div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-border text-muted-foreground text-left">
+              <th className="py-2 pr-3">Invoice / Folio</th>
+              <th className="py-2 pr-3">Date</th>
+              <th className="py-2 pr-3">Company / Guest</th>
+              <th className="py-2 pr-3">Customer GSTIN</th>
+              <th className="py-2 px-2">PoS</th>
+              <th className="py-2 px-2 text-right">Taxable</th>
+              <th className="py-2 px-2 text-right">CGST</th>
+              <th className="py-2 px-2 text-right">SGST</th>
+              <th className="py-2 pl-2 text-right">Total</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody className="divide-y divide-border/50 tabular-nums">
+            {summary.b2bInvoices.map((inv) => (
+              <tr key={inv.bookingId}>
+                <td className="py-2 pr-3 font-medium">
+                  <div>{inv.invoiceNumber}</div>
+                  <div className="text-[10px] text-muted-foreground">{inv.bookingReference}</div>
+                </td>
+                <td className="py-2 pr-3">{inv.invoiceDate}</td>
+                <td className="py-2 pr-3">{inv.companyName}</td>
+                <td className="py-2 pr-3 font-mono">{inv.customerGstin}</td>
+                <td className="py-2 px-2">{inv.placeOfSupplyCode}</td>
+                <td className="py-2 px-2 text-right">{inr(inv.taxableValue)}</td>
+                <td className="py-2 px-2 text-right">{inr(inv.cgst)}</td>
+                <td className="py-2 px-2 text-right">{inr(inv.sgst)}</td>
+                <td className="py-2 pl-2 text-right font-medium">{inr(inv.invoiceTotal)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -855,34 +941,54 @@ function B2CTable({ summary }: { summary: GstPeriodSummary }) {
     );
   }
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="border-b border-border text-muted-foreground text-left">
-            <th className="py-2 pr-3">Place of Supply</th>
-            <th className="py-2 pr-3 text-right">GST Rate</th>
-            <th className="py-2 pr-3 text-right">Stays</th>
-            <th className="py-2 px-2 text-right">Taxable</th>
-            <th className="py-2 px-2 text-right">CGST</th>
-            <th className="py-2 px-2 text-right">SGST</th>
-            <th className="py-2 pl-2 text-right">Total</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border/50 tabular-nums">
-          {summary.b2cSummary.map((row) => (
-            <tr key={`${row.placeOfSupplyCode}-${row.taxRatePercent}`}>
-              <td className="py-2 pr-3">State {row.placeOfSupplyCode} (Intra-State)</td>
-              <td className="py-2 pr-3 text-right">{row.taxRatePercent}%</td>
-              <td className="py-2 pr-3 text-right">{row.bookingCount}</td>
-              <td className="py-2 px-2 text-right">{inr(row.taxableValue)}</td>
-              <td className="py-2 px-2 text-right">{inr(row.cgst)}</td>
-              <td className="py-2 px-2 text-right">{inr(row.sgst)}</td>
-              <td className="py-2 pl-2 text-right font-medium">{inr(row.invoiceTotal)}</td>
+    <>
+      <div className="md:hidden space-y-2 tabular-nums">
+        {summary.b2cSummary.map((row) => (
+          <div key={`${row.placeOfSupplyCode}-${row.taxRatePercent}`} className="rounded-lg border border-border/60 p-3 text-xs space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="font-medium">
+                State {row.placeOfSupplyCode} · {row.taxRatePercent}% GST
+              </div>
+              <div className="font-semibold text-gold shrink-0">{inr(row.invoiceTotal)}</div>
+            </div>
+            <div className="text-[11px] text-muted-foreground">{row.bookingCount} stay(s) / order(s)</div>
+            <div className="grid grid-cols-3 gap-2 text-[11px] pt-1 border-t border-border/40 text-muted-foreground">
+              <div>Taxable: <span className="text-foreground">{inr(row.taxableValue)}</span></div>
+              <div>CGST: <span className="text-foreground">{inr(row.cgst)}</span></div>
+              <div>SGST: <span className="text-foreground">{inr(row.sgst)}</span></div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-border text-muted-foreground text-left">
+              <th className="py-2 pr-3">Place of Supply</th>
+              <th className="py-2 pr-3 text-right">GST Rate</th>
+              <th className="py-2 pr-3 text-right">Stays</th>
+              <th className="py-2 px-2 text-right">Taxable</th>
+              <th className="py-2 px-2 text-right">CGST</th>
+              <th className="py-2 px-2 text-right">SGST</th>
+              <th className="py-2 pl-2 text-right">Total</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody className="divide-y divide-border/50 tabular-nums">
+            {summary.b2cSummary.map((row) => (
+              <tr key={`${row.placeOfSupplyCode}-${row.taxRatePercent}`}>
+                <td className="py-2 pr-3">State {row.placeOfSupplyCode} (Intra-State)</td>
+                <td className="py-2 pr-3 text-right">{row.taxRatePercent}%</td>
+                <td className="py-2 pr-3 text-right">{row.bookingCount}</td>
+                <td className="py-2 px-2 text-right">{inr(row.taxableValue)}</td>
+                <td className="py-2 px-2 text-right">{inr(row.cgst)}</td>
+                <td className="py-2 px-2 text-right">{inr(row.sgst)}</td>
+                <td className="py-2 pl-2 text-right font-medium">{inr(row.invoiceTotal)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -895,36 +1001,59 @@ function CreditNotesTable({ summary }: { summary: GstPeriodSummary }) {
     );
   }
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="border-b border-border text-muted-foreground text-left">
-            <th className="py-2 pr-3">Booking Ref</th>
-            <th className="py-2 pr-3">Date</th>
-            <th className="py-2 pr-3">Guest</th>
-            <th className="py-2 pr-3">Reason</th>
-            <th className="py-2 px-2 text-right">Taxable</th>
-            <th className="py-2 px-2 text-right">CGST</th>
-            <th className="py-2 px-2 text-right">SGST</th>
-            <th className="py-2 pl-2 text-right">Refund Total</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border/50 tabular-nums">
-          {summary.creditNotes.map((cn) => (
-            <tr key={cn.bookingId}>
-              <td className="py-2 pr-3 font-medium">{cn.bookingReference}</td>
-              <td className="py-2 pr-3">{cn.noteDate}</td>
-              <td className="py-2 pr-3">{cn.guestName}</td>
-              <td className="py-2 pr-3 text-muted-foreground">{cn.reason}</td>
-              <td className="py-2 px-2 text-right">{inr(cn.taxableValue)}</td>
-              <td className="py-2 px-2 text-right">{inr(cn.cgst)}</td>
-              <td className="py-2 px-2 text-right">{inr(cn.sgst)}</td>
-              <td className="py-2 pl-2 text-right font-medium">{inr(cn.refundTotal)}</td>
+    <>
+      <div className="md:hidden space-y-2 tabular-nums">
+        {summary.creditNotes.map((cn) => (
+          <div key={cn.bookingId} className="rounded-lg border border-border/60 p-3 text-xs space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-medium truncate">{cn.guestName}</div>
+                <div className="text-[11px] font-mono text-muted-foreground">
+                  {cn.bookingReference} · {cn.noteDate}
+                </div>
+              </div>
+              <div className="font-semibold text-gold shrink-0">{inr(cn.refundTotal)}</div>
+            </div>
+            {cn.reason && <div className="text-[11px] text-muted-foreground">{cn.reason}</div>}
+            <div className="grid grid-cols-3 gap-2 text-[11px] pt-1 border-t border-border/40 text-muted-foreground">
+              <div>Taxable: <span className="text-foreground">{inr(cn.taxableValue)}</span></div>
+              <div>CGST: <span className="text-foreground">{inr(cn.cgst)}</span></div>
+              <div>SGST: <span className="text-foreground">{inr(cn.sgst)}</span></div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-border text-muted-foreground text-left">
+              <th className="py-2 pr-3">Booking Ref</th>
+              <th className="py-2 pr-3">Date</th>
+              <th className="py-2 pr-3">Guest</th>
+              <th className="py-2 pr-3">Reason</th>
+              <th className="py-2 px-2 text-right">Taxable</th>
+              <th className="py-2 px-2 text-right">CGST</th>
+              <th className="py-2 px-2 text-right">SGST</th>
+              <th className="py-2 pl-2 text-right">Refund Total</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody className="divide-y divide-border/50 tabular-nums">
+            {summary.creditNotes.map((cn) => (
+              <tr key={cn.bookingId}>
+                <td className="py-2 pr-3 font-medium">{cn.bookingReference}</td>
+                <td className="py-2 pr-3">{cn.noteDate}</td>
+                <td className="py-2 pr-3">{cn.guestName}</td>
+                <td className="py-2 pr-3 text-muted-foreground">{cn.reason}</td>
+                <td className="py-2 px-2 text-right">{inr(cn.taxableValue)}</td>
+                <td className="py-2 px-2 text-right">{inr(cn.cgst)}</td>
+                <td className="py-2 px-2 text-right">{inr(cn.sgst)}</td>
+                <td className="py-2 pl-2 text-right font-medium">{inr(cn.refundTotal)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -937,35 +1066,56 @@ function SacTable({ summary }: { summary: GstPeriodSummary }) {
     );
   }
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-xs">
-        <thead>
-          <tr className="border-b border-border text-muted-foreground text-left">
-            <th className="py-2 pr-3">SAC Code</th>
-            <th className="py-2 pr-3">Description</th>
-            <th className="py-2 px-2 text-right">Total Value</th>
-            <th className="py-2 px-2 text-right">Taxable Value</th>
-            <th className="py-2 px-2 text-right">GST Rate</th>
-            <th className="py-2 px-2 text-right">CGST (2.5%)</th>
-            <th className="py-2 px-2 text-right">SGST (2.5%)</th>
-            <th className="py-2 pl-2 text-right">IGST (5%)</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-border/50 tabular-nums">
-          {summary.sacSummary.map((sac) => (
-            <tr key={`${sac.sacCode}-${sac.taxRatePercent}`}>
-              <td className="py-2 pr-3 font-mono font-medium">{sac.sacCode}</td>
-              <td className="py-2 pr-3">{sac.description}</td>
-              <td className="py-2 px-2 text-right font-medium">{inr(sac.totalValue)}</td>
-              <td className="py-2 px-2 text-right">{inr(sac.taxableValue)}</td>
-              <td className="py-2 px-2 text-right">{sac.taxRatePercent}%</td>
-              <td className="py-2 px-2 text-right">{inr(sac.cgst)}</td>
-              <td className="py-2 px-2 text-right">{inr(sac.sgst)}</td>
-              <td className="py-2 pl-2 text-right">{inr(sac.igst)}</td>
+    <>
+      <div className="md:hidden space-y-2 tabular-nums">
+        {summary.sacSummary.map((sac) => (
+          <div key={`${sac.sacCode}-${sac.taxRatePercent}`} className="rounded-lg border border-border/60 p-3 text-xs space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-mono font-semibold text-foreground">{sac.sacCode}</div>
+                <div className="text-[11px] text-muted-foreground">{sac.description} · {sac.taxRatePercent}% GST</div>
+              </div>
+              <div className="font-semibold text-gold shrink-0">{inr(sac.totalValue)}</div>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 text-[11px] pt-1 border-t border-border/40 text-muted-foreground">
+              <div>Taxable: <span className="text-foreground">{inr(sac.taxableValue)}</span></div>
+              <div>CGST (2.5%): <span className="text-foreground">{inr(sac.cgst)}</span></div>
+              <div>SGST (2.5%): <span className="text-foreground">{inr(sac.sgst)}</span></div>
+              <div>IGST (5%): <span className="text-foreground">{inr(sac.igst)}</span></div>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-border text-muted-foreground text-left">
+              <th className="py-2 pr-3">SAC Code</th>
+              <th className="py-2 pr-3">Description</th>
+              <th className="py-2 px-2 text-right">Total Value</th>
+              <th className="py-2 px-2 text-right">Taxable Value</th>
+              <th className="py-2 px-2 text-right">GST Rate</th>
+              <th className="py-2 px-2 text-right">CGST (2.5%)</th>
+              <th className="py-2 px-2 text-right">SGST (2.5%)</th>
+              <th className="py-2 pl-2 text-right">IGST (5%)</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody className="divide-y divide-border/50 tabular-nums">
+            {summary.sacSummary.map((sac) => (
+              <tr key={`${sac.sacCode}-${sac.taxRatePercent}`}>
+                <td className="py-2 pr-3 font-mono font-medium">{sac.sacCode}</td>
+                <td className="py-2 pr-3">{sac.description}</td>
+                <td className="py-2 px-2 text-right font-medium">{inr(sac.totalValue)}</td>
+                <td className="py-2 px-2 text-right">{inr(sac.taxableValue)}</td>
+                <td className="py-2 px-2 text-right">{sac.taxRatePercent}%</td>
+                <td className="py-2 px-2 text-right">{inr(sac.cgst)}</td>
+                <td className="py-2 px-2 text-right">{inr(sac.sgst)}</td>
+                <td className="py-2 pl-2 text-right">{inr(sac.igst)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
