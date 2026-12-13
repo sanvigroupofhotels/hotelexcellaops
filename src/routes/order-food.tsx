@@ -8,6 +8,7 @@ import {
   Clock,
   Loader2,
   Lock,
+  Menu,
   MessageCircle,
   Minus,
   Phone,
@@ -145,6 +146,7 @@ function PublicOrderFoodPage() {
   const [detailNote, setDetailNote] = useState<string>("");
   const [cart, setCart] = useState<Record<string, { item: PublicMenuItem; qty: number; notes?: string }>>({});
   const [checkoutOpen, setCheckoutOpen] = useState(false);
+  const [browseMenuOpen, setBrowseMenuOpen] = useState(false);
 
   const [guestName, setGuestName] = useState(search.name?.trim() || "");
   const [phone, setPhone] = useState(search.mobile?.trim() || "");
@@ -711,20 +713,38 @@ function PublicOrderFoodPage() {
     );
   }
 
+  const vegCount = useMemo(() => items.filter((i) => isVegType(i.dietary_type)).length, [items]);
+  const nonVegCount = useMemo(() => items.filter((i) => isNonVegType(i.dietary_type)).length, [items]);
+  const isDefaultHotel = propertyId === DEFAULT_PROPERTY_ID;
+
   return (
-    <div className="min-h-screen bg-background pb-28">
-      {/* Sticky Luxury Header */}
-      <header className="sticky top-0 z-30 border-b border-border/80 bg-background/90 backdrop-blur-md">
-        <div className="max-w-4xl mx-auto px-4 py-3 space-y-3">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
+    <div className="min-h-screen bg-background pb-32">
+      {/* Juice AI Hospitality Hero Banner */}
+      <section className="relative overflow-hidden bg-[#1e1d1a] text-white border-b border-gold/25">
+        {isDefaultHotel && (
+          <>
+            <img
+              src="/og-stay-preview.jpg"
+              alt={prop?.name || "Hotel Excella"}
+              className="absolute inset-0 h-full w-full object-cover opacity-40"
+            />
+            <div
+              className="absolute inset-0 bg-gradient-to-b from-black/75 via-black/55 to-background"
+              aria-hidden="true"
+            />
+          </>
+        )}
+        <div className="relative max-w-4xl mx-auto px-4 pt-4 pb-6 space-y-5">
+          {/* Top Bar: Room Indicator · Brand · Live Cart Pill */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2 min-w-0">
               {search.source === "portal" && (
                 search.token ? (
                   <Link
                     to="/portal/$token"
                     params={{ token: search.token }}
                     title="Back to Guest Portal"
-                    className="rounded-lg border border-border bg-card/80 p-2 text-muted-foreground hover:text-foreground shrink-0"
+                    className="rounded-lg border border-white/20 bg-black/40 p-2 text-white/85 hover:text-white backdrop-blur shrink-0"
                   >
                     <ArrowLeft className="h-4 w-4" />
                   </Link>
@@ -733,68 +753,121 @@ function PublicOrderFoodPage() {
                     type="button"
                     onClick={() => window.history.back()}
                     title="Back to Guest Portal"
-                    className="rounded-lg border border-border bg-card/80 p-2 text-muted-foreground hover:text-foreground shrink-0"
+                    className="rounded-lg border border-white/20 bg-black/40 p-2 text-white/85 hover:text-white backdrop-blur shrink-0"
                   >
                     <ArrowLeft className="h-4 w-4" />
                   </button>
                 )
               )}
-              {prop?.logoUrl ? (
-                <img src={prop.logoUrl} alt={prop.name} className="h-9 w-auto max-w-[90px] object-contain" />
+              {(lockedRoom || roomNumber) ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-gold/50 bg-black/50 backdrop-blur px-3 py-1 text-xs font-medium text-[#f4e4c3]">
+                  {isRoomLocked && <Lock className="h-3 w-3 text-gold" />}
+                  Room {lockedRoom || roomNumber} · {prop?.name || "Hotel Excella"}
+                </span>
               ) : (
-                <div className="h-9 w-9 rounded-lg gold-gradient flex items-center justify-center text-charcoal shrink-0">
-                  <UtensilsCrossed className="h-4 w-4" />
-                </div>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-gold/40 bg-black/45 backdrop-blur px-3 py-1 text-xs font-medium text-[#f4e4c3]">
+                  {prop?.name || "In-Room Dining"}
+                </span>
               )}
-              <div className="min-w-0">
-                <h1 className="font-display text-base sm:text-lg truncate">{prop?.name || "In-Room Dining"}</h1>
-                <p className="text-[11px] text-muted-foreground">
-                  Freshly prepared room service · Prices excl. {foodTaxPercent}% GST (SAC {FOOD_SAC_CODE})
-                </p>
-              </div>
             </div>
+
             <div className="flex items-center gap-2 shrink-0">
               {prop?.phone && (
                 <a
                   href={`tel:${prop.phone}`}
                   title="Call Reception"
-                  className="inline-flex items-center gap-1 rounded-full border border-border bg-card/80 px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+                  className="inline-flex items-center gap-1 rounded-full border border-white/20 bg-black/45 backdrop-blur px-2.5 py-1.5 text-xs text-white/90 hover:border-gold/60"
                 >
                   <Phone className="h-3 w-3 text-gold" />
                   <span className="hidden sm:inline">Reception</span>
                 </a>
               )}
-              {(lockedRoom || roomNumber) && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-gold/40 bg-gold-soft px-2.5 py-1 text-xs font-medium text-gold shrink-0">
-                  {isRoomLocked && <Lock className="h-3 w-3" />}
-                  Room {lockedRoom || roomNumber}
+              <button
+                type="button"
+                onClick={() => {
+                  reconcileCartWithLiveMenu(items);
+                  setCheckoutOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full gold-gradient px-3 py-1.5 text-xs font-semibold text-charcoal shadow-md"
+              >
+                <ShoppingBag className="h-3.5 w-3.5" />
+                <span>
+                  {totalCount > 0 ? `${totalCount} · ${inr(totals.total)}` : "Cart · 0"}
                 </span>
-              )}
+              </button>
             </div>
           </div>
 
+          {/* Editorial Hero Title & ETA Badge */}
+          <div className="flex items-end justify-between gap-4">
+            <div className="space-y-2 max-w-xl">
+              <div className="flex items-center gap-3">
+                {prop?.logoUrl ? (
+                  <img src={prop.logoUrl} alt={prop.name} className="h-10 w-auto max-w-[100px] object-contain rounded bg-black/30 p-0.5" />
+                ) : (
+                  <div className="h-10 w-10 rounded-lg gold-gradient flex items-center justify-center text-charcoal shrink-0 shadow">
+                    <UtensilsCrossed className="h-5 w-5" />
+                  </div>
+                )}
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-gold/40 bg-black/45 backdrop-blur px-2.5 py-1 text-[11px] font-medium text-[#f4e4c3]">
+                  <Clock className="h-3 w-3 text-gold" />
+                  Est. delivery: 20–30 mins
+                </span>
+              </div>
+              <h1 className="font-display text-2xl sm:text-4xl font-medium tracking-tight text-white drop-shadow-sm">
+                Fresh In-Room Dining, Delivered to Your Door
+              </h1>
+              <p className="text-xs sm:text-sm text-white/80">
+                Freshly prepared room service · Prices excl. {foodTaxPercent}% GST (SAC {FOOD_SAC_CODE})
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Sticky Controls Bar (Search, Veg/Non-Veg Filter & Category Scroll Spy) */}
+      <header className="sticky top-0 z-30 border-b border-border/80 bg-background/95 backdrop-blur-md">
+        <div className="max-w-4xl mx-auto px-4 py-2.5 space-y-2.5">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[180px]">
               <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 value={queryText}
                 onChange={(e) => setQueryText(e.target.value)}
-                placeholder="Search biryani, dosa, starters, beverages…"
-                className="w-full rounded-lg border border-border bg-input/60 pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-gold/40"
+                placeholder="Search biryani, dosa, curries, beverages…"
+                className="w-full rounded-lg border border-border bg-input/60 pl-8 pr-8 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-gold/40"
               />
+              {queryText && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setQueryText("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
-            <div className="inline-flex rounded-lg border border-border bg-card/70 p-0.5 text-[11px]">
+            <div className="inline-flex rounded-lg border border-border bg-card/80 p-0.5 text-[11px] shrink-0">
               {(["all", "veg", "non_veg"] as const).map((k) => (
                 <button
                   key={k}
                   type="button"
                   onClick={() => setDietFilter(k)}
                   className={cn(
-                    "px-2.5 py-1 rounded-md transition",
+                    "inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md transition",
                     dietFilter === k ? "bg-gold-soft text-gold font-medium" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
-                  {k === "all" ? "All" : k === "veg" ? "Veg" : "Non-Veg"}
+                  {k === "veg" && <span className="h-2 w-2 rounded-full bg-emerald-500" />}
+                  {k === "non_veg" && <span className="h-2 w-2 rounded-full bg-rose-500" />}
+                  <span>
+                    {k === "all"
+                      ? `All (${items.length})`
+                      : k === "veg"
+                        ? `Veg (${vegCount})`
+                        : `Non-Veg (${nonVegCount})`}
+                  </span>
                 </button>
               ))}
             </div>
@@ -866,51 +939,66 @@ function PublicOrderFoodPage() {
                           openDishDetail(item);
                         }
                       }}
-                      className="luxe-card rounded-xl p-3 flex gap-3 justify-between cursor-pointer hover:border-gold/50 transition text-left"
+                      className="luxe-card rounded-xl p-3.5 flex gap-3 justify-between cursor-pointer hover:border-gold/50 transition text-left"
                     >
                       <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
                         <div className="space-y-1">
-                          <div className="flex items-center gap-1.5">
-                            <DietaryBadge dietaryType={item.dietary_type} />
-                            <h3 className="text-sm font-medium leading-snug truncate">{item.name}</h3>
+                          <div className="flex items-start gap-1.5">
+                            <span className="mt-0.5"><DietaryBadge dietaryType={item.dietary_type} /></span>
+                            <h3 className="text-sm sm:text-[15px] font-medium leading-snug line-clamp-2">{item.name}</h3>
+                          </div>
+                          <div className="flex items-baseline gap-1.5">
+                            <span className="text-sm font-semibold text-foreground tabular-nums">
+                              {inr(Number(item.guest_price ?? 0))}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground">
+                              Excl. {foodTaxPercent}% GST
+                            </span>
                           </div>
                           {item.description && (
                             <p className="text-[11px] text-muted-foreground line-clamp-2">{item.description}</p>
                           )}
                         </div>
+                      </div>
 
-                        <div
-                          className="flex items-center justify-between gap-2 pt-1"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div className="text-sm font-semibold text-foreground">
-                            {inr(Number(item.guest_price ?? 0))}
-                          </div>
+                      {/* Swiggy-Style Thumbnail + Anchored + ADD / Stepper */}
+                      <div
+                        className="relative shrink-0 pb-3"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <MenuDishThumb src={imgSrc} alt={item.name} category={item.category} />
+                        <div className="absolute left-1/2 -translate-x-1/2 bottom-0 z-10">
                           {inCartQty === 0 ? (
                             <button
                               type="button"
                               onClick={() => addItem(item)}
-                              className="inline-flex items-center gap-1 rounded-md border border-gold/50 bg-gold-soft px-3 py-1 text-xs font-medium text-gold hover:bg-gold/20"
+                              className="inline-flex min-w-[74px] items-center justify-center gap-0.5 rounded-lg border border-gold/70 bg-card px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide text-gold shadow-md hover:bg-gold-soft transition"
                             >
                               <Plus className="h-3 w-3" /> Add
                             </button>
                           ) : (
-                            <div className="inline-flex items-center gap-2 rounded-md border border-gold/60 bg-gold-soft px-2 py-0.5 text-xs font-medium text-gold">
-                              <button type="button" onClick={() => updateQty(item.id, -1)} className="p-0.5">
+                            <div className="inline-flex min-w-[78px] items-center justify-between gap-1 rounded-lg gold-gradient px-1.5 py-1 text-[11px] font-bold text-charcoal shadow-md">
+                              <button
+                                type="button"
+                                aria-label={`Remove one ${item.name}`}
+                                onClick={() => updateQty(item.id, -1)}
+                                className="p-0.5"
+                              >
                                 <Minus className="h-3 w-3" />
                               </button>
                               <span className="tabular-nums min-w-[14px] text-center">{inCartQty}</span>
-                              <button type="button" onClick={() => updateQty(item.id, 1)} className="p-0.5">
+                              <button
+                                type="button"
+                                aria-label={`Add one more ${item.name}`}
+                                onClick={() => updateQty(item.id, 1)}
+                                className="p-0.5"
+                              >
                                 <Plus className="h-3 w-3" />
                               </button>
                             </div>
                           )}
                         </div>
                       </div>
-
-                      {imgSrc && (
-                        <MenuDishThumb src={imgSrc} alt={item.name} />
-                      )}
                     </div>
                   );
                 })}
@@ -919,6 +1007,70 @@ function PublicOrderFoodPage() {
           ))
         )}
       </main>
+
+      {/* Floating Quick-Jump "Browse Menu" FAB */}
+      {groupedByCategory.length > 1 && (
+        <button
+          type="button"
+          onClick={() => setBrowseMenuOpen(true)}
+          aria-label="Browse menu categories"
+          className={cn(
+            "fixed right-4 z-40 inline-flex items-center gap-2 rounded-full border border-gold/60 bg-charcoal/95 text-[#f4e4c3] px-4 py-2.5 text-xs font-semibold shadow-xl backdrop-blur hover:scale-105 transition",
+            totalCount > 0 ? "bottom-24" : "bottom-5",
+          )}
+        >
+          <Menu className="h-4 w-4 text-gold" />
+          <span>Menu ({items.length})</span>
+        </button>
+      )}
+
+      {/* Quick-Jump Category Bottom Sheet */}
+      {browseMenuOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setBrowseMenuOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-sm rounded-t-2xl sm:rounded-2xl border border-gold/40 bg-card p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] space-y-3 shadow-2xl max-h-[80vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border/60 pb-2.5">
+              <h3 className="font-display text-lg">Browse Menu</h3>
+              <button
+                type="button"
+                onClick={() => setBrowseMenuOpen(false)}
+                aria-label="Close browse menu"
+                className="rounded-md p-1 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-1">
+              {groupedByCategory.map(([cat, dishes]) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => {
+                    setSelectedCategory(cat);
+                    setBrowseMenuOpen(false);
+                    const target = document.getElementById(slugCategory(cat));
+                    target?.scrollIntoView({ behavior: "smooth", block: "start" });
+                  }}
+                  className={cn(
+                    "w-full flex items-center justify-between rounded-lg px-3 py-2.5 text-sm transition",
+                    selectedCategory === cat
+                      ? "bg-gold-soft text-gold font-medium"
+                      : "hover:bg-muted/60 text-foreground",
+                  )}
+                >
+                  <span>{cat}</span>
+                  <span className="text-xs text-muted-foreground tabular-nums">{dishes.length}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Sticky Floating Bottom Cart Pill */}
       {totalCount > 0 && (
@@ -1227,12 +1379,20 @@ function DietaryBadge({ dietaryType }: { dietaryType: string }) {
   );
 }
 
-function MenuDishThumb({ src, alt }: { src: string; alt: string }) {
+function MenuDishThumb({ src, alt, category }: { src: string | null | undefined; alt: string; category?: string }) {
   const [failed, setFailed] = useState(false);
-  if (failed) {
+  if (!src || failed) {
     return (
-      <div className="h-20 w-20 rounded-lg border border-border/60 bg-muted/40 flex items-center justify-center shrink-0">
-        <UtensilsCrossed className="h-5 w-5 text-muted-foreground/50" />
+      <div
+        className="h-[88px] w-[88px] rounded-xl border border-gold/25 bg-gradient-to-br from-gold-soft/70 via-card to-muted/60 flex flex-col items-center justify-center gap-1 shrink-0 px-1 text-center"
+        aria-label={alt}
+      >
+        <UtensilsCrossed className="h-5 w-5 text-gold/80" />
+        {category && (
+          <span className="text-[9px] font-medium uppercase tracking-wider text-muted-foreground line-clamp-1">
+            {category}
+          </span>
+        )}
       </div>
     );
   }
@@ -1241,8 +1401,9 @@ function MenuDishThumb({ src, alt }: { src: string; alt: string }) {
       src={src}
       alt={alt}
       loading="lazy"
+      decoding="async"
       onError={() => setFailed(true)}
-      className="h-20 w-20 rounded-lg object-cover border border-border/60 shrink-0 bg-muted/30"
+      className="h-[88px] w-[88px] rounded-xl object-cover border border-border/60 shrink-0 bg-muted/30"
     />
   );
 }
