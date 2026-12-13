@@ -33,9 +33,11 @@ import { extractMenuItemsFromFilesFn } from "@/lib/menu-photo-ocr.functions";
 import {
   buildMenuPhotoReviewItems,
   classifyMenuUploadFile,
+  dedupeExtractedMenuItems,
   normalizeMenuItemKey,
   toMenuItemUpsertPayload,
   type ExtractedMenuDietary,
+  type ExtractedMenuItem,
   type MenuExtractFileInput,
   type MenuPhotoReviewItem,
 } from "@/lib/menu-photo-ocr";
@@ -246,6 +248,53 @@ function MenuMasterPage() {
     onError: (e: any) => toast.error(e?.message || "Bulk approval failed"),
   });
 
+  async function tryExtractDocxTextClient(file: File): Promise<string> {
+    if (typeof DecompressionStream === "undefined") return "";
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      let offset = 0;
+      const dec = new TextDecoder("utf-8");
+      while (offset + 30 < buf.length) {
+        if (view.getUint32(offset, true) !== 0x04034b50) break;
+        const compression = view.getUint16(offset + 8, true);
+        const compSize = view.getUint32(offset + 18, true);
+        const nameLen = view.getUint16(offset + 26, true);
+        const extraLen = view.getUint16(offset + 28, true);
+        const nameStart = offset + 30;
+        const name = dec.decode(buf.subarray(nameStart, nameStart + nameLen));
+        const dataStart = nameStart + nameLen + extraLen;
+        const dataEnd = compSize > 0 ? dataStart + compSize : buf.length;
+        if (name === "word/document.xml" && compSize > 0) {
+          const slice = buf.subarray(dataStart, dataEnd);
+          let xml = "";
+          if (compression === 0) {
+            xml = dec.decode(slice);
+          } else if (compression === 8) {
+            const ds = new DecompressionStream("deflate-raw");
+            const stream = new Blob([slice]).stream().pipeThrough(ds);
+            xml = await new Response(stream).text();
+          }
+          return xml
+            .replace(/<\/w:p>/g, "\n")
+            .replace(/<\/w:tr>/g, "\n")
+            .replace(/<\/w:tc>/g, " | ")
+            .replace(/<[^>]+>/g, "")
+            .replace(/&amp;/g, "&")
+            .replace(/&lt;/g, "<")
+            .replace(/&gt;/g, ">")
+            .replace(/[ \t]+/g, " ")
+            .replace(/\n{3,}/g, "\n\n")
+            .trim();
+        }
+        offset = dataEnd;
+      }
+    } catch {
+      // Fallback to server-side ASCII extraction
+    }
+    return "";
+  }
+
   async function handleMenuExtractUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const selectedFiles = Array.from(e.target.files ?? []);
     e.target.value = "";
@@ -255,20 +304,30 @@ function MenuMasterPage() {
       return;
     }
     setPhotoExtracting(true);
-    setExtractProgressLabel(`Reading ${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"}…`);
     try {
-      const prepared: MenuExtractFileInput[] = [];
+      const allExtracted: ExtractedMenuItem[] = [];
+      const fileErrors: string[] = [];
       const skipped: string[] = [];
+      let processedCount = 0;
 
-      for (const file of selectedFiles) {
+      for (let i = 0; i < selectedFiles.length; i++) {
+        const file = selectedFiles[i];
         const kind = classifyMenuUploadFile(file);
         if (kind === "unsupported") {
           skipped.push(file.name);
           continue;
         }
+        if (kind !== "image" && file.size > 10 * 1024 * 1024) {
+          fileErrors.push(`${file.name}: File is larger than 10 MB`);
+          continue;
+        }
+
+        setExtractProgressLabel(`Extracting ${i + 1}/${selectedFiles.length}: ${file.name}…`);
+
+        let prepared: MenuExtractFileInput;
         if (kind === "text") {
           const textContent = await file.text();
-          prepared.push({ name: file.name, mimeType: file.type, kind, textContent });
+          prepared = { name: file.name, mimeType: file.type, kind, textContent };
         } else if (kind === "image") {
           const compressed = await compressUploadImage(file).catch(() => file);
           const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -277,7 +336,20 @@ function MenuMasterPage() {
             reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
             reader.readAsDataURL(compressed);
           });
-          prepared.push({ name: file.name, mimeType: compressed.type || file.type, kind, dataUrl });
+          prepared = { name: file.name, mimeType: compressed.type || file.type, kind, dataUrl };
+        } else if (kind === "docx") {
+          const textContent = await tryExtractDocxTextClient(file);
+          if (textContent) {
+            prepared = { name: file.name, mimeType: file.type, kind: "text", textContent };
+          } else {
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result ?? ""));
+              reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+              reader.readAsDataURL(file);
+            });
+            prepared = { name: file.name, mimeType: file.type, kind, dataUrl };
+          }
         } else {
           const dataUrl = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader();
@@ -285,32 +357,39 @@ function MenuMasterPage() {
             reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
             reader.readAsDataURL(file);
           });
-          prepared.push({ name: file.name, mimeType: file.type, kind, dataUrl });
+          prepared = { name: file.name, mimeType: file.type, kind, dataUrl };
+        }
+
+        try {
+          const res = await extractFiles({ data: { files: [prepared] } });
+          if (res.fileErrors?.length) fileErrors.push(...res.fileErrors);
+          if (res.items?.length) allExtracted.push(...res.items);
+          processedCount += res.processedCount ?? 0;
+        } catch (err: any) {
+          fileErrors.push(`${file.name}: ${err?.message || "Server request failed"}`);
         }
       }
 
       if (skipped.length > 0) {
         toast.warning(`Skipped unsupported file(s): ${skipped.join(", ")}`);
       }
-      if (!prepared.length) {
-        toast.error("Please upload photos, PDFs, Word docs (.doc/.docx), or text/CSV files.");
+      const uniqueItems = dedupeExtractedMenuItems(allExtracted);
+      if (fileErrors.length > 0 && uniqueItems.length > 0) {
+        toast.warning(`Some files had issues: ${fileErrors.slice(0, 2).join(" | ")}`);
+      }
+      if (!uniqueItems.length) {
+        toast.error(
+          fileErrors[0] || "No menu items with prices were found. Try clearer photos, PDFs, or documents.",
+        );
         return;
       }
 
-      const res = await extractFiles({ data: { files: prepared } });
-      if (res.fileErrors?.length) {
-        toast.warning(`Some files had issues: ${res.fileErrors.slice(0, 2).join(" | ")}`);
-      }
-      if (!res.items.length) {
-        toast.error("No menu items with prices were found. Try clearer photos, PDFs, or documents.");
-        return;
-      }
-      const reviewItems = buildMenuPhotoReviewItems(res.items, items);
+      const reviewItems = buildMenuPhotoReviewItems(uniqueItems, items);
       const dupCount = reviewItems.filter((r) => r.isDuplicate).length;
       const newCount = reviewItems.length - dupCount;
       setPhotoReviewItems(reviewItems);
       toast.success(
-        `Extracted ${reviewItems.length} unique item(s) from ${res.processedCount} file(s): ${newCount} new${dupCount ? `, ${dupCount} already in menu (skipped by default)` : ""}`,
+        `Extracted ${reviewItems.length} unique item(s) from ${processedCount} file(s): ${newCount} new${dupCount ? `, ${dupCount} already in menu (skipped by default)` : ""}`,
       );
     } catch (err: any) {
       toast.error(err?.message || "Menu extraction failed");
