@@ -173,38 +173,57 @@ export function InHouseChargesSection({
                 const isSystem = (r.added_by ?? "").toLowerCase() === "system"
                   || (r.added_by ?? "").toLowerCase().startsWith("system ")
                   || String(r.notes ?? "").toLowerCase().includes("[system-generated]");
+                const sacCode = (r as any).sac_code as string | null | undefined;
+                const taxAmt = Number((r as any).tax_amount ?? 0);
                 return (
-                <div key={r.id} className={`flex items-center justify-between py-2 px-3 rounded-md text-sm ${isSystem ? "bg-gold-soft/30 border border-gold/30" : "bg-secondary/40"}`}>
-                  <div className="min-w-0 flex-1">
-                    <div className="font-medium truncate flex items-center gap-1.5">
-                      {r.category}{r.category === "Other" && r.other_description ? ` · ${r.other_description}` : ""}
+                <div
+                  key={r.id}
+                  className={`flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 py-2.5 px-3 rounded-md text-sm ${isSystem ? "bg-gold-soft/30 border border-gold/30" : "bg-secondary/40"}`}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="font-medium flex flex-wrap items-center gap-1.5 leading-snug">
+                      <span className="break-words">
+                        {r.category}{(r.category === "Other" || r.category === "Food") && r.other_description ? ` · ${r.other_description}` : ""}
+                      </span>
+                      {sacCode && (
+                        <span className="inline-flex items-center rounded-sm border border-border bg-card px-1.5 py-0 text-[9px] font-mono text-muted-foreground shrink-0">
+                          SAC {sacCode}
+                        </span>
+                      )}
                       {isSystem && (
-                        <span className="inline-flex items-center rounded-sm border border-gold/50 bg-gold-soft px-1.5 py-0 text-[9px] uppercase tracking-wider text-gold-dark">
+                        <span className="inline-flex items-center rounded-sm border border-gold/50 bg-gold-soft px-1.5 py-0 text-[9px] uppercase tracking-wider text-gold-dark shrink-0">
                           Auto
                         </span>
                       )}
                     </div>
-                    <div className="text-[11px] text-muted-foreground">
-                      {Number(r.quantity)} × {inr(r.unit_price)} · {r.added_by ?? "—"} · {fmtDateTime(r.occurred_at)}
-                      {r.notes ? ` · ${r.notes}` : ""}
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+                      <span className="tabular-nums">{Number(r.quantity)} × {inr(r.unit_price)}</span>
+                      {taxAmt > 0 && <span className="tabular-nums text-gold">· GST {inr(taxAmt)}</span>}
+                      <span>· {r.added_by ?? "—"}</span>
+                      <span>· {fmtDateTime(r.occurred_at)}</span>
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2 ml-3">
-                    <span className="font-medium text-sm">{inr(r.amount)}</span>
-                    <button
-                      onClick={() => { setEditing(r); setDefaultItemId(r.item_id ?? null); setOpenForm(true); }}
-                      className="p-1 rounded text-muted-foreground hover:text-gold" title="Edit"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                    {isAdmin && (
-                      <button
-                        onClick={() => { if (confirm("Delete this charge?")) delMut.mutate(r.id); }}
-                        className="p-1 rounded text-muted-foreground hover:text-destructive" title="Delete (Admin)"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                    {r.notes && (
+                      <div className="text-[11px] text-muted-foreground/90 break-words">{r.notes}</div>
                     )}
+                  </div>
+                  <div className="flex items-center justify-between sm:justify-end gap-2 pt-1.5 sm:pt-0 border-t sm:border-t-0 border-border/40 sm:ml-3 shrink-0">
+                    <span className="font-semibold text-sm tabular-nums text-foreground">{inr(r.amount)}</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => { setEditing(r); setDefaultItemId(r.item_id ?? null); setOpenForm(true); }}
+                        className="p-1.5 rounded text-muted-foreground hover:text-gold" title="Edit" aria-label="Edit charge"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      {isAdmin && (
+                        <button
+                          onClick={() => { if (confirm("Delete this charge?")) delMut.mutate(r.id); }}
+                          className="p-1.5 rounded text-muted-foreground hover:text-destructive" title="Delete (Admin)" aria-label="Delete charge"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );})}

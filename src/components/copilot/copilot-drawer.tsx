@@ -792,9 +792,10 @@ export function CopilotDrawer() {
       c.stopListening();
       return;
     }
+    const baseText = draft.trim();
     const ok = c.startListening((text) => {
       if (text) {
-        setDraft(text);
+        setDraft(baseText ? `${baseText} ${text}` : text);
         adjustHeight();
       }
     });

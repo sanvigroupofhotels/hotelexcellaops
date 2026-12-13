@@ -165,7 +165,7 @@ export const Route = createFileRoute("/whatsapp-booking")({
   component: WhatsAppBooking,
 });
 
-const TOUR = "https://drive.google.com/file/d/18KMWmFBZO2KnUArLgPYTsn0WICHBPi1h/view?usp=drivesdk";
+import { roomTourUrlForCategory } from "@/lib/whatsapp-pitch";
 
 function iso(days: number) {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
@@ -502,7 +502,7 @@ function WhatsAppBooking() {
                       </div>
                     )}
                     {isDefaultProperty && (
-                      <a href={TOUR} target="_blank" rel="noreferrer" className="text-xs text-primary inline-flex items-center gap-1"><PlayCircle className="h-3.5 w-3.5" />Room tour</a>
+                      <a href={roomTourUrlForCategory(t.type)} target="_blank" rel="noreferrer" className="text-xs text-primary inline-flex items-center gap-1"><PlayCircle className="h-3.5 w-3.5" />Room tour</a>
                     )}
                   </div>
                 );

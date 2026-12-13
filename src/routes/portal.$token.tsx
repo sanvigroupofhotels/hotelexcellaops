@@ -359,8 +359,26 @@ function GuestPortal() {
             <StayField label="Check-Out" date={b.checkOut} time={b.checkOutTime} />
             <Field label={b.roomType.includes(",") || b.roomType.includes("×") ? "Rooms" : "Room"} value={b.roomType} />
             <Field label="Guests" value={formatGuestParty(b)} />
-            <Field label="Payable" value={inr(b.payable)} />
-            <Field label="Paid" value={inr(b.advancePaid)} />
+          </div>
+          <div className="mt-3 grid grid-cols-3 gap-2 rounded-lg border border-border/60 bg-background/40 p-2.5 text-center">
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Total Booking</div>
+              <div className="font-semibold text-sm tabular-nums mt-0.5">{inr(b.payable)}</div>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Paid</div>
+              <div className="font-semibold text-sm text-emerald-500 tabular-nums mt-0.5">{inr(b.advancePaid)}</div>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Balance Due</div>
+              <div className={`font-semibold text-sm tabular-nums mt-0.5 ${b.balanceDue > 0 ? "text-amber-400" : "text-emerald-500"}`}>
+                {b.balanceDue > 0
+                  ? inr(b.balanceDue)
+                  : b.balanceDue < 0
+                    ? `Credit ${inr(Math.abs(b.balanceDue))}`
+                    : "Paid in Full"}
+              </div>
+            </div>
           </div>
 
           <PricingBreakdown b={b} />
@@ -1361,7 +1379,7 @@ function PricingBreakdown({ b }: { b: any }) {
             {chargeTaxesTotal > foodChargesTax && (
               <Row label="Other Charges GST" value={inr(chargeTaxesTotal - foodChargesTax)} />
             )}
-            <Row label="Final Amount" value={inr(b.payable)} strong />
+            <Row label="Total Booking Amount" value={inr(b.payable)} strong />
           </div>
 
           <div className="space-y-1 border-t border-border/40 pt-2">

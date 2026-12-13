@@ -1,4 +1,6 @@
 import { Search } from "lucide-react";
+import { useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { NotificationBell } from "@/components/notification-bell";
@@ -25,6 +27,8 @@ export function Topbar({
 }) {
   const compact = !!toolbar;
   const branding = usePropertyBranding();
+  const navigate = useNavigate();
+  const [quickSearch, setQuickSearch] = useState("");
   return (
     <>
       {!hideOnMobile && (
@@ -49,14 +53,23 @@ export function Topbar({
         {toolbar && <div className="min-w-0 flex-1 flex justify-center">{toolbar}</div>}
         <div className="flex items-center gap-2 lg:gap-3 shrink-0 flex-wrap justify-end ml-auto">
           {search ?? (
-            <div className="hidden lg:flex items-center gap-2 px-3 py-2 rounded-md bg-card border border-border w-64">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const term = quickSearch.trim();
+                navigate({ to: "/bookings", search: term ? ({ q: term } as any) : ({} as any) });
+              }}
+              className="hidden lg:flex items-center gap-2 px-3 py-2 rounded-md bg-card border border-border w-64"
+            >
               <Search className="h-4 w-4 text-muted-foreground" />
               <input
+                value={quickSearch}
+                onChange={(e) => setQuickSearch(e.target.value)}
                 placeholder="Search bookings, guests…"
                 className="bg-transparent text-sm outline-none flex-1 placeholder:text-muted-foreground/60"
               />
               <kbd className="text-[10px] text-muted-foreground border border-border rounded px-1.5 py-0.5">⌘K</kbd>
-            </div>
+            </form>
           )}
           <ThemeToggle />
           <WhatsAppPitchButton />

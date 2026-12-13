@@ -477,6 +477,13 @@
       "when": 1797100000014,
       "tag": "0067_activate_kitchen_batch4a",
       "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "7",
+      "when": 1797100000015,
+      "tag": "0068_super_admin_universal_permissions",
+      "breakpoints": true
     }
   ]
 }
