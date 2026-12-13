@@ -89,6 +89,16 @@ function FaceKioskPage() {
   const livenessSamplesRef = useRef<LivenessSample[]>([]);
   const lastMatchedIdRef = useRef<string | null>(null);
   const unregisteredStreakRef = useRef<number>(0);
+  const lastAutoPunchAtRef = useRef<Record<string, number>>({});
+  const formatWorkedHours = (inTime?: string | null, outTime?: string | null) => {
+    if (!inTime || !outTime) return null;
+    const p1 = inTime.slice(0, 5).split(":").map(Number);
+    const p2 = outTime.slice(0, 5).split(":").map(Number);
+    if (p1.length !== 2 || p2.length !== 2) return null;
+    const diff = p2[0] * 60 + p2[1] - (p1[0] * 60 + p1[1]);
+    if (!Number.isFinite(diff) || diff <= 0) return null;
+    return `${Math.floor(diff / 60)}h ${diff % 60}m`;
+  };
 
   const [cameraReady, setCameraReady] = useState(false);
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
@@ -414,9 +424,17 @@ function FaceKioskPage() {
     onSuccess: (res) => {
       setLastConfirmation({ name: res.name, direction: res.direction, time: res.time, lateMinutes: res.lateMinutes });
       if (res.direction === "queued") {
-        toast.info(`${res.name} punch queued offline at ${res.time} — will sync automatically when Wi-Fi returns`);
+        toast.info(`${res.name} attendance queued offline at ${res.time} IST — will sync automatically`);
       } else {
-        toast.success(`${res.name} clocked ${res.direction.toUpperCase()} at ${res.time}`);
+        const worked =
+          typeof (res as any).workedMinutes === "number" && (res as any).workedMinutes > 0
+            ? ` · ${Math.floor((res as any).workedMinutes / 60)}h ${(res as any).workedMinutes % 60}m worked`
+            : "";
+        toast.success(
+          res.direction === "in"
+            ? `${res.name} — First scan recorded at ${res.time} IST`
+            : `${res.name} — Last scan updated to ${res.time} IST${worked}`,
+        );
       }
       setMatched(null);
       setLiveness(null);
@@ -439,8 +457,23 @@ function FaceKioskPage() {
   );
   const matchedStaff = matched ? staffById.get(matched.staffId) : null;
   const matchedExisting = matchedStaff ? attByStaffId.get(matchedStaff.id) : null;
-  const nextDirection = matchedExisting?.check_in_time && !matchedExisting?.check_out_time ? "Clock Out" : "Clock In";
+  const nextDirection = matchedExisting?.check_in_time ? "Update Out" : "First In";
   const canConfirmFace = !!matchedStaff && (!livenessRequired || !!liveness?.passed);
+
+  // Automatic First-In / Last-Out recording: no button click needed once face matches & liveness passes.
+  useEffect(() => {
+    if (!canConfirmFace || !matchedStaff || !matched || confirmPunch.isPending || enrollOpen) return;
+    const now = Date.now();
+    const lastAt = lastAutoPunchAtRef.current[matchedStaff.id] ?? 0;
+    if (now - lastAt < 60_000) return;
+    lastAutoPunchAtRef.current[matchedStaff.id] = now;
+    confirmPunch.mutate({
+      staffRow: matchedStaff,
+      method: "kiosk_face",
+      distance: matched.distance,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canConfirmFace, matchedStaff?.id, matched?.distance, enrollOpen]);
 
   return (
     <div className="min-h-screen">
@@ -552,11 +585,23 @@ function FaceKioskPage() {
                     }`}
                   />
                   {unregisteredFace ? (
-                    <div className="mt-5 max-w-xs rounded-xl bg-amber-950/90 border border-amber-400/70 px-4 py-2.5 text-center text-xs text-amber-100 backdrop-blur shadow-lg">
+                    <div className="pointer-events-auto mt-5 max-w-xs rounded-xl bg-amber-950/95 border border-amber-400/70 px-4 py-3 text-center text-xs text-amber-100 backdrop-blur shadow-lg space-y-2">
                       <div className="font-semibold text-amber-300">Face not registered</div>
-                      <div className="mt-0.5 text-[11px] leading-snug">
+                      <div className="text-[11px] leading-snug">
                         Go to <b>My HR → Profile</b> to register your face, or reach out to Admin.
                       </div>
+                      {canEnrollStaffFace && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEnrollStaff(null);
+                            setEnrollOpen(true);
+                          }}
+                          className="w-full rounded-lg gold-gradient px-3 py-2 text-xs font-semibold text-charcoal"
+                        >
+                          Register Now
+                        </button>
+                      )}
                     </div>
                   ) : (
                     <div className="mt-5 rounded-full bg-black/70 border border-white/20 px-4 py-1.5 text-xs font-medium text-white backdrop-blur">
@@ -592,7 +637,7 @@ function FaceKioskPage() {
                       }}
                       className="shrink-0 gold-gradient text-charcoal text-xs font-semibold"
                     >
-                      Register Staff Face
+                      Register Now
                     </Button>
                   )}
                 </div>
@@ -755,6 +800,7 @@ function FaceKioskPage() {
               )}
               {todayAttendance.map((a) => {
                 const st = staffById.get(a.staff_id);
+                const worked = formatWorkedHours(a.check_in_time, a.check_out_time);
                 return (
                   <div key={a.id} className="rounded-lg border border-border/60 bg-card/50 p-3 flex items-center justify-between gap-2 text-xs">
                     <div>
@@ -763,6 +809,7 @@ function FaceKioskPage() {
                         In: <b className="text-foreground">{a.check_in_time?.slice(0, 5) ?? "—"}</b>
                         {" · "}
                         Out: <b className="text-foreground">{a.check_out_time?.slice(0, 5) ?? "—"}</b>
+                        {worked && <span className="text-emerald-400"> · {worked}</span>}
                         {a.late_minutes > 0 && <span className="text-amber-400"> · Late {a.late_minutes}m</span>}
                       </div>
                     </div>

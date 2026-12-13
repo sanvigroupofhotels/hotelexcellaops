@@ -563,9 +563,25 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
       throw new Error("Staff member belongs to another property");
     }
 
+    const nowIst = new Date();
+    const istDateYmd = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(nowIst);
+    const istTimeHHMM = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(nowIst);
+    const effectiveDateYmd = data.action === "auto" ? istDateYmd : data.dateYmd;
+    const effectiveTimeHHMM = data.action === "auto" ? istTimeHHMM : data.timeHHMM;
+
     const [hrSettings, { data: existingToday }, { data: shift }] = await Promise.all([
       loadPropertyHrSettings(dbAdmin, targetStaff.property_id),
-      dbAdmin.from("staff_attendance").select("*").eq("staff_id", targetStaff.id).eq("date", data.dateYmd).maybeSingle(),
+      dbAdmin.from("staff_attendance").select("*").eq("staff_id", targetStaff.id).eq("date", effectiveDateYmd).maybeSingle(),
       targetStaff.default_shift_id
         ? dbAdmin.from("staff_shifts").select("*").eq("id", targetStaff.default_shift_id).maybeSingle()
         : Promise.resolve({ data: null }),
@@ -590,16 +606,18 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
       method: data.method,
     });
 
+    // First-In / Last-Out IST model: first scan of the IST day (00:00–23:59) sets check_in_time;
+    // every subsequent scan updates check_out_time to the latest scan.
     const direction: "in" | "out" =
       data.action === "auto"
-        ? (existingToday?.check_in_time && !existingToday?.check_out_time ? "out" : "in")
+        ? (existingToday?.check_in_time ? "out" : "in")
         : data.action;
 
     let selfiePath = existingToday?.selfie_path ?? null;
     if (data.selfieBase64) {
       try {
         const bytes = base64ToUint8Array(data.selfieBase64);
-        const path = `kiosk-selfies/${targetStaff.id}/${data.dateYmd}_${direction}_${Date.now()}.jpg`;
+        const path = `kiosk-selfies/${targetStaff.id}/${effectiveDateYmd}_${direction}_${Date.now()}.jpg`;
         const { error: upErr } = await supabaseAdmin.storage
           .from(STAFF_DOC_BUCKET)
           .upload(path, bytes, { contentType: "image/jpeg", upsert: false });
@@ -609,8 +627,17 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
       }
     }
 
-    const checkIn = direction === "in" ? (existingToday?.check_in_time ?? data.timeHHMM) : (existingToday?.check_in_time ?? data.timeHHMM);
-    const checkOut = direction === "out" ? data.timeHHMM : (existingToday?.check_out_time ?? null);
+    const checkIn = existingToday?.check_in_time ?? effectiveTimeHHMM;
+    const checkOut = direction === "out" ? effectiveTimeHHMM : (existingToday?.check_out_time ?? null);
+    const toMins = (hhmm?: string | null) => {
+      if (!hhmm) return null;
+      const parts = String(hhmm).slice(0, 5).split(":").map(Number);
+      if (parts.length !== 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) return null;
+      return parts[0] * 60 + parts[1];
+    };
+    const inM = toMins(checkIn);
+    const outM = toMins(checkOut);
+    const workedMinutes = inM != null && outM != null && outM >= inM ? outM - inM : 0;
     const evalRes = evaluatePunchAgainstShift({
       checkInTime: checkIn,
       checkOutTime: checkOut,
@@ -622,7 +649,7 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
     const row: any = {
       user_id: context.userId,
       staff_id: targetStaff.id,
-      date: data.dateYmd,
+      date: effectiveDateYmd,
       status: finalStatus,
       check_in_time: checkIn,
       check_out_time: checkOut,
@@ -651,20 +678,24 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
       action: direction === "in" ? "staff_kiosk_check_in" : "staff_kiosk_check_out",
       entity_type: "staff",
       entity_id: targetStaff.id,
-      summary: `${targetStaff.name} punched ${direction.toUpperCase()} at ${data.timeHHMM} (${data.method})`,
+      summary: `${targetStaff.name} scanned ${direction === "in" ? "IN (first scan)" : "OUT (last scan)"} at ${effectiveTimeHHMM} IST (${data.method})`,
       property_id: targetStaff.property_id ?? undefined,
       actor_id: context.userId,
       metadata: {
-        date: data.dateYmd,
+        date: effectiveDateYmd,
         method: data.method,
         geo_verified: geoVerified,
         face_distance: data.faceDistance ?? null,
+        worked_minutes: workedMinutes,
       },
     });
 
     return {
       direction,
       status: finalStatus,
+      checkInTime: checkIn,
+      checkOutTime: checkOut,
+      workedMinutes,
       lateMinutes: evalRes.lateMinutes,
       overtimeMinutes: evalRes.overtimeMinutes,
     };
