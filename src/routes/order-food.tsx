@@ -962,12 +962,12 @@ function PublicOrderFoodPage() {
                       </div>
 
                       {/* Swiggy-Style Thumbnail + Anchored + ADD / Stepper */}
-                      <div
-                        className="relative shrink-0 pb-3"
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <div className="relative shrink-0 pb-3">
                         <MenuDishThumb src={imgSrc} alt={item.name} category={item.category} />
-                        <div className="absolute left-1/2 -translate-x-1/2 bottom-0 z-10">
+                        <div
+                          className="absolute left-1/2 -translate-x-1/2 bottom-0 z-10"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           {inCartQty === 0 ? (
                             <button
                               type="button"
