@@ -29,6 +29,7 @@ import { useAssignedKitchenId, useUserRole } from "@/hooks/use-role";
 import { supabase } from "@/integrations/supabase/client";
 import excellaMenuCsv from "@/data/excella-menu.csv?raw";
 import { compressUploadImage } from "@/lib/compress-upload-image";
+import { MAX_PDF_FILE_BYTES, renderPdfPagesToJpegs } from "@/lib/pdf-to-images";
 import { extractMenuItemsFromFilesFn } from "@/lib/menu-photo-ocr.functions";
 import {
   buildMenuPhotoReviewItems,
@@ -317,8 +318,42 @@ function MenuMasterPage() {
           skipped.push(file.name);
           continue;
         }
-        if (kind !== "image" && file.size > 10 * 1024 * 1024) {
+        if (kind === "pdf" && file.size > MAX_PDF_FILE_BYTES) {
+          fileErrors.push(`${file.name}: PDF is larger than 50 MB`);
+          continue;
+        }
+        if (kind !== "image" && kind !== "pdf" && file.size > 10 * 1024 * 1024) {
           fileErrors.push(`${file.name}: File is larger than 10 MB`);
+          continue;
+        }
+
+        if (kind === "pdf") {
+          setExtractProgressLabel(`Opening PDF ${file.name}…`);
+          try {
+            const rendered = await renderPdfPagesToJpegs(file, {
+              onProgress: (p, total) => setExtractProgressLabel(`Preparing page ${p}/${total} of ${file.name}…`),
+            });
+            if (rendered.truncated) {
+              toast.warning(`"${file.name}" has ${rendered.totalPages} pages — extracting the first ${rendered.pages.length}.`);
+            }
+            let anyPageOk = false;
+            for (const pg of rendered.pages) {
+              setExtractProgressLabel(`Extracting ${pg.name}…`);
+              try {
+                const res = await extractFiles({
+                  data: { files: [{ name: pg.name, mimeType: "image/jpeg", kind: "image", dataUrl: pg.dataUrl }] },
+                });
+                if (res.fileErrors?.length) fileErrors.push(...res.fileErrors);
+                if (res.items?.length) allExtracted.push(...res.items);
+                if ((res.processedCount ?? 0) > 0) anyPageOk = true;
+              } catch (pageErr: any) {
+                fileErrors.push(`${pg.name}: ${pageErr?.message || "Extraction failed"}`);
+              }
+            }
+            if (anyPageOk) processedCount++;
+          } catch (pdfErr: any) {
+            fileErrors.push(`${file.name}: ${pdfErr?.message || "Could not render PDF pages"}`);
+          }
           continue;
         }
 

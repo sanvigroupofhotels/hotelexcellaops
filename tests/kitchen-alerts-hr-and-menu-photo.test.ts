@@ -139,5 +139,7 @@ describe("Kitchen alerts, My HR hiding & Menu Photo AI import", () => {
     expect(menuSrc).toContain("application/pdf");
     expect(menuSrc).toContain(".docx");
     expect(menuSrc).toContain("existingIdOverride");
+    expect(menuSrc).toContain("renderPdfPagesToJpegs");
+    expect(menuSrc).toContain("MAX_PDF_FILE_BYTES");
   });
 });
