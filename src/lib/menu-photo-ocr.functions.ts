@@ -7,25 +7,16 @@ import {
   type MenuExtractFileInput,
 } from "@/lib/menu-photo-ocr";
 
-const SYSTEM_PROMPT = `You are a high-accuracy restaurant menu extraction engine for an Indian hotel PMS.
-Read the attached menu photo, PDF, or document text and extract EVERY readable dish with its price.
-Return ONLY valid JSON (no markdown fences) matching:
-{
-  "items": [
-    {
-      "name": "Chicken Biryani",
-      "category": "Biryani",
-      "dietary_type": "non_veg",
-      "price": 240,
-      "description": ""
-    }
-  ]
-}
+const GATEWAY_URL = "https://ai.gateway.lovable.dev/v1/chat/completions";
+const GATEWAY_TIMEOUT_MS = 35_000;
+
+const SYSTEM_PROMPT = `Extract every readable restaurant menu dish with its INR price.
+Return ONLY JSON (no markdown fences):
+{"items":[{"name":"Chicken Biryani","category":"Biryani","dietary_type":"non_veg","price":240,"description":""}]}
 Rules:
-- "dietary_type" must be one of: "veg", "non_veg", "egg". Default to "veg" if uncertain.
-- "price" must be a plain number in INR (no ₹ symbol or commas). Skip items with no readable price.
-- Preserve clear menu section headings as "category" (e.g., Starters, Biryani, South Indian, Beverages, Curries, Breads).
-- Do not invent dishes not present in the uploaded file.`;
+- dietary_type: "veg", "non_veg", or "egg" (default "veg").
+- price: plain number in INR (no symbol/commas). Skip items without a price.
+- Keep menu section headings as category. Do not invent dishes.`;
 
 function parseAiJson(rawContent: string): unknown {
   const cleaned = rawContent
@@ -37,121 +28,145 @@ function parseAiJson(rawContent: string): unknown {
     return JSON.parse(cleaned);
   } catch {
     const match = cleaned.match(/\{[\s\S]*\}/);
-    if (match) return JSON.parse(match[0]);
-    throw new Error("Could not parse menu items from this file. Please try a clearer file.");
+    if (match) {
+      try {
+        return JSON.parse(match[0]);
+      } catch {
+        // Fall through to truncated array recovery
+      }
+    }
+    // Recover complete objects even if the gateway truncated a very large menu
+    const objMatches = cleaned.match(/\{[^{}]*"name"\s*:\s*"[^"]+"[^{}]*"price"\s*:\s*[^,}\s]+[^{}]*\}/g);
+    if (objMatches && objMatches.length > 0) {
+      const recovered: unknown[] = [];
+      for (const m of objMatches) {
+        try {
+          recovered.push(JSON.parse(m));
+        } catch {
+          // skip malformed entry
+        }
+      }
+      if (recovered.length > 0) return { items: recovered };
+    }
+    throw new Error("Could not parse menu items from this file. Please try a clearer image or smaller PDF.");
   }
+}
+
+function decodeBase64ToBytes(dataUrl: string): Uint8Array {
+  const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+  const bin = atob(base64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
 }
 
 /**
- * Lightweight zero-dependency DOCX XML text extractor (reads word/document.xml
- * from the ZIP central entries using Node's built-in zlib). Falls back to
- * readable plain-text extraction for legacy binary .doc files.
+ * Edge-safe plain-text fallback for binary .doc/.docx sent directly to the server
+ * (the browser already extracts full .docx XML via DecompressionStream when possible).
  */
-async function extractDocTextFromDataUrl(dataUrl: string, kind: "docx" | "doc"): Promise<string> {
-  const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
-  const buf = Buffer.from(base64, "base64");
-
-  if (kind === "docx") {
-    try {
-      const zlib = await import("node:zlib");
-      // Walk ZIP local file headers to locate word/document.xml
-      let offset = 0;
-      while (offset + 30 < buf.length) {
-        if (buf.readUInt32LE(offset) !== 0x04034b50) break;
-        const compression = buf.readUInt16LE(offset + 8);
-        const compSize = buf.readUInt32LE(offset + 18);
-        const nameLen = buf.readUInt16LE(offset + 26);
-        const extraLen = buf.readUInt16LE(offset + 28);
-        const nameStart = offset + 30;
-        const fileName = buf.subarray(nameStart, nameStart + nameLen).toString("utf8");
-        const dataStart = nameStart + nameLen + extraLen;
-        const dataEnd = compSize > 0 ? dataStart + compSize : buf.length;
-        if (fileName === "word/document.xml" && compSize > 0) {
-          const compressed = buf.subarray(dataStart, dataEnd);
-          const xml =
-            compression === 8
-              ? zlib.inflateRawSync(compressed).toString("utf8")
-              : compressed.toString("utf8");
-          const text = xml
-            .replace(/<\/w:p>/g, "\n")
-            .replace(/<\/w:tr>/g, "\n")
-            .replace(/<\/w:tc>/g, " | ")
-            .replace(/<[^>]+>/g, "")
-            .replace(/&amp;/g, "&")
-            .replace(/&lt;/g, "<")
-            .replace(/&gt;/g, ">")
-            .replace(/[ \t]+/g, " ")
-            .replace(/\n{3,}/g, "\n\n")
-            .trim();
-          if (text) return text.slice(0, 60_000);
-        }
-        offset = dataEnd;
-      }
-    } catch {
-      // Fallback below
-    }
-  }
-
-  // Fallback for legacy binary .doc or non-standard docx
-  const rawAscii = buf.toString("latin1");
-  const chunks = rawAscii.match(/[A-Za-z0-9₹.,:&()/\-\s]{4,}/g) ?? [];
+function extractAsciiTextFallback(dataUrl: string): string {
+  const bytes = decodeBase64ToBytes(dataUrl);
+  const decoder = new TextDecoder("latin1");
+  const raw = decoder.decode(bytes);
+  const chunks = raw.match(/[A-Za-z0-9₹.,:&()/\-\s]{4,}/g) ?? [];
   return chunks.join("\n").replace(/\s{2,}/g, " ").trim().slice(0, 40_000);
 }
 
-async function callGatewayForFile(gatewayKey: string, file: MenuExtractFileInput): Promise<ExtractedMenuItem[]> {
-  let userContent: any;
-  if (file.kind === "image" || file.kind === "pdf") {
-    if (!file.dataUrl) throw new Error(`Missing file data for ${file.name}`);
-    userContent = [
-      {
-        type: "text",
-        text: `Extract all menu items, categories, dietary types, and INR prices from "${file.name}". Return JSON only.`,
+async function fetchGateway(gatewayKey: string, userContent: any): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), GATEWAY_TIMEOUT_MS);
+  try {
+    return await fetch(GATEWAY_URL, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${gatewayKey}`,
       },
-      { type: "image_url", image_url: { url: file.dataUrl } },
-    ];
-  } else if (file.kind === "text") {
-    const text = (file.textContent ?? "").trim().slice(0, 60_000);
-    if (!text) return [];
-    userContent = `Extract all menu items, categories, dietary types, and INR prices from "${file.name}". Return JSON only.\n\n---\n${text}`;
-  } else {
-    if (!file.dataUrl) throw new Error(`Missing document data for ${file.name}`);
-    const extractedText = await extractDocTextFromDataUrl(file.dataUrl, file.kind);
-    if (!extractedText) {
-      throw new Error(`Could not read text from "${file.name}". Try exporting it as PDF or photo.`);
+      body: JSON.stringify({
+        model: "google/gemini-2.5-flash",
+        max_tokens: 4096,
+        temperature: 0,
+        messages: [
+          { role: "system", content: SYSTEM_PROMPT },
+          { role: "user", content: userContent },
+        ],
+      }),
+      signal: controller.signal,
+    });
+  } catch (err: any) {
+    if (err?.name === "AbortError") {
+      throw new Error("Extraction timed out. Please upload a smaller photo/PDF or fewer pages at once.");
     }
-    userContent = `Extract all menu items, categories, dietary types, and INR prices from "${file.name}". Return JSON only.\n\n---\n${extractedText}`;
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
+}
 
-  const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${gatewayKey}`,
-    },
-    body: JSON.stringify({
-      model: "google/gemini-2.5-flash",
-      messages: [
-        { role: "system", content: SYSTEM_PROMPT },
-        { role: "user", content: userContent },
-      ],
-      temperature: 0,
-    }),
-  });
+async function callGatewayForFile(gatewayKey: string, file: MenuExtractFileInput): Promise<ExtractedMenuItem[]> {
+  let res: Response;
+
+  if (file.kind === "image") {
+    if (!file.dataUrl) throw new Error(`Missing image data for ${file.name}`);
+    res = await fetchGateway(gatewayKey, [
+      { type: "text", text: `Extract all menu items and INR prices from "${file.name}". Return JSON only.` },
+      { type: "image_url", image_url: { url: file.dataUrl } },
+    ]);
+  } else if (file.kind === "pdf") {
+    if (!file.dataUrl) throw new Error(`Missing PDF data for ${file.name}`);
+    // Try OpenAI-compatible file attachment first; fall back to image_url if rejected (400/422)
+    res = await fetchGateway(gatewayKey, [
+      { type: "text", text: `Extract all menu items and INR prices from PDF "${file.name}". Return JSON only.` },
+      { type: "file", file: { filename: file.name, file_data: file.dataUrl } },
+    ]);
+    if (res.status === 400 || res.status === 422) {
+      res = await fetchGateway(gatewayKey, [
+        { type: "text", text: `Extract all menu items and INR prices from PDF "${file.name}". Return JSON only.` },
+        { type: "image_url", image_url: { url: file.dataUrl } },
+      ]);
+    }
+  } else if (file.kind === "text") {
+    const text = (file.textContent ?? "").trim().slice(0, 50_000);
+    if (!text) return [];
+    res = await fetchGateway(
+      gatewayKey,
+      `Extract all menu items and INR prices from "${file.name}". Return JSON only.\n\n---\n${text}`,
+    );
+  } else {
+    const text = (file.textContent ?? "").trim() || (file.dataUrl ? extractAsciiTextFallback(file.dataUrl) : "");
+    if (!text) {
+      throw new Error(`Could not read text from "${file.name}". Try saving it as PDF or taking a clear photo.`);
+    }
+    res = await fetchGateway(
+      gatewayKey,
+      `Extract all menu items and INR prices from "${file.name}". Return JSON only.\n\n---\n${text.slice(0, 50_000)}`,
+    );
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
-    throw new Error(`Extraction failed for "${file.name}" (${res.status}): ${errText.slice(0, 140)}`);
+    throw new Error(`AI extraction failed (${res.status}): ${errText.slice(0, 140) || "Gateway error"}`);
   }
 
   const json: any = await res.json();
   const rawContent: string = json?.choices?.[0]?.message?.content ?? "";
+  if (!rawContent.trim()) {
+    throw new Error(`Empty response for "${file.name}". Please try a clearer image or PDF.`);
+  }
   return normalizeMenuPhotoResponse(parseAiJson(rawContent));
 }
 
+export type ExtractMenuFilesResult = {
+  ok: boolean;
+  items: ExtractedMenuItem[];
+  fileErrors: string[];
+  processedCount: number;
+};
+
 /**
- * Extracts and deduplicates menu items across any single or mixed batch of
- * photos, PDFs, Word docs (.doc/.docx), or text/CSV files.
- * NEVER writes to the database — caller presents an editable review table first.
+ * Extracts and deduplicates menu items from uploaded photo(s), PDF(s), doc(s), or text/CSV.
+ * Edge/Cloudflare Worker safe (no Node built-ins) and ALWAYS returns a structured response
+ * instead of throwing an opaque 500 Internal Server Error.
  */
 export const extractMenuItemsFromFilesFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -161,29 +176,46 @@ export const extractMenuItemsFromFilesFn = createServerFn({ method: "POST" })
     if (files.length > 20) throw new Error("Please upload up to 20 files at a time.");
     return { files };
   })
-  .handler(async ({ data }): Promise<{ items: ExtractedMenuItem[]; fileErrors: string[]; processedCount: number }> => {
-    const gatewayKey = process.env.LOVABLE_API_KEY;
-    if (!gatewayKey) throw new Error("LOVABLE_API_KEY not configured");
-
-    const allItems: ExtractedMenuItem[] = [];
-    const fileErrors: string[] = [];
-    let processedCount = 0;
-
-    for (const file of data.files) {
-      try {
-        const extracted = await callGatewayForFile(gatewayKey, file);
-        allItems.push(...extracted);
-        processedCount++;
-      } catch (err: any) {
-        fileErrors.push(`${file.name}: ${err?.message || "Extraction failed"}`);
+  .handler(async ({ data }): Promise<ExtractMenuFilesResult> => {
+    try {
+      const gatewayKey = process.env.LOVABLE_API_KEY;
+      if (!gatewayKey) {
+        return {
+          ok: false,
+          items: [],
+          fileErrors: ["AI extraction is not configured (missing LOVABLE_API_KEY)."],
+          processedCount: 0,
+        };
       }
-    }
 
-    return {
-      items: dedupeExtractedMenuItems(allItems),
-      fileErrors,
-      processedCount,
-    };
+      const allItems: ExtractedMenuItem[] = [];
+      const fileErrors: string[] = [];
+      let processedCount = 0;
+
+      for (const file of data.files) {
+        try {
+          const extracted = await callGatewayForFile(gatewayKey, file);
+          allItems.push(...extracted);
+          processedCount++;
+        } catch (err: any) {
+          fileErrors.push(`${file.name}: ${err?.message || "Extraction failed"}`);
+        }
+      }
+
+      return {
+        ok: processedCount > 0 || fileErrors.length === 0,
+        items: dedupeExtractedMenuItems(allItems),
+        fileErrors,
+        processedCount,
+      };
+    } catch (err: any) {
+      return {
+        ok: false,
+        items: [],
+        fileErrors: [err?.message || "Menu extraction failed unexpectedly."],
+        processedCount: 0,
+      };
+    }
   });
 
 /** Kept for backward compatibility with single-photo callers. */
