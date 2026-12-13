@@ -1,5 +1,5 @@
-import { Search } from "lucide-react";
-import { useState } from "react";
+import { Search, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -29,6 +29,21 @@ export function Topbar({
   const branding = usePropertyBranding();
   const navigate = useNavigate();
   const [quickSearch, setQuickSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+  const submitQuickSearch = () => {
+    const term = quickSearch.trim();
+    void navigate({ to: "/bookings", search: term ? ({ q: term } as any) : ({} as any) });
+  };
   return (
     <>
       {!hideOnMobile && (
@@ -56,19 +71,36 @@ export function Topbar({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                const term = quickSearch.trim();
-                navigate({ to: "/bookings", search: term ? ({ q: term } as any) : ({} as any) });
+                submitQuickSearch();
               }}
-              className="hidden lg:flex items-center gap-2 px-3 py-2 rounded-md bg-card border border-border w-64"
+              className="hidden md:flex items-center gap-2 px-3 py-2 rounded-md bg-card border border-border w-52 lg:w-64 focus-within:border-gold/50"
             >
-              <Search className="h-4 w-4 text-muted-foreground" />
+              <button
+                type="submit"
+                aria-label="Search bookings"
+                className="text-muted-foreground hover:text-gold shrink-0"
+              >
+                <Search className="h-4 w-4" />
+              </button>
               <input
+                ref={searchInputRef}
                 value={quickSearch}
                 onChange={(e) => setQuickSearch(e.target.value)}
                 placeholder="Search bookings, guests…"
-                className="bg-transparent text-sm outline-none flex-1 placeholder:text-muted-foreground/60"
+                className="bg-transparent text-sm outline-none flex-1 min-w-0 placeholder:text-muted-foreground/60"
               />
-              <kbd className="text-[10px] text-muted-foreground border border-border rounded px-1.5 py-0.5">⌘K</kbd>
+              {quickSearch ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setQuickSearch("")}
+                  className="text-muted-foreground hover:text-foreground shrink-0"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <kbd className="hidden lg:inline-block text-[10px] text-muted-foreground border border-border rounded px-1.5 py-0.5">⌘K</kbd>
+              )}
             </form>
           )}
           <ThemeToggle />

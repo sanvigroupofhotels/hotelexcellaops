@@ -1384,7 +1384,7 @@ function HouseViewLegendContent() {
     <div className="flex items-center gap-1.5"><MessageCircle className="h-3 w-3 text-emerald-600" /> WhatsApp booking</div>
     <div className="flex items-center gap-1.5"><span className="font-semibold text-foreground">*</span> Unassigned / Unconfirmed Booking</div>
     <div className="flex items-center gap-1.5"><span>🐾</span> Pet-Friendly Booking</div>
-    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">FH</span> FabHotels Booking</div>
+    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">FH</span> FabHotels Booking</div>
   </div>;
 }
 
@@ -2106,7 +2106,7 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
       {hasPet && <span className="shrink-0" aria-label="Pet">🐾</span>}
       {isFabHotelsBooking(b) && (
         <span
-          className="shrink-0 rounded px-1 py-0 text-[9px] font-bold leading-tight bg-amber-500/25 text-amber-200 border border-amber-400/50"
+          className="shrink-0 rounded px-1 py-0 text-[9px] font-bold leading-tight bg-amber-600 text-white border border-amber-800 shadow-xs"
           title="FabHotels OTA Booking"
           aria-label="FabHotels"
         >
