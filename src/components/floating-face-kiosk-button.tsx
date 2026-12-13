@@ -51,11 +51,11 @@ export function FloatingFaceKioskButton() {
     <button
       type="button"
       onClick={() => navigate({ to: "/staff-management/kiosk" })}
-      aria-label="Open Face Kiosk"
+      aria-label="Open Attendance"
       className="fixed bottom-6 right-6 z-40 inline-flex items-center gap-2 rounded-full gold-gradient px-4 py-3 text-xs font-semibold text-charcoal shadow-lg ring-1 ring-gold/40 hover:scale-105 transition"
     >
       <ScanFace className="h-4 w-4" />
-      <span>Face Kiosk</span>
+      <span>Attendance</span>
     </button>
   );
 }
