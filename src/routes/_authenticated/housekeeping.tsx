@@ -5,7 +5,7 @@
  * also reach it (from House View, or via the sidebar entry) but do not land
  * here after login. Design refs: §5.1, §5.2, §5.3.
  */
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Loader2, ChevronRight, Brush, Sparkles, ArrowLeft, Plus, X, History as HistoryIcon } from "lucide-react";
@@ -27,8 +27,14 @@ import { cn } from "@/lib/utils";
 import { FloatingFaceKioskButton } from "@/components/floating-face-kiosk-button";
 
 export const Route = createFileRoute("/_authenticated/housekeeping")({
-  component: HousekeepingPage,
+  component: GatedHousekeepingPage,
 });
+
+function GatedHousekeepingPage() {
+  const { isKitchen, isLoading: roleLoading } = useUserRole();
+  if (!roleLoading && isKitchen) return <Navigate to="/kitchen" replace />;
+  return <HousekeepingPage />;
+}
 
 function HousekeepingPage() {
   const qc = useQueryClient();

@@ -59,8 +59,8 @@ function HomePage() {
   const { activePropertyId, activeProperty } = useProperty();
   // Housekeeping and Kitchen users land on their operational queues — never the finance-heavy dashboard.
   const { isHousekeeping, isKitchen, isLoading: roleLoading } = useUserRole();
-  if (!roleLoading && isHousekeeping) return <Navigate to="/housekeeping" />;
   if (!roleLoading && isKitchen) return <Navigate to="/kitchen" />;
+  if (!roleLoading && isHousekeeping) return <Navigate to="/housekeeping" />;
 
   useRealtimeInvalidate(
     ["bookings", "complaints", "booking_charges", "booking_payments", "booking_items", "booking_room_assignments", "cash_transactions", "rooms"],
