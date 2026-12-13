@@ -17,10 +17,10 @@ Sorter_by_Category,Type,Category,Name,Description,Price,ImageURL
 1,Veg,Soups,Veg. Hot & Sour Soup,Spicy and sour vegetable soup with a perfect balance of flavors.,180,VegHotandSourceSoup.jpg
 1,Veg,Soups,Veg. Manchow Soup,A hot and tangy vegetable soup with Indo-Chinese flavors.,180,VegManchowSoup.jpg
 1,Veg,Soups,Veg. Sweetcorn Soup,Creamy sweet corn blended with fresh vegetables.,180,VegSweetcornSoup.jpg
-2,General,Sides,Boiled Eggs (2 Pcs),Two protein-rich boiled eggs.,40,BoiledEggs.jpg
+2,NonVeg,Sides,Boiled Eggs (2 Pcs),Two protein-rich boiled eggs.,40,BoiledEggs.jpg
 2,General,Sides,Plain Curd,Cooling plain curd.,40,PlainCurd.jpg
 2,General,Sides,Green Salad,Fresh seasonal salad.,120,GreenSalad.jpg
-2,General,Sides,Omelette,Fluffy omelette made to order.,120,
+2,NonVeg,Sides,Omelette,Fluffy omelette made to order.,120,
 2,NonVeg,Starters,Chicken 65,South Indian style fried chicken with spices.,340,Chicken65.jpg
 2,NonVeg,Starters,Chicken Manchurian,Crispy chicken balls in tangy manchurian sauce.,340,ChickenManchurian.JPG
 2,NonVeg,Starters,Chilly Chicken,Stir-fried chicken tossed in chili sauce.,340,ChillyChicken.jpg
