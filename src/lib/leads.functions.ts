@@ -24,8 +24,12 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { normalizeOrThrow } from "@/lib/phone";
 import { DEFAULT_ABANDON_MINUTES } from "@/lib/access-policy";
-import { LEAD_STAGES } from "@/lib/whatsapp-inbox-tools";
-import { DEFAULT_PROPERTY_ID, SUNRISE_INN_PROPERTY_ID } from "@/lib/property-domain";
+import { LEAD_STAGES, buildLeadReceptionWhatsappUrl } from "@/lib/whatsapp-inbox-tools";
+import {
+  DEFAULT_PROPERTY_ID,
+  SUNRISE_INN_PROPERTY_ID,
+  getPropertyDisplayName,
+} from "@/lib/property-domain";
 
 // ---------------------------------------------------------------------------
 // Internal: email dispatcher (best-effort).
@@ -76,6 +80,63 @@ async function dispatchCrmEmail(opts: {
   // Records remain status='queued' until the delivery worker is connected.
 }
 
+function resolveLeadPropertyId(propertyId?: string | null, roomTypeName?: string | null): string {
+  const clean = (propertyId ?? "").trim();
+  if (clean) return clean;
+  const rt = (roomTypeName ?? "").toLowerCase();
+  if (rt.includes("deluxe")) return SUNRISE_INN_PROPERTY_ID;
+  return DEFAULT_PROPERTY_ID;
+}
+
+async function emitLeadInAppNotification(opts: {
+  lead: any;
+  propertyId: string;
+  reopened: boolean;
+  whatsappDispatchUrl: string;
+}) {
+  try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const l = opts.lead;
+    const hotelName = getPropertyDisplayName(opts.propertyId);
+    const title = opts.reopened ? `Lead Reopened · ${hotelName}` : `New Guest Enquiry · ${hotelName}`;
+    const body = [
+      `Guest: ${l.guest_name || "—"}`,
+      `Phone: ${l.phone || "—"}`,
+      l.check_in && l.check_out ? `Stay: ${l.check_in} → ${l.check_out}` : null,
+      l.room_type_name ? `Room: ${l.room_type_name}` : null,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const { error } = await supabaseAdmin.from("notifications" as any).insert({
+      type: "lead_created",
+      title,
+      body,
+      entity_type: "lead",
+      entity_id: l.id,
+      entity_reference: l.phone,
+      priority: "high",
+      audience_role: "operations",
+      property_id: opts.propertyId,
+      status: "unread",
+      metadata: {
+        property_id: opts.propertyId,
+        lead_id: l.id,
+        guest_name: l.guest_name,
+        phone: l.phone,
+        check_in: l.check_in ?? null,
+        check_out: l.check_out ?? null,
+        source_channel: l.source_channel ?? "BookingEngine",
+        url: "/whatsapp-inbox",
+        whatsapp_dispatch_url: opts.whatsappDispatchUrl,
+      },
+    } as any);
+    if (error) console.warn("[lead notify]", error.message);
+  } catch (e: any) {
+    console.warn("[lead notify]", e?.message ?? e);
+  }
+}
+
 function leadHumanSummary(l: any): string {
   const lines: string[] = [];
   lines.push(`Name : ${l.guest_name}`);
@@ -114,11 +175,13 @@ export const upsertLeadFromBookingEngine = createServerFn({ method: "POST" })
       notes: z.string().max(2000).optional(),
       source_channel: z.enum(["BookingEngine", "WhatsApp"]).optional(),
       booking_id: z.string().uuid().optional(),
+      property_id: z.string().trim().min(1).max(80).optional(),
     }).parse(input),
   )
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const phone = normalizeOrThrow(data.phone);
+    const propertyId = resolveLeadPropertyId(data.property_id, data.room_type_name);
 
     const { data: existing } = await supabaseAdmin
       .from("leads").select("*").eq("phone", phone).maybeSingle();
@@ -135,16 +198,28 @@ export const upsertLeadFromBookingEngine = createServerFn({ method: "POST" })
       estimated_total: data.estimated_total ?? null,
       notes: data.notes ?? null,
       source_channel: data.source_channel ?? "BookingEngine",
+      property_id: propertyId,
       last_activity_at: new Date().toISOString(),
       ...(data.booking_id ? { booking_id: data.booking_id } : {}),
     } as any;
+
+    const whatsappDispatchUrl = buildLeadReceptionWhatsappUrl(
+      { ...patch, phone, property_id: propertyId },
+      getPropertyDisplayName(propertyId),
+    );
 
     if (existing) {
       // If Converted, don't reopen — guest already has a booking.
       // Just refresh fields without changing status.
       if (existing.status === "Converted" && !data.booking_id) {
         // Anonymous browsing must never alter an already-booked guest's linked enquiry.
-        return { lead_id: existing.id as string, status: existing.status as string, reopened: false };
+        return {
+          lead_id: existing.id as string,
+          status: existing.status as string,
+          reopened: false,
+          property_id: (existing.property_id as string) || propertyId,
+          whatsapp_dispatch_url: whatsappDispatchUrl,
+        };
       }
       // If Lost → reopen to Interested. Otherwise keep current status.
       const reopen = existing.status === "Lost";
@@ -160,17 +235,31 @@ export const upsertLeadFromBookingEngine = createServerFn({ method: "POST" })
       }
       const { error: updateError } = await supabaseAdmin.from("leads").update(next).eq("id", existing.id);
       if (updateError) throw updateError;
-      // Fire email if reopened
+      // Fire email + in-app alert if reopened
       if (reopen) {
         const { data: lead } = await supabaseAdmin.from("leads").select("*").eq("id", existing.id).single();
-        await dispatchCrmEmail({
-          leadId: existing.id,
-          event: "lead_reopened",
-          subject: `Lead reopened — ${data.guest_name} (${phone})`,
-          bodyText: `Previously Lost lead is interested again.\n\n${leadHumanSummary(lead)}`,
-        });
+        await Promise.all([
+          dispatchCrmEmail({
+            leadId: existing.id,
+            event: "lead_reopened",
+            subject: `Lead reopened — ${data.guest_name} (${phone})`,
+            bodyText: `Previously Lost lead is interested again.\n\n${leadHumanSummary(lead)}`,
+          }),
+          emitLeadInAppNotification({
+            lead: lead ?? { id: existing.id, ...next, phone },
+            propertyId,
+            reopened: true,
+            whatsappDispatchUrl,
+          }),
+        ]);
       }
-      return { lead_id: existing.id as string, status: (next.status ?? existing.status) as string, reopened: reopen };
+      return {
+        lead_id: existing.id as string,
+        status: (next.status ?? existing.status) as string,
+        reopened: reopen,
+        property_id: propertyId,
+        whatsapp_dispatch_url: whatsappDispatchUrl,
+      };
     }
 
     // Insert new lead
@@ -191,14 +280,28 @@ export const upsertLeadFromBookingEngine = createServerFn({ method: "POST" })
       .single();
     if (error) throw new Error(error.message);
 
-    await dispatchCrmEmail({
-      leadId: created.id,
-      event: "lead_created",
-      subject: `New lead — ${data.guest_name} (${phone})`,
-      bodyText: `A new guest started a booking inquiry.\n\n${leadHumanSummary(created)}`,
-    });
+    await Promise.all([
+      dispatchCrmEmail({
+        leadId: created.id,
+        event: "lead_created",
+        subject: `New lead — ${data.guest_name} (${phone})`,
+        bodyText: `A new guest started a booking inquiry.\n\n${leadHumanSummary(created)}`,
+      }),
+      emitLeadInAppNotification({
+        lead: created,
+        propertyId,
+        reopened: false,
+        whatsappDispatchUrl,
+      }),
+    ]);
 
-    return { lead_id: created.id as string, status: "Interested", reopened: false };
+    return {
+      lead_id: created.id as string,
+      status: "Interested",
+      reopened: false,
+      property_id: propertyId,
+      whatsapp_dispatch_url: whatsappDispatchUrl,
+    };
   });
 
 // ---------------------------------------------------------------------------

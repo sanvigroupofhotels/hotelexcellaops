@@ -81,12 +81,13 @@ function lineExtraItems(item: LineItem): { key: string; label: string; quantity:
   const rooms = Math.max(1, item.rooms || 1);
   const rate = Number(item.rate) || 0;
   if (item.early_check_in && item.early_check_in_slot) {
-    const s = EARLY_CHECK_IN_SLOTS.find((x) => x.value === item.early_check_in_slot);
+    const normalizedSlot = (item.early_check_in_slot as string) === "10-1" ? "10-13" : item.early_check_in_slot;
+    const s = EARLY_CHECK_IN_SLOTS.find((x) => x.value === normalizedSlot);
     const standardUnit = s?.fee != null ? s.fee : rate;
     const fin = chargeFinancials(standardUnit, item.early_check_in_override ?? null);
     out.push({
-      key: `early|${item.early_check_in_slot}`,
-      label: `Early Check-In (${s?.label ?? item.early_check_in_slot})`, quantity: rooms, unit: "room",
+      key: `early|${normalizedSlot}`,
+      label: `Early Check-In (${s?.label ?? normalizedSlot})`, quantity: rooms, unit: "room",
       value: fin.final * rooms,
       standardValue: fin.standard * rooms,
       discount: fin.discount * rooms,

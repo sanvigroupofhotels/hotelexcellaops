@@ -85,14 +85,47 @@ export async function listExpenseTypes(activeOnly = false) {
   if (error) throw error;
   return (data ?? []) as unknown as ExpenseTypeRow[];
 }
-export async function createExpenseType(name: string) {
+export interface ExpenseTypeInput {
+  name: string;
+  itr_head?: string;
+  default_gst_rate?: number;
+  default_itc_eligible?: boolean;
+  is_capex_default?: boolean;
+}
+
+export async function createExpenseType(input: string | ExpenseTypeInput) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
+  const payload =
+    typeof input === "string"
+      ? { user_id: user.id, name: input }
+      : {
+          user_id: user.id,
+          name: input.name.trim(),
+          ...(input.itr_head !== undefined ? { itr_head: input.itr_head } : {}),
+          ...(input.default_gst_rate !== undefined
+            ? { default_gst_rate: Number(input.default_gst_rate) || 0 }
+            : {}),
+          ...(input.default_itc_eligible !== undefined
+            ? { default_itc_eligible: Boolean(input.default_itc_eligible) }
+            : {}),
+          ...(input.is_capex_default !== undefined
+            ? { is_capex_default: Boolean(input.is_capex_default) }
+            : {}),
+        };
   const { data, error } = await supabase.from("expense_types" as any)
-    .insert({ user_id: user.id, name } as any).select().single();
+    .insert(payload as any).select().single();
   if (error) throw error; return data as unknown as ExpenseTypeRow;
 }
-export async function updateExpenseType(id: string, patch: Partial<Pick<ExpenseTypeRow, "name" | "active">>) {
+export async function updateExpenseType(
+  id: string,
+  patch: Partial<
+    Pick<
+      ExpenseTypeRow,
+      "name" | "active" | "itr_head" | "default_gst_rate" | "default_itc_eligible" | "is_capex_default"
+    >
+  >,
+) {
   const { error } = await supabase.from("expense_types" as any).update(patch as any).eq("id", id);
   if (error) throw error;
 }

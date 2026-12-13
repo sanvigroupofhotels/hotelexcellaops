@@ -29,6 +29,7 @@ export function PricingBreakdownCard({
   overrideValue,
   onOverrideChange,
   onTaxesIncludedChange,
+  inHouseCharges = [],
 }: {
   /** Legacy prop — kept for backwards compatibility but no longer rendered separately. */
   roomCharges?: number;
@@ -47,10 +48,19 @@ export function PricingBreakdownCard({
   overrideValue?: number | null;
   onOverrideChange?: (v: number | null) => void;
   onTaxesIncludedChange?: (v: boolean) => void;
+  /** Optional itemized in-house folio charges (e.g. Food, Laundry, Extra Bed). */
+  inHouseCharges?: Array<{
+    id?: string;
+    category: string;
+    other_description?: string | null;
+    quantity?: number | null;
+    amount: number;
+  }>;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<string>("");
+  const chargesTotal = inHouseCharges.reduce((s, c) => s + (Number(c.amount) || 0), 0);
   return (
     <div className={cn("luxe-card rounded-xl p-5", className)}>
       <button
@@ -79,13 +89,36 @@ export function PricingBreakdownCard({
             <div>
               <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Additional Stay Charges</div>
               {pricing.additionalLineItems.map((li) => (
-                <Row key={li.label} label={li.label} value={li.value} />
+                <Row
+                  key={li.label}
+                  label={
+                    li.discount && li.discount > 0 && li.standardValue
+                      ? `${li.label} (Std ₹${li.standardValue.toLocaleString("en-IN")} − ₹${li.discount.toLocaleString("en-IN")})`
+                      : li.label
+                  }
+                  value={li.value}
+                />
+              ))}
+            </div>
+          )}
+
+          {inHouseCharges.length > 0 && chargesTotal > 0 && (
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">
+                In-House Charges <span className="normal-case text-muted-foreground/70">(tax incl.)</span>
+              </div>
+              {inHouseCharges.map((c, idx) => (
+                <Row
+                  key={c.id ?? `${c.category}-${idx}`}
+                  label={`${c.category}${c.category === "Other" && c.other_description ? ` · ${c.other_description}` : ""}${Number(c.quantity ?? 1) !== 1 ? ` × ${Number(c.quantity)}` : ""}`}
+                  value={Number(c.amount) || 0}
+                />
               ))}
             </div>
           )}
 
           <div className="pt-1 border-t border-border/60 space-y-0.5">
-            <Row label="Subtotal" value={pricing.itemsTotal} />
+            <Row label="Subtotal" value={pricing.itemsTotal + chargesTotal} />
             {pricing.discount > 0 && <Row label="Discount" value={-pricing.discount} percent={pricing.discountPercent} />}
             <Row label="Taxable Amount" value={pricing.subtotal} />
             <Row label={`Tax (${Math.round(pricing.taxRate * 100)}%)`} value={pricing.taxes} />
@@ -134,7 +167,7 @@ export function PricingBreakdownCard({
             className={cn("font-display text-2xl gold-text-gradient tabular-nums inline-flex items-center gap-1.5", editable && "hover:opacity-80 cursor-text")}
             title={editable ? "Click to edit total" : undefined}
           >
-            ₹{pricing.total.toLocaleString("en-IN")}
+            ₹{(pricing.total + chargesTotal).toLocaleString("en-IN")}
             {editable && <Pencil className="h-3.5 w-3.5 opacity-50" />}
           </button>
         )}

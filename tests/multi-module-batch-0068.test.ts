@@ -84,9 +84,10 @@ describe("Multi-Module Enhancements, Super Admin Universal Bypass & Video Link F
     expect(bookingsSrc).toContain('new URLSearchParams(window.location.search).get("q")');
 
     const inboxSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/whatsapp-inbox.tsx"), "utf8");
-    expect(inboxSrc).toContain("Arrival / Early Check-in:");
-    expect(inboxSrc).toContain("Departure / Late Check-out:");
-    expect(inboxSrc).toContain("Preferences / Notes:");
+    expect(inboxSrc).toContain("buildWhatsAppInboxTemplates");
+    const inboxToolsSrc = fs.readFileSync(path.join(REPO_ROOT, "src/lib/whatsapp-inbox-tools.ts"), "utf8");
+    expect(inboxToolsSrc).toContain("extractLeadExtrasSummary");
+    expect(inboxToolsSrc).toContain("Notes:");
 
     const chargesSrc = fs.readFileSync(path.join(REPO_ROOT, "src/components/in-house-charges-section.tsx"), "utf8");
     expect(chargesSrc).toContain("flex-col sm:flex-row");
