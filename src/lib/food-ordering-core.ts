@@ -164,6 +164,58 @@ export function resolveMenuImageUrl(raw?: string | null): string {
   return `${GITHUB_MENU_IMAGE_BASE}${encodeURIComponent(file)}`;
 }
 
+const NON_VEG_NAME_RE =
+  /\b(egg|eggs|omelette|omlette|chicken|mutton|fish|prawn|prawns|keema|lamb|beef|pork|crab|shrimp|tandoori\s+joint|kalmi|tangdi|murg)\b/i;
+
+export type MenuDietClassification = "veg" | "non_veg" | "universal";
+
+/**
+ * Classify a menu item for guest Veg / Non-Veg filtering:
+ * - Explicit Non-Veg / Egg items -> "non_veg"
+ * - Explicit Veg items -> "veg"
+ * - General / blank items -> inspect dish name for eggs/meat ("non_veg"),
+ *   otherwise "universal" (Breads, Beverages, Plain Curd, Green Salad, Water)
+ *   so they appear under All, Veg, AND Non-Veg filters cleanly.
+ */
+export function classifyMenuItemDiet(
+  dietaryType?: string | null,
+  name?: string | null,
+): MenuDietClassification {
+  const s = (dietaryType ?? "").trim().toLowerCase();
+  if (
+    s.includes("non") ||
+    s.includes("egg") ||
+    s.includes("chicken") ||
+    s.includes("mutton") ||
+    s.includes("fish") ||
+    s.includes("prawn") ||
+    s.includes("meat") ||
+    s.includes("seafood")
+  ) {
+    return "non_veg";
+  }
+  if (s.includes("veg")) {
+    return "veg";
+  }
+  // General or blank dietary_type: guard eggs/meats by dish name
+  if (name && NON_VEG_NAME_RE.test(name)) {
+    return "non_veg";
+  }
+  return "universal";
+}
+
+/** True when a menu item should be visible under the selected guest diet filter. */
+export function matchesDietFilter(
+  dietFilter: "all" | "veg" | "non_veg",
+  dietaryType?: string | null,
+  name?: string | null,
+): boolean {
+  if (dietFilter === "all") return true;
+  const cls = classifyMenuItemDiet(dietaryType, name);
+  if (dietFilter === "veg") return cls === "veg" || cls === "universal";
+  return cls === "non_veg" || cls === "universal";
+}
+
 /** Compute true vendor cost after vendor GST (when vendor prices exclude tax). */
 export function computeVendorLandedCost(
   vendorPrice: number,

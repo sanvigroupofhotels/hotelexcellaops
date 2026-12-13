@@ -28,6 +28,8 @@ import {
   DEFAULT_FOOD_GST_PERCENT,
   FOOD_SAC_CODE,
   getGuestCancelRemainingSeconds,
+  classifyMenuItemDiet,
+  matchesDietFilter,
   resolveMenuImageUrl,
   type MenuItemRow,
 } from "@/lib/food-ordering-core";
@@ -97,14 +99,12 @@ function inr(n: number) {
   return `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
 }
 
-function isVegType(t: string): boolean {
-  const s = (t || "").toLowerCase();
-  return s.includes("veg") && !s.includes("non");
+function isVegType(t: string, name?: string): boolean {
+  return classifyMenuItemDiet(t, name) === "veg";
 }
 
-function isNonVegType(t: string): boolean {
-  const s = (t || "").toLowerCase();
-  return s.includes("non") || s.includes("egg") || s.includes("chicken") || s.includes("fish");
+function isNonVegType(t: string, name?: string): boolean {
+  return classifyMenuItemDiet(t, name) === "non_veg";
 }
 
 function PublicOrderFoodPage() {
@@ -298,17 +298,23 @@ function PublicOrderFoodPage() {
   const categories = useMemo(() => {
     const seen = new Map<string, number>();
     for (const it of items) {
+      if (!matchesDietFilter(dietFilter, it.dietary_type, it.name)) continue;
       const prev = seen.get(it.category);
       if (prev == null || it.sort_order < prev) seen.set(it.category, it.sort_order);
     }
     return ["All", ...Array.from(seen.entries()).sort((a, b) => a[1] - b[1]).map(([c]) => c)];
-  }, [items]);
+  }, [items, dietFilter]);
+
+  useEffect(() => {
+    if (selectedCategory !== "All" && !categories.includes(selectedCategory)) {
+      setSelectedCategory("All");
+    }
+  }, [categories, selectedCategory]);
 
   const filteredItems = useMemo(() => {
     const q = queryText.trim().toLowerCase();
     return items.filter((it) => {
-      if (dietFilter === "veg" && !isVegType(it.dietary_type)) return false;
-      if (dietFilter === "non_veg" && !isNonVegType(it.dietary_type)) return false;
+      if (!matchesDietFilter(dietFilter, it.dietary_type, it.name)) return false;
       if (q) {
         const hay = `${it.name} ${it.category} ${it.description}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -363,8 +369,14 @@ function PublicOrderFoodPage() {
       ),
     [cartLines, foodTaxRate],
   );
-  const vegCount = useMemo(() => items.filter((i) => isVegType(i.dietary_type)).length, [items]);
-  const nonVegCount = useMemo(() => items.filter((i) => isNonVegType(i.dietary_type)).length, [items]);
+  const vegCount = useMemo(
+    () => items.filter((i) => matchesDietFilter("veg", i.dietary_type, i.name)).length,
+    [items],
+  );
+  const nonVegCount = useMemo(
+    () => items.filter((i) => matchesDietFilter("non_veg", i.dietary_type, i.name)).length,
+    [items],
+  );
 
   function addItem(item: PublicMenuItem, qty = 1, itemNote?: string) {
     setCart((prev) => {
@@ -944,7 +956,7 @@ function PublicOrderFoodPage() {
                       <div className="flex-1 min-w-0 flex flex-col justify-between gap-2">
                         <div className="space-y-1">
                           <div className="flex items-start gap-1.5">
-                            <span className="mt-0.5"><DietaryBadge dietaryType={item.dietary_type} /></span>
+                            <span className="mt-0.5"><DietaryBadge dietaryType={item.dietary_type} name={item.name} /></span>
                             <h3 className="text-sm sm:text-[15px] font-medium leading-snug line-clamp-2">{item.name}</h3>
                           </div>
                           <div className="flex items-baseline gap-1.5">
@@ -1131,7 +1143,7 @@ function PublicOrderFoodPage() {
               <div className="flex items-start justify-between gap-2">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2">
-                    <DietaryBadge dietaryType={detailItem.dietary_type} />
+                    <DietaryBadge dietaryType={detailItem.dietary_type} name={detailItem.name} />
                     <span className="text-[11px] uppercase tracking-wider text-muted-foreground">
                       {detailItem.category}
                     </span>
@@ -1344,9 +1356,9 @@ function PublicOrderFoodPage() {
   );
 }
 
-function DietaryBadge({ dietaryType }: { dietaryType: string }) {
-  const veg = isVegType(dietaryType);
-  const nonVeg = isNonVegType(dietaryType);
+function DietaryBadge({ dietaryType, name }: { dietaryType: string; name?: string }) {
+  const veg = isVegType(dietaryType, name);
+  const nonVeg = isNonVegType(dietaryType, name);
   if (veg) {
     return (
       <span
