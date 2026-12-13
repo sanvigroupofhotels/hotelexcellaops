@@ -20,7 +20,7 @@
  *   {checkIn.dialogs}
  */
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
@@ -107,6 +107,7 @@ export function useCheckInController(
   const [bookingRef, setBookingRef] = useState<string | null>(null);
   // Set when the user explicitly chooses "Force Check-In" — bypasses the docs gate.
   const [docsForced, setDocsForced] = useState(false);
+  const docsForcedRef = useRef(false);
   const [forceReason, setForceReason] = useState<string>(FORCE_REASONS[0]);
   const [forceReasonOther, setForceReasonOther] = useState<string>("");
 
@@ -120,6 +121,7 @@ export function useCheckInController(
     setLeadSource(null);
     setBookingRef(null);
     setDocsForced(false);
+    docsForcedRef.current = false;
     setForceReason(FORCE_REASONS[0]);
     setForceReasonOther("");
   };
@@ -128,16 +130,17 @@ export function useCheckInController(
     id: string,
     prevStatus: string | null,
     targetItemId?: string | null,
-    allowDocsOverride = docsForced,
+    allowDocsOverride = docsForcedRef.current,
   ) => {
     setStep("committing");
+    const effectiveForced = allowDocsOverride || docsForcedRef.current;
     try {
       if (targetItemId) {
         // Room-level check-in: shared per-room engine. The parent booking
         // status is derived from the room statuses (see
         // booking-item-lifecycle), so siblings are never touched.
         const { checkInBookingItem } = await import("@/lib/booking-item-operations-api");
-        await checkInBookingItem(targetItemId, { allowOverride: allowDocsOverride });
+        await checkInBookingItem(targetItemId, { allowOverride: effectiveForced });
       } else {
         const { transitionBookingStatus } = await import("@/lib/booking-status");
         await transitionBookingStatus({
@@ -145,7 +148,7 @@ export function useCheckInController(
           kind: "check_in",
           page: "Check-In",
           source: "manual",
-          allow_override: docsForced,
+          allow_override: effectiveForced,
           metadata: opts?.note ? { note: opts.note } : null,
         });
         // Keep the legacy per-booking activity feed in sync.
@@ -159,7 +162,7 @@ export function useCheckInController(
       }
 
       // If documents were force-bypassed, record a dedicated audit entry.
-      if (docsForced) {
+      if (effectiveForced) {
         const finalReason = forceReason === "Other"
           ? (forceReasonOther.trim() || "Other (no reason given)")
           : forceReason;
@@ -179,7 +182,7 @@ export function useCheckInController(
           notes: `Forced without documents: ${finalReason}`,
         }).catch(() => { /* legacy log is best-effort */ });
       }
-      toast.success(docsForced ? "Checked-In (documents pending)" : "Checked-In Successfully");
+      toast.success(effectiveForced ? "Checked-In (documents pending)" : "Checked-In Successfully");
       // Every surface that reads room-level state must repaint immediately:
       // Booking Detail room list, Room Management, House View chips, in-house
       // pickers. The shared refresh choke-point covers booking + item +
@@ -252,7 +255,7 @@ export function useCheckInController(
         fullyAssigned = assignedItems >= required || (assignments?.length ?? 0) >= required;
       }
 
-      const docsOk = hasDocs || docsForced || opts2?.skipDocs === true;
+      const docsOk = hasDocs || docsForcedRef.current || opts2?.skipDocs === true || opts2?.allowDocsOverride === true;
       if (!docsOk) {
         setStep("docs_choice");
         return;
@@ -262,7 +265,12 @@ export function useCheckInController(
         return;
       }
 
-      await commit(id, b.status ?? null, targetItemId, opts2?.allowDocsOverride ?? docsForced);
+      await commit(
+        id,
+        b.status ?? null,
+        targetItemId,
+        opts2?.allowDocsOverride ?? docsForcedRef.current,
+      );
     } catch (e: any) {
       toast.error(e?.message ?? "Could not start Check-In");
       reset();
@@ -279,7 +287,13 @@ export function useCheckInController(
 
   const reEvaluate = () => {
     if (!bookingId) return;
-    void evaluate(bookingId, { itemId });
+    // Preserve Force Check-In bypass across multi-room assignment transitions.
+    const forced = docsForcedRef.current;
+    void evaluate(bookingId, {
+      itemId,
+      skipDocs: forced,
+      allowDocsOverride: forced,
+    });
   };
 
   const dialogs = (
@@ -401,6 +415,7 @@ export function useCheckInController(
                   }
                   if (!bookingId) return;
                    setDocsForced(true);
+                   docsForcedRef.current = true;
                    void evaluate(bookingId, { skipDocs: true, allowDocsOverride: true });
                 }}
               >
