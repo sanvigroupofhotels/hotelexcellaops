@@ -29,11 +29,14 @@ import { useAssignedKitchenId, useUserRole } from "@/hooks/use-role";
 import { supabase } from "@/integrations/supabase/client";
 import excellaMenuCsv from "@/data/excella-menu.csv?raw";
 import { compressUploadImage } from "@/lib/compress-upload-image";
-import { extractMenuItemsFromPhotoFn } from "@/lib/menu-photo-ocr.functions";
+import { extractMenuItemsFromFilesFn } from "@/lib/menu-photo-ocr.functions";
 import {
   buildMenuPhotoReviewItems,
+  classifyMenuUploadFile,
+  normalizeMenuItemKey,
   toMenuItemUpsertPayload,
   type ExtractedMenuDietary,
+  type MenuExtractFileInput,
   type MenuPhotoReviewItem,
 } from "@/lib/menu-photo-ocr";
 import {
@@ -104,9 +107,10 @@ function MenuMasterPage() {
   const [marginSyncOpen, setMarginSyncOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
-  const extractPhoto = useServerFn(extractMenuItemsFromPhotoFn);
+  const extractFiles = useServerFn(extractMenuItemsFromFilesFn);
   const [photoExtracting, setPhotoExtracting] = useState(false);
   const [photoReviewItems, setPhotoReviewItems] = useState<MenuPhotoReviewItem[] | null>(null);
+  const [extractProgressLabel, setExtractProgressLabel] = useState("Extracting…");
 
   const kitchensQ = useQuery({
     queryKey: ["kitchens", effectivePropertyId],
@@ -242,28 +246,74 @@ function MenuMasterPage() {
     onError: (e: any) => toast.error(e?.message || "Bulk approval failed"),
   });
 
-  async function handleMenuPhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
+  async function handleMenuExtractUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const selectedFiles = Array.from(e.target.files ?? []);
     e.target.value = "";
-    if (!file || !activeKitchen) return;
+    if (!selectedFiles.length || !activeKitchen) return;
+    if (selectedFiles.length > 20) {
+      toast.error("Please select up to 20 files at a time.");
+      return;
+    }
     setPhotoExtracting(true);
+    setExtractProgressLabel(`Reading ${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"}…`);
     try {
-      const compressed = await compressUploadImage(file).catch(() => file);
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result ?? ""));
-        reader.onerror = () => reject(new Error("Could not read image file"));
-        reader.readAsDataURL(compressed);
-      });
-      const res = await extractPhoto({ data: { imageData: dataUrl } });
-      if (!res.items.length) {
-        toast.error("No menu items with prices were found. Try a clearer, well-lit photo.");
+      const prepared: MenuExtractFileInput[] = [];
+      const skipped: string[] = [];
+
+      for (const file of selectedFiles) {
+        const kind = classifyMenuUploadFile(file);
+        if (kind === "unsupported") {
+          skipped.push(file.name);
+          continue;
+        }
+        if (kind === "text") {
+          const textContent = await file.text();
+          prepared.push({ name: file.name, mimeType: file.type, kind, textContent });
+        } else if (kind === "image") {
+          const compressed = await compressUploadImage(file).catch(() => file);
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result ?? ""));
+            reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+            reader.readAsDataURL(compressed);
+          });
+          prepared.push({ name: file.name, mimeType: compressed.type || file.type, kind, dataUrl });
+        } else {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result ?? ""));
+            reader.onerror = () => reject(new Error(`Could not read ${file.name}`));
+            reader.readAsDataURL(file);
+          });
+          prepared.push({ name: file.name, mimeType: file.type, kind, dataUrl });
+        }
+      }
+
+      if (skipped.length > 0) {
+        toast.warning(`Skipped unsupported file(s): ${skipped.join(", ")}`);
+      }
+      if (!prepared.length) {
+        toast.error("Please upload photos, PDFs, Word docs (.doc/.docx), or text/CSV files.");
         return;
       }
-      setPhotoReviewItems(buildMenuPhotoReviewItems(res.items, items));
-      toast.success(`Extracted ${res.items.length} menu item(s) — review before importing`);
+
+      const res = await extractFiles({ data: { files: prepared } });
+      if (res.fileErrors?.length) {
+        toast.warning(`Some files had issues: ${res.fileErrors.slice(0, 2).join(" | ")}`);
+      }
+      if (!res.items.length) {
+        toast.error("No menu items with prices were found. Try clearer photos, PDFs, or documents.");
+        return;
+      }
+      const reviewItems = buildMenuPhotoReviewItems(res.items, items);
+      const dupCount = reviewItems.filter((r) => r.isDuplicate).length;
+      const newCount = reviewItems.length - dupCount;
+      setPhotoReviewItems(reviewItems);
+      toast.success(
+        `Extracted ${reviewItems.length} unique item(s) from ${res.processedCount} file(s): ${newCount} new${dupCount ? `, ${dupCount} already in menu (skipped by default)` : ""}`,
+      );
     } catch (err: any) {
-      toast.error(err?.message || "Menu photo extraction failed");
+      toast.error(err?.message || "Menu extraction failed");
     } finally {
       setPhotoExtracting(false);
     }
@@ -489,19 +539,20 @@ function MenuMasterPage() {
             <input
               ref={photoInputRef}
               type="file"
-              accept="image/*"
-              capture="environment"
+              multiple
+              accept="image/*,.pdf,application/pdf,.doc,.docx,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,.csv"
               className="hidden"
-              onChange={handleMenuPhotoUpload}
+              onChange={handleMenuExtractUpload}
             />
             <button
               type="button"
               onClick={() => photoInputRef.current?.click()}
               disabled={!activeKitchen || photoExtracting}
+              title="Upload photo(s), PDF(s), or doc(s) to extract menu items and prices"
               className="inline-flex items-center gap-1.5 rounded-lg border border-gold/40 bg-gold-soft px-3 py-2 text-xs font-medium text-gold hover:bg-gold/20 disabled:opacity-50"
             >
               {photoExtracting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
-              {photoExtracting ? "Reading Photo…" : "Upload Menu Photo"}
+              {photoExtracting ? extractProgressLabel : "Upload Menu to Extract"}
             </button>
             <input
               ref={fileInputRef}
@@ -736,6 +787,7 @@ function MenuMasterPage() {
           propertyId={effectivePropertyId}
           isKitchenRole={isKitchen}
           startSortOrder={items.length + 1}
+          existingItems={items}
           initialItems={photoReviewItems}
           onClose={() => setPhotoReviewItems(null)}
           onImported={() => {
@@ -1235,6 +1287,7 @@ function MenuPhotoReviewModal({
   propertyId,
   isKitchenRole,
   startSortOrder,
+  existingItems,
   initialItems,
   onClose,
   onImported,
@@ -1243,6 +1296,7 @@ function MenuPhotoReviewModal({
   propertyId: string;
   isKitchenRole: boolean;
   startSortOrder: number;
+  existingItems: MenuItemRow[];
   initialItems: MenuPhotoReviewItem[];
   onClose: () => void;
   onImported: () => void;
@@ -1251,6 +1305,11 @@ function MenuPhotoReviewModal({
   const [saving, setSaving] = useState(false);
   const selectedRows = rows.filter((r) => r.selected && r.name.trim());
   const requiresApproval = kitchen.kitchen_type === "third_party" || isKitchenRole;
+  const existingByName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ex of existingItems) map.set(normalizeMenuItemKey(ex.name), ex.id);
+    return map;
+  }, [existingItems]);
 
   function patchRow(id: string, patch: Partial<MenuPhotoReviewItem>) {
     setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
@@ -1263,7 +1322,13 @@ function MenuPhotoReviewModal({
     }
     setSaving(true);
     try {
+      const seenInSave = new Set<string>();
+      let savedCount = 0;
       for (let i = 0; i < selectedRows.length; i++) {
+        const key = normalizeMenuItemKey(selectedRows[i].name);
+        if (!key || seenInSave.has(key)) continue;
+        seenInSave.add(key);
+        const existingIdOverride = selectedRows[i].existingId ?? existingByName.get(key);
         const payload = toMenuItemUpsertPayload({
           item: selectedRows[i],
           propertyId,
@@ -1272,13 +1337,15 @@ function MenuPhotoReviewModal({
           kitchenType: kitchen.kitchen_type === "third_party" ? "third_party" : "in_house",
           isKitchenRole,
           sortOrder: startSortOrder + i,
+          existingIdOverride,
         });
         await upsertMenuItem(payload);
+        savedCount++;
       }
       toast.success(
         requiresApproval
-          ? `Imported ${selectedRows.length} dish(es) as Pending Markup Review`
-          : `Imported ${selectedRows.length} dish(es) into ${kitchen.name}`,
+          ? `Saved ${savedCount} unique dish(es) as Pending Markup Review`
+          : `Saved ${savedCount} unique dish(es) into ${kitchen.name}`,
       );
       onImported();
     } catch (err: any) {

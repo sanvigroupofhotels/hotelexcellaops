@@ -9,6 +9,8 @@ import {
 import { getKdsSoundEnabled } from "@/lib/kds-audio";
 import {
   buildMenuPhotoReviewItems,
+  classifyMenuUploadFile,
+  dedupeExtractedMenuItems,
   normalizeMenuPhotoResponse,
   toMenuItemUpsertPayload,
 } from "@/lib/menu-photo-ocr";
@@ -112,5 +114,30 @@ describe("Kitchen alerts, My HR hiding & Menu Photo AI import", () => {
     });
     expect(inHousePayload.guest_price).toBe(240);
     expect(inHousePayload.pricing_status).toBe("approved");
+  });
+
+  it("4. supports Upload Menu to Extract label, mixed multi-file classification, and cross-file deduplication", () => {
+    expect(classifyMenuUploadFile({ name: "menu-page-1.jpg", type: "image/jpeg" })).toBe("image");
+    expect(classifyMenuUploadFile({ name: "food-menu.pdf", type: "application/pdf" })).toBe("pdf");
+    expect(classifyMenuUploadFile({ name: "items.docx" })).toBe("docx");
+    expect(classifyMenuUploadFile({ name: "legacy.doc" })).toBe("doc");
+    expect(classifyMenuUploadFile({ name: "list.txt", type: "text/plain" })).toBe("text");
+    expect(classifyMenuUploadFile({ name: "archive.zip", type: "application/zip" })).toBe("unsupported");
+
+    const merged = dedupeExtractedMenuItems([
+      { name: "Chicken  Biryani", category: "General", dietary_type: "non_veg", price: 0, description: "" },
+      { name: "chicken biryani", category: "Biryani", dietary_type: "non_veg", price: 240, description: "Hyderabadi" },
+      { name: "Masala Dosa", category: "Tiffins", dietary_type: "veg", price: 120, description: "" },
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged[0]).toMatchObject({ category: "Biryani", price: 240, description: "Hyderabadi" });
+
+    const menuSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/menu.tsx"), "utf8");
+    expect(menuSrc).toContain("Upload Menu to Extract");
+    expect(menuSrc).not.toContain("Upload Menu Photo");
+    expect(menuSrc).toContain("multiple");
+    expect(menuSrc).toContain("application/pdf");
+    expect(menuSrc).toContain(".docx");
+    expect(menuSrc).toContain("existingIdOverride");
   });
 });
