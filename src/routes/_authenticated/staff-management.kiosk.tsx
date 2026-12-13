@@ -86,6 +86,7 @@ function FaceKioskPage() {
   const streamRef = useRef<MediaStream | null>(null);
   const livenessSamplesRef = useRef<LivenessSample[]>([]);
   const lastMatchedIdRef = useRef<string | null>(null);
+  const unregisteredStreakRef = useRef<number>(0);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
@@ -95,6 +96,8 @@ function FaceKioskPage() {
   const [scanning, setScanning] = useState(false);
   const [matched, setMatched] = useState<FaceMatchResult | null>(null);
   const [liveness, setLiveness] = useState<LivenessEvaluation | null>(null);
+  const [unregisteredFace, setUnregisteredFace] = useState(false);
+  const [spoofSuspected, setSpoofSuspected] = useState(false);
   const [gps, setGps] = useState<{ lat: number; lng: number; distanceMeters: number | null; verified: boolean } | null>(null);
   const [manualStaffId, setManualStaffId] = useState("");
   const [queuedCount, setQueuedCount] = useState(() => readOfflineKioskPunches().length);
@@ -261,6 +264,9 @@ function FaceKioskPage() {
     try {
       const frame = await extractFaceFrameWithLandmarksFromVideo(videoRef.current);
       if (!frame) {
+        unregisteredStreakRef.current = 0;
+        setUnregisteredFace(false);
+        setSpoofSuspected(false);
         setMatched(null);
         livenessSamplesRef.current = [];
         lastMatchedIdRef.current = null;
@@ -272,15 +278,22 @@ function FaceKioskPage() {
       setMatched(best);
 
       if (!best) {
+        unregisteredStreakRef.current += 1;
+        setUnregisteredFace(unregisteredStreakRef.current >= 2);
+        setSpoofSuspected(false);
         livenessSamplesRef.current = [];
         lastMatchedIdRef.current = null;
         setLiveness(null);
         return;
       }
 
+      unregisteredStreakRef.current = 0;
+      setUnregisteredFace(false);
+
       if (lastMatchedIdRef.current !== best.staffId) {
         livenessSamplesRef.current = [];
         lastMatchedIdRef.current = best.staffId;
+        setSpoofSuspected(false);
       }
 
       const now = Date.now();
@@ -294,6 +307,7 @@ function FaceKioskPage() {
         minFrames: 3,
       });
       setLiveness(liveEval);
+      setSpoofSuspected(livenessRequired && livenessSamplesRef.current.length >= 5 && !liveEval.passed);
     } catch {
       // ignore transient frame read errors
     } finally {
@@ -399,6 +413,9 @@ function FaceKioskPage() {
       }
       setMatched(null);
       setLiveness(null);
+      setUnregisteredFace(false);
+      setSpoofSuspected(false);
+      unregisteredStreakRef.current = 0;
       livenessSamplesRef.current = [];
       lastMatchedIdRef.current = null;
       setManualStaffId("");
@@ -499,14 +516,40 @@ function FaceKioskPage() {
 
               {/* Mobile Biometric Oval Face-Scanning Frame */}
               {cameraReady && !matched && (
-                <div className="md:hidden pointer-events-none fixed inset-0 z-10 flex flex-col items-center justify-center">
-                  <div className="w-[68vw] max-w-[280px] aspect-[3/4] rounded-[50%] border-2 border-gold/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.42)] flex items-end justify-center pb-5" />
-                  <div className="mt-5 rounded-full bg-black/70 border border-white/20 px-4 py-1.5 text-xs font-medium text-white backdrop-blur">
-                    {scanning
-                      ? "Scanning..."
-                      : !modelsReady
-                        ? "Loading AI models..."
-                        : "Align Face in Frame"}
+                <div className="md:hidden pointer-events-none fixed inset-0 z-10 flex flex-col items-center justify-center px-6">
+                  <div
+                    className={`w-[68vw] max-w-[280px] aspect-[3/4] rounded-[50%] border-2 shadow-[0_0_0_9999px_rgba(0,0,0,0.42)] flex items-end justify-center pb-5 transition-colors ${
+                      unregisteredFace ? "border-amber-400" : "border-gold/80"
+                    }`}
+                  />
+                  {unregisteredFace ? (
+                    <div className="mt-5 max-w-xs rounded-xl bg-amber-950/90 border border-amber-400/70 px-4 py-2.5 text-center text-xs text-amber-100 backdrop-blur shadow-lg">
+                      <div className="font-semibold text-amber-300">Face not registered</div>
+                      <div className="mt-0.5 text-[11px] leading-snug">
+                        Go to <b>My HR → Profile</b> to register your face, or reach out to Admin.
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="mt-5 rounded-full bg-black/70 border border-white/20 px-4 py-1.5 text-xs font-medium text-white backdrop-blur">
+                      {scanning
+                        ? "Scanning..."
+                        : !modelsReady
+                          ? "Loading AI models..."
+                          : "Align Face in Frame"}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Desktop Unregistered Face Alert */}
+              {cameraReady && !matched && unregisteredFace && (
+                <div className="hidden md:flex items-center gap-3 absolute bottom-3 left-3 right-3 z-20 rounded-lg border border-amber-500/60 bg-amber-950/90 px-4 py-3 text-xs text-amber-100 backdrop-blur shadow-lg">
+                  <ShieldAlert className="h-5 w-5 text-amber-400 shrink-0" />
+                  <div>
+                    <div className="font-semibold text-amber-300">Face not registered</div>
+                    <div className="text-[11px] text-amber-100/90">
+                      This face is not enrolled yet. Please go to <b>My HR → Profile</b> to register your face, or contact Admin for help.
+                    </div>
                   </div>
                 </div>
               )}
@@ -518,7 +561,23 @@ function FaceKioskPage() {
                 </div>
               )}
               {matched && matchedStaff && (
-                <div className="fixed bottom-0 inset-x-0 z-30 rounded-t-2xl md:rounded-lg md:absolute md:bottom-3 md:left-3 md:right-3 bg-background/95 md:bg-background/90 backdrop-blur border-t md:border border-gold/50 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:p-3 flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-3">
+                <div
+                  className={`fixed bottom-0 inset-x-0 z-30 rounded-t-2xl md:rounded-lg md:absolute md:bottom-3 md:left-3 md:right-3 bg-background/95 md:bg-background/90 backdrop-blur border-t md:border p-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:p-3 flex flex-col gap-3 ${
+                    spoofSuspected ? "border-rose-500/80" : "border-gold/50"
+                  }`}
+                >
+                  {spoofSuspected && (
+                    <div className="flex items-start gap-2.5 rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+                      <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-semibold text-rose-300">Spoofing detected — not allowed</div>
+                        <div className="text-[11px] leading-snug">
+                          Static photo or screen detected. Please stand live in front of the camera and blink once.
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     {(matchedStaff as any).photo_url ? (
                       <img
@@ -540,6 +599,10 @@ function FaceKioskPage() {
                           liveness?.passed ? (
                             <span className="inline-flex items-center gap-1 text-emerald-300 bg-emerald-500/20 px-1.5 py-0.5 rounded text-[10px]">
                               <ShieldCheck className="h-3 w-3" /> Live
+                            </span>
+                          ) : spoofSuspected ? (
+                            <span className="inline-flex items-center gap-1 text-rose-300 bg-rose-500/20 px-1.5 py-0.5 rounded text-[10px] font-semibold">
+                              Spoofing blocked
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 text-amber-300 bg-amber-500/20 px-1.5 py-0.5 rounded text-[10px]">
@@ -563,6 +626,7 @@ function FaceKioskPage() {
                   >
                     <UserCheck className="h-4 w-4" /> Confirm {nextDirection}
                   </Button>
+                  </div>
                 </div>
               )}
             </div>
