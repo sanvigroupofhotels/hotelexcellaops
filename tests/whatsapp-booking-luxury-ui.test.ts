@@ -59,5 +59,11 @@ describe("WhatsApp Booking Luxury UI & Backend Invariants", () => {
     expect(sectionsSrc).toContain("Tenneti Park");
     expect(sectionsSrc).toContain("Kailasagiri Ropeway");
     expect(sectionsSrc).toContain("Rushikonda Beach");
+    expect(sectionsSrc).not.toContain("tryjuice.ai");
+    expect(sectionsSrc).toContain("/og-stay-preview.jpg");
+    expect(sectionsSrc).toContain("/images/hotel-excella/oak-room.jpg");
+    expect(sectionsSrc).toContain("/images/hotel-excella/mapple-room.jpg");
+    expect(fs.existsSync(path.join(REPO_ROOT, "public/images/hotel-excella/oak-room.jpg"))).toBe(true);
+    expect(fs.existsSync(path.join(REPO_ROOT, "public/images/hotel-excella/mapple-room.jpg"))).toBe(true);
   });
 });
