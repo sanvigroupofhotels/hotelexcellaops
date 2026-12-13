@@ -117,6 +117,14 @@ export function FaceEnrollmentPanel({
   }
 
   async function handleClear() {
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Remove Face ID for ${staff.name}? They will reappear in the unregistered staff list so a new face can be captured.`,
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     try {
       if (selfService) {

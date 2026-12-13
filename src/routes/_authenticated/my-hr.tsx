@@ -1,4 +1,4 @@
-import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
@@ -542,12 +542,12 @@ function MyHrPage() {
         {/* Tab 3: Attendance & Leaves */}
         {activeTab === "attendance" && (
           <div className="space-y-4">
-            {/* Self Clock-In / Clock-Out Card */}
+            {/* Today's Attendance Status (Face Kiosk only — manual self clock-in removed) */}
             <div className="luxe-card rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 border border-gold/30">
               <div className="space-y-1">
                 <div className="font-display text-base flex items-center gap-2">
                   <Clock className="h-4 w-4 text-gold" />
-                  Today's Self Attendance ({todayYmd})
+                  Today's Attendance ({todayYmd})
                 </div>
                 <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-2">
                   <span>
@@ -556,30 +556,15 @@ function MyHrPage() {
                     Out: <b className="text-foreground">{todayAtt?.check_out_time?.slice(0, 5) ?? "—"}</b>
                   </span>
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border text-[11px]">
-                    <MapPin className="h-3 w-3 text-gold" />
-                    {(st.geofence_required ?? true)
-                      ? "GPS Geo-Fence Required"
-                      : "GPS Optional (Remote Enabled)"}
+                    <ScanFace className="h-3 w-3 text-gold" />
+                    Face Kiosk Required
                   </span>
                 </div>
               </div>
-              <Button
-                onClick={() => selfPunch.mutate()}
-                disabled={selfPunch.isPending}
-                className={isClockedInOnly ? "bg-amber-500 hover:bg-amber-600 text-charcoal" : "gold-gradient text-charcoal"}
-              >
-                {selfPunch.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : isClockedInOnly ? (
-                  <LogOut className="h-4 w-4" />
-                ) : (
-                  <LogIn className="h-4 w-4" />
-                )}
-                {selfPunch.isPending
-                  ? "Recording..."
-                  : isClockedInOnly
-                    ? "Clock Out"
-                    : "Clock In"}
+              <Button asChild className="gold-gradient text-charcoal">
+                <Link to="/staff-management/kiosk">
+                  <ScanFace className="h-4 w-4" /> Open Face Kiosk
+                </Link>
               </Button>
             </div>
 

@@ -7,7 +7,9 @@ import { Switch } from "@/components/ui/switch";
 import { Camera, CheckCircle2, Eye, MapPin, RefreshCw, ScanFace, ShieldAlert, ShieldCheck, SwitchCamera, UserCheck, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 import { PermissionGate } from "@/components/permission-gate";
+import { FaceEnrollmentPanel } from "@/components/face-enrollment-panel";
 import { useCanAccessFaceKiosk } from "@/components/floating-face-kiosk-button";
+import { useUserRole } from "@/hooks/use-role";
 import { useProperty } from "@/context/property-context";
 import { DEFAULT_HR_SETTINGS } from "@/lib/app-settings-api";
 import { compressUploadImage } from "@/lib/compress-upload-image";
@@ -96,6 +98,11 @@ function FaceKioskPage() {
   const [scanning, setScanning] = useState(false);
   const [matched, setMatched] = useState<FaceMatchResult | null>(null);
   const [liveness, setLiveness] = useState<LivenessEvaluation | null>(null);
+  const { isAdmin, isOwner, isFoStaff } = useUserRole();
+  const canEnrollStaffFace = isAdmin || isOwner || isFoStaff;
+  const [enrollOpen, setEnrollOpen] = useState(false);
+  const [enrollStaff, setEnrollStaff] = useState<StaffHrRow | null>(null);
+
   const [unregisteredFace, setUnregisteredFace] = useState(false);
   const [spoofSuspected, setSpoofSuspected] = useState(false);
   const [gps, setGps] = useState<{ lat: number; lng: number; distanceMeters: number | null; verified: boolean } | null>(null);
@@ -426,6 +433,10 @@ function FaceKioskPage() {
     onError: (e: any) => toast.error(e.message ?? "Punch failed"),
   });
 
+  const unregisteredStaff = useMemo(
+    () => staff.filter((s) => !Array.isArray(s.face_descriptor) || s.face_descriptor.length === 0),
+    [staff],
+  );
   const matchedStaff = matched ? staffById.get(matched.staffId) : null;
   const matchedExisting = matchedStaff ? attByStaffId.get(matchedStaff.id) : null;
   const nextDirection = matchedExisting?.check_in_time && !matchedExisting?.check_out_time ? "Clock Out" : "Clock In";
@@ -444,6 +455,24 @@ function FaceKioskPage() {
                 <span className="font-display text-lg">Live Recognition Terminal</span>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs">
+                {canEnrollStaffFace && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEnrollStaff(null);
+                      setEnrollOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-gold/50 bg-gold-soft text-gold font-medium hover:bg-gold/20"
+                  >
+                    <UserCheck className="h-3.5 w-3.5" />
+                    Register Staff Face
+                    {unregisteredStaff.length > 0 && (
+                      <span className="rounded-full bg-gold/25 px-1.5 text-[10px] tabular-nums">
+                        {unregisteredStaff.length}
+                      </span>
+                    )}
+                  </button>
+                )}
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border">
                   <Eye className="h-3 w-3 text-gold" />
                   {livenessRequired ? "Liveness ON" : "Liveness OFF"} · Tol {matchThreshold.toFixed(2)}
@@ -543,14 +572,29 @@ function FaceKioskPage() {
 
               {/* Desktop Unregistered Face Alert */}
               {cameraReady && !matched && unregisteredFace && (
-                <div className="hidden md:flex items-center gap-3 absolute bottom-3 left-3 right-3 z-20 rounded-lg border border-amber-500/60 bg-amber-950/90 px-4 py-3 text-xs text-amber-100 backdrop-blur shadow-lg">
-                  <ShieldAlert className="h-5 w-5 text-amber-400 shrink-0" />
-                  <div>
-                    <div className="font-semibold text-amber-300">Face not registered</div>
-                    <div className="text-[11px] text-amber-100/90">
-                      This face is not enrolled yet. Please go to <b>My HR → Profile</b> to register your face, or contact Admin for help.
+                <div className="hidden md:flex items-center justify-between gap-3 absolute bottom-3 left-3 right-3 z-20 rounded-lg border border-amber-500/60 bg-amber-950/90 px-4 py-3 text-xs text-amber-100 backdrop-blur shadow-lg">
+                  <div className="flex items-center gap-3">
+                    <ShieldAlert className="h-5 w-5 text-amber-400 shrink-0" />
+                    <div>
+                      <div className="font-semibold text-amber-300">Face not registered</div>
+                      <div className="text-[11px] text-amber-100/90">
+                        This face is not enrolled yet. Please go to <b>My HR → Profile</b> to register your face, or contact Admin for help.
+                      </div>
                     </div>
                   </div>
+                  {canEnrollStaffFace && (
+                    <Button
+                      size="sm"
+                      type="button"
+                      onClick={() => {
+                        setEnrollStaff(null);
+                        setEnrollOpen(true);
+                      }}
+                      className="shrink-0 gold-gradient text-charcoal text-xs font-semibold"
+                    >
+                      Register Staff Face
+                    </Button>
+                  )}
                 </div>
               )}
 
@@ -735,6 +779,87 @@ function FaceKioskPage() {
           </div>
         </div>
       </main>
+
+      {/* Register Unregistered Staff Face Dialog (Reception / Admin / Owner only) */}
+      {enrollOpen && canEnrollStaffFace && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-border bg-card p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-lg">Register Staff Face</h3>
+                <p className="text-xs text-muted-foreground">
+                  {enrollStaff
+                    ? `Capturing face for ${enrollStaff.name}`
+                    : "Only staff members whose face is not registered yet are shown below."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEnrollStaff(null);
+                  setEnrollOpen(false);
+                }}
+                aria-label="Close"
+                className="rounded-md p-1.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {!enrollStaff ? (
+              unregisteredStaff.length === 0 ? (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-5 text-center text-sm text-emerald-300">
+                  All active staff members already have a registered face.
+                  <div className="mt-1 text-xs text-muted-foreground">
+                    To register a new person, first add them in Staff Management → Staff Master.
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-[55vh] overflow-y-auto pr-1">
+                  {unregisteredStaff.map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setEnrollStaff(s)}
+                      className="w-full flex items-center justify-between gap-3 rounded-xl border border-border bg-background/60 px-3.5 py-3 text-left hover:border-gold/60 transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-medium truncate">{s.name}</div>
+                        <div className="text-[11px] text-muted-foreground truncate">
+                          {s.designation || s.department || "Staff"}
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-gold-soft px-2.5 py-1 text-[11px] font-semibold text-gold">
+                        Enroll Face
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )
+            ) : (
+              <div className="space-y-3">
+                <button
+                  type="button"
+                  onClick={() => setEnrollStaff(null)}
+                  className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2"
+                >
+                  ← Back to unregistered staff list
+                </button>
+                <FaceEnrollmentPanel
+                  staff={enrollStaff}
+                  onChanged={() => {
+                    toast.success(`Face registered for ${enrollStaff.name} — ready to clock in!`);
+                    setEnrollStaff(null);
+                    setEnrollOpen(false);
+                    qc.invalidateQueries({ queryKey: ["universal-kiosk-data"] });
+                    qc.invalidateQueries({ queryKey: ["staff-hr"] });
+                  }}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
