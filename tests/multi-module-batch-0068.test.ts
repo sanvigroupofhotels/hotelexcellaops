@@ -80,7 +80,8 @@ describe("Multi-Module Enhancements, Super Admin Universal Bypass & Video Link F
     expect(topbarSrc).toContain("quickSearch");
 
     const bookingsSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/bookings.tsx"), "utf8");
-    expect(bookingsSrc).toContain('new URLSearchParams(window.location.search).get("q")');
+    expect(bookingsSrc).toContain("validateSearch:");
+    expect(bookingsSrc).toContain("Route.useSearch()");
 
     const inboxSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/whatsapp-inbox.tsx"), "utf8");
     expect(inboxSrc).toContain("buildWhatsAppInboxTemplates");
