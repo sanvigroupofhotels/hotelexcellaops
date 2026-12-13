@@ -283,12 +283,11 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
   });
   const liveLeads = liveLeadsQ.data ?? 0;
 
-  // Kitchen role: isolated portal showing Kitchen Queue, Menu Items, and My HR (if granted).
+  // Kitchen role: isolated portal showing Kitchen Queue and Menu Items only (never My HR & Payslips).
   if (isKitchen) {
     const kitchenNav = [
       { to: "/kitchen", label: "Kitchen Queue", icon: ChefHat },
       { to: "/menu", label: "Menu Items", icon: UtensilsCrossed },
-      ...(has("staff.self_service") ? [{ to: "/my-hr" as const, label: "My HR & Payslips", icon: UserCheck }] : []),
     ];
     return (
       <nav className="flex-1 px-3 space-y-1 overflow-y-auto">

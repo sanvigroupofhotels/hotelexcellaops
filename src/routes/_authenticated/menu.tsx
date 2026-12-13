@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
   AlertTriangle,
+  Camera,
   Check,
   ChefHat,
   Copy,
@@ -27,6 +28,14 @@ import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { useAssignedKitchenId, useUserRole } from "@/hooks/use-role";
 import { supabase } from "@/integrations/supabase/client";
 import excellaMenuCsv from "@/data/excella-menu.csv?raw";
+import { compressUploadImage } from "@/lib/compress-upload-image";
+import { extractMenuItemsFromPhotoFn } from "@/lib/menu-photo-ocr.functions";
+import {
+  buildMenuPhotoReviewItems,
+  toMenuItemUpsertPayload,
+  type ExtractedMenuDietary,
+  type MenuPhotoReviewItem,
+} from "@/lib/menu-photo-ocr";
 import {
   buildRoomFoodQrUrl,
   computeVendorLandedCost,
@@ -94,6 +103,10 @@ function MenuMasterPage() {
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [marginSyncOpen, setMarginSyncOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const extractPhoto = useServerFn(extractMenuItemsFromPhotoFn);
+  const [photoExtracting, setPhotoExtracting] = useState(false);
+  const [photoReviewItems, setPhotoReviewItems] = useState<MenuPhotoReviewItem[] | null>(null);
 
   const kitchensQ = useQuery({
     queryKey: ["kitchens", effectivePropertyId],
@@ -228,6 +241,33 @@ function MenuMasterPage() {
     },
     onError: (e: any) => toast.error(e?.message || "Bulk approval failed"),
   });
+
+  async function handleMenuPhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !activeKitchen) return;
+    setPhotoExtracting(true);
+    try {
+      const compressed = await compressUploadImage(file).catch(() => file);
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ""));
+        reader.onerror = () => reject(new Error("Could not read image file"));
+        reader.readAsDataURL(compressed);
+      });
+      const res = await extractPhoto({ data: { imageData: dataUrl } });
+      if (!res.items.length) {
+        toast.error("No menu items with prices were found. Try a clearer, well-lit photo.");
+        return;
+      }
+      setPhotoReviewItems(buildMenuPhotoReviewItems(res.items, items));
+      toast.success(`Extracted ${res.items.length} menu item(s) — review before importing`);
+    } catch (err: any) {
+      toast.error(err?.message || "Menu photo extraction failed");
+    } finally {
+      setPhotoExtracting(false);
+    }
+  }
 
   async function handleCsvUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -446,6 +486,23 @@ function MenuMasterPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={photoInputRef}
+              type="file"
+              accept="image/*"
+              capture="environment"
+              className="hidden"
+              onChange={handleMenuPhotoUpload}
+            />
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              disabled={!activeKitchen || photoExtracting}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-gold/40 bg-gold-soft px-3 py-2 text-xs font-medium text-gold hover:bg-gold/20 disabled:opacity-50"
+            >
+              {photoExtracting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+              {photoExtracting ? "Reading Photo…" : "Upload Menu Photo"}
+            </button>
             <input
               ref={fileInputRef}
               type="file"
@@ -671,6 +728,21 @@ function MenuMasterPage() {
 
       {qrModalOpen && (
         <RoomQrModal propertyId={effectivePropertyId} onClose={() => setQrModalOpen(false)} />
+      )}
+
+      {photoReviewItems && activeKitchen && (
+        <MenuPhotoReviewModal
+          kitchen={activeKitchen}
+          propertyId={effectivePropertyId}
+          isKitchenRole={isKitchen}
+          startSortOrder={items.length + 1}
+          initialItems={photoReviewItems}
+          onClose={() => setPhotoReviewItems(null)}
+          onImported={() => {
+            setPhotoReviewItems(null);
+            qc.invalidateQueries({ queryKey: ["menu-items"] });
+          }}
+        />
       )}
 
       {marginSyncOpen && activeKitchen && (
@@ -1152,6 +1224,173 @@ function BulkMarginSyncModal({
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
             Apply +{parsedPct}% to All {items.length} Dishes
           </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MenuPhotoReviewModal({
+  kitchen,
+  propertyId,
+  isKitchenRole,
+  startSortOrder,
+  initialItems,
+  onClose,
+  onImported,
+}: {
+  kitchen: KitchenRow;
+  propertyId: string;
+  isKitchenRole: boolean;
+  startSortOrder: number;
+  initialItems: MenuPhotoReviewItem[];
+  onClose: () => void;
+  onImported: () => void;
+}) {
+  const [rows, setRows] = useState<MenuPhotoReviewItem[]>(initialItems);
+  const [saving, setSaving] = useState(false);
+  const selectedRows = rows.filter((r) => r.selected && r.name.trim());
+  const requiresApproval = kitchen.kitchen_type === "third_party" || isKitchenRole;
+
+  function patchRow(id: string, patch: Partial<MenuPhotoReviewItem>) {
+    setRows((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  }
+
+  async function importSelected() {
+    if (selectedRows.length === 0) {
+      toast.error("Select at least one dish to import");
+      return;
+    }
+    setSaving(true);
+    try {
+      for (let i = 0; i < selectedRows.length; i++) {
+        const payload = toMenuItemUpsertPayload({
+          item: selectedRows[i],
+          propertyId,
+          kitchenId: kitchen.id,
+          kitchenName: kitchen.name,
+          kitchenType: kitchen.kitchen_type === "third_party" ? "third_party" : "in_house",
+          isKitchenRole,
+          sortOrder: startSortOrder + i,
+        });
+        await upsertMenuItem(payload);
+      }
+      toast.success(
+        requiresApproval
+          ? `Imported ${selectedRows.length} dish(es) as Pending Markup Review`
+          : `Imported ${selectedRows.length} dish(es) into ${kitchen.name}`,
+      );
+      onImported();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to import menu items");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-4xl max-h-[88vh] flex flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between border-b border-border px-5 py-4">
+          <div>
+            <h3 className="font-display text-lg">Review Extracted Menu Items</h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {requiresApproval
+                ? "Third-party prices save as Vendor Cost and go to Owner/Admin for markup review before appearing to guests."
+                : "Edit any dish details before importing directly into this kitchen's menu."}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-md p-1.5 text-muted-foreground hover:text-foreground">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-auto p-4">
+          <div className="space-y-2">
+            {rows.map((row) => (
+              <div
+                key={row.id}
+                className={cn(
+                  "rounded-xl border p-3 grid grid-cols-1 md:grid-cols-12 gap-2 items-center",
+                  row.selected ? "border-gold/40 bg-background/60" : "border-border/60 bg-muted/20 opacity-70",
+                )}
+              >
+                <div className="md:col-span-1 flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={row.selected}
+                    onChange={(e) => patchRow(row.id, { selected: e.target.checked })}
+                    className="h-4 w-4 accent-amber-500"
+                  />
+                  {row.isDuplicate && (
+                    <span className="md:hidden text-[10px] font-medium text-amber-400">Exists</span>
+                  )}
+                </div>
+                <div className="md:col-span-4 space-y-1">
+                  <input
+                    value={row.name}
+                    onChange={(e) => patchRow(row.id, { name: e.target.value })}
+                    placeholder="Dish name"
+                    className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
+                  />
+                  {row.isDuplicate && (
+                    <div className="hidden md:block text-[10px] text-amber-400">Already in menu (will update)</div>
+                  )}
+                </div>
+                <div className="md:col-span-3">
+                  <input
+                    value={row.category}
+                    onChange={(e) => patchRow(row.id, { category: e.target.value })}
+                    placeholder="Category"
+                    className="w-full rounded-md border border-border bg-card px-2.5 py-1.5 text-xs"
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <select
+                    value={row.dietary_type}
+                    onChange={(e) => patchRow(row.id, { dietary_type: e.target.value as ExtractedMenuDietary })}
+                    className="w-full rounded-md border border-border bg-card px-2 py-1.5 text-xs"
+                  >
+                    <option value="veg">Veg</option>
+                    <option value="non_veg">Non-Veg</option>
+                    <option value="egg">Egg</option>
+                  </select>
+                </div>
+                <div className="md:col-span-2">
+                  <div className="relative">
+                    <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">₹</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={row.price}
+                      onChange={(e) => patchRow(row.id, { price: Number(e.target.value) || 0 })}
+                      className="w-full rounded-md border border-border bg-card pl-6 pr-2 py-1.5 text-xs tabular-nums"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-5 py-3">
+          <div className="text-xs text-muted-foreground">
+            {selectedRows.length} of {rows.length} selected
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-2 text-xs">
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={saving || selectedRows.length === 0}
+              onClick={importSelected}
+              className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-4 py-2 text-xs font-semibold text-charcoal disabled:opacity-50"
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+              Import {selectedRows.length} Selected Item{selectedRows.length === 1 ? "" : "s"}
+            </button>
+          </div>
         </div>
       </div>
     </div>
