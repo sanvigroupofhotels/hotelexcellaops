@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { BadgeCheck, CalendarDays, Clock, MessageCircle, Phone, PlayCircle, Star, Users, Minus, Plus } from "lucide-react";
 import {
   AmenitiesGridSection,
+  BookingBrandLogo,
   BookingFaqsSection,
   CuratedGallerySection,
   ExploreVizagSection,
@@ -395,7 +396,7 @@ function WhatsAppBooking() {
         <div className="mx-auto max-w-6xl px-4 md:px-8 h-16 md:h-[72px] flex items-center justify-between gap-3">
           {fallbackDomainCfg.websiteUrl ? (
             <a href={fallbackDomainCfg.websiteUrl} className="group flex min-w-0 items-center gap-3" aria-label={`${hotelName} home`}>
-              <span className="grid h-10 w-10 md:h-11 md:w-11 shrink-0 place-items-center rounded-full border border-[#c5a880]/70 bg-[#c5a880]/15 font-serif text-lg md:text-xl font-semibold text-[#8c6b2f]" aria-hidden="true">{hotelInitial}</span>
+              <BookingBrandLogo hotelName={hotelName} monogram={hotelInitial} isDefaultProperty={isDefaultProperty} />
               <span className="min-w-0">
                 <span className="block font-serif text-lg md:text-xl font-semibold leading-tight text-[#111111] truncate">{hotelName}</span>
                 <span className="block text-[10px] font-medium uppercase tracking-[0.18em] text-[#9e7c3e] truncate">
@@ -405,7 +406,7 @@ function WhatsAppBooking() {
             </a>
           ) : (
             <div className="flex min-w-0 items-center gap-3">
-              <span className="grid h-10 w-10 md:h-11 md:w-11 shrink-0 place-items-center rounded-full border border-[#c5a880]/70 bg-[#c5a880]/15 font-serif text-lg md:text-xl font-semibold text-[#8c6b2f]" aria-hidden="true">{hotelInitial}</span>
+              <BookingBrandLogo hotelName={hotelName} monogram={hotelInitial} isDefaultProperty={isDefaultProperty} />
               <span className="min-w-0">
                 <span className="block font-serif text-lg md:text-xl font-semibold leading-tight text-[#111111] truncate">{hotelName}</span>
                 <span className="block text-[10px] font-medium uppercase tracking-[0.18em] text-[#9e7c3e] truncate">

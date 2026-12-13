@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   Bath,
   BedDouble,
@@ -407,10 +408,57 @@ export function BookingFaqsSection({
   );
 }
 
+export const EXCELLA_CROWN_LOGO_URL =
+  "/__l5e/assets-v1/c6f54e5c-880e-4f3a-9122-9a4ecfae4619/excella-crown-final.webp";
+
+/**
+ * Mirrors HEOS's BrandHeader logo framing (auto-adjusting object-contain badge)
+ * so /whatsapp-booking displays the authentic property logo instead of a placeholder monogram.
+ */
+export function BookingBrandLogo({
+  hotelName,
+  monogram,
+  isDefaultProperty,
+  logoUrl,
+}: {
+  hotelName: string;
+  monogram: string;
+  isDefaultProperty: boolean;
+  logoUrl?: string | null;
+}) {
+  const candidates = [
+    ...(logoUrl?.trim() ? [logoUrl.trim()] : []),
+    ...(isDefaultProperty ? [EXCELLA_CROWN_LOGO_URL, "/icon-192.png"] : ["/icon-tsi-192.png"]),
+  ];
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    setAttempt(0);
+  }, [logoUrl, isDefaultProperty]);
+  const src = candidates[attempt];
+
+  return (
+    <span className="h-10 min-w-10 max-w-[120px] px-1 shrink-0 rounded-md gold-gradient flex items-center justify-center shadow-[0_0_20px_oklch(0.82_0.13_82/0.22)] overflow-hidden bg-[#111111]">
+      {src ? (
+        <img
+          src={src}
+          alt={hotelName}
+          className="h-full w-auto max-w-full object-contain"
+          onError={() => setAttempt((n) => n + 1)}
+        />
+      ) : (
+        <span className="font-serif text-base font-semibold text-[#f4e4c3] tracking-tight" aria-hidden="true">
+          {monogram}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function LuxuryFooter({
   hotelName,
   hotelInitial,
   isDefaultProperty,
+  logoUrl,
   phoneDisplay,
   receptionWa,
   address,
@@ -418,6 +466,7 @@ export function LuxuryFooter({
   hotelName: string;
   hotelInitial: string;
   isDefaultProperty: boolean;
+  logoUrl?: string | null;
   phoneDisplay: string;
   receptionWa: string;
   address: string;
@@ -433,9 +482,12 @@ export function LuxuryFooter({
       <div className="mx-auto max-w-6xl px-4 md:px-8 grid grid-cols-1 md:grid-cols-3 gap-10">
         <div className="space-y-4">
           <div className="flex items-center gap-3">
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-[#c5a880]/60 bg-[#c5a880]/15 font-serif text-lg font-semibold text-[#c5a880]">
-              {hotelInitial}
-            </span>
+            <BookingBrandLogo
+              hotelName={hotelName}
+              monogram={hotelInitial}
+              isDefaultProperty={isDefaultProperty}
+              logoUrl={logoUrl}
+            />
             <div>
               <div className="font-serif text-xl font-medium text-white leading-tight">{hotelName}</div>
               <div className="text-[10px] uppercase tracking-[0.2em] text-[#c5a880]">Visakhapatnam</div>
