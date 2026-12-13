@@ -58,6 +58,94 @@ export function deriveRequiredMix({
   return out;
 }
 
+/**
+ * Pick the explicit unassigned `booking_items.id` to assign for a room slot.
+ * Prefers the first active unassigned item (by `position`) matching `targetCategory`,
+ * falling back to the first active unassigned item overall so `addAssignment`
+ * never guesses or collides with an already-assigned sibling row.
+ */
+export function selectUnassignedItemIdForAssignment(
+  items: Array<{
+    id: string;
+    room_type?: string | null;
+    assigned_room_id?: string | null;
+    item_status?: string | null;
+    position?: number | null;
+  }>,
+  targetCategory: string,
+  canonicalize: (raw?: string | null) => string,
+  excludeItemIds?: ReadonlySet<string>,
+): string | null {
+  const candidates = items
+    .filter((it) => !it.assigned_room_id)
+    .filter((it) => !excludeItemIds || !excludeItemIds.has(it.id))
+    .filter((it) => !it.item_status || it.item_status === "Confirmed" || it.item_status === "Checked-In")
+    .slice()
+    .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0));
+  if (candidates.length === 0) return null;
+  const normTarget = canonicalize(targetCategory);
+  if (normTarget) {
+    const match = candidates.find((it) => canonicalize(it.room_type) === normTarget);
+    if (match) return match.id;
+  }
+  return candidates[0].id;
+}
+
+/**
+ * Filter rooms eligible for assignment, immediately excluding any room already
+ * assigned to this booking (from fetched assignments OR optimistic session picks),
+ * currently blocked, or occupied by another booking.
+ */
+export function computeEligibleRooms({
+  rooms,
+  pickedCategory,
+  assignments,
+  sessionAssignedRoomIds,
+  availabilityStart,
+  checkOut,
+  mode,
+  changingAssignmentId,
+  changingAssignmentRoomId,
+  blocks,
+  occupiedRoomIds,
+  isBlocked,
+}: {
+  rooms: Array<{ id: string; room_type?: string | null; room_number?: string | null }>;
+  pickedCategory: string;
+  assignments: Array<{ id: string; room_id: string; start_date: string; end_date: string }>;
+  sessionAssignedRoomIds?: ReadonlySet<string>;
+  availabilityStart?: string;
+  checkOut?: string;
+  mode: Mode;
+  changingAssignmentId?: string | null;
+  changingAssignmentRoomId?: string | null;
+  blocks: any[];
+  occupiedRoomIds: ReadonlySet<string>;
+  isBlocked: (blocks: any[], roomId: string, ci: string, co: string) => boolean;
+}) {
+  const activeSameBooking = new Set(
+    assignments
+      .filter((a) => a.id !== changingAssignmentId)
+      .filter((a) => !availabilityStart || !checkOut || (a.start_date < checkOut && availabilityStart < a.end_date))
+      .map((a) => a.room_id),
+  );
+  if (sessionAssignedRoomIds) {
+    for (const rid of sessionAssignedRoomIds) {
+      if (rid !== changingAssignmentRoomId) activeSameBooking.add(rid);
+    }
+  }
+  return rooms.filter((r) => {
+    if (pickedCategory && r.room_type !== pickedCategory) return false;
+    if (mode === "change" && changingAssignmentId && r.id === changingAssignmentRoomId) return false;
+    if (activeSameBooking.has(r.id)) return false;
+    if (availabilityStart && checkOut) {
+      if (isBlocked(blocks, r.id, availabilityStart, checkOut)) return false;
+      if (occupiedRoomIds.has(r.id) && r.id !== changingAssignmentRoomId) return false;
+    }
+    return true;
+  });
+}
+
 type Mode = "assign-one" | "change" | "checkin-flow";
 
 interface Props {
@@ -206,6 +294,17 @@ export function RoomAssignmentDialog({
   const [pickedCategory, setPickedCategory] = useState<string>("");
   const [pickedRoomId, setPickedRoomId] = useState<string>("");
   const [confirmCategoryChange, setConfirmCategoryChange] = useState(false);
+  // Tracks rooms/items assigned during the current open dialog session so
+  // eligibleRooms and explicit item_id selection never lag behind async refetches.
+  const [sessionAssignedRoomIds, setSessionAssignedRoomIds] = useState<Set<string>>(() => new Set());
+  const [sessionAssignedItemIds, setSessionAssignedItemIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    if (!open) {
+      setSessionAssignedRoomIds(new Set());
+      setSessionAssignedItemIds(new Set());
+    }
+  }, [open, bookingId]);
 
   // Default category whenever dialog opens, items load, or current slot advances.
   useEffect(() => {
@@ -236,33 +335,34 @@ export function RoomAssignmentDialog({
     // otherwise moving 105→201→105 hides 105 from the dropdown.
     const ci = availabilityStart || (booking?.check_in as string | undefined);
     const co = booking?.check_out as string | undefined;
-    const activeSameBooking = new Set(
-      assignments
-        .filter((a) => a.id !== changingAssignment?.id)
-        .filter((a) => !ci || !co || (a.start_date < co && ci < a.end_date))
-        .map((a) => a.room_id),
-    );
-    return (rooms as any[]).filter((r) => {
-      if (pickedCategory && r.room_type !== pickedCategory) return false;
-      if (mode === "change" && changingAssignment && r.id === changingAssignment.room_id) return false;
-      if (activeSameBooking.has(r.id)) return false;
-      if (ci && co) {
-        if (isRoomBlockedInRange(blocks as any, r.id, ci, co)) return false;
-        if (occupiedRoomIds.has(r.id) && r.id !== changingAssignment?.room_id) return false;
-      }
-      return true;
+    return computeEligibleRooms({
+      rooms: rooms as any[],
+      pickedCategory,
+      assignments,
+      sessionAssignedRoomIds,
+      availabilityStart: ci,
+      checkOut: co,
+      mode,
+      changingAssignmentId: changingAssignment?.id ?? null,
+      changingAssignmentRoomId: changingAssignment?.room_id ?? null,
+      blocks: blocks as any,
+      occupiedRoomIds,
+      isBlocked: isRoomBlockedInRange as any,
     });
-  }, [rooms, pickedCategory, assignments, booking, blocks, occupiedRoomIds, mode, changingAssignment, availabilityStart]);
+  }, [rooms, pickedCategory, assignments, sessionAssignedRoomIds, booking, blocks, occupiedRoomIds, mode, changingAssignment, availabilityStart]);
 
   // ---------- Mutations ----------
-  const invalidate = () => {
-    qc.invalidateQueries({ queryKey: ["booking", bookingId] });
-    qc.invalidateQueries({ queryKey: ["booking-items", bookingId] });
-    qc.invalidateQueries({ queryKey: ["booking-items-all"] });
-    qc.invalidateQueries({ queryKey: ["booking-room-assignments", bookingId] });
-    qc.invalidateQueries({ queryKey: ["booking-room-assignments-all"] });
-    qc.invalidateQueries({ queryKey: ["bookings"] });
-    qc.invalidateQueries({ queryKey: ["booking-activities", bookingId] });
+  const invalidate = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["booking", bookingId] }),
+      qc.invalidateQueries({ queryKey: ["booking-items", bookingId] }),
+      qc.invalidateQueries({ queryKey: ["booking-items-all"] }),
+      qc.invalidateQueries({ queryKey: ["booking-room-assignments", bookingId] }),
+      qc.invalidateQueries({ queryKey: ["booking-room-assignments-all"] }),
+      qc.invalidateQueries({ queryKey: ["rooms-occupied"] }),
+      qc.invalidateQueries({ queryKey: ["bookings"] }),
+      qc.invalidateQueries({ queryKey: ["booking-activities", bookingId] }),
+    ]);
   };
 
   const doAssign = useMutation({
@@ -364,9 +464,19 @@ export function RoomAssignmentDialog({
           to_status: booking?.status ?? null,
           notes: `Room Changed: ${changingRoom?.room_number ?? "?"} → ${newRoom?.room_number ?? "?"} (segment split)`,
         });
+        return { roomId: pickedRoomId, itemId: effectiveItemId };
       } else {
+        const resolvedItemId =
+          fallbackCreatedItemId ??
+          targetItemId ??
+          selectUnassignedItemIdForAssignment(
+            items as any[],
+            canon(newRoom?.room_type) || pickedCategory,
+            canon,
+            sessionAssignedItemIds,
+          );
         await addAssignment(bookingId, pickedRoomId, {
-          item_id: fallbackCreatedItemId ?? targetItemId ?? null,
+          item_id: resolvedItemId,
         });
         await logBookingActivity({
           booking_id: bookingId,
@@ -375,37 +485,74 @@ export function RoomAssignmentDialog({
           to_status: booking?.status ?? null,
           notes: `Room Assigned: ${newRoom?.room_number ?? "?"}`,
         });
+        return { roomId: pickedRoomId, itemId: resolvedItemId };
       }
 
     },
-    onSuccess: async () => {
-      invalidate();
+    onSuccess: async (result) => {
       setConfirmCategoryChange(false);
       setPickedRoomId("");
 
+      if (result?.roomId && mode !== "change") {
+        setSessionAssignedRoomIds((prev) => {
+          const next = new Set(prev);
+          next.add(result.roomId);
+          return next;
+        });
+      }
+      if (result?.itemId && mode !== "change") {
+        setSessionAssignedItemIds((prev) => {
+          const next = new Set(prev);
+          next.add(result.itemId!);
+          return next;
+        });
+      }
+
       if (mode === "change") {
+        await invalidate();
         toast.success("Room changed");
         onClose();
         return;
       }
       if (mode === "assign-one") {
+        await invalidate();
         toast.success("Room assigned");
         onClose();
         return;
       }
-      // checkin-flow: refetch latest assignments, then decide.
-      const latest = await listAssignments(bookingId);
+
+      // checkin-flow: fetch latest assignments + items directly, push into React
+      // Query cache synchronously, and await invalidations so Room 2/3 never see
+      // stale room availability or collide with Room 1.
+      const [latestAssignments, latestItems] = await Promise.all([
+        listAssignments(bookingId),
+        listBookingItems(bookingId),
+      ]);
+      qc.setQueryData(["booking-room-assignments", bookingId], latestAssignments);
+      qc.setQueryData(["booking-items", bookingId], latestItems);
+      await invalidate();
+
       const co = booking?.check_out as string | undefined;
       const latestCount = availabilityStart && co
-        ? latest.filter((a) => a.start_date < co && availabilityStart < a.end_date).length
-        : latest.length;
-      if (latestCount >= required) {
+        ? latestAssignments.filter((a) => a.start_date < co && availabilityStart < a.end_date).length
+        : latestAssignments.length;
+      const latestRequired = (latestItems as any[]).length > 0
+        ? requiredRoomCount(latestItems as any)
+        : required;
+
+      if (latestCount >= latestRequired) {
         toast.success("All rooms assigned");
-        onClose();
-        onAllAssigned?.();
+        // Prefer onAllAssigned directly when provided so controllers like
+        // useCheckInController don't reset docsForced/bookingId before commit().
+        if (onAllAssigned) {
+          onAllAssigned();
+        } else {
+          onClose();
+        }
       } else {
-        toast.success(`Room assigned (${latestCount} / ${required})`);
-        // Dialog stays open; next slot type is recomputed by effect on assignments change.
+        toast.success(`Room assigned (${latestCount} / ${latestRequired})`);
+        // Dialog stays open; next slot type and eligibleRooms are recomputed
+        // immediately from the synchronized cache + sessionAssignedRoomIds.
       }
     },
     onError: (e: any) => {
