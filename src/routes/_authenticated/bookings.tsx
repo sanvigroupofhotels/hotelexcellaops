@@ -1,5 +1,5 @@
 import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
-import { useState, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Topbar } from "@/components/topbar";
@@ -30,6 +30,9 @@ import {
 } from "@/components/ui/dialog";
 
 export const Route = createFileRoute("/_authenticated/bookings")({
+  validateSearch: (search: Record<string, unknown>): { q?: string } => ({
+    q: typeof search.q === "string" ? search.q : undefined,
+  }),
   head: () => ({ meta: [
     { title: "Bookings — Hotel Excella Operations" },
     { name: "description", content: "Hotel Excella reservations, guest parties and payment summaries." },
@@ -69,10 +72,11 @@ function BookingsPage() {
     queryKey: ["bookings", activePropertyId],
     queryFn: () => listBookings(activePropertyId),
   });
-  const [q, setQ] = useState(() => {
-    if (typeof window === "undefined") return "";
-    return new URLSearchParams(window.location.search).get("q") ?? "";
-  });
+  const { q: urlQ } = Route.useSearch();
+  const [q, setQ] = useState(() => urlQ ?? "");
+  useEffect(() => {
+    setQ(urlQ ?? "");
+  }, [urlQ]);
   const [status, setStatus] = useState<StatusFilter>("All");
   const [exportOpen, setExportOpen] = useState(false);
 

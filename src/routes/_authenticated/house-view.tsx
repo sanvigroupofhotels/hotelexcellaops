@@ -64,9 +64,16 @@ export const Route = createFileRoute("/_authenticated/house-view")({
 });
 
 const RANGE_OPTIONS = [7, 10, 14, 30] as const;
-const CELL_W_BY_RANGE: Record<number, number> = { 7: 158, 10: 128, 14: 112, 30: 96 };
+const CELL_W_BY_RANGE: Record<number, number> = { 7: 130, 10: 128, 14: 112, 30: 96 };
 const CELL_W_MOB = 128;
 const ROOM_COL_W = 54;
+
+/** Compute desktop cell width: 7-day view fits container width with no horizontal scroll. */
+export function computeHouseViewDesktopCellW(dayCount: number, containerWidth: number): number {
+  const fallback = CELL_W_BY_RANGE[dayCount] ?? 130;
+  if (dayCount !== 7 || containerWidth <= 0) return fallback;
+  return Math.max(96, Math.floor((containerWidth - ROOM_COL_W - 2) / dayCount));
+}
 const DATE_HEADER_H = 42;
 const GROUP_HEADER_H = 28;
 const LONG_PRESS_DELAY_MS = 500;
@@ -190,7 +197,18 @@ function HouseView() {
   });
   const [anchor, setAnchor] = useState(() => { const t = new Date(); t.setHours(0,0,0,0); return t; });
   const [dayCount, setDayCount] = useState<number>(7);
-  const desktopCellW = CELL_W_BY_RANGE[dayCount] ?? 140;
+  const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
+  const [gridContainerW, setGridContainerW] = useState<number>(0);
+  useEffect(() => {
+    if (!gridEl) return;
+    const measure = () => setGridContainerW(gridEl.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(gridEl);
+    return () => ro.disconnect();
+  }, [gridEl]);
+  const desktopCellW = computeHouseViewDesktopCellW(dayCount, gridContainerW);
   // When business date arrives the first time, snap the grid anchor onto it.
   const [anchorBound, setAnchorBound] = useState(false);
   if (!anchorBound && businessDate) {
@@ -893,10 +911,11 @@ function HouseView() {
           <div className="p-12 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>
         ) : (
           <div
+            ref={setGridEl}
             className="luxe-card rounded-xl p-0 overflow-auto relative z-0 isolate max-h-[calc(100vh-180px)] md:max-h-[calc(100vh-220px)]"
             data-house-grid
           >
-            <table className="border-separate border-spacing-0 min-w-fit">
+            <table className={cn("border-separate border-spacing-0", !isMobile && dayCount === 7 ? "w-full min-w-0" : "min-w-fit")}>
               <thead>
                 <tr>
                   <th
