@@ -363,6 +363,8 @@ function PublicOrderFoodPage() {
       ),
     [cartLines, foodTaxRate],
   );
+  const vegCount = useMemo(() => items.filter((i) => isVegType(i.dietary_type)).length, [items]);
+  const nonVegCount = useMemo(() => items.filter((i) => isNonVegType(i.dietary_type)).length, [items]);
 
   function addItem(item: PublicMenuItem, qty = 1, itemNote?: string) {
     setCart((prev) => {
@@ -713,8 +715,6 @@ function PublicOrderFoodPage() {
     );
   }
 
-  const vegCount = useMemo(() => items.filter((i) => isVegType(i.dietary_type)).length, [items]);
-  const nonVegCount = useMemo(() => items.filter((i) => isNonVegType(i.dietary_type)).length, [items]);
   const isDefaultHotel = propertyId === DEFAULT_PROPERTY_ID;
 
   return (

@@ -209,4 +209,20 @@ describe("Kitchen Batch 4B: Guest Tracking, Room Shift Sync, Vendor Payouts Tab 
     expect(kitchenSrc).toContain("Copy KOT Summary");
     expect(kitchenSrc).toContain("disabled={draftQty >= it.quantity}");
   });
+
+  it("calls all React hooks unconditionally before any early return in PublicOrderFoodPage (prevents React #310)", () => {
+    const orderFoodSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/order-food.tsx"), "utf8");
+    const pageStart = orderFoodSrc.indexOf("function PublicOrderFoodPage()");
+    const nextHelperStart = orderFoodSrc.indexOf("function DietaryBadge(");
+    expect(pageStart).toBeGreaterThan(-1);
+    expect(nextHelperStart).toBeGreaterThan(pageStart);
+
+    const pageBody = orderFoodSrc.slice(pageStart, nextHelperStart);
+    const firstEarlyReturnIdx = pageBody.indexOf("if (menuQ.isLoading)");
+    expect(firstEarlyReturnIdx).toBeGreaterThan(-1);
+
+    const afterFirstEarlyReturn = pageBody.slice(firstEarlyReturnIdx);
+    const hookMatches = afterFirstEarlyReturn.match(/\b(?:Route\.)?use[A-Z]\w*\s*\(/g) ?? [];
+    expect(hookMatches).toEqual([]);
+  });
 });
