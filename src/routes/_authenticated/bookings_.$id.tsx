@@ -2359,8 +2359,16 @@ function BookingCard({ b, items = [], balance, chargesTotal = 0, charges = [] }:
               {pricing.additionalLineItems.length > 0 && (
                 <>
                   <li className="pt-1 text-[10px] uppercase tracking-wider text-muted-foreground">Additional Stay Charges</li>
-                  {pricing.additionalLineItems.map((li) => (
-                    <PriceRow key={li.label} label={li.label} value={li.value} />
+                  {pricing.additionalLineItems.map((li, idx) => (
+                    <PriceRow
+                      key={`${li.label}-${idx}`}
+                      label={
+                        li.discount && li.discount > 0 && li.standardValue
+                          ? `${li.label} (Std ₹${li.standardValue.toLocaleString("en-IN")} − ₹${li.discount.toLocaleString("en-IN")})`
+                          : li.label
+                      }
+                      value={li.value}
+                    />
                   ))}
                 </>
               )}

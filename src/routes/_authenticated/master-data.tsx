@@ -6,10 +6,20 @@ import { AdminOnly } from "@/components/admin-only";
 import { listMasterData, createMasterData, updateMasterData, deleteMasterData, type MasterDataRow } from "@/lib/master-data-api";
 import { PAYMENT_MODE_ROLE_OPTIONS } from "@/lib/payment-mode-policy";
 import { getPaymentSettings, setPaymentSettings, DEFAULT_PAYMENT_SETTINGS, type PaymentSettings } from "@/lib/app-settings-api";
-import { listExpenseTypes, createExpenseType, updateExpenseType } from "@/lib/cash-api";
+import { listExpenseTypes, createExpenseType, updateExpenseType, type ExpenseTypeRow } from "@/lib/cash-api";
 import { listComplaintCategories, createComplaintCategory, updateComplaintCategory } from "@/lib/complaints-api";
 import { useActivePropertyId } from "@/context/property-context";
-import { Plus, Trash2, Loader2, ChevronRight } from "lucide-react";
+import { ITR_EXPENSE_HEADS } from "@/lib/finance";
+import { Switch } from "@/components/ui/switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Plus, Trash2, Loader2, ChevronRight, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -321,32 +331,54 @@ function CategoryEditor({ category, title, placeholder }: { category: string; ti
 function NameMasterEditor({ masterKey, title, placeholder }: { masterKey: NameMasterKey; title: string; placeholder?: string }) {
   const qc = useQueryClient();
   const queryKey = ["name-master", masterKey];
+  const isExpenseTypes = masterKey === "expense_types";
 
-  const list = async () => {
-    if (masterKey === "expense_types") return (await listExpenseTypes(false)).map((r) => ({ id: r.id, name: r.name, active: r.active, mobile: null }));
-    return (await listComplaintCategories(false)).map((r) => ({ id: r.id, name: r.name, active: r.active, mobile: null }));
+  const list = async (): Promise<
+    Array<{
+      id: string;
+      name: string;
+      active: boolean;
+      itr_head?: string;
+      default_gst_rate?: number;
+      default_itc_eligible?: boolean;
+      is_capex_default?: boolean;
+    }>
+  > => {
+    if (isExpenseTypes) return listExpenseTypes(false);
+    return (await listComplaintCategories(false)).map((r) => ({ id: r.id, name: r.name, active: r.active }));
   };
-  const create = async (name: string, _mobile?: string) => {
-    if (masterKey === "expense_types") return createExpenseType(name);
+  const create = async (name: string) => {
+    if (isExpenseTypes) return createExpenseType(name);
     return createComplaintCategory(name);
   };
-  const update = async (id: string, patch: { name?: string; active?: boolean; mobile?: string | null }) => {
-    if (masterKey === "expense_types") return updateExpenseType(id, { name: patch.name, active: patch.active });
+  const update = async (
+    id: string,
+    patch: Partial<
+      Pick<
+        ExpenseTypeRow,
+        "name" | "active" | "itr_head" | "default_gst_rate" | "default_itc_eligible" | "is_capex_default"
+      >
+    >,
+  ) => {
+    if (isExpenseTypes) return updateExpenseType(id, patch);
     return updateComplaintCategory(id, { name: patch.name, active: patch.active });
   };
 
   const { data: rows = [], isLoading } = useQuery({ queryKey, queryFn: list });
   const [newName, setNewName] = useState("");
-  const [newMobile, setNewMobile] = useState("");
+  const [editingExpenseType, setEditingExpenseType] = useState<ExpenseTypeRow | null>(null);
 
   const createMut = useMutation({
-    mutationFn: () => create(newName.trim(), newMobile.trim() ? newMobile.trim() : undefined),
-    onSuccess: () => { setNewName(""); setNewMobile(""); qc.invalidateQueries({ queryKey }); toast.success("Added"); },
+    mutationFn: () => create(newName.trim()),
+    onSuccess: () => { setNewName(""); qc.invalidateQueries({ queryKey }); toast.success("Added"); },
     onError: (e: any) => toast.error(e.message),
   });
   const updateMut = useMutation({
-    mutationFn: ({ id, patch }: { id: string; patch: { name?: string; active?: boolean; mobile?: string | null } }) => update(id, patch),
-    onSuccess: () => qc.invalidateQueries({ queryKey }),
+    mutationFn: ({ id, patch }: { id: string; patch: Parameters<typeof update>[1] }) => update(id, patch),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey });
+      qc.invalidateQueries({ queryKey: ["expense-types"] });
+    },
     onError: (e: any) => toast.error(e.message),
   });
 
@@ -373,19 +405,172 @@ function NameMasterEditor({ masterKey, title, placeholder }: { masterKey: NameMa
         <div className="rounded-md border border-border divide-y divide-border">
           {rows.length === 0 && <div className="p-4 text-xs text-muted-foreground text-center">No entries yet.</div>}
           {rows.map((r) => (
-            <div key={r.id} className="p-2.5 flex flex-wrap items-center gap-2">
-              <input className="flex-1 min-w-[180px] bg-input/60 border border-border rounded-md px-2 py-1.5 text-sm" defaultValue={r.name}
-                onBlur={(e) => { if (e.target.value !== r.name && e.target.value.trim()) updateMut.mutate({ id: r.id, patch: { name: e.target.value.trim() } }); }} />
-              <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-                <input type="checkbox" className="h-4 w-4 accent-gold" checked={r.active}
-                  onChange={(e) => updateMut.mutate({ id: r.id, patch: { active: e.target.checked } })} />
-                Active
-              </label>
+            <div key={r.id} className="p-2.5 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <input className="flex-1 min-w-[180px] bg-input/60 border border-border rounded-md px-2 py-1.5 text-sm" defaultValue={r.name}
+                  onBlur={(e) => { if (e.target.value !== r.name && e.target.value.trim()) updateMut.mutate({ id: r.id, patch: { name: e.target.value.trim() } }); }} />
+                {isExpenseTypes && (
+                  <button
+                    type="button"
+                    onClick={() => setEditingExpenseType(r as ExpenseTypeRow)}
+                    className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-[11px] hover:border-gold/40 hover:text-gold"
+                    title="Configure ITR Head & GST Defaults"
+                  >
+                    <Pencil className="h-3 w-3" /> Tax / ITR
+                  </button>
+                )}
+                <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <input type="checkbox" className="h-4 w-4 accent-gold" checked={r.active}
+                    onChange={(e) => updateMut.mutate({ id: r.id, patch: { active: e.target.checked } })} />
+                  Active
+                </label>
+              </div>
+              {isExpenseTypes && (
+                <button
+                  type="button"
+                  onClick={() => setEditingExpenseType(r as ExpenseTypeRow)}
+                  className="flex flex-wrap items-center gap-1.5 text-left"
+                >
+                  <span className="rounded border border-border bg-secondary/40 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {r.itr_head || "Other Operating Expense"}
+                  </span>
+                  <span className="rounded border border-gold/30 bg-gold-soft/20 px-1.5 py-0.5 text-[10px] text-gold">
+                    {Number(r.default_gst_rate ?? 0)}% GST
+                  </span>
+                  {r.default_itc_eligible && (
+                    <span className="rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-400">
+                      ITC Eligible
+                    </span>
+                  )}
+                  {r.is_capex_default && (
+                    <span className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-300">
+                      Capex Default
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
           ))}
         </div>
       )}
+
+      {editingExpenseType && (
+        <ExpenseTypeConfigDialog
+          row={editingExpenseType}
+          onClose={() => setEditingExpenseType(null)}
+          onSave={async (patch) => {
+            await updateMut.mutateAsync({ id: editingExpenseType.id, patch });
+            toast.success("Expense type defaults updated");
+            setEditingExpenseType(null);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+function ExpenseTypeConfigDialog({
+  row,
+  onClose,
+  onSave,
+}: {
+  row: ExpenseTypeRow;
+  onClose: () => void;
+  onSave: (patch: {
+    itr_head: string;
+    default_gst_rate: number;
+    default_itc_eligible: boolean;
+    is_capex_default: boolean;
+  }) => Promise<void>;
+}) {
+  const [itrHead, setItrHead] = useState<string>(row.itr_head || "Other Operating Expenses");
+  const [gstRate, setGstRate] = useState<number>(Number(row.default_gst_rate ?? 0));
+  const [itcEligible, setItcEligible] = useState<boolean>(Boolean(row.default_itc_eligible));
+  const [isCapex, setIsCapex] = useState<boolean>(Boolean(row.is_capex_default));
+  const [saving, setSaving] = useState(false);
+
+  const headOptions = (ITR_EXPENSE_HEADS as readonly string[]).includes(itrHead)
+    ? [...ITR_EXPENSE_HEADS]
+    : [itrHead, ...ITR_EXPENSE_HEADS];
+
+  return (
+    <Dialog open onOpenChange={(v) => { if (!v) onClose(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Tax &amp; ITR Defaults · {row.name}</DialogTitle>
+          <DialogDescription>
+            Defaults pre-filled when importing or recording expenses under this category.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-4 text-xs py-1">
+          <label className="block space-y-1">
+            <span className="text-muted-foreground">Default ITR Head</span>
+            <select
+              value={itrHead}
+              onChange={(e) => {
+                setItrHead(e.target.value);
+                if (e.target.value === "Capital Expenditure (Capex)") setIsCapex(true);
+              }}
+              className={inputCls}
+            >
+              {headOptions.map((h) => (
+                <option key={h} value={h}>
+                  {h}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span className="text-muted-foreground">Default GST Rate (%)</span>
+            <select
+              value={String(gstRate)}
+              onChange={(e) => setGstRate(Number(e.target.value))}
+              className={inputCls}
+            >
+              {[0, 5, 12, 18, 28].map((r) => (
+                <option key={r} value={String(r)}>
+                  {r}%
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex items-center justify-between py-1">
+            <span>Default ITC Eligible</span>
+            <Switch checked={itcEligible} onCheckedChange={setItcEligible} />
+          </div>
+          <div className="flex items-center justify-between py-1">
+            <span>Is Capex Default</span>
+            <Switch checked={isCapex} onCheckedChange={setIsCapex} />
+          </div>
+        </div>
+        <DialogFooter>
+          <button type="button" onClick={onClose} className="px-3 py-2 text-xs">
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={saving}
+            onClick={async () => {
+              setSaving(true);
+              try {
+                await onSave({
+                  itr_head: itrHead,
+                  default_gst_rate: gstRate,
+                  default_itc_eligible: itcEligible,
+                  is_capex_default: isCapex,
+                });
+              } finally {
+                setSaving(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 gold-gradient text-charcoal rounded-md px-4 py-2 text-xs font-medium disabled:opacity-60"
+          >
+            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            Save Defaults
+          </button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

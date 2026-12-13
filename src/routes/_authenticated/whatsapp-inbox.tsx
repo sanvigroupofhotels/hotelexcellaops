@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { listLeads, markLeadLost, listLeadActivities, addInboxActivity } from "@/lib/leads.functions";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { LEAD_STAGES, directOfferAmount } from "@/lib/whatsapp-inbox-tools";
+import { LEAD_STAGES, buildLeadReceptionWhatsappUrl, buildWhatsAppInboxTemplates, directOfferAmount } from "@/lib/whatsapp-inbox-tools";
 import { getBooking } from "@/lib/bookings-api";
 import { issueBookingToken } from "@/lib/portal.functions";
 import { paymentLinkMessage } from "@/lib/booking-messages";
@@ -17,7 +17,7 @@ import { checkBookingDuplicates } from "@/lib/booking-duplicates-api";
 import { waLink } from "@/lib/whatsapp-pitch";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { getBrandingSettings, type BrandingSettings } from "@/lib/app-settings-api";
-import { DEFAULT_PROPERTY_ID, DEFAULT_RECEPTION_PHONE, getPropertyDisplayName } from "@/lib/property-domain";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/whatsapp-inbox")({
@@ -50,22 +50,12 @@ function templates(
   offer: number | null = null,
   ctx?: { propertyId: string; propertyName: string; branding?: BrandingSettings | null },
 ) {
-  const name = l.guest_name?.split(" ")[0] ?? "";
-  const stay = l.check_in ? ` for ${l.check_in} to ${l.check_out}` : "";
-  const pid = ctx?.propertyId || DEFAULT_PROPERTY_ID;
-  const hotelName = ctx?.propertyName || getPropertyDisplayName(pid);
-  const phone = (ctx?.branding?.phone || (pid === DEFAULT_PROPERTY_ID ? DEFAULT_RECEPTION_PHONE : "")).trim();
-  const address = (ctx?.branding?.address || "").trim();
-  const locationParts = [
-    address ? `${hotelName}, ${address}.` : `${hotelName}, Visakhapatnam.`,
-    pid === DEFAULT_PROPERTY_ID ? "Directions: https://maps.google.com/?q=Hotel+Excella+Visakhapatnam ." : null,
-    phone ? `Call reception: ${phone}.` : null,
-  ].filter(Boolean).join(" ");
-  return [
-    { key: "quote", label: "Rate Quote", text: `Hello ${name}, thank you for your enquiry at ${hotelName}${stay}. ${roomSummary(l)}${offer ? `: Special Direct Price ₹${offer.toLocaleString("en-IN")} incl. taxes` : l.estimated_total ? `: ₹${Number(l.estimated_total).toLocaleString("en-IN")} incl. taxes` : ""}. ${l.booking_id ? "Your reservation is recorded; please reply to confirm your arrival." : "Reply to confirm and we will hold your room."}` },
-    { key: "location", label: "Location", text: `Hello ${name}, ${locationParts}` },
-    { key: "custom", label: "Custom", text: `Hello ${name}, ` },
-  ];
+  return buildWhatsAppInboxTemplates(l, offer, {
+    propertyId: ctx?.propertyId,
+    propertyName: ctx?.propertyName,
+    phone: ctx?.branding?.phone,
+    address: ctx?.branding?.address,
+  });
 }
 
 function WhatsAppInbox() {
@@ -219,6 +209,7 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="icon" title="Copy message" aria-label="Copy message" onClick={async () => { try { await navigator.clipboard.writeText(text); toast.success("Message copied"); } catch { toast.error("Could not copy message"); } }}><Copy className="h-4 w-4" /></Button>
         <Button asChild><a href={waLink(lead.phone, text)} target="_blank" rel="noreferrer"><MessageCircle className="h-4 w-4 mr-1" />Reply with Template</a></Button>
+        <Button asChild variant="outline"><a href={buildLeadReceptionWhatsappUrl(lead, tplCtx.propertyName)} target="_blank" rel="noreferrer"><MessageCircle className="h-4 w-4 mr-1" />Forward to Reception</a></Button>
         <Button asChild variant="outline"><a href={`https://web.whatsapp.com/send?phone=${lead.phone.replace(/\D/g, "")}`} target="_blank" rel="noreferrer"><MessageSquareText className="h-4 w-4 mr-1" />Open Live Chat</a></Button>
         {lead.booking_id && (
           <Button asChild variant="outline"><Link to="/bookings/$id" params={{ id: lead.booking_id }}>View Booking</Link></Button>
