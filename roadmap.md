@@ -1,5 +1,13 @@
 # Roadmap
 
+## Current request — PR 67 review, database activation and sync
+- [x] Confirm merged history includes Lovable WhatsApp availability recovery and Kitchen activation; availability changes remain intact.
+- [x] Apply pending 0068 and corrective 0069 in one transaction; verify live function definitions and execute anonymous, kitchen/spoofed-email, ordinary-override and Super Admin permission regressions without changing user data.
+- [x] Verify Super Admin can open Food Magic Shiva's edit dialog; do not modify the real user's profile during testing.
+- [x] Review House View in browser: seven-day table is 1160px inside a 974px container at 1280px viewport, so desktop auto-fit remains incomplete. Return this finding to Antigravity rather than changing the agreed UI implementation ownership.
+- [x] Review Booking Detail search handoff: Bookings initializes q only once; same-route changes need URL-reactive state. Return this gap to Antigravity.
+- [x] Update migration regression to locate 0068 by index rather than require it to remain the final migration.
+
 ## Current request — Kitchen post-merge completion
 - [x] Verify merged migration repair and apply pending release to the live database.
 - [x] Confirmed 165 approved Excella dishes and no duplicate names; fixed food checkout boolean phone validation. Temporary admin verified ₹85 Butter Naan + ₹4 GST = ₹89 order through Preparing → Ready → Delivered and Front Office read-back; 21 Kitchen tests pass and phone menu has no horizontal overflow.

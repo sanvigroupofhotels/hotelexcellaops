@@ -28,9 +28,8 @@ describe("Multi-Module Enhancements, Super Admin Universal Bypass & Video Link F
     const journal = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, "drizzle/migrations/meta/_journal.json"), "utf8"),
     );
-    const last = journal.entries[journal.entries.length - 1];
-    expect(last.idx).toBe(68);
-    expect(last.tag).toBe("0068_super_admin_universal_permissions");
+    const entry = journal.entries.find((e: { idx: number }) => e.idx === 68);
+    expect(entry?.tag).toBe("0068_super_admin_universal_permissions");
   });
 
   it("2. Oak Room and Maple Room video tour links are distinct and dynamically mapped", () => {

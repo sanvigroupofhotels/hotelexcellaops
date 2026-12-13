@@ -1,5 +1,7 @@
 # Architecture Rules
 
+- SECURITY DEFINER permission helpers never authorize via current_user (the function owner); use protected caller roles. Exceptional Super Admin coverage uses the verified account UUID plus its protected admin role, never editable profile email. Profile assignment guards recognize verified service request roles only for pre-authorized server writes.
+
 - Property room-board cohorts scope assignments through their parent booking as well as bookings/items; otherwise assignments reintroduce another property's reservations. Legacy rate callers default to the original property and upsert against the composite property/category key.
 
 - Operational boards use date-window cohort loading with paginated caller-scoped reads and complete related rows; cache under the bookings prefix so existing mutation invalidations refresh all room and balance information together.
