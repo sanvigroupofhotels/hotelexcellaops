@@ -1,14 +1,14 @@
 Sorter_by_Category,Type,Category,Name,Description,Price,ImageURL
-1,General,Breads,Pulka,Soft Indian flatbread.,40,
-1,General,Breads,Roti,Classic whole wheat roti.,50,
-1,General,Breads,Butter Pulka,Soft pulka brushed with butter.,55,
-1,General,Breads,Butter Roti,Whole wheat roti brushed with butter.,70,
-1,General,Breads,Plain Naan,Soft and fluffy tandoori naan.,75,
-1,General,Breads,Butter Naan,Naan enriched with butter.,85,
-1,General,Breads,Garlic Naan,Naan flavored with garlic.,85,
-1,General,Breads,Pudhina Naan,Mint flavored naan bread.,95,
-1,General,Breads,Masala Kulcha,Stuffed kulcha with spices.,100,
-1,General,Breads,Stuffed Kulcha,Kulcha filled with stuffing of choice.,100,
+1,General,Breads,Pulka,Soft Indian flatbread.,40,Pulka.jpg
+1,General,Breads,Roti,Classic whole wheat roti.,50,Roti.jpg
+1,General,Breads,Butter Pulka,Soft pulka brushed with butter.,55,ButterPulka.jpg
+1,General,Breads,Butter Roti,Whole wheat roti brushed with butter.,70,ButterRoti.jpg
+1,General,Breads,Plain Naan,Soft and fluffy tandoori naan.,75,PlainNaan.jpg
+1,General,Breads,Butter Naan,Naan enriched with butter.,85,ButterNaan.jpg
+1,General,Breads,Garlic Naan,Naan flavored with garlic.,85,GarlicNaan.jpg
+1,General,Breads,Pudhina Naan,Mint flavored naan bread.,95,PudhinaNaan.jpg
+1,General,Breads,Masala Kulcha,Stuffed kulcha with spices.,100,MasalaKulcha.jpg
+1,General,Breads,Stuffed Kulcha,Kulcha filled with stuffing of choice.,100,StuffedKulcha.jpg
 1,NonVeg,Soups,Chicken Hot & Sour Soup,Spicy and tangy chicken broth with vegetables.,180,ChickenHotandSourceSoup.jpg
 1,NonVeg,Soups,Lemon Coriander Chicken Soup,Light chicken soup flavored with lemon and coriander.,180,ChickenLemonCorriandorSoup.jpg
 1,NonVeg,Soups,Chicken Manchow Soup,A hearty chicken soup with bold Indo-Chinese spices.,180,ChickenManchowSoup.jpg
@@ -17,9 +17,9 @@ Sorter_by_Category,Type,Category,Name,Description,Price,ImageURL
 1,Veg,Soups,Veg. Hot & Sour Soup,Spicy and sour vegetable soup with a perfect balance of flavors.,180,VegHotandSourceSoup.jpg
 1,Veg,Soups,Veg. Manchow Soup,A hot and tangy vegetable soup with Indo-Chinese flavors.,180,VegManchowSoup.jpg
 1,Veg,Soups,Veg. Sweetcorn Soup,Creamy sweet corn blended with fresh vegetables.,180,VegSweetcornSoup.jpg
-2,General,Sides,Boiled Eggs (2 Pcs),Two protein-rich boiled eggs.,40,
-2,General,Sides,Plain Curd,Cooling plain curd.,40,
-2,General,Sides,Green Salad,Fresh seasonal salad.,120,
+2,General,Sides,Boiled Eggs (2 Pcs),Two protein-rich boiled eggs.,40,BoiledEggs.jpg
+2,General,Sides,Plain Curd,Cooling plain curd.,40,PlainCurd.jpg
+2,General,Sides,Green Salad,Fresh seasonal salad.,120,GreenSalad.jpg
 2,General,Sides,Omelette,Fluffy omelette made to order.,120,
 2,NonVeg,Starters,Chicken 65,South Indian style fried chicken with spices.,340,Chicken65.jpg
 2,NonVeg,Starters,Chicken Manchurian,Crispy chicken balls in tangy manchurian sauce.,340,ChickenManchurian.JPG
