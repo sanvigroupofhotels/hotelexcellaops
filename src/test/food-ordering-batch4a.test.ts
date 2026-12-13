@@ -28,9 +28,9 @@ describe("Kitchen Batch 4A: Migration 0066, Atomic UPI/Bank Settlement, Walk-In 
     const journal = JSON.parse(
       fs.readFileSync(path.join(REPO_ROOT, "drizzle/migrations/meta/_journal.json"), "utf8"),
     );
-    const lastEntry = journal.entries[journal.entries.length - 1];
-    expect(lastEntry.idx).toBe(66);
-    expect(lastEntry.tag).toBe("0066_kitchen_batch4a_status_and_settlement");
+    const entry66 = journal.entries.find((e: { idx: number; tag: string }) => e.idx === 66);
+    expect(entry66).toBeDefined();
+    expect(entry66.tag).toBe("0066_kitchen_batch4a_status_and_settlement");
   });
 
   it("2. settleVendorWithExpenseServer invokes atomic RPC with Kitchen Purchases & UTR reference and validates inputs", async () => {

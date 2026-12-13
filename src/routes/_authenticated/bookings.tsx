@@ -69,7 +69,10 @@ function BookingsPage() {
     queryKey: ["bookings", activePropertyId],
     queryFn: () => listBookings(activePropertyId),
   });
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(() => {
+    if (typeof window === "undefined") return "";
+    return new URLSearchParams(window.location.search).get("q") ?? "";
+  });
   const [status, setStatus] = useState<StatusFilter>("All");
   const [exportOpen, setExportOpen] = useState(false);
 
@@ -168,7 +171,21 @@ function BookingsPage() {
 
   return (
     <>
-      <Topbar title="Bookings" subtitle="Confirmed stays & reservations" />
+      <Topbar
+        title="Bookings"
+        subtitle="Confirmed stays & reservations"
+        search={
+          <div className="hidden lg:flex items-center gap-2 px-3 py-2 rounded-md bg-card border border-border w-64">
+            <Search className="h-4 w-4 text-muted-foreground" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search bookings, guests…"
+              className="bg-transparent text-sm outline-none flex-1 placeholder:text-muted-foreground/60"
+            />
+          </div>
+        }
+      />
       <div className="px-4 md:px-8 py-6 md:py-8 space-y-5 max-w-[1400px]">
         {/* Top action row */}
         <div className="flex flex-col md:flex-row gap-2">

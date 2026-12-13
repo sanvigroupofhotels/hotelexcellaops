@@ -7,6 +7,14 @@ import {
 /** Front-desk WhatsApp welcome pitch — greeting depends on the signed-in login and active property. */
 export const WHATSAPP_BOOKING_URL = "https://book.hotelexcella.in/whatsapp-booking";
 export const RECEPTION_WA = "919985908131";
+export const OAK_ROOM_TOUR_URL =
+  "https://drive.google.com/file/d/1tTYxsBzShp8-a2RzuBhp-_MX7L90VDwf/view?usp=drivesdk";
+export const MAPLE_ROOM_TOUR_URL =
+  "https://drive.google.com/file/d/18KMWmFBZO2KnUArLgPYTsn0WICHBPi1h/view?usp=drivesdk";
+
+export function roomTourUrlForCategory(categoryName: string): string {
+  return /map+le/i.test(categoryName) ? MAPLE_ROOM_TOUR_URL : OAK_ROOM_TOUR_URL;
+}
 
 export function pitchGreeting(
   emailOrUsername: string | null | undefined,
@@ -56,7 +64,7 @@ https://maps.app.goo.gl/kkWfTf4Hj6AjwRnL6
 https://drive.google.com/drive/folders/1K-yBziTV9Z33aTyYqtt6x3VNVybSlH44
 
 *Oak room Tour:*
-https://drive.google.com/file/d/18KMWmFBZO2KnUArLgPYTsn0WICHBPi1h/view?usp=drivesdk
+https://drive.google.com/file/d/1tTYxsBzShp8-a2RzuBhp-_MX7L90VDwf/view?usp=drivesdk
 
 *Maple room Tour:*
 https://drive.google.com/file/d/18KMWmFBZO2KnUArLgPYTsn0WICHBPi1h/view?usp=drivesdk

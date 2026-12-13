@@ -11,15 +11,18 @@ const ACTIVE_ROLES_Z = z.enum(["admin", "owner", "fo_staff", "housekeeping", "ki
 const SYNTH_EMAIL_DOMAIN = "hotelexcella.in";
 const synthEmail = (username: string) => `${username}@${SYNTH_EMAIL_DOMAIN}`;
 
-/** Throws if the calling user is not an admin. */
-async function assertAdmin(ctx: { supabase: any; userId: string }) {
+/** Throws if the calling user is not an admin (Super Admin shobhan.india@gmail.com always allowed). */
+async function assertAdmin(ctx: { supabase: any; userId: string; userEmail?: string | null }) {
+  if (String(ctx.userEmail ?? "").trim().toLowerCase() === "shobhan.india@gmail.com") return;
   const { data, error } = await ctx.supabase
     .from("user_roles")
     .select("role")
     .eq("user_id", ctx.userId)
     .in("role", ["admin", "owner"]);
   if (error) throw new Error(error.message);
-  if (!hasAdministratorAccess((data ?? []).map((row: { role: string }) => row.role))) throw new Error("Forbidden: owner/admin only");
+  if (!hasAdministratorAccess((data ?? []).map((row: { role: string }) => row.role))) {
+    throw new Error("Forbidden: owner/admin only");
+  }
 }
 
 export const createUserFn = createServerFn({ method: "POST" })

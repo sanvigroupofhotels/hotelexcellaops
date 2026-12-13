@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { Camera, CheckCircle2, Eye, MapPin, RefreshCw, ScanFace, ShieldAlert, ShieldCheck, UserCheck, WifiOff } from "lucide-react";
+import { Camera, CheckCircle2, Eye, MapPin, RefreshCw, ScanFace, ShieldAlert, ShieldCheck, SwitchCamera, UserCheck, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 import { PermissionGate } from "@/components/permission-gate";
 import { useCanAccessFaceKiosk } from "@/components/floating-face-kiosk-button";
@@ -88,6 +88,7 @@ function FaceKioskPage() {
   const lastMatchedIdRef = useRef<string | null>(null);
 
   const [cameraReady, setCameraReady] = useState(false);
+  const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [modelsReady, setModelsReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [autoScan, setAutoScan] = useState(true);
@@ -199,8 +200,9 @@ function FaceKioskPage() {
         return;
       }
       try {
+        streamRef.current?.getTracks().forEach((t) => t.stop());
         const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+          video: { facingMode, width: { ideal: 640 }, height: { ideal: 480 } },
           audio: false,
         });
         if (!active) {
@@ -212,6 +214,7 @@ function FaceKioskPage() {
           videoRef.current.srcObject = stream;
           await videoRef.current.play().catch(() => {});
         }
+        setCameraError(null);
         setCameraReady(true);
       } catch (err: any) {
         if (active) setCameraError(err?.message || "Camera permission denied — use Manual Fallback below");
@@ -225,7 +228,7 @@ function FaceKioskPage() {
       streamRef.current?.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     };
-  }, []);
+  }, [facingMode]);
 
   // Optional GPS Geo-Fence Check
   useEffect(() => {
@@ -456,40 +459,105 @@ function FaceKioskPage() {
               </div>
             </div>
 
-            <div className="relative rounded-xl overflow-hidden bg-black/80 border border-border aspect-video flex items-center justify-center">
-              <video ref={videoRef} playsInline muted className="w-full h-full object-cover scale-x-[-1]" />
+            <div className="fixed inset-0 z-50 bg-black flex items-center justify-center md:relative md:inset-auto md:z-auto md:rounded-xl md:overflow-hidden md:bg-black/80 md:border md:border-border md:aspect-video">
+              <video
+                ref={videoRef}
+                playsInline
+                muted
+                className={`h-full w-full object-cover ${facingMode === "user" ? "scale-x-[-1]" : ""}`}
+              />
+
+              {/* Mobile Full-Screen Portrait Top Controls */}
+              <div className="md:hidden fixed top-0 inset-x-0 z-20 flex items-center justify-between gap-2 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 bg-gradient-to-b from-black/80 via-black/40 to-transparent">
+                <button
+                  type="button"
+                  onClick={() => window.history.back()}
+                  aria-label="Close scanner"
+                  className="h-10 w-10 rounded-full bg-black/60 border border-white/20 flex items-center justify-center text-white backdrop-blur"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+                <div className="flex items-center gap-1.5 text-[10px] font-medium text-white">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-black/60 border border-white/20 px-2.5 py-1 backdrop-blur">
+                    <ShieldCheck className={`h-3 w-3 ${livenessRequired ? "text-emerald-400" : "text-white/60"}`} />
+                    {livenessRequired ? "Anti-Spoofing Active" : "Liveness Off"}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-black/60 border border-white/20 px-2.5 py-1 backdrop-blur">
+                    <MapPin className={`h-3 w-3 ${gps?.verified ? "text-emerald-400" : "text-amber-300"}`} />
+                    {gps ? (gps.verified ? "GPS OK" : `${gps.distanceMeters}m`) : "GPS"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFacingMode((m) => (m === "user" ? "environment" : "user"))}
+                  aria-label="Flip camera"
+                  className="h-10 w-10 rounded-full bg-black/60 border border-white/20 flex items-center justify-center text-white backdrop-blur"
+                >
+                  <SwitchCamera className="h-5 w-5" />
+                </button>
+              </div>
+
+              {/* Mobile Biometric Oval Face-Scanning Frame */}
+              {cameraReady && !matched && (
+                <div className="md:hidden pointer-events-none fixed inset-0 z-10 flex flex-col items-center justify-center">
+                  <div className="w-[68vw] max-w-[280px] aspect-[3/4] rounded-[50%] border-2 border-gold/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.42)] flex items-end justify-center pb-5" />
+                  <div className="mt-5 rounded-full bg-black/70 border border-white/20 px-4 py-1.5 text-xs font-medium text-white backdrop-blur">
+                    {scanning
+                      ? "Scanning..."
+                      : !modelsReady
+                        ? "Loading AI models..."
+                        : "Align Face in Frame"}
+                  </div>
+                </div>
+              )}
+
               {!cameraReady && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-sm text-muted-foreground bg-black/70">
+                <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center text-sm text-muted-foreground bg-black/70 z-10">
                   <Camera className="h-8 w-8 text-gold mb-2" />
                   {cameraError ?? "Initializing camera & AI face models..."}
                 </div>
               )}
               {matched && matchedStaff && (
-                <div className="absolute bottom-3 left-3 right-3 rounded-lg bg-background/90 backdrop-blur border border-gold/50 p-3 flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs text-emerald-400 font-medium flex flex-wrap items-center gap-2">
-                      <span className="inline-flex items-center gap-1">
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Face Matched ({matched.confidencePct}%)
-                      </span>
-                      {livenessRequired && (
-                        liveness?.passed ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-300 bg-emerald-500/20 px-1.5 py-0.5 rounded text-[10px]">
-                            <ShieldCheck className="h-3 w-3" /> Live ({liveness.reason})
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-amber-300 bg-amber-500/20 px-1.5 py-0.5 rounded text-[10px]">
-                            Blink or move slightly ({livenessSamplesRef.current.length}/3 frames)
-                          </span>
-                        )
-                      )}
-                    </div>
-                    <div className="font-display text-lg">{matchedStaff.name}</div>
-                    <div className="text-[11px] text-muted-foreground">
-                      {matchedStaff.designation ?? "Staff"}
-                      {matchedExisting?.check_in_time ? ` · In at ${matchedExisting.check_in_time.slice(0, 5)}` : ""}
+                <div className="fixed bottom-0 inset-x-0 z-30 rounded-t-2xl md:rounded-lg md:absolute md:bottom-3 md:left-3 md:right-3 bg-background/95 md:bg-background/90 backdrop-blur border-t md:border border-gold/50 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] md:p-3 flex flex-col md:flex-row md:flex-wrap md:items-center md:justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    {(matchedStaff as any).photo_url ? (
+                      <img
+                        src={(matchedStaff as any).photo_url}
+                        alt={matchedStaff.name}
+                        className="h-14 w-14 md:h-11 md:w-11 rounded-full object-cover border border-gold/50 shrink-0"
+                      />
+                    ) : (
+                      <div className="h-14 w-14 md:h-11 md:w-11 rounded-full gold-gradient flex items-center justify-center text-charcoal font-bold text-base shrink-0">
+                        {(matchedStaff.name || "S").slice(0, 2).toUpperCase()}
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs text-emerald-400 font-medium flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Match {matched.confidencePct}%
+                        </span>
+                        {livenessRequired && (
+                          liveness?.passed ? (
+                            <span className="inline-flex items-center gap-1 text-emerald-300 bg-emerald-500/20 px-1.5 py-0.5 rounded text-[10px]">
+                              <ShieldCheck className="h-3 w-3" /> Live
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-amber-300 bg-amber-500/20 px-1.5 py-0.5 rounded text-[10px]">
+                              Blink ({livenessSamplesRef.current.length}/3)
+                            </span>
+                          )
+                        )}
+                      </div>
+                      <div className="font-display text-lg truncate">{matchedStaff.name}</div>
+                      <div className="text-[11px] text-muted-foreground truncate">
+                        {matchedStaff.designation ?? "Staff"}
+                        {matchedExisting?.check_in_time ? ` · In at ${matchedExisting.check_in_time.slice(0, 5)}` : ""}
+                      </div>
                     </div>
                   </div>
                   <Button
+                    size="lg"
+                    className="w-full md:w-auto h-12 md:h-9 text-sm font-semibold gold-gradient text-charcoal"
                     onClick={() => confirmPunch.mutate({ staffRow: matchedStaff, method: "kiosk_face", distance: matched.distance })}
                     disabled={!canConfirmFace || confirmPunch.isPending}
                   >

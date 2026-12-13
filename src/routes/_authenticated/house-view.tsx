@@ -63,14 +63,19 @@ export const Route = createFileRoute("/_authenticated/house-view")({
   component: HouseView,
 });
 
-const DAY_COUNT = 7;
-const CELL_W = 184;
-const CELL_W_MOB = 140;
-const ROOM_COL_W = 56;
-const DATE_HEADER_H = 52;
-const GROUP_HEADER_H = 34;
+const RANGE_OPTIONS = [7, 10, 14, 30] as const;
+const CELL_W_BY_RANGE: Record<number, number> = { 7: 158, 10: 128, 14: 112, 30: 96 };
+const CELL_W_MOB = 128;
+const ROOM_COL_W = 54;
+const DATE_HEADER_H = 42;
+const GROUP_HEADER_H = 28;
 const LONG_PRESS_DELAY_MS = 500;
 const LONG_PRESS_MOVE_TOLERANCE = 24; // px — tolerate real mobile finger jitter before treating it as scroll
+
+export function isFabHotelsBooking(b: any): boolean {
+  const hay = `${b?.lead_source ?? ""} ${b?.source_channel ?? ""} ${b?.ota_provider ?? ""} ${b?.source ?? ""} ${b?.booking_reference ?? ""}`.toLowerCase();
+  return hay.includes("fabhotel") || hay.includes("ota:fab") || /\bfab\b/.test(hay);
+}
 
 const MOVE_ELIGIBLE_STATUSES = new Set([
   "pending",
@@ -184,6 +189,8 @@ function HouseView() {
     staleTime: 60_000,
   });
   const [anchor, setAnchor] = useState(() => { const t = new Date(); t.setHours(0,0,0,0); return t; });
+  const [dayCount, setDayCount] = useState<number>(7);
+  const desktopCellW = CELL_W_BY_RANGE[dayCount] ?? 140;
   // When business date arrives the first time, snap the grid anchor onto it.
   const [anchorBound, setAnchorBound] = useState(false);
   if (!anchorBound && businessDate) {
@@ -279,7 +286,7 @@ function HouseView() {
       return next;
     });
   }, []);
-  const queryWindow = operationalWindow(dateKey(anchor), DAY_COUNT);
+  const queryWindow = operationalWindow(dateKey(anchor), dayCount);
   useRealtimeInvalidate(["bookings", "booking_items", "booking_room_assignments", "booking_charges", "booking_payments"], ["bookings"], "house-view-window");
   const { data: cohort, isLoading: lb, error: windowError } = useQuery({
     queryKey: ["bookings", "house-view", queryWindow.start, queryWindow.end, activePropertyId],
@@ -302,10 +309,10 @@ function HouseView() {
   }, [allCharges]);
   const isLoading = lr || lb;
 
-  const days = useMemo(() => Array.from({ length: DAY_COUNT }, (_, i) => addDays(anchor, i)), [anchor]);
+  const days = useMemo(() => Array.from({ length: dayCount }, (_, i) => addDays(anchor, i)), [anchor, dayCount]);
   const dayKeys = days.map(dateKey);
   const rangeStart = dayKeys[0];
-  const rangeEnd = dateKey(addDays(anchor, DAY_COUNT));
+  const rangeEnd = dateKey(addDays(anchor, dayCount));
 
   // Breakfast / Pet lookup: bookingId -> flag (any item with breakfast=true / pet_size != none)
   const breakfastByBooking = useMemo(() => {
@@ -472,7 +479,7 @@ function HouseView() {
       const set = m.get(rid) ?? new Set<string>();
       const start = dayKeys.indexOf(fromKey < rangeStart ? rangeStart : fromKey);
       const endIdx = dayKeys.indexOf(toExclKey);
-      const end = endIdx < 0 ? DAY_COUNT : endIdx;
+      const end = endIdx < 0 ? dayCount : endIdx;
       for (let i = Math.max(0, start); i < end; i++) set.add(dayKeys[i]);
       m.set(rid, set);
     };
@@ -816,19 +823,51 @@ function HouseView() {
           </Button>
           <div className="flex-1 min-w-0">{renderSearch("mobile")}</div>
         </div>
-        <div className="md:hidden">{renderNav("mobile")}</div>
+        <div className="md:hidden flex items-center gap-1.5">
+          <div className="flex-1 min-w-0">{renderNav("mobile")}</div>
+          <div className="inline-flex rounded-md border border-border bg-card p-0.5 shrink-0">
+            {RANGE_OPTIONS.map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                onClick={() => setDayCount(opt)}
+                className={cn(
+                  "rounded px-1.5 py-1 text-[10px] font-medium transition",
+                  dayCount === opt ? "bg-gold-soft text-gold" : "text-muted-foreground",
+                )}
+              >
+                {opt}D
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="hidden md:block" data-house-desktop-controls>
-          <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] lg:grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-3">
-          <Button variant="outline" type="button" onClick={() => setLegendOpen((v) => !v)} aria-expanded={legendOpen} aria-controls="house-view-desktop-legend"
-            className="h-9 gap-1.5 px-2.5 text-xs text-muted-foreground hover:border-gold/40 hover:text-foreground">
-            Legend <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", legendOpen && "rotate-180")} />
-          </Button>
-          <div className="col-span-2 lg:col-span-1 justify-self-start">{renderNav("desktop")}</div>
-          <div className="col-span-2 lg:col-span-1 min-w-0">{renderSearch("desktop")}</div>
-          <Button variant="outline" size="icon" onClick={() => setStatsOpen(true)} title="House Overview Stats" aria-label="House Overview Stats"
-            className="h-10 w-10 shrink-0 border-gold/40 bg-gold-soft/30 hover:bg-gold-soft/50">
-            <BarChart3 className="h-5 w-5 text-gold" />
-          </Button>
+          <div className="flex items-center gap-2">
+            <div className="shrink-0">{renderNav("desktop")}</div>
+            <div className="inline-flex rounded-md border border-border bg-card p-0.5 shrink-0" role="group" aria-label="House View day range">
+              {RANGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setDayCount(opt)}
+                  className={cn(
+                    "rounded px-2 py-1.5 text-[11px] font-medium transition",
+                    dayCount === opt ? "bg-gold-soft text-gold" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {opt}D
+                </button>
+              ))}
+            </div>
+            <div className="flex-1 min-w-0">{renderSearch("desktop")}</div>
+            <Button variant="outline" type="button" onClick={() => setLegendOpen((v) => !v)} aria-expanded={legendOpen} aria-controls="house-view-desktop-legend"
+              className="h-9 shrink-0 gap-1 px-2.5 text-xs text-muted-foreground hover:border-gold/40 hover:text-foreground">
+              Legend <ChevronDown className={cn("h-3 w-3 transition-transform", legendOpen && "rotate-180")} />
+            </Button>
+            <Button variant="outline" size="icon" onClick={() => setStatsOpen(true)} title="House Overview Stats" aria-label="House Overview Stats"
+              className="h-9 w-9 shrink-0 border-gold/40 bg-gold-soft/30 hover:bg-gold-soft/50">
+              <BarChart3 className="h-4 w-4 text-gold" />
+            </Button>
           </div>
           {legendOpen && (
             <div id="house-view-desktop-legend" className="border-y border-border py-3 mt-2">
@@ -882,12 +921,13 @@ function HouseView() {
                     const isLast = i === days.length - 1;
                     return (
                       <th key={d.toISOString()}
-                        className={cn("sticky top-0 z-[32] border-b-2 border-r-2 border-border px-2 py-2 text-[10px] uppercase tracking-wider text-center",
+                        className={cn("sticky top-0 z-[32] border-b-2 border-r-2 border-border px-1.5 py-1 text-[10px] uppercase tracking-wider text-center",
                           isToday ? "house-business-date-header border-gold/60" : "bg-card text-muted-foreground",
                           isLast && "border-r-0")}
-                        style={{ minWidth: isMobile ? CELL_W_MOB : CELL_W, width: isMobile ? CELL_W_MOB : CELL_W, height: DATE_HEADER_H }}>
-                        <div className="font-semibold">{isToday ? "TODAY" : d.toLocaleDateString("en-IN", { weekday: "short" })}</div>
-                        <div className={cn("text-xs", isToday ? "text-current" : "text-foreground")}>{fmtShort(d)}</div>
+                        style={{ minWidth: isMobile ? CELL_W_MOB : desktopCellW, width: isMobile ? CELL_W_MOB : desktopCellW, height: DATE_HEADER_H }}>
+                        <div className={cn("text-xs font-semibold tabular-nums", isToday ? "text-current" : "text-foreground")}>
+                          {d.getDate()} {d.toLocaleDateString("en-IN", { weekday: "short" })}
+                        </div>
                       </th>
                     );
                   })}
@@ -917,9 +957,9 @@ function HouseView() {
                   {pendingArrivals.map((p) => {
                     const startCol = p.check_in < rangeStart ? 0 : dayKeys.indexOf(p.check_in);
                     const endIdx = dayKeys.indexOf(slotEndExclusive(p));
-                    const endCol = endIdx < 0 ? DAY_COUNT : endIdx;
+                    const endCol = endIdx < 0 ? dayCount : endIdx;
                     const span = Math.max(1, endCol - Math.max(0, startCol));
-                    const cellW = isMobile ? CELL_W_MOB : CELL_W;
+                    const cellW = isMobile ? CELL_W_MOB : desktopCellW;
                     const turnoverLabel = p.turnoverRooms.length
                       ? `Expected turnover rooms: ${p.turnoverRooms.map((t) => t.room_number ?? "—").join(", ")}`
                       : "No turnover room identified yet";
@@ -1016,15 +1056,15 @@ function HouseView() {
                         return (
                           <td key={i}
                             className={cn(
-                              "relative border-b border-r border-border/40 align-top h-[44px] p-0 group/cell",
+                              "relative border-b border-r border-border/40 align-top h-[36px] p-0 group/cell",
                               isToday && "house-business-date-cell",
                               !isToday && (i % 2 === 0 ? "bg-secondary/[0.04]" : "bg-secondary/[0.015]"),
                               i === days.length - 1 && "border-r-0",
                               dragHL,
                             )}
                             style={{
-                              minWidth: isMobile ? CELL_W_MOB : CELL_W,
-                              width: isMobile ? CELL_W_MOB : CELL_W,
+                              minWidth: isMobile ? CELL_W_MOB : desktopCellW,
+                              width: isMobile ? CELL_W_MOB : desktopCellW,
                               // NOTE: `contain: layout` establishes a new stacking context per
                               // cell, which scopes the chip's z-index to its starting cell —
                               // adjacent cells (later in DOM order) then paint over the chip
@@ -1069,7 +1109,7 @@ function HouseView() {
                                 const slotCount = showOverflow ? 3 : sb.length;
                                 const overflowN = sb.length - visibleCount;
                                 const isGrouped = sb.length > 1;
-                                const cellW = isMobile ? CELL_W_MOB : CELL_W;
+                                const cellW = isMobile ? CELL_W_MOB : desktopCellW;
                                 const visible = sb.slice(0, visibleCount);
                                 return (
                                   <>
@@ -1077,7 +1117,7 @@ function HouseView() {
                                       const startCol = b.check_in < rangeStart ? 0 : dayKeys.indexOf(b.check_in);
                                       const endExclusive = slotEndExclusive(b);
                                       const endIdx = dayKeys.indexOf(endExclusive);
-                                      const endCol = endIdx < 0 ? DAY_COUNT : endIdx;
+                                      const endCol = endIdx < 0 ? dayCount : endIdx;
                                       const span = Math.max(1, endCol - startCol);
                                       if (span <= 0) return null;
                                       const hasBreakfast = !!breakfastByBooking.get(b.id);
@@ -1156,9 +1196,9 @@ function HouseView() {
                               {startingBlocks?.map((m: any) => {
                                 const startCol = m.start_date < rangeStart ? 0 : dayKeys.indexOf(m.start_date);
                                 const outIdx = dayKeys.indexOf(m.end_date);
-                                const endCol = outIdx < 0 ? DAY_COUNT : outIdx;
+                                const endCol = outIdx < 0 ? dayCount : outIdx;
                                 const span = Math.max(1, endCol - startCol);
-                                const cellW = isMobile ? CELL_W_MOB : CELL_W;
+                                const cellW = isMobile ? CELL_W_MOB : desktopCellW;
                                 return (
                                   <button key={m.id} onClick={() => setSelectedBlock(m)}
                                     className="absolute top-0.5 bottom-0.5 left-0.5 rounded-lg border-2 px-2 text-[11px] text-left flex items-center gap-1 overflow-hidden shadow-sm bg-amber-700 text-white border-amber-900 hover:ring-2 hover:ring-amber-400"
@@ -1331,6 +1371,7 @@ function HouseViewLegendContent() {
     <div className="flex items-center gap-1.5"><MessageCircle className="h-3 w-3 text-emerald-600" /> WhatsApp booking</div>
     <div className="flex items-center gap-1.5"><span className="font-semibold text-foreground">*</span> Unassigned / Unconfirmed Booking</div>
     <div className="flex items-center gap-1.5"><span>🐾</span> Pet-Friendly Booking</div>
+    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">FH</span> FabHotels Booking</div>
   </div>;
 }
 
@@ -1542,6 +1583,12 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
           <div className="rounded-md border border-gold/40 bg-gold-soft/40 px-3 py-2 text-xs">
             <div className="text-[10px] uppercase tracking-wider text-gold mb-1">Special Requests</div>
             <div className="text-foreground whitespace-pre-wrap">{(b as any).special_requests}</div>
+          </div>
+        )}
+        {(b as any).notes && (
+          <div className="rounded-md border border-border bg-secondary/40 px-3 py-2 text-xs">
+            <div className="text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Booking Notes</div>
+            <div className="text-foreground whitespace-pre-wrap">{(b as any).notes}</div>
           </div>
         )}
         <div className="rounded-md bg-secondary/40 border border-border px-3 py-2 text-xs space-y-1">
@@ -2044,6 +2091,15 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
       {b._turnoverArrival && <span className="shrink-0 opacity-90" aria-label="Arriving">↓</span>}
       {hasBreakfast && <UtensilsCrossed className="h-3 w-3 shrink-0 opacity-90" />}
       {hasPet && <span className="shrink-0" aria-label="Pet">🐾</span>}
+      {isFabHotelsBooking(b) && (
+        <span
+          className="shrink-0 rounded px-1 py-0 text-[9px] font-bold leading-tight bg-amber-500/25 text-amber-200 border border-amber-400/50"
+          title="FabHotels OTA Booking"
+          aria-label="FabHotels"
+        >
+          FH
+        </span>
+      )}
       {balanceDue > 0 && <span className="shrink-0" aria-label="Balance due">💳</span>}
       {/whatsapp/i.test(`${b.lead_source ?? ""} ${b.source_channel ?? ""} ${b.special_requests ?? ""} ${b.notes ?? ""}`) && <MessageCircle className="h-3 w-3 shrink-0 text-emerald-600" aria-label="WhatsApp booking" />}
       {/* Booker + per-room occupant (multi-room bookings). */}
