@@ -203,7 +203,7 @@ export async function extractFaceFrameWithLandmarksFromVideo(
   await ensureFaceModelsLoaded(modelBaseUrl);
   const faceapi = await getFaceApi();
   const det = await faceapi
-    .detectSingleFace(videoEl, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 }))
+    .detectSingleFace(videoEl, new faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.4 }))
     .withFaceLandmarks(true)
     .withFaceDescriptor();
   if (!det?.descriptor) return null;

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
-import { Camera, CheckCircle2, Eye, MapPin, RefreshCw, ScanFace, ShieldAlert, ShieldCheck, SwitchCamera, UserCheck, WifiOff, X } from "lucide-react";
+import { Camera, CheckCircle2, Eye, MapPin, Menu, RefreshCw, ScanFace, ShieldAlert, ShieldCheck, SwitchCamera, UserCheck, WifiOff, X } from "lucide-react";
 import { toast } from "sonner";
 import { PermissionGate } from "@/components/permission-gate";
 import { FaceEnrollmentPanel } from "@/components/face-enrollment-panel";
@@ -89,6 +89,8 @@ function FaceKioskPage() {
   const livenessSamplesRef = useRef<LivenessSample[]>([]);
   const lastMatchedIdRef = useRef<string | null>(null);
   const unregisteredStreakRef = useRef<number>(0);
+  const scanningRef = useRef<boolean>(false);
+  const scanOnceRef = useRef<() => Promise<void>>(async () => {});
   const lastAutoPunchAtRef = useRef<Record<string, number>>({});
   const formatWorkedHours = (inTime?: string | null, outTime?: string | null) => {
     if (!inTime || !outTime) return null;
@@ -112,6 +114,7 @@ function FaceKioskPage() {
   const canEnrollStaffFace = isAdmin || isOwner || isFoStaff;
   const [enrollOpen, setEnrollOpen] = useState(false);
   const [enrollStaff, setEnrollStaff] = useState<StaffHrRow | null>(null);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [unregisteredFace, setUnregisteredFace] = useState(false);
   const [spoofSuspected, setSpoofSuspected] = useState(false);
@@ -276,13 +279,25 @@ function FaceKioskPage() {
   const matchThreshold = hrSettings.face_match_threshold || DEFAULT_FACE_MATCH_THRESHOLD;
 
   async function scanOnce() {
-    if (!videoRef.current || !cameraReady || !modelsReady || candidates.length === 0 || scanning) return;
+    if (!videoRef.current || !cameraReady || !modelsReady || scanningRef.current) return;
+    scanningRef.current = true;
     setScanning(true);
     try {
       const frame = await extractFaceFrameWithLandmarksFromVideo(videoRef.current);
       if (!frame) {
         unregisteredStreakRef.current = 0;
         setUnregisteredFace(false);
+        setSpoofSuspected(false);
+        setMatched(null);
+        livenessSamplesRef.current = [];
+        lastMatchedIdRef.current = null;
+        setLiveness(null);
+        return;
+      }
+
+      if (candidates.length === 0) {
+        unregisteredStreakRef.current += 1;
+        setUnregisteredFace(true);
         setSpoofSuspected(false);
         setMatched(null);
         livenessSamplesRef.current = [];
@@ -328,17 +343,20 @@ function FaceKioskPage() {
     } catch {
       // ignore transient frame read errors
     } finally {
+      scanningRef.current = false;
       setScanning(false);
     }
   }
 
+  scanOnceRef.current = scanOnce;
+
   useEffect(() => {
-    if (!autoScan || !cameraReady || !modelsReady || candidates.length === 0) return;
+    if (!autoScan || !cameraReady || !modelsReady) return;
     const timer = setInterval(() => {
-      void scanOnce();
+      void scanOnceRef.current();
     }, 650);
     return () => clearInterval(timer);
-  });
+  }, [autoScan, cameraReady, modelsReady]);
 
   const confirmPunch = useMutation({
     mutationFn: async (opts: { staffRow: StaffHrRow; method: "kiosk_face" | "manual"; distance?: number | null }) => {
@@ -566,14 +584,24 @@ function FaceKioskPage() {
                     {gps ? (gps.verified ? "GPS OK" : `${gps.distanceMeters}m`) : "GPS"}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setFacingMode((m) => (m === "user" ? "environment" : "user"))}
-                  aria-label="Flip camera"
-                  className="h-10 w-10 rounded-full bg-black/60 border border-white/20 flex items-center justify-center text-white backdrop-blur"
-                >
-                  <SwitchCamera className="h-5 w-5" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setFacingMode((m) => (m === "user" ? "environment" : "user"))}
+                    aria-label="Flip camera"
+                    className="h-10 w-10 rounded-full bg-black/60 border border-white/20 flex items-center justify-center text-white backdrop-blur"
+                  >
+                    <SwitchCamera className="h-5 w-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileMenuOpen(true)}
+                    aria-label="Open kiosk menu"
+                    className="h-10 w-10 rounded-full bg-black/60 border border-white/20 flex items-center justify-center text-white backdrop-blur"
+                  >
+                    <Menu className="h-5 w-5" />
+                  </button>
+                </div>
               </div>
 
               {/* Mobile Biometric Oval Face-Scanning Frame */}
@@ -757,34 +785,36 @@ function FaceKioskPage() {
             )}
           </div>
 
-          {/* Manual / Admin Fallback */}
-          <div className="luxe-card rounded-xl p-4 space-y-3">
-            <div className="text-sm font-medium">Manual / Lighting Fallback Punch</div>
-            <div className="flex flex-wrap gap-2">
-              <select
-                className="flex-1 min-w-[200px] bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
-                value={manualStaffId}
-                onChange={(e) => setManualStaffId(e.target.value)}
-              >
-                <option value="">Select staff member...</option>
-                {staff.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} {s.designation ? `(${s.designation})` : ""}
-                  </option>
-                ))}
-              </select>
-              <Button
-                variant="outline"
-                disabled={!manualStaffId || confirmPunch.isPending}
-                onClick={() => {
-                  const row = staffById.get(manualStaffId);
-                  if (row) confirmPunch.mutate({ staffRow: row, method: "manual" });
-                }}
-              >
-                Clock In / Out
-              </Button>
+          {/* Manual / Admin Fallback (Admin & Super Admin ONLY) */}
+          {(isAdmin || isOwner) && (
+            <div className="luxe-card rounded-xl p-4 space-y-3">
+              <div className="text-sm font-medium">Manual / Lighting Fallback Punch</div>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  className="flex-1 min-w-[200px] bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+                  value={manualStaffId}
+                  onChange={(e) => setManualStaffId(e.target.value)}
+                >
+                  <option value="">Select staff member...</option>
+                  {staff.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} {s.designation ? `(${s.designation})` : ""}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  variant="outline"
+                  disabled={!manualStaffId || confirmPunch.isPending}
+                  onClick={() => {
+                    const row = staffById.get(manualStaffId);
+                    if (row) confirmPunch.mutate({ staffRow: row, method: "manual" });
+                  }}
+                >
+                  Clock In / Out
+                </Button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         {/* Right: Today's Live Attendance Feed */}
@@ -826,6 +856,141 @@ function FaceKioskPage() {
           </div>
         </div>
       </main>
+
+      {/* Mobile Slide-Up Kiosk Controls Sheet (Hamburger Menu) */}
+      {mobileMenuOpen && (
+        <div className="md:hidden fixed inset-0 z-[55] flex items-end bg-black/70 backdrop-blur-sm" onClick={() => setMobileMenuOpen(false)}>
+          <div
+            className="w-full max-h-[85vh] overflow-y-auto rounded-t-2xl border-t border-gold/40 bg-card/95 backdrop-blur-xl p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border/60 pb-3">
+              <div>
+                <h3 className="font-display text-lg">Attendance Controls</h3>
+                <p className="text-[11px] text-muted-foreground">
+                  Enrolled: <b className="text-foreground">{candidates.length}</b> / {staff.length}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close kiosk menu"
+                className="h-9 w-9 rounded-full border border-border flex items-center justify-center text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {canEnrollStaffFace && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setEnrollStaff(null);
+                  setEnrollOpen(true);
+                }}
+                className="w-full flex items-center justify-between gap-3 rounded-xl gold-gradient px-4 py-3 text-sm font-semibold text-charcoal"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <UserCheck className="h-4 w-4" /> Register Staff Face
+                </span>
+                {unregisteredStaff.length > 0 && (
+                  <span className="rounded-full bg-black/20 px-2 py-0.5 text-xs tabular-nums">
+                    {unregisteredStaff.length} pending
+                  </span>
+                )}
+              </button>
+            )}
+
+            {(isAdmin || isOwner) && (
+              <div className="rounded-xl border border-border bg-background/60 p-3.5 space-y-2.5">
+                <div className="text-xs font-semibold">Manual Attendance Fallback (Admin Only)</div>
+                <select
+                  className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+                  value={manualStaffId}
+                  onChange={(e) => setManualStaffId(e.target.value)}
+                >
+                  <option value="">Select staff member...</option>
+                  {staff.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} {s.designation ? `(${s.designation})` : ""}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  variant="outline"
+                  className="w-full"
+                  disabled={!manualStaffId || confirmPunch.isPending}
+                  onClick={() => {
+                    const row = staffById.get(manualStaffId);
+                    if (row) {
+                      confirmPunch.mutate({ staffRow: row, method: "manual" });
+                      setMobileMenuOpen(false);
+                    }
+                  }}
+                >
+                  Clock In / Out
+                </Button>
+              </div>
+            )}
+
+            {queuedCount > 0 && (
+              <Button
+                variant="outline"
+                className="w-full border-amber-500/40 bg-amber-500/15 text-amber-300"
+                disabled={syncingOffline}
+                onClick={() => void syncQueuedOfflinePunches(false)}
+              >
+                {syncingOffline ? <RefreshCw className="h-4 w-4 animate-spin" /> : <WifiOff className="h-4 w-4" />}
+                Sync Offline Punches ({queuedCount})
+              </Button>
+            )}
+
+            <div className="rounded-xl border border-border bg-background/60 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <label className="flex items-center gap-2">
+                <Switch checked={autoScan} onCheckedChange={setAutoScan} /> Auto-Scan
+              </label>
+              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                <Eye className="h-3.5 w-3.5 text-gold" /> {livenessRequired ? "Liveness ON" : "Liveness OFF"}
+              </span>
+              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                <MapPin className="h-3.5 w-3.5 text-gold" />
+                {gps ? (gps.verified ? "GPS OK" : `${gps.distanceMeters}m`) : "GPS"}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Today&apos;s Live Punches ({todayAttendance.length})
+              </div>
+              {todayAttendance.length === 0 ? (
+                <div className="text-xs text-muted-foreground py-3 text-center">No scans recorded today yet.</div>
+              ) : (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                  {todayAttendance.map((a) => {
+                    const st = staffById.get(a.staff_id);
+                    const worked = formatWorkedHours(a.check_in_time, a.check_out_time);
+                    return (
+                      <div key={a.id} className="rounded-lg border border-border/60 bg-background/40 px-3 py-2 flex items-center justify-between text-xs">
+                        <div className="min-w-0">
+                          <div className="font-medium truncate">{st?.name ?? "Staff"}</div>
+                          <div className="text-[11px] text-muted-foreground">
+                            In {a.check_in_time?.slice(0, 5) ?? "—"} · Out {a.check_out_time?.slice(0, 5) ?? "—"}
+                            {worked && <span className="text-emerald-400"> · {worked}</span>}
+                          </div>
+                        </div>
+                        <span className="shrink-0 text-[10px] rounded px-1.5 py-0.5 bg-emerald-500/15 text-emerald-300">
+                          {a.punch_method === "kiosk_face" ? "Face" : "Manual"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Register Unregistered Staff Face Dialog (Reception / Admin / Owner only) */}
       {enrollOpen && canEnrollStaffFace && (

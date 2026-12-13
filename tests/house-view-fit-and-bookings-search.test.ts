@@ -29,15 +29,18 @@ describe("House View 7-day desktop fit & Bookings reactive URL search", () => {
     const hvSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/house-view.tsx"), "utf8");
     expect(hvSrc).toContain("ResizeObserver");
     expect(hvSrc).toContain("ref={setGridEl}");
-    expect(hvSrc).toContain('!isMobile && dayCount === 7 ? "w-full min-w-0" : "min-w-fit"');
+    expect(hvSrc).toContain('!isMobile && dayCount === 7 ? "w-full min-w-0 table-fixed" : "min-w-fit"');
     expect(hvSrc).toContain("const CELL_W_MOB = 128;");
   });
 
-  it("reacts to subsequent URL ?q= search changes on Bookings page", () => {
+  it("reacts to subsequent URL ?q= search changes and syncs debounced input back to URL on Bookings page", () => {
     const bookingsSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/bookings.tsx"), "utf8");
     expect(bookingsSrc).toContain("validateSearch:");
     expect(bookingsSrc).toContain("const { q: urlQ } = Route.useSearch();");
     expect(bookingsSrc).toContain("setQ(urlQ ?? \"\");");
     expect(bookingsSrc).toContain("[urlQ]");
+    expect(bookingsSrc).toContain("replace: true");
+    expect(bookingsSrc).toContain("300");
+    expect(bookingsSrc).toContain("onSubmit=");
   });
 });
