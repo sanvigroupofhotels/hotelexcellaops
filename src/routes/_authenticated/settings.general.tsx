@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { Loader2, CheckCircle2, XCircle, AlertTriangle, Bell, BellRing, Send } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { usePushNotifications, type PushStatus } from "@/hooks/use-push-notifications";
+import { useKdsAudio } from "@/lib/kds-audio";
+import { getPushAlertsEnabled, setPushAlertsEnabled } from "@/lib/kitchen-alert-prefs";
 import { getPushDispatchConfig, configurePushDispatch, sendTestPush, setNotificationEmailRecipients } from "@/lib/push-admin.functions";
 import { useUserRole } from "@/hooks/use-role";
 
@@ -73,6 +75,8 @@ function StatusBadge({ status }: { status: PushStatus }) {
 
 function PushNotificationCard() {
   const { diag, enable, disable, refresh } = usePushNotifications();
+  const { soundEnabled, toggleSound } = useKdsAudio();
+  const [pushPref, setPushPref] = useState<boolean>(() => getPushAlertsEnabled());
   const help = statusCopy(diag.status).help;
   const busy = diag.status === "checking" || diag.status === "requesting" || diag.status === "registering_sw" || diag.status === "subscribing" || diag.status === "persisting";
   const enableDisabled = busy || diag.status === "enabled" || diag.status === "unsupported" || diag.status === "insecure_context" || diag.status === "permission_denied" || diag.status === "vapid_invalid";
@@ -98,6 +102,8 @@ function PushNotificationCard() {
               type="button"
               disabled={enableDisabled}
               onClick={() => {
+                setPushAlertsEnabled(true);
+                setPushPref(true);
                 enable().then((res) => {
                   if (res === "enabled") toast.success("Push notifications enabled");
                   else if (res === "permission_denied") toast.error("Browser permission denied");
@@ -112,7 +118,11 @@ function PushNotificationCard() {
           {diag.status === "enabled" && (
             <button
               type="button"
-              onClick={() => { disable().then(() => toast.success("Push disabled on this device")).catch(() => { /* graceful */ }); }}
+              onClick={() => {
+                setPushAlertsEnabled(false);
+                setPushPref(false);
+                disable().then(() => toast.success("Push disabled on this device")).catch(() => { /* graceful */ });
+              }}
               className="px-3 py-1.5 rounded-md border border-border text-xs"
             >
               Disable
@@ -127,6 +137,27 @@ function PushNotificationCard() {
           </button>
         </div>
       </div>
+
+      <div className="flex items-center justify-between gap-3 pt-2 border-t border-border/60">
+        <div>
+          <div className="text-xs font-medium text-foreground">Active Screen Order Chime</div>
+          <div className="text-[11px] text-muted-foreground">
+            Default ON · Plays a 2-tone alert sound for new food orders while the screen is open.
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={toggleSound}
+          className={`px-3 py-1.5 rounded-md border text-xs font-medium ${soundEnabled ? "border-gold/50 bg-gold-soft text-gold" : "border-border text-muted-foreground"}`}
+        >
+          {soundEnabled ? "ON" : "OFF"}
+        </button>
+      </div>
+      {!pushPref && (
+        <div className="text-[11px] text-muted-foreground">
+          Phone push prompt is currently muted on this device. Click <strong>Enable on this device</strong> to turn it back on.
+        </div>
+      )}
 
       {/* Diagnostics — collapsed by default */}
       <details className="rounded-md border border-border/60 bg-muted/10 px-3 py-2 text-[11px]">

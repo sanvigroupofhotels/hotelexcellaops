@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { PermissionGate } from "@/components/permission-gate";
+import { useUserRole } from "@/hooks/use-role";
 import { FaceEnrollmentPanel } from "@/components/face-enrollment-panel";
 import { StaffDocumentsSection } from "@/components/staff-documents-section";
 import {
@@ -29,12 +30,25 @@ import { downloadSalarySlipPdf } from "@/lib/salary-slip-pdf";
 import { cn, toLocalYMD } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/my-hr")({
-  component: () => (
+  component: GatedMyHrPage,
+});
+
+function GatedMyHrPage() {
+  const { isKitchen, isLoading: roleLoading } = useUserRole();
+  if (roleLoading) {
+    return (
+      <div className="p-20 flex justify-center">
+        <Loader2 className="h-6 w-6 animate-spin text-gold" />
+      </div>
+    );
+  }
+  if (isKitchen) return <Navigate to="/kitchen" />;
+  return (
     <PermissionGate permission="staff.self_service">
       <MyHrPage />
     </PermissionGate>
-  ),
-});
+  );
+}
 
 const inputCls =
   "w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";

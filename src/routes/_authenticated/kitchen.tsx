@@ -3,6 +3,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
+  Bell,
+  BellOff,
   CheckCircle2,
   ChefHat,
   Clock,
@@ -42,6 +44,8 @@ import {
   type KitchenKotWithItems,
 } from "@/lib/food-ordering-api";
 import { useKdsAudio } from "@/lib/kds-audio";
+import { getPushAlertsEnabled, setPushAlertsEnabled } from "@/lib/kitchen-alert-prefs";
+import { usePushNotifications } from "@/hooks/use-push-notifications";
 import { cn } from "@/lib/utils";
 import { phoneToWaDigits } from "@/lib/phone";
 import { FloatingFaceKioskButton } from "@/components/floating-face-kiosk-button";
@@ -107,6 +111,29 @@ function KitchenQueuePage() {
   const [viewTab, setViewTab] = useState<"queue" | "payouts">("queue");
   const [statusFilter, setStatusFilter] = useState<"active" | "completed" | "all">("active");
   const { soundEnabled, soundRef, toggleSound, triggerChimeIfEnabled } = useKdsAudio();
+  const { diag: pushDiag, enable: enablePush, disable: disablePush } = usePushNotifications();
+  const [pushPrefEnabled, setPushPrefEnabled] = useState<boolean>(() => getPushAlertsEnabled());
+  const [alertBannerDismissed, setAlertBannerDismissed] = useState(false);
+  const [alertSettingsOpen, setAlertSettingsOpen] = useState(false);
+  const showPushPromptBanner =
+    pushPrefEnabled &&
+    !alertBannerDismissed &&
+    (pushDiag.status === "permission_default" || pushDiag.status === "subscribe_failed" || pushDiag.status === "persist_failed");
+  const handleTogglePushPref = async () => {
+    if (pushPrefEnabled) {
+      setPushAlertsEnabled(false);
+      setPushPrefEnabled(false);
+      await disablePush().catch(() => {});
+      toast.success("Phone push alerts turned off");
+    } else {
+      setPushAlertsEnabled(true);
+      setPushPrefEnabled(true);
+      setAlertBannerDismissed(false);
+      const res = await enablePush().catch(() => "unknown_error" as const);
+      if (res === "enabled") toast.success("Phone push alerts enabled");
+      else if (res === "permission_denied") toast.error("Browser notifications are blocked — allow them in site settings");
+    }
+  };
   const [notifyingKotId, setNotifyingKotId] = useState<string | null>(null);
   const [editingKotId, setEditingKotId] = useState<string | null>(null);
   const [itemQtyDraft, setItemQtyDraft] = useState<Record<string, number>>({});
@@ -281,6 +308,41 @@ function KitchenQueuePage() {
       <Topbar title="Kitchen Queue" subtitle="Live KOT Tickets & Preparation Console" />
 
       <div className="max-w-6xl mx-auto px-4 md:px-6 pt-5 space-y-5">
+        {showPushPromptBanner && (
+          <div className="rounded-xl border border-gold/40 bg-gold-soft/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+              <Bell className="h-4 w-4 text-gold shrink-0 mt-0.5" />
+              <div className="text-xs leading-relaxed">
+                <span className="font-semibold text-foreground">Enable Phone Order Alerts</span>
+                <span className="text-muted-foreground"> — Tap once and choose Allow so new KOTs ping this device even when the screen is locked.</span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  enablePush()
+                    .then((res) => {
+                      if (res === "enabled") toast.success("Phone order alerts enabled");
+                      else if (res === "permission_denied") toast.error("Notifications blocked in browser settings");
+                    })
+                    .catch(() => toast.error("Could not enable alerts on this browser"));
+                }}
+                className="rounded-lg bg-gold px-3 py-1.5 text-xs font-semibold text-charcoal hover:opacity-90"
+              >
+                Enable Alerts
+              </button>
+              <button
+                type="button"
+                onClick={() => setAlertBannerDismissed(true)}
+                className="rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground"
+              >
+                Later
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Controls Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -347,6 +409,15 @@ function KitchenQueuePage() {
             >
               {soundEnabled ? <Volume2 className="h-4 w-4 text-gold" /> : <VolumeX className="h-4 w-4 text-muted-foreground" />}
               {soundEnabled ? "Sound On" : "Muted"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setAlertSettingsOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-2 text-xs hover:border-gold/50"
+              title="Alert Settings"
+            >
+              {pushPrefEnabled ? <Bell className="h-4 w-4 text-gold" /> : <BellOff className="h-4 w-4 text-muted-foreground" />}
+              Alerts
             </button>
           </div>
         </div>
@@ -829,6 +900,62 @@ function KitchenQueuePage() {
               >
                 {rejectMut.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Confirm Reject & Reverse Folio
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {alertSettingsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="font-display text-lg">Order Alert Settings</h3>
+              <button
+                type="button"
+                onClick={() => setAlertSettingsOpen(false)}
+                className="text-xs text-muted-foreground hover:text-foreground"
+              >
+                Close
+              </button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Alerts default to ON for new and cancelled KOTs assigned to your kitchen. You can mute either channel here anytime.
+            </p>
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => void handleTogglePushPref()}
+                className="w-full flex items-center justify-between rounded-xl border border-border bg-background/60 px-3.5 py-3 text-left hover:border-gold/50"
+              >
+                <div>
+                  <div className="text-sm font-medium">Phone Push Notifications</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {pushPrefEnabled
+                      ? pushDiag.status === "enabled"
+                        ? "Active on this device"
+                        : pushDiag.status === "permission_denied"
+                          ? "Blocked in browser settings"
+                          : "Enabled (tap Allow once when prompted)"
+                      : "Turned off for this device"}
+                  </div>
+                </div>
+                <span className={cn("text-xs font-semibold px-2 py-0.5 rounded-full", pushPrefEnabled ? "bg-gold-soft text-gold" : "bg-muted text-muted-foreground")}>
+                  {pushPrefEnabled ? "ON" : "OFF"}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={toggleSound}
+                className="w-full flex items-center justify-between rounded-xl border border-border bg-background/60 px-3.5 py-3 text-left hover:border-gold/50"
+              >
+                <div>
+                  <div className="text-sm font-medium">Active Screen Chime</div>
+                  <div className="text-[11px] text-muted-foreground">Plays a 2-tone alert sound while Kitchen Queue is open</div>
+                </div>
+                <span className={cn("text-xs font-semibold px-2 py-0.5 rounded-full", soundEnabled ? "bg-gold-soft text-gold" : "bg-muted text-muted-foreground")}>
+                  {soundEnabled ? "ON" : "OFF"}
+                </span>
               </button>
             </div>
           </div>

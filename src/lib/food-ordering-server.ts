@@ -16,6 +16,7 @@ import {
   getPropertyDisplayName,
   scopedSettingKey,
 } from "@/lib/property-domain";
+import { buildKitchenKotPushPayload } from "@/lib/kitchen-alert-prefs";
 import {
   buildGuestFoodWhatsAppMessage,
   buildGuestOrderStatusWhatsAppLink,
@@ -419,6 +420,77 @@ export async function resolveFoodOrderBookingMatchServer(
   };
 }
 
+/**
+ * Fan out a privacy-safe Web Push notification to active kitchen logins
+ * assigned strictly to the given kitchen_id. Never throws — push is additive.
+ */
+async function emitKitchenScopedKotNotifications(
+  client: any,
+  input: {
+    event: "new" | "cancelled";
+    propertyId: string;
+    kitchenId: string;
+    kitchenType: "in_house" | "third_party";
+    kotId: string;
+    kotReference: string;
+    orderReference: string;
+    roomNumber?: string | null;
+    guestName?: string | null;
+    itemsSummary?: string | null;
+    notes?: string | null;
+    reason?: string | null;
+  },
+) {
+  try {
+    const { data: profiles } = await client
+      .from("profiles")
+      .select("id")
+      .eq("assigned_kitchen_id", input.kitchenId);
+    const recipients = ((profiles ?? []) as Array<{ id?: string }>)
+      .map((p) => p.id)
+      .filter((id): id is string => Boolean(id));
+    if (recipients.length === 0) return;
+
+    const payload = buildKitchenKotPushPayload({
+      event: input.event,
+      kotReference: input.kotReference,
+      orderReference: input.orderReference,
+      roomNumber: input.roomNumber,
+      guestName: input.guestName,
+      itemsSummary: input.itemsSummary,
+      notes: input.notes,
+      reason: input.reason,
+      kitchenType: input.kitchenType,
+    });
+
+    await client.from("notifications").insert(
+      recipients.map((userId) => ({
+        type: input.event === "cancelled" ? "food_order_cancelled" : "food_order_created",
+        title: payload.title,
+        body: payload.body,
+        entity_type: "food_kot",
+        entity_id: input.kotId,
+        entity_reference: input.kotReference,
+        priority: "high",
+        audience_role: "kitchen",
+        user_id: userId,
+        property_id: input.propertyId,
+        status: "unread",
+        metadata: {
+          kot_id: input.kotId,
+          kot_reference: input.kotReference,
+          order_reference: input.orderReference,
+          kitchen_id: input.kitchenId,
+          room_number: input.roomNumber ?? null,
+          url: "/kitchen",
+        },
+      })),
+    );
+  } catch {
+    // Non-fatal: push is additive and never blocks order creation or cancellation.
+  }
+}
+
 export async function createCanonicalFoodOrderServer(
   rawData: CreatePublicFoodOrderInput,
   opts?: { dbClient?: any; todayYmd?: string },
@@ -624,6 +696,24 @@ export async function createCanonicalFoodOrderServer(
       })) as any,
     );
     if (itemErr) throw new Error(itemErr.message);
+
+    const kotItemSummary = k.items
+      .map((it) => `${it.quantity}× ${it.menuItem.name}`)
+      .slice(0, 6)
+      .join(", ");
+    await emitKitchenScopedKotNotifications(supabaseAdmin, {
+      event: "new",
+      propertyId,
+      kitchenId: k.kitchen.id,
+      kitchenType: k.kitchen.kitchen_type === "third_party" ? "third_party" : "in_house",
+      kotId: (kotData as any).id,
+      kotReference: kotRef,
+      orderReference,
+      roomNumber: order.room_number,
+      guestName: order.guest_name,
+      itemsSummary: kotItemSummary,
+      notes: order.notes,
+    });
   }
 
   const resolvedBranding = mergePropertyBranding(
@@ -1109,6 +1199,21 @@ export async function cancelFoodOrderServer(
       });
   } catch {
     // Non-fatal notification dispatch
+  }
+
+  for (const kot of kots) {
+    await emitKitchenScopedKotNotifications(client, {
+      event: "cancelled",
+      propertyId: order.property_id,
+      kitchenId: kot.kitchen_id,
+      kitchenType: "third_party",
+      kotId: kot.id,
+      kotReference: order.order_reference,
+      orderReference: order.order_reference,
+      roomNumber: order.room_number,
+      guestName: order.guest_name,
+      reason: effectiveReason,
+    });
   }
 
   return {
