@@ -843,40 +843,34 @@ function HouseView() {
         </div>
         <div className="md:hidden flex items-center gap-1.5">
           <div className="flex-1 min-w-0">{renderNav("mobile")}</div>
-          <div className="inline-flex rounded-md border border-border bg-card p-0.5 shrink-0">
+          <select
+            aria-label="House View day range"
+            value={dayCount}
+            onChange={(e) => setDayCount(Number(e.target.value))}
+            className="h-9 shrink-0 rounded-md border border-border bg-card px-2 text-xs font-medium text-gold focus:outline-none focus:ring-1 focus:ring-gold/50"
+          >
             {RANGE_OPTIONS.map((opt) => (
-              <button
-                key={opt}
-                type="button"
-                onClick={() => setDayCount(opt)}
-                className={cn(
-                  "rounded px-1.5 py-1 text-[10px] font-medium transition",
-                  dayCount === opt ? "bg-gold-soft text-gold" : "text-muted-foreground",
-                )}
-              >
+              <option key={opt} value={opt} className="bg-card text-foreground">
                 {opt}D
-              </button>
+              </option>
             ))}
-          </div>
+          </select>
         </div>
         <div className="hidden md:block" data-house-desktop-controls>
           <div className="flex items-center gap-2">
             <div className="shrink-0">{renderNav("desktop")}</div>
-            <div className="inline-flex rounded-md border border-border bg-card p-0.5 shrink-0" role="group" aria-label="House View day range">
+            <select
+              aria-label="House View day range"
+              value={dayCount}
+              onChange={(e) => setDayCount(Number(e.target.value))}
+              className="h-9 shrink-0 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-gold hover:border-gold/40 focus:outline-none focus:ring-1 focus:ring-gold/50"
+            >
               {RANGE_OPTIONS.map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => setDayCount(opt)}
-                  className={cn(
-                    "rounded px-2 py-1.5 text-[11px] font-medium transition",
-                    dayCount === opt ? "bg-gold-soft text-gold" : "text-muted-foreground hover:text-foreground",
-                  )}
-                >
+                <option key={opt} value={opt} className="bg-card text-foreground">
                   {opt}D
-                </button>
+                </option>
               ))}
-            </div>
+            </select>
             <div className="flex-1 min-w-0">{renderSearch("desktop")}</div>
             <Button variant="outline" type="button" onClick={() => setLegendOpen((v) => !v)} aria-expanded={legendOpen} aria-controls="house-view-desktop-legend"
               className="h-9 shrink-0 gap-1 px-2.5 text-xs text-muted-foreground hover:border-gold/40 hover:text-foreground">
