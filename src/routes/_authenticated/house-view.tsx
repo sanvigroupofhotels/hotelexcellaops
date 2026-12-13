@@ -909,7 +909,7 @@ function HouseView() {
             className="luxe-card rounded-xl p-0 overflow-auto relative z-0 isolate max-h-[calc(100vh-180px)] md:max-h-[calc(100vh-220px)]"
             data-house-grid
           >
-            <table className={cn("border-separate border-spacing-0", !isMobile && dayCount === 7 ? "w-full min-w-0" : "min-w-fit")}>
+            <table className={cn("border-separate border-spacing-0", !isMobile && dayCount === 7 ? "w-full min-w-0 table-fixed" : "min-w-fit")}>
               <thead>
                 <tr>
                   <th

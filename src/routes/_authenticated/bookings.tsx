@@ -1,4 +1,4 @@
-import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { useState, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -72,11 +72,24 @@ function BookingsPage() {
     queryKey: ["bookings", activePropertyId],
     queryFn: () => listBookings(activePropertyId),
   });
+  const navigate = useNavigate({ from: Route.fullPath });
   const { q: urlQ } = Route.useSearch();
   const [q, setQ] = useState(() => urlQ ?? "");
   useEffect(() => {
     setQ(urlQ ?? "");
   }, [urlQ]);
+  useEffect(() => {
+    const trimmed = q.trim();
+    const currentUrlQ = (urlQ ?? "").trim();
+    if (trimmed === currentUrlQ) return;
+    const timer = window.setTimeout(() => {
+      void navigate({
+        search: (prev) => ({ ...prev, q: trimmed || undefined }),
+        replace: true,
+      });
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [q, urlQ, navigate]);
   const [status, setStatus] = useState<StatusFilter>("All");
   const [exportOpen, setExportOpen] = useState(false);
 
@@ -179,7 +192,17 @@ function BookingsPage() {
         title="Bookings"
         subtitle="Confirmed stays & reservations"
         search={
-          <div className="hidden lg:flex items-center gap-2 px-3 py-2 rounded-md bg-card border border-border w-64">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const trimmed = q.trim();
+              void navigate({
+                search: (prev) => ({ ...prev, q: trimmed || undefined }),
+                replace: true,
+              });
+            }}
+            className="hidden lg:flex items-center gap-2 px-3 py-2 rounded-md bg-card border border-border w-64"
+          >
             <Search className="h-4 w-4 text-muted-foreground" />
             <input
               value={q}
@@ -187,7 +210,7 @@ function BookingsPage() {
               placeholder="Search bookings, guests…"
               className="bg-transparent text-sm outline-none flex-1 placeholder:text-muted-foreground/60"
             />
-          </div>
+          </form>
         }
       />
       <div className="px-4 md:px-8 py-6 md:py-8 space-y-5 max-w-[1400px]">

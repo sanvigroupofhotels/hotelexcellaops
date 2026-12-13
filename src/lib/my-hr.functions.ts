@@ -548,6 +548,9 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
     ) {
       throw new Error("Attendance Kiosk is not available for third-party kitchen vendors.");
     }
+    if (data.method === "manual" && !caller.isAdminOrOwner) {
+      throw new Error("Manual attendance fallback is restricted to Hotel Admin and Super Admin.");
+    }
 
     const dbAdmin = supabaseAdmin as any;
     const { data: targetStaff, error: staffErr } = await dbAdmin
