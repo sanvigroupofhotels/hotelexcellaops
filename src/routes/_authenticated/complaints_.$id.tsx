@@ -14,6 +14,7 @@ import { listStaff } from "@/lib/cash-api";
 import { getCustomer } from "@/lib/customers-api";
 import { getBooking } from "@/lib/bookings-api";
 import { useUserRole } from "@/hooks/use-role";
+import { PermissionGate } from "@/components/permission-gate";
 import {
   ArrowLeft, Loader2, Trash2, User, BedDouble, Clock, Save, Pencil, X,
 } from "lucide-react";
@@ -26,7 +27,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 export const Route = createFileRoute("/_authenticated/complaints_/$id")({
-  component: ComplaintDetail,
+  component: () => (
+    <PermissionGate permission="complaints.view">
+      <ComplaintDetail />
+    </PermissionGate>
+  ),
 });
 
 type EditDraft = {

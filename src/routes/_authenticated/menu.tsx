@@ -87,8 +87,8 @@ function MenuMasterPage() {
   const qc = useQueryClient();
   const propertyId = useActivePropertyId();
   const { activeProperty } = useProperty();
-  const { isAdmin, isKitchen } = useUserRole();
-  const { data: assignedKitchenId } = useAssignedKitchenId();
+  const { isAdmin, isKitchen, isLoading: roleLoading } = useUserRole();
+  const { data: assignedKitchenId, isLoading: kitchenIdLoading } = useAssignedKitchenId();
   const searchParams = useSearch({ strict: false }) as { kitchen?: string; status?: string } | undefined;
 
   const effectivePropertyId = propertyId === "all" ? "hotel-excella" : propertyId;
@@ -115,9 +115,11 @@ function MenuMasterPage() {
   const [photoReviewItems, setPhotoReviewItems] = useState<MenuPhotoReviewItem[] | null>(null);
   const [extractProgressLabel, setExtractProgressLabel] = useState("Extracting…");
 
+  const kitchenReady = !roleLoading && (!isKitchen || (!kitchenIdLoading && Boolean(assignedKitchenId)));
   const kitchensQ = useQuery({
-    queryKey: ["kitchens", effectivePropertyId],
-    queryFn: () => listKitchens(effectivePropertyId),
+    queryKey: ["kitchens", effectivePropertyId, isKitchen ? "vendor" : "staff"],
+    queryFn: () => listKitchens(effectivePropertyId, { vendorSafe: isKitchen }),
+    enabled: kitchenReady,
   });
 
   const kitchens = kitchensQ.data ?? [];
@@ -140,13 +142,14 @@ function MenuMasterPage() {
   );
 
   const itemsQ = useQuery({
-    queryKey: ["menu-items", effectivePropertyId, activeKitchenId],
+    queryKey: ["menu-items", effectivePropertyId, activeKitchenId, isKitchen ? "vendor" : "staff"],
     queryFn: () =>
       listMenuItems({
         propertyId: effectivePropertyId,
         kitchenId: activeKitchenId || undefined,
+        vendorSafe: isKitchen,
       }),
-    enabled: Boolean(activeKitchenId),
+    enabled: Boolean(activeKitchenId) && kitchenReady,
   });
 
   const items = itemsQ.data ?? [];

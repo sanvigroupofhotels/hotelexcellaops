@@ -43,8 +43,23 @@ export const Route = createFileRoute("/_authenticated/")({
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
   ] }),
-  component: HomePage,
+  component: HomePageGate,
 });
+
+function HomePageGate() {
+  // Housekeeping and Kitchen users land on their operational queues — never the finance-heavy dashboard.
+  const { isHousekeeping, isKitchen, isLoading: roleLoading } = useUserRole();
+  if (roleLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-gold border-t-transparent" />
+      </div>
+    );
+  }
+  if (isKitchen) return <Navigate to="/kitchen" replace />;
+  if (isHousekeeping) return <Navigate to="/housekeeping" replace />;
+  return <HomePage />;
+}
 
 type InHouseRoomOption = {
   roomId: string;
@@ -57,10 +72,6 @@ type InHouseRoomOption = {
 
 function HomePage() {
   const { activePropertyId, activeProperty } = useProperty();
-  // Housekeeping and Kitchen users land on their operational queues — never the finance-heavy dashboard.
-  const { isHousekeeping, isKitchen, isLoading: roleLoading } = useUserRole();
-  if (!roleLoading && isKitchen) return <Navigate to="/kitchen" />;
-  if (!roleLoading && isHousekeeping) return <Navigate to="/housekeeping" />;
 
   useRealtimeInvalidate(
     ["bookings", "complaints", "booking_charges", "booking_payments", "booking_items", "booking_room_assignments", "cash_transactions", "rooms"],

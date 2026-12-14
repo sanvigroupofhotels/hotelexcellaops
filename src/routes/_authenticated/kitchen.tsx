@@ -105,8 +105,8 @@ const STATUS_BADGE: Record<KotStatus, { label: string; cls: string }> = {
 function KitchenQueuePage() {
   const qc = useQueryClient();
   const propertyId = useActivePropertyId();
-  const { isKitchen } = useUserRole();
-  const { data: assignedKitchenId } = useAssignedKitchenId();
+  const { isKitchen, isLoading: roleLoading } = useUserRole();
+  const { data: assignedKitchenId, isLoading: kitchenIdLoading } = useAssignedKitchenId();
   const [selectedKitchenId, setSelectedKitchenId] = useState<string>("");
   const [viewTab, setViewTab] = useState<"queue" | "payouts">("queue");
   const [statusFilter, setStatusFilter] = useState<"active" | "completed" | "all">("active");
@@ -216,18 +216,22 @@ function KitchenQueuePage() {
   const effectiveKitchenId =
     isKitchen && assignedKitchenId ? assignedKitchenId : selectedKitchenId || undefined;
 
+  const kitchenReady = !roleLoading && (!isKitchen || (!kitchenIdLoading && Boolean(assignedKitchenId)));
   const kitchensQ = useQuery({
-    queryKey: ["kitchens", propertyId],
-    queryFn: () => listKitchens(propertyId),
+    queryKey: ["kitchens", propertyId, isKitchen ? "vendor" : "staff"],
+    queryFn: () => listKitchens(propertyId, { vendorSafe: isKitchen }),
+    enabled: kitchenReady,
   });
 
   const kotsQ = useQuery({
-    queryKey: ["kitchen-kots", propertyId, effectiveKitchenId ?? "all"],
+    queryKey: ["kitchen-kots", propertyId, effectiveKitchenId ?? "all", isKitchen ? "vendor" : "staff"],
     queryFn: () =>
       listKitchenKots({
         propertyId,
         kitchenId: effectiveKitchenId ?? null,
+        vendorSafe: isKitchen,
       }),
+    enabled: kitchenReady,
     refetchInterval: 30_000,
   });
 
@@ -240,12 +244,18 @@ function KitchenQueuePage() {
           kitchen_id: effectiveKitchenId ?? null,
         },
       }),
-    enabled: viewTab === "payouts",
+    enabled: viewTab === "payouts" && kitchenReady,
   });
 
   const menuQ = useQuery({
-    queryKey: ["menu-items", propertyId, effectiveKitchenId ?? "all", "kds-stock"],
-    queryFn: () => listMenuItems({ propertyId, kitchenId: effectiveKitchenId ?? null }),
+    queryKey: ["menu-items", propertyId, effectiveKitchenId ?? "all", "kds-stock", isKitchen ? "vendor" : "staff"],
+    queryFn: () =>
+      listMenuItems({
+        propertyId,
+        kitchenId: effectiveKitchenId ?? null,
+        vendorSafe: isKitchen,
+      }),
+    enabled: kitchenReady,
   });
   const menuStockById = useMemo(
     () => new Map((menuQ.data ?? []).map((m) => [m.id, m.in_stock])),
@@ -308,6 +318,14 @@ function KitchenQueuePage() {
       <Topbar title="Kitchen Queue" subtitle="Live KOT Tickets & Preparation Console" />
 
       <div className="max-w-6xl mx-auto px-4 md:px-6 pt-5 space-y-5">
+        {!roleLoading && isKitchen && !kitchenIdLoading && !assignedKitchenId && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-5 text-sm text-foreground">
+            <div className="font-semibold">Kitchen account not linked yet</div>
+            <p className="mt-1 text-muted-foreground">
+              Your login is not assigned to a kitchen. Please ask the hotel Admin or Super Admin to link your profile in User Management.
+            </p>
+          </div>
+        )}
         {showPushPromptBanner && (
           <div className="rounded-xl border border-gold/40 bg-gold-soft/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0 flex-1">

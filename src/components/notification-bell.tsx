@@ -44,12 +44,12 @@ export function NotificationBell({
   variant = "desktop",
 }: { className?: string; variant?: "desktop" | "mobile" }) {
   const isMobile = useIsMobile();
-  const { isKitchen } = useUserRole();
+  const { isKitchen, isHousekeeping } = useUserRole();
   const { activePropertyId, isAllPropertiesMode } = useProperty();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
 
-  const active = variant === "mobile" ? isMobile : !isMobile;
+  const active = (variant === "mobile" ? isMobile : !isMobile) && !isKitchen;
 
   const { data: count = 0 } = useQuery({
     queryKey: ["notifications", "unread-count", activePropertyId],
@@ -134,23 +134,26 @@ export function NotificationBell({
   // maintenance, booking and payment alerts (also blocked server-side by RLS, migration 0066).
   if (isKitchen) return null;
 
-  // Non-food front-desk notifications remain shielded from third-party kitchen users,
-  // while food/kitchen alerts (and guest phones needed for delivery) remain accessible.
-  const visibleItems = isKitchen
-    ? items.filter(
-        (n) =>
-          n.entity_type === "food_order" ||
-          n.entity_type === "food_kot" ||
-          n.type.startsWith("food_") ||
-          n.type.includes("menu"),
-      )
-    : items;
+  // Non-food front-desk notifications remain shielded from third-party kitchen users;
+  // housekeeping only receives HK/maintenance/announcement alerts (never booking/guest PII).
+  const isHousekeepingVisible = (n: (typeof items)[number]) =>
+    n.entity_type === "housekeeping_task" ||
+    n.entity_type === "laundry" ||
+    n.entity_type === "maintenance" ||
+    n.entity_type === "announcement" ||
+    n.type.startsWith("hk_") ||
+    n.type.startsWith("housekeeping_") ||
+    n.type.startsWith("maintenance_") ||
+    n.type.startsWith("laundry_") ||
+    n.type === "announcement";
+
+  const visibleItems = isHousekeeping ? items.filter(isHousekeepingVisible) : items;
 
   // Popover shows only the 8 most recent — heavy lifting lives in the
   // Notifications workspace inside Follow-ups.
   const recent = visibleItems.slice(0, 8);
   const hasAny = visibleItems.length > 0;
-  const displayCount = isKitchen ? visibleItems.filter((n) => n.status === "unread").length : count;
+  const displayCount = isHousekeeping ? visibleItems.filter((n) => n.status === "unread").length : count;
 
   return (
     <Popover open={open} onOpenChange={setOpen}>

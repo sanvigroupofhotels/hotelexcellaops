@@ -32,7 +32,7 @@ export const Route = createFileRoute("/_authenticated/notifications")({
  */
 function NotificationCenter() {
   const qc = useQueryClient();
-  const { isKitchen } = useUserRole();
+  const { isKitchen, isHousekeeping } = useUserRole();
   const { activePropertyId, activeProperty, isAllPropertiesMode } = useProperty();
   const [status, setStatus] = useState<"active" | "unread" | "read" | "dismissed">("active");
   const [type, setType] = useState<string>("");
@@ -61,8 +61,21 @@ function NotificationCenter() {
               n.type.startsWith("food_") ||
               n.type.includes("menu"),
           )
-        : rawItems,
-    [rawItems, isKitchen],
+        : isHousekeeping
+          ? rawItems.filter(
+              (n) =>
+                n.entity_type === "housekeeping_task" ||
+                n.entity_type === "laundry" ||
+                n.entity_type === "maintenance" ||
+                n.entity_type === "announcement" ||
+                n.type.startsWith("hk_") ||
+                n.type.startsWith("housekeeping_") ||
+                n.type.startsWith("maintenance_") ||
+                n.type.startsWith("laundry_") ||
+                n.type === "announcement",
+            )
+          : rawItems,
+    [rawItems, isKitchen, isHousekeeping],
   );
 
   // Derive available types from what we can see.

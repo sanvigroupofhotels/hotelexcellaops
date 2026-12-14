@@ -288,10 +288,35 @@ export async function startTask(taskId: string, actor: { id: string; name: strin
 export async function completeTask(taskId: string, payload: CompleteTaskPayload): Promise<void> {
   const task = await getTask(taskId);
   if (!task) throw new Error("Task not found");
-  if (task.state === "done") throw new Error("Task is already completed");
   if (task.state === "skipped") throw new Error("Task is skipped and can't be completed");
 
   const correlation_id = task.correlation_id ?? newCorrelationId();
+
+  // Wi-Fi drop recovery (HK-C1): if a previous completion marked the task done
+  // but dropped before flipping the room status to "ready", allow an idempotent
+  // retry to finish setting the room ready instead of stranding it in "cleaning".
+  if (task.state === "done") {
+    const { data: roomRow } = await db()
+      .from("rooms" as any)
+      .select("housekeeping_status")
+      .eq("id", task.room_id)
+      .maybeSingle();
+    const roomStatus = (roomRow as any)?.housekeeping_status;
+    if (roomStatus && roomStatus !== "ready") {
+      await setRoomHousekeepingStatus({
+        roomId: task.room_id,
+        next: "ready",
+        reason: task.type === "checkout_clean" ? "Cleaning finished (retry)" : "Service finished (retry)",
+        correlationId: correlation_id,
+        actorId: payload.performer.id,
+        actorName: payload.performer.name,
+        activityAction: "hk_task_completed" as any,
+        metadata: { task_id: taskId, task_type: task.type, retried_room_flip: true },
+      });
+      return;
+    }
+    throw new Error("Task is already completed");
+  }
 
   // Snapshot inputs (design C13) — never lose the exact selection.
   const consumablesSnapshot = payload.consumables.filter((c) => c.qty > 0);

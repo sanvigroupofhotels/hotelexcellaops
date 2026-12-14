@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -27,6 +27,7 @@ import { ReceptionFoodOrderDialog } from "@/components/kitchen/reception-food-or
 import { SettleVendorDialog } from "@/components/kitchen/settle-vendor-dialog";
 import { useActivePropertyId } from "@/context/property-context";
 import { useAuth } from "@/lib/auth";
+import { useUserRole } from "@/hooks/use-role";
 import { listStaff } from "@/lib/cash-api";
 import { supabase } from "@/integrations/supabase/client";
 import { useKdsAudio } from "@/lib/kds-audio";
@@ -60,7 +61,7 @@ import { getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/operations/food-orders")({
-  component: FoodOrdersOperationsPage,
+  component: FoodOrdersOperationsGate,
   head: () => ({ meta: [
     { title: "Food Orders & Settlements — Sanvi Group HEOS" },
     { name: "description", content: "Dispatch guest food orders and manage kitchen vendor settlements." },
@@ -73,6 +74,19 @@ export const Route = createFileRoute("/_authenticated/operations/food-orders")({
 
 function inr(n: number) {
   return `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
+}
+
+function FoodOrdersOperationsGate() {
+  const { isKitchen, isLoading: roleLoading } = useUserRole();
+  if (roleLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-background">
+        <Loader2 className="h-6 w-6 animate-spin text-gold" />
+      </div>
+    );
+  }
+  if (isKitchen) return <Navigate to="/kitchen" replace />;
+  return <FoodOrdersOperationsPage />;
 }
 
 function FoodOrdersOperationsPage() {
