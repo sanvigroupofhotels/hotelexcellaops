@@ -847,7 +847,7 @@ function PublicOrderFoodPage() {
                 value={queryText}
                 onChange={(e) => setQueryText(e.target.value)}
                 placeholder="Search biryani, dosa, curries, beverages…"
-                className="w-full rounded-lg border border-border bg-input/60 pl-8 pr-8 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-gold/40"
+                className="w-full rounded-lg border border-border bg-input/60 pl-8 pr-8 py-2 text-base md:text-xs focus:outline-none focus:ring-2 focus:ring-gold/40"
               />
               {queryText && (
                 <button
@@ -1173,7 +1173,7 @@ function PublicOrderFoodPage() {
                   value={detailNote}
                   onChange={(e) => setDetailNote(e.target.value)}
                   placeholder="e.g. Less spicy, extra raita, no onion…"
-                  className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs"
+                  className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-base md:text-xs"
                 />
               </label>
 
@@ -1281,7 +1281,7 @@ function PublicOrderFoodPage() {
                   value={guestName}
                   onChange={(e) => setGuestName(e.target.value)}
                   placeholder="Your full name"
-                  className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+                  className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-base md:text-sm"
                 />
               </label>
 
@@ -1317,7 +1317,7 @@ function PublicOrderFoodPage() {
                     onChange={(e) => { if (!isRoomLocked) setRoomNumber(e.target.value); }}
                     placeholder="e.g. 204 (or Walk-in)"
                     className={cn(
-                      "w-full rounded-md border border-border px-3 py-2 text-sm",
+                      "w-full rounded-md border border-border px-3 py-2 text-base md:text-sm",
                       isRoomLocked ? "bg-muted/50 text-gold font-medium cursor-not-allowed" : "bg-input/60",
                     )}
                   />
@@ -1337,7 +1337,7 @@ function PublicOrderFoodPage() {
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Spice preference, allergies, cutlery request…"
-                className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs"
+                className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-base md:text-xs"
               />
             </label>
 
