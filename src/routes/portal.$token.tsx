@@ -577,23 +577,59 @@ function ProfileCompletion({ pct, missing }: { pct: number; missing: string[] })
   );
 }
 
+function toIstDateYmd(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+function toIstTimeHm(iso?: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  const hh = get("hour") === "24" ? "00" : get("hour");
+  return `${hh}:${get("minute")}`;
+}
+
+function istLocalToIso(dateYmd: string, timeHm: string): string {
+  if (!dateYmd || !timeHm) return "";
+  const normalizedTime = timeHm.length === 5 ? `${timeHm}:00` : timeHm;
+  const d = new Date(`${dateYmd}T${normalizedTime}+05:30`);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+}
+
 function GuestDetailsForm({ token, initial, onSaved }: { token: string; initial: any; onSaved: () => void }) {
   const update = useServerFn(updateGuestPortalDetails);
   const [name, setName] = useState(initial.guestName ?? "");
   const [phone, setPhone] = useState(initial.phone ?? "");
   const [email, setEmail] = useState(initial.email ?? "");
   const initialArrivalDate = initial.expectedArrivalAt
-    ? new Date(initial.expectedArrivalAt).toISOString().slice(0, 10)
+    ? toIstDateYmd(initial.expectedArrivalAt)
     : initial.checkIn;
   const initialArrivalTime = initial.expectedArrivalAt
-    ? new Date(initial.expectedArrivalAt).toISOString().slice(11, 16)
+    ? toIstTimeHm(initial.expectedArrivalAt)
     : "";
   const [arrivalDate, setArrivalDate] = useState<string>(initialArrivalDate);
   const [arrivalTime, setArrivalTime] = useState<string>(initialArrivalTime);
-  // Expected Departure — same shared source of truth as Expected Arrival.
+  // Expected Departure — same shared source of truth as Expected Arrival (IST).
   const [departureTime, setDepartureTime] = useState<string>(
     initial.expectedDepartureAt
-      ? new Date(initial.expectedDepartureAt).toISOString().slice(11, 16)
+      ? toIstTimeHm(initial.expectedDepartureAt)
       : "",
   );
   const [eName, setEName] = useState(initial.emergencyContactName ?? "");
@@ -607,13 +643,13 @@ function GuestDetailsForm({ token, initial, onSaved }: { token: string; initial:
     setPhone(initial.phone ?? "");
     setEmail(initial.email ?? "");
     setArrivalDate(initial.expectedArrivalAt
-      ? new Date(initial.expectedArrivalAt).toISOString().slice(0, 10)
+      ? toIstDateYmd(initial.expectedArrivalAt)
       : initial.checkIn);
     setArrivalTime(initial.expectedArrivalAt
-      ? new Date(initial.expectedArrivalAt).toISOString().slice(11, 16)
+      ? toIstTimeHm(initial.expectedArrivalAt)
       : "");
     setDepartureTime(initial.expectedDepartureAt
-      ? new Date(initial.expectedDepartureAt).toISOString().slice(11, 16)
+      ? toIstTimeHm(initial.expectedDepartureAt)
       : "");
     setEName(initial.emergencyContactName ?? "");
     setEPhone(initial.emergencyContactPhone ?? "");
@@ -629,7 +665,7 @@ function GuestDetailsForm({ token, initial, onSaved }: { token: string; initial:
       // Only send an expected arrival when the guest actually gave a time —
       // never fabricate one, or the Early Check-In service would be wiped.
       const arrivalIso = arrivalTime
-        ? new Date(`${arrivalDate}T${arrivalTime}`).toISOString()
+        ? istLocalToIso(arrivalDate, arrivalTime)
         : "";
       await update({
         data: {
@@ -639,7 +675,7 @@ function GuestDetailsForm({ token, initial, onSaved }: { token: string; initial:
           email: email.trim() || "",
           expected_arrival_at: arrivalIso,
           expected_departure_at: departureTime
-            ? new Date(`${initial.checkOut}T${departureTime}`).toISOString()
+            ? istLocalToIso(initial.checkOut, departureTime)
             : "",
           emergency_contact_name: eName.trim(),
           emergency_contact_phone: ePhone.trim() ? normalizePhoneNumber(ePhone) : "",
@@ -1210,100 +1246,52 @@ function ReviewsCard({ token }: { token: string }) {
   );
 }
 
-function CancelBookingCard({ token, bookingReference, checkIn, advancePaid, propertyName, propertyPhone, onCancelled }: {
+function CancelBookingCard({ bookingReference, checkIn, advancePaid, propertyName, propertyPhone }: {
   token: string; bookingReference?: string; checkIn: string; advancePaid: number; propertyName: string; propertyPhone: string; onCancelled: () => void;
 }) {
-  const cancel = useServerFn(cancelPortalBooking);
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState(false);
-
   // 24h cutoff vs check-in (14:00 IST)
   const checkInIso = `${checkIn}T14:00:00+05:30`;
   const within24h = (new Date(checkInIso).getTime() - 24 * 60 * 60 * 1000) < Date.now();
   const hasPaid = Number(advancePaid || 0) > 0;
   const eligible = !hasPaid && !within24h;
 
-  const onConfirm = async () => {
-    setBusy(true);
-    try {
-      await cancel({ data: { token } });
-      toast.success("Booking cancelled.");
-      onCancelled();
-    } catch (e: any) {
-      toast.error(errMsg(e, "Could not cancel booking"));
-    } finally { setBusy(false); setConfirming(false); }
-  };
-
-  if (!eligible) {
-    const refTxt = bookingReference ? ` ${bookingReference}` : "";
-    const hotelLabel = propertyName || getPropertyDisplayName(null);
-    const phoneDisplay = propertyPhone || DEFAULT_RECEPTION_PHONE;
-    const phoneTel = formatPhoneForTel(phoneDisplay);
-    const phoneWa = formatPhoneForWa(phoneDisplay);
-    const waMsg = `Hi ${hotelLabel}, I would like to cancel my booking${refTxt}`;
-    const waHref = `https://wa.me/${phoneWa}?text=${encodeURIComponent(waMsg)}`;
-    return (
-      <div className="luxe-card rounded-xl p-5 space-y-3">
-        <h3 className="font-display text-base flex items-center gap-2"><XCircle className="h-4 w-4 text-gold" /> Cancel Booking</h3>
-        <p className="text-xs text-muted-foreground">Please contact reception to cancel your booking.</p>
-        <div className="flex items-center gap-2 text-sm">
-          <Phone className="h-3.5 w-3.5 text-gold" />
-          <span className="tabular-nums">{phoneDisplay}</span>
-        </div>
-        <div className="grid grid-cols-2 gap-2">
-          <a
-            href={waHref}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-600 px-3 py-2 text-sm font-medium hover:bg-emerald-500/20"
-          >
-            <MessageCircle className="h-4 w-4" /> WhatsApp Us
-          </a>
-          <a
-            href={`tel:${phoneTel}`}
-            className="inline-flex items-center justify-center gap-1.5 rounded-md border border-gold/40 bg-gold-soft/40 px-3 py-2 text-sm font-medium hover:bg-gold-soft/60"
-          >
-            <Phone className="h-4 w-4" /> Call Reception
-          </a>
-        </div>
-      </div>
-    );
-  }
+  // Cancellation is processed by Reception / Owner so rooms, deposits, and invoices
+  // stay reconciled cleanly (prevents dead self-cancel errors — GU-C1).
+  const refTxt = bookingReference ? ` ${bookingReference}` : "";
+  const hotelLabel = propertyName || getPropertyDisplayName(null);
+  const phoneDisplay = propertyPhone || DEFAULT_RECEPTION_PHONE;
+  const phoneTel = formatPhoneForTel(phoneDisplay);
+  const phoneWa = formatPhoneForWa(phoneDisplay);
+  const waMsg = `Hi ${hotelLabel}, I would like to cancel my booking${refTxt}`;
+  const waHref = `https://wa.me/${phoneWa}?text=${encodeURIComponent(waMsg)}`;
   return (
     <div className="luxe-card rounded-xl p-5 space-y-3">
       <h3 className="font-display text-base flex items-center gap-2"><XCircle className="h-4 w-4 text-gold" /> Cancel Booking</h3>
-      {!confirming ? (
-        <>
-          <p className="text-xs text-muted-foreground">Free cancellation available up to 24 hours before check-in.</p>
-          <button
-            type="button"
-            onClick={() => setConfirming(true)}
-            className="w-full rounded-md border border-destructive/40 bg-destructive/10 text-destructive px-4 py-2.5 text-sm font-medium hover:bg-destructive/20"
-          >
-            Cancel Booking
-          </button>
-        </>
-      ) : (
-        <div className="space-y-2">
-          <p className="text-xs">Are you sure you want to cancel this booking? This action cannot be undone.</p>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setConfirming(false)}
-              className="flex-1 rounded-md border border-border bg-card px-3 py-2 text-sm"
-            >Keep Booking</button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onConfirm}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-md bg-destructive text-destructive-foreground px-3 py-2 text-sm font-medium disabled:opacity-50"
-            >
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Yes, Cancel
-            </button>
-          </div>
-        </div>
-      )}
+      <p className="text-xs text-muted-foreground">
+        {eligible
+          ? "Free cancellation is available up to 24 hours before check-in. Message or call reception to cancel your booking right away."
+          : "Please contact reception to cancel or modify your booking."}
+      </p>
+      <div className="flex items-center gap-2 text-sm">
+        <Phone className="h-3.5 w-3.5 text-gold" />
+        <span className="tabular-nums">{phoneDisplay}</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <a
+          href={waHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 px-3 py-2 text-sm font-medium hover:bg-emerald-500/20"
+        >
+          <MessageCircle className="h-4 w-4" /> WhatsApp Us
+        </a>
+        <a
+          href={`tel:${phoneTel}`}
+          className="inline-flex items-center justify-center gap-1.5 rounded-md border border-gold/40 bg-gold-soft/40 px-3 py-2 text-sm font-medium hover:bg-gold-soft/60"
+        >
+          <Phone className="h-4 w-4" /> Call Reception
+        </a>
+      </div>
     </div>
   );
 }

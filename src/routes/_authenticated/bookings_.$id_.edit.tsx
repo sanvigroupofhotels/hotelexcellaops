@@ -233,7 +233,7 @@ function EditBooking() {
         security_deposit_amount: nextDepositAmount,
         security_deposit_status: nextDepositStatus,
         security_deposit_notes: securityDepositNotes.trim() || null,
-        advance_paid: advancePaid, discount: stay.discount,
+        discount: stay.discount,
         notes: stay.special_requests, internal_notes: stay.internal_notes,
         total_override: totalOverride,
         taxes_included: taxesIncluded,
@@ -261,6 +261,9 @@ function EditBooking() {
       qc.invalidateQueries({ queryKey: ["booking", id] });
       qc.invalidateQueries({ queryKey: ["booking-items", id] });
       qc.invalidateQueries({ queryKey: ["booking-charges", id] });
+      qc.invalidateQueries({ queryKey: ["bookings"] });
+      qc.invalidateQueries({ queryKey: ["house-view"] });
+      qc.invalidateQueries({ queryKey: ["night-audit-pending"] });
       toast.success("Booking updated");
       navigate({ to: "/bookings/$id", params: { id } });
     },

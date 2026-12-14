@@ -239,8 +239,8 @@ describe("Finance Portal — GSTR-1 & GSTR-3B Data & Export Structure", () => {
 
     const gstr3bRows = buildGstr3BSummaryRows(summary);
     const payableRow = gstr3bRows.find((r) => r.Table === "Payable");
-    // Output tax = 550 (B2B) + 250 (B2C) = 800; ITC = 180; TCS = 20 => Net = 600
-    expect(payableRow?.Total).toBe(600);
+    // Output tax = 550 (B2B) + 250 (B2C) = 800 minus Credit Note tax 50 = 750; ITC = 180; TCS = 20 => Net = 550
+    expect(payableRow?.Total).toBe(550);
     const nonGstRow = gstr3bRows.find((r) => r.Table === "Non-GST");
     expect(nonGstRow?.Total).toBe(2000);
 

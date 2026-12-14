@@ -335,11 +335,12 @@ describe("Finance Engine — Monthly GST Engine (GSTR-1 & GSTR-3B)", () => {
 
     expect(summary.sacSummary.map((s) => s.sacCode)).toEqual(["996311", "996331"]);
 
-    // Output tax = 275+275 + 125+125 = 800; Eligible ITC = 360 IGST; OTA TCS = 40 -> Net cash = 400
-    expect(summary.gstr3b.outputTotalTax).toBe(800);
+    // Output tax = 275+275 + 125+125 = 800 minus Credit Note tax 100 = 700; Eligible ITC = 360 IGST; OTA TCS = 40 -> Net cash = 300
+    expect(summary.gstr3b.creditNoteTaxReduction).toBe(100);
+    expect(summary.gstr3b.outputTotalTax).toBe(700);
     expect(summary.gstr3b.eligibleItcIgst).toBe(360);
-    expect(summary.gstr3b.netTaxPayableBeforeTcs).toBe(440);
-    expect(summary.gstr3b.netCashTaxPayable).toBe(400);
+    expect(summary.gstr3b.netTaxPayableBeforeTcs).toBe(340);
+    expect(summary.gstr3b.netCashTaxPayable).toBe(300);
     expect(summary.warnings.some((w) => w.code === "UNCHECKED_OUT_STAYS")).toBe(true);
   });
 });

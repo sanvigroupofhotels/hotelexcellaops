@@ -198,7 +198,8 @@ export function computeItrPnlReport(input: ComputeItrPnlInput): ItrPnlReport {
           bPayments.filter((p) => p.is_refund).reduce((s, p) => s + Number(p.amount || 0), 0),
       );
       if (refunded > 0) {
-        const rate = Number(b.tax_rate || 0);
+        const rawRate = Number(b.tax_rate || 0);
+        const rate = rawRate > 1 ? rawRate / 100 : rawRate;
         const netRefund = rate > 0 ? roundMoney(refunded / (1 + rate)) : refunded;
         summary.discountsAndRefunds = roundMoney(summary.discountsAndRefunds + netRefund);
       }
@@ -322,8 +323,8 @@ export function computeItrPnlReport(input: ComputeItrPnlInput): ItrPnlReport {
   let totalPayrollExpenses = 0;
   for (const sp of input.salaryPayments ?? []) {
     if (sp.cash_tx_id) linkedCashTxIds.add(sp.cash_tx_id);
-    const pid = sp.property_id || input.staffPropertyById?.[sp.staff_id] || "hotel-excella";
-    if (!allowedPropertyIds.has(pid)) continue;
+    const pid = sp.property_id || input.staffPropertyById?.[sp.staff_id] || null;
+    if (!pid || !allowedPropertyIds.has(pid)) continue;
 
     const payMonth = (sp.month || "").slice(0, 7);
     const paidDate = sp.paid_at ? sp.paid_at.slice(0, 10) : null;

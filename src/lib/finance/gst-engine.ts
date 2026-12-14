@@ -166,6 +166,8 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
   let outputCgst = 0;
   let outputSgst = 0;
   const outputIgst = 0;
+  let creditNoteCgst = 0;
+  let creditNoteSgst = 0;
   let creditNoteTaxReduction = 0;
 
   const addSacLine = (
@@ -245,6 +247,8 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
           refundTotal: refundedAmt,
           reason: (b as { cancel_reason?: string | null }).cancel_reason || b.status,
         });
+        creditNoteCgst = roundMoney(creditNoteCgst + cgstPart.amount);
+        creditNoteSgst = roundMoney(creditNoteSgst + sgstPart.amount);
         creditNoteTaxReduction = roundMoney(creditNoteTaxReduction + taxCredit);
       }
       continue;
@@ -510,16 +514,18 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
   const gstr2bAdjustment = roundMoney(Number(input.periodRow?.gstr2b_adjustment ?? 0));
   const otaTcsCredit = roundMoney(Number(input.periodRow?.ota_tcs_credit ?? 0));
 
-  const outputTotalTax = roundMoney(outputCgst + outputSgst + outputIgst);
+  const netOutputCgst = roundMoney(Math.max(0, outputCgst - creditNoteCgst));
+  const netOutputSgst = roundMoney(Math.max(0, outputSgst - creditNoteSgst));
+  const outputTotalTax = roundMoney(netOutputCgst + netOutputSgst + outputIgst);
   const eligibleItcTotal = roundMoney(eligibleItcCgst + eligibleItcSgst + eligibleItcIgst);
   const blockedItcTotal = roundMoney(blockedItcCgst + blockedItcSgst + blockedItcIgst);
   const rcmTotal = roundMoney(rcmCgst + rcmSgst + rcmIgst);
 
   // Split ITC reversal proportionally across CGST/SGST when positive
   const reversalHalf = roundMoney(itcReversal / 2);
-  const netCgstPayable = roundMoney(outputCgst + rcmCgst - eligibleItcCgst + reversalHalf);
+  const netCgstPayable = roundMoney(netOutputCgst + rcmCgst - eligibleItcCgst + reversalHalf);
   const netSgstPayable = roundMoney(
-    outputSgst + rcmSgst - eligibleItcSgst + roundMoney(itcReversal - reversalHalf),
+    netOutputSgst + rcmSgst - eligibleItcSgst + roundMoney(itcReversal - reversalHalf),
   );
   const netIgstPayable = roundMoney(outputIgst + rcmIgst - eligibleItcIgst);
   const netTaxPayableBeforeTcs = roundMoney(
@@ -593,8 +599,8 @@ export function computeMonthlyGstSummary(input: ComputeMonthlyGstInput): GstPeri
     gstr3b: {
       totalTurnover: outputTaxable,
       outputTaxable,
-      outputCgst,
-      outputSgst,
+      outputCgst: netOutputCgst,
+      outputSgst: netOutputSgst,
       outputIgst,
       outputTotalTax,
       creditNoteTaxReduction,
