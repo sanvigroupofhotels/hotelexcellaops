@@ -23,8 +23,8 @@ export function useResolvedRate(
   const propertyId = useActivePropertyId();
   const { data: rates = [] } = useQuery({ queryKey: ["room-rates", propertyId], queryFn: () => listRoomRates(propertyId), staleTime: 60_000 });
   const { data: overrides = [] } = useQuery({
-    queryKey: ["rate-overrides", check_in, check_out],
-    queryFn: () => listRateOverrides({ from: check_in, to: check_out }),
+    queryKey: ["rate-overrides", propertyId, check_in, check_out],
+    queryFn: () => listRateOverrides({ from: check_in, to: check_out, propertyId }),
     enabled: !!(check_in && check_out && check_out >= check_in),
     staleTime: 30_000,
   });

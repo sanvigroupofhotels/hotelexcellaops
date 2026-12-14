@@ -40,6 +40,7 @@ export async function upsertRoomRate(input: {
 
 export async function listRateOverrides(opts?: { from?: string; to?: string; room_type?: string; room_types?: string[]; propertyId?: string }): Promise<RateOverrideRow[]> {
   let q = supabase.from("rate_overrides" as any).select("*");
+  if (opts?.propertyId && opts.propertyId !== "all") q = q.eq("property_id", opts.propertyId);
   if (opts?.from) q = q.gte("date", opts.from);
   if (opts?.to) q = q.lte("date", opts.to);
   if (opts?.room_type) q = q.eq("room_type", opts.room_type);
@@ -49,16 +50,23 @@ export async function listRateOverrides(opts?: { from?: string; to?: string; roo
   return (data ?? []) as unknown as RateOverrideRow[];
 }
 
-export async function upsertRateOverride(input: { room_type: string; date: string; rate: number; note?: string }) {
+export async function upsertRateOverride(input: { property_id?: string; room_type: string; date: string; rate: number; note?: string }) {
   const { data: { user } } = await supabase.auth.getUser();
+  const property_id = input.property_id && input.property_id !== "all" ? input.property_id : "hotel-excella";
   const { error } = await supabase
     .from("rate_overrides" as any)
-    .upsert({ ...input, created_by: user?.id } as any, { onConflict: "room_type,date" });
+    .upsert({ ...input, property_id, created_by: user?.id } as any, { onConflict: "property_id,room_type,date" });
   if (error) throw error;
 }
 
-export async function deleteRateOverride(room_type: string, date: string) {
-  const { error } = await supabase.from("rate_overrides" as any).delete().eq("room_type", room_type).eq("date", date);
+export async function deleteRateOverride(room_type: string, date: string, propertyId = "hotel-excella") {
+  const pid = propertyId && propertyId !== "all" ? propertyId : "hotel-excella";
+  const { error } = await supabase
+    .from("rate_overrides" as any)
+    .delete()
+    .eq("property_id", pid)
+    .eq("room_type", room_type)
+    .eq("date", date);
   if (error) throw error;
 }
 
@@ -76,15 +84,16 @@ function addDaysISO(ymd: string, days: number): string {
   return toLocalYMD(new Date(t));
 }
 
-export async function bulkApplyOverrides(input: { room_type: string; from: string; to: string; rate: number; note?: string }) {
+export async function bulkApplyOverrides(input: { property_id?: string; room_type: string; from: string; to: string; rate: number; note?: string }) {
   const { data: { user } } = await supabase.auth.getUser();
   if (input.to < input.from) throw new Error("Invalid date range");
+  const property_id = input.property_id && input.property_id !== "all" ? input.property_id : "hotel-excella";
   const rows: any[] = [];
   for (let key = input.from; key <= input.to; key = addDaysISO(key, 1)) {
-    rows.push({ room_type: input.room_type, date: key, rate: input.rate, note: input.note ?? null, created_by: user?.id });
+    rows.push({ property_id, room_type: input.room_type, date: key, rate: input.rate, note: input.note ?? null, created_by: user?.id });
   }
   if (rows.length === 0) return;
-  const { error } = await supabase.from("rate_overrides" as any).upsert(rows, { onConflict: "room_type,date" });
+  const { error } = await supabase.from("rate_overrides" as any).upsert(rows, { onConflict: "property_id,room_type,date" });
   if (error) throw error;
 }
 
