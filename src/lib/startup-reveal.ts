@@ -1,7 +1,7 @@
 export const STARTUP_REVEAL_KEY = "excella-crown-reveal-v1";
 
 export function startupRevealAllowed(pathname: string) {
-  return !/^\/(\.well-known|\.lovable|mcp|api|oauth|auth\/callback|portal|order-food)(\/|\.|$)/.test(pathname);
+  return !/^\/(\.well-known|\.lovable|mcp|api|oauth|auth\/callback|portal|order-food|whatsapp-booking|booking-engine)(\/|\.|$)/.test(pathname);
 }
 
 export function startupRevealKeyForProperty(propertyId?: string | null): string {
