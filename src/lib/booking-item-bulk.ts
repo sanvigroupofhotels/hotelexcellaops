@@ -57,8 +57,102 @@ async function runSequential(
 }
 
 /** Bulk Check-In — shared per-item check-in for each selected room. */
-export function bulkCheckIn(items: any[]): Promise<BulkResult> {
-  return runSequential(items, (it) => checkInBookingItem(it.id).then(() => undefined));
+export function bulkCheckIn(
+  items: any[],
+  opts: { allowOverride?: boolean } = {},
+): Promise<BulkResult> {
+  return runSequential(items, (it) =>
+    checkInBookingItem(it.id, opts).then(() => undefined),
+  );
+}
+
+export interface MatrixAssignmentEntry {
+  itemId: string;
+  roomId: string;
+  occupantName?: string;
+  phone?: string;
+  notes?: string;
+  checkIn?: string;
+  checkOut?: string;
+}
+
+/**
+ * Bulk Save Matrix Assignments — updates per-room occupant name, phone, and
+ * operational notes on `booking_items`, then links the explicit `item_id` to
+ * its physical room (calling `addAssignment` for unassigned items or
+ * `moveBookingItemRoom` when swapping an already-assigned room).
+ * Failures are isolated per item so one error never aborts sibling rooms.
+ */
+export async function bulkSaveMatrixAssignments(input: {
+  bookingId: string;
+  entries: MatrixAssignmentEntry[];
+  check_in: string;
+  check_out: string;
+  items?: any[];
+}): Promise<BulkResult> {
+  const res = emptyResult();
+  const itemMap = new Map<string, any>();
+  for (const it of input.items ?? []) {
+    if (it?.id) itemMap.set(it.id, it);
+  }
+
+  for (let i = 0; i < input.entries.length; i++) {
+    const entry = input.entries[i];
+    const existing = itemMap.get(entry.itemId);
+    const label =
+      (entry.occupantName ?? existing?.primary_occupant_name ?? "").trim() ||
+      `Room ${i + 1}`;
+
+    try {
+      // 1. Persist occupant details and notes when supplied.
+      const patch: Record<string, any> = {};
+      if (entry.occupantName !== undefined) {
+        patch.primary_occupant_name = entry.occupantName.trim() || null;
+      }
+      if (entry.phone !== undefined) {
+        patch.primary_phone = entry.phone.trim() || null;
+      }
+      if (entry.notes !== undefined) {
+        patch.operational_notes = entry.notes.trim() || null;
+      }
+      if (Object.keys(patch).length > 0) {
+        const { error: patchErr } = await supabase
+          .from("booking_items" as any)
+          .update(patch as any)
+          .eq("id", entry.itemId)
+          .eq("booking_id", input.bookingId);
+        if (patchErr) throw patchErr;
+      }
+
+      // 2. Link or swap physical room explicitly by item_id.
+      if (entry.roomId) {
+        const currentRoomId = existing?.assigned_room_id ?? null;
+        if (currentRoomId === entry.roomId) {
+          // Room unchanged — metadata update already succeeded.
+        } else if (currentRoomId) {
+          await moveBookingItemRoom({
+            itemId: entry.itemId,
+            newRoomId: entry.roomId,
+          });
+        } else {
+          await addAssignment(input.bookingId, entry.roomId, {
+            start_date: entry.checkIn ?? existing?.check_in ?? input.check_in,
+            end_date: entry.checkOut ?? existing?.check_out ?? input.check_out,
+            item_id: entry.itemId,
+          });
+        }
+      }
+
+      res.succeeded.push(entry.itemId);
+    } catch (e: any) {
+      res.failed.push({
+        itemId: entry.itemId,
+        label,
+        error: e?.message ?? "Could not save room assignment",
+      });
+    }
+  }
+  return res;
 }
 
 /** Bulk Check-Out — shared checkout validation applies per room. */

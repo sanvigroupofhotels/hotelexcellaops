@@ -63,7 +63,7 @@ import {
   ArrowLeft, Loader2, Trash2, Phone, Mail, User, Copy,
   Wallet, Share2, Printer, Pencil, CalendarDays, Star, LogIn, LogOut, DoorOpen,
   CopyPlus, FileText, History, RotateCcw, AlertTriangle, MoreVertical, MessageCircle, Link2,
-  Paperclip,
+  Paperclip, Zap,
 } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
@@ -92,6 +92,7 @@ import {
 } from "@/lib/booking-item-operations-api";
 import { BookingItemTimeline } from "@/components/booking-item-timeline";
 import { RoomAssignmentDialog } from "@/components/room-assignment-dialog";
+import { BulkCheckInDialog } from "@/components/bulk-check-in-dialog";
 import { GuestDocumentsDialog } from "@/components/guest-documents-dialog";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { listGuestDocuments } from "@/lib/guest-documents-api";
@@ -407,6 +408,7 @@ function BookingDetail() {
   const [guestDocsOpen, setGuestDocsOpen] = useState(false);
   // Manage-mode only — Check-In flow's documents gate lives in useCheckInController.
   const [assignRoomOpen, setAssignRoomOpen] = useState(false);
+  const [bulkCheckInOpen, setBulkCheckInOpen] = useState(false);
   const checkIn = useCheckInController();
   // When set, the Assign dialog acts as a "Change" — confirming swaps the named assignment.
   const [changingAssignmentId, setChangingAssignmentId] = useState<string | null>(null);
@@ -802,6 +804,7 @@ function BookingDetail() {
                 setChangingAssignmentId(null);
                 setAssignRoomOpen(true);
               }}
+              onOpenBulkCheckIn={() => setBulkCheckInOpen(true)}
               onMove={(itemId, assignmentId) => {
                 setTargetItemId(itemId);
                 setChangingAssignmentId(assignmentId);
@@ -1416,6 +1419,19 @@ function BookingDetail() {
         targetItemId={targetItemId}
       />
 
+      <BulkCheckInDialog
+        bookingId={id}
+        open={bulkCheckInOpen}
+        onClose={() => setBulkCheckInOpen(false)}
+        allowDocsOverride={false}
+        onSwitchToSingleMode={() => {
+          setBulkCheckInOpen(false);
+          setChangingAssignmentId(null);
+          setTargetItemId(null);
+          setAssignRoomOpen(true);
+        }}
+      />
+
       {/* Manage-mode documents (Check-In flow uses useCheckInController) */}
       <GuestDocumentsDialog
         bookingId={id}
@@ -1474,6 +1490,7 @@ function RoomManagementGrid({
   businessDate,
   busy,
   onAssign,
+  onOpenBulkCheckIn,
   onMove,
   onUnassign,
   onRemoveItem,
@@ -1500,6 +1517,7 @@ function RoomManagementGrid({
   bookingBalance: number;
   busy: boolean;
   onAssign: (itemId: string) => void;
+  onOpenBulkCheckIn?: () => void;
   onMove: (itemId: string, assignmentId: string) => void;
   onUnassign: (itemId: string, assignmentId: string) => void;
   onRemoveItem: (itemId: string, reason: string | null) => void;
@@ -1656,7 +1674,22 @@ function RoomManagementGrid({
         <h4 className="font-display text-lg flex items-center gap-2">
           <DoorOpen className="h-4 w-4 text-gold" /> Room Management
         </h4>
-        <DropdownMenu>
+        <div className="flex items-center gap-2">
+          {onOpenBulkCheckIn &&
+            items.filter((it: any) => !["Cancelled", "Removed"].includes(it.item_status ?? "")).length >= 2 &&
+            items.some((it: any) => (it.item_status ?? "Confirmed") === "Confirmed") && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onOpenBulkCheckIn}
+                className="h-8 text-xs border-amber-500/40 hover:bg-amber-500/10"
+              >
+                <Zap className="w-3.5 h-3.5 mr-1 text-amber-500" />
+                Bulk Check-In
+              </Button>
+            )}
+          <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
               className="inline-flex items-center justify-center rounded-md border border-border bg-card p-1.5 hover:border-gold/40"
@@ -1696,6 +1729,7 @@ function RoomManagementGrid({
             <DropdownMenuItem onClick={collapseAll} className="cursor-pointer">Collapse All</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        </div>
       </div>
       <div className={cn("text-xs font-medium mb-3", ready ? "text-emerald-500" : "text-warning")}>
         Assigned {assigned} / {required} {ready ? "✓ Ready for Check-In" : `· ${Math.max(0, required - assigned)} remaining`}
