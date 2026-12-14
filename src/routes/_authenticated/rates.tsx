@@ -59,7 +59,7 @@ function RatesContent() {
   const typeNames = useMemo(() => activeRoomTypes.map((r) => r.name), [activeRoomTypes]);
   const { data: overrides = [], isLoading: lo } = useQuery({
     queryKey: ["rate-overrides", propertyId, monthStart, monthEnd],
-    queryFn: () => listRateOverrides({ from: monthStart, to: monthEnd, room_types: typeNames }),
+    queryFn: () => listRateOverrides({ from: monthStart, to: monthEnd, room_types: typeNames, propertyId }),
   });
   const loading = lr || lo;
 
@@ -179,8 +179,8 @@ function RatesContent() {
         />
       )}
       {defaultsFor && <DefaultsDialog propertyId={propertyId} roomTypes={activeRoomTypes} room_type={defaultsFor} existing={rateByRoom[defaultsFor]} onClose={() => { setDefaultsFor(null); qc.invalidateQueries({ queryKey: ["room-rates", propertyId] }); qc.invalidateQueries({ queryKey: ["room-rates"] }); }} />}
-      {bulkOpen && <BulkDialog roomTypes={activeRoomTypes} onClose={() => { setBulkOpen(false); qc.invalidateQueries({ queryKey: ["rate-overrides"] }); }} />}
-      {editCell && <CellDialog cell={editCell} existing={overrides.find((o) => o.room_type === editCell.room_type && o.date === editCell.date)} onClose={() => { setEditCell(null); qc.invalidateQueries({ queryKey: ["rate-overrides"] }); }} />}
+      {bulkOpen && <BulkDialog propertyId={propertyId} roomTypes={activeRoomTypes} onClose={() => { setBulkOpen(false); qc.invalidateQueries({ queryKey: ["rate-overrides"] }); }} />}
+      {editCell && <CellDialog propertyId={propertyId} cell={editCell} existing={overrides.find((o) => o.room_type === editCell.room_type && o.date === editCell.date)} onClose={() => { setEditCell(null); qc.invalidateQueries({ queryKey: ["rate-overrides"] }); }} />}
     </div>
   );
 }
@@ -299,7 +299,7 @@ function DefaultsDialog({ propertyId, roomTypes, room_type, existing, onClose }:
   );
 }
 
-function BulkDialog({ roomTypes, onClose }: { roomTypes: { name: string; rate: number }[]; onClose: () => void }) {
+function BulkDialog({ propertyId, roomTypes, onClose }: { propertyId: string; roomTypes: { name: string; rate: number }[]; onClose: () => void }) {
   const today = toLocalYMD();
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
@@ -307,7 +307,7 @@ function BulkDialog({ roomTypes, onClose }: { roomTypes: { name: string; rate: n
   const [roomType, setRoomType] = useState<string>(roomTypes[0]?.name ?? "");
   const [note, setNote] = useState("");
   const save = useMutation({
-    mutationFn: () => bulkApplyOverrides({ room_type: roomType, from, to, rate: Number(rate) || 0, note }),
+    mutationFn: () => bulkApplyOverrides({ property_id: propertyId, room_type: roomType, from, to, rate: Number(rate) || 0, note }),
     onSuccess: () => { toast.success("Bulk overrides applied"); onClose(); },
     onError: (e: any) => toast.error(e.message),
   });
@@ -346,16 +346,16 @@ function BulkDialog({ roomTypes, onClose }: { roomTypes: { name: string; rate: n
 }
 
 
-function CellDialog({ cell, existing, onClose }: { cell: { room_type: string; date: string }; existing: any; onClose: () => void }) {
+function CellDialog({ propertyId, cell, existing, onClose }: { propertyId: string; cell: { room_type: string; date: string }; existing: any; onClose: () => void }) {
   const [rate, setRate] = useState<string>(existing?.rate != null ? String(existing.rate) : "");
   const [note, setNote] = useState(existing?.note ?? "");
   const save = useMutation({
-    mutationFn: () => upsertRateOverride({ room_type: cell.room_type, date: cell.date, rate: Number(rate) || 0, note }),
+    mutationFn: () => upsertRateOverride({ property_id: propertyId, room_type: cell.room_type, date: cell.date, rate: Number(rate) || 0, note }),
     onSuccess: () => { toast.success("Override saved"); onClose(); },
     onError: (e: any) => toast.error(e.message),
   });
   const del = useMutation({
-    mutationFn: () => deleteRateOverride(cell.room_type, cell.date),
+    mutationFn: () => deleteRateOverride(cell.room_type, cell.date, propertyId),
     onSuccess: () => { toast.success("Override removed"); onClose(); },
     onError: (e: any) => toast.error(e.message),
   });
