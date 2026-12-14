@@ -141,6 +141,8 @@ export async function upsertMenuItem(input: {
   vendor_price: number;
   guest_price?: number | null;
   pricing_status?: MenuPricingStatus;
+  /** Suppress per-item owner price alert during bulk imports (caller emits one summary alert). */
+  suppressPriceAlert?: boolean;
 }): Promise<MenuItemRow> {
   const pid = resolveConcretePropertyId(input.property_id);
   const row: any = {
@@ -175,7 +177,7 @@ export async function upsertMenuItem(input: {
     saved = data as unknown as MenuItemRow;
   }
 
-  if (saved.pricing_status === "pending_review") {
+  if (saved.pricing_status === "pending_review" && !input.suppressPriceAlert) {
     let kitchenName = input.kitchen_name?.trim() || "";
     if (!kitchenName) {
       try {
