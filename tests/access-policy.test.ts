@@ -19,6 +19,12 @@ describe("Owner access and enquiry recovery", () => {
     expect(hasAdministratorAccess(["fo_staff", "housekeeping"])).toBe(false);
     expect(hasAdministratorAccess([])).toBe(false);
   });
+  it("handles case-insensitive roles (e.g. Owner, ADMIN, Fo_Staff)", () => {
+    expect(hasAdministratorAccess(["Owner"])).toBe(true);
+    expect(hasAdministratorAccess(["ADMIN"])).toBe(true);
+    expect(canAccessFrontdeskData(["Reception"])).toBe(true);
+    expect(canAccessFrontdeskData(["FO_STAFF"])).toBe(true);
+  });
   it("defaults abandoned-enquiry detection to five minutes", () => {
     expect(DEFAULT_ABANDON_MINUTES).toBe(5);
   });

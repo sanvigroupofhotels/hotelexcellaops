@@ -1,11 +1,17 @@
 /** Roles must come from the authenticated user's protected role rows. */
 export function hasAdministratorAccess(roles: readonly string[]) {
-  return roles.some((role) => role === "admin" || role === "owner");
+  return roles.some((role) => {
+    const r = (role ?? "").trim().toLowerCase();
+    return r === "admin" || r === "owner";
+  });
 }
 
 /** Mirrors caller-scoped front-desk data access, including legacy role aliases. */
 export function canAccessFrontdeskData(roles: readonly string[]) {
-  return roles.some((role) => ["admin", "owner", "fo_staff", "reception"].includes(role));
+  return roles.some((role) => {
+    const r = (role ?? "").trim().toLowerCase();
+    return ["admin", "owner", "fo_staff", "reception"].includes(r);
+  });
 }
 
 export const DEFAULT_ABANDON_MINUTES = 5;
