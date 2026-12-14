@@ -24,6 +24,8 @@
  */
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useActivePropertyId } from "@/context/property-context";
+import { useAuth } from "@/lib/auth";
+import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
@@ -317,6 +319,7 @@ function QuickBookingPage() {
   });
 
   // ---- Advance payment captured inline (stored via createBookingPayment) ----
+  const { user } = useAuth();
   const [advanceAmount, setAdvanceAmount] = useState(0);
   const { modes: paymentModes } = usePaymentModes();
   const [paymentMode, setPaymentMode] = useState("Cash");
@@ -340,8 +343,15 @@ function QuickBookingPage() {
       e.push("Room count exceeds available inventory");
     }
     if (effectiveAdults < 1) e.push("At least one adult required");
+    if (
+      advanceAmount > 0 &&
+      paymentMode.trim().toLowerCase() !== "cash" &&
+      !isSuperAdminPaymentEmail(user?.email)
+    ) {
+      e.push("For non-cash advances (UPI/Card/Bank), save with ₹0 advance and use Add Payment to upload the screenshot.");
+    }
     return e;
-  }, [guestName, phoneValid, checkIn, checkOut, activeCategories, extraLines, categoryInventories, effectiveAdults, dayUse, arrivalTime, departureTime]);
+  }, [guestName, phoneValid, checkIn, checkOut, activeCategories, extraLines, categoryInventories, effectiveAdults, dayUse, arrivalTime, departureTime, advanceAmount, paymentMode, user?.email]);
 
   // ---- Booking creation (shared submitNewBooking helper) ----
   const [createdBookingId, setCreatedBookingId] = useState<string | null>(null);
@@ -445,7 +455,7 @@ function QuickBookingPage() {
   // ----------------------------------------------------------------------
   function currentSnapshot() {
     return JSON.stringify({
-      propertyId, checkIn, checkOut, arrivalTime, departureTime, effectiveAdults, effectiveKids,
+      propertyId, guestName, phone, email, checkIn, checkOut, arrivalTime, departureTime, effectiveAdults, effectiveKids,
       categorySelections, securityDepositAmount, securityDepositNotes,
       otherCharges, otherDescription, discount,
       totalOverride: overrideNum, taxesIncluded,

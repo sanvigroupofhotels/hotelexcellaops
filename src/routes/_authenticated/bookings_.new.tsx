@@ -1,4 +1,6 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
+import { useAuth } from "@/lib/auth";
+import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -387,8 +389,18 @@ function NewBooking() {
     phone: stay.phone, customerId: linkedCustomerId ?? null, checkIn: stay.check_in, checkOut: stay.check_out,
   });
 
+  const { user } = useAuth();
   const save = useMutation({
     mutationFn: async () => {
+      if (
+        advancePaid > 0 &&
+        paymentMethod.trim().toLowerCase() !== "cash" &&
+        !isSuperAdminPaymentEmail(user?.email)
+      ) {
+        throw new Error(
+          "For non-cash advances (UPI/Card/Bank), save with ₹0 advance and use Add Payment to upload the screenshot.",
+        );
+      }
       if (stay.check_in === stay.check_out && stay.expected_arrival_time && stay.expected_departure_time && stay.expected_departure_time <= stay.expected_arrival_time) {
         throw new Error("Day-use departure must be after arrival.");
       }
