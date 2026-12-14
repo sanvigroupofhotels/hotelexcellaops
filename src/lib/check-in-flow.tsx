@@ -35,6 +35,7 @@ import { logBookingActivity } from "@/lib/booking-activities-api";
 import { logActivity } from "@/lib/activity-log";
 import { useUserRole } from "@/hooks/use-role";
 import { RoomAssignmentDialog } from "@/components/room-assignment-dialog";
+import { BulkCheckInDialog } from "@/components/bulk-check-in-dialog";
 import { GuestDocumentsDialog } from "@/components/guest-documents-dialog";
 import {
   AlertDialog,
@@ -67,7 +68,7 @@ const FORCE_REASONS = [
   "Other",
 ];
 
-type Step = "idle" | "phone" | "docs_choice" | "docs_upload" | "force_reason" | "rooms" | "committing";
+type Step = "idle" | "phone" | "docs_choice" | "docs_upload" | "force_reason" | "rooms" | "bulk_rooms" | "committing";
 
 
 export interface UseCheckInControllerOptions {
@@ -108,6 +109,7 @@ export function useCheckInController(
   // Set when the user explicitly chooses "Force Check-In" — bypasses the docs gate.
   const [docsForced, setDocsForced] = useState(false);
   const docsForcedRef = useRef(false);
+  const forceSingleRoomModeRef = useRef(false);
   const [forceReason, setForceReason] = useState<string>(FORCE_REASONS[0]);
   const [forceReasonOther, setForceReasonOther] = useState<string>("");
 
@@ -122,6 +124,7 @@ export function useCheckInController(
     setBookingRef(null);
     setDocsForced(false);
     docsForcedRef.current = false;
+    forceSingleRoomModeRef.current = false;
     setForceReason(FORCE_REASONS[0]);
     setForceReasonOther("");
   };
@@ -261,7 +264,15 @@ export function useCheckInController(
         return;
       }
       if (!fullyAssigned) {
-        setStep("rooms");
+        const operationalCount = (items as any[]).filter((it) => {
+          const st = String(it?.item_status ?? "Confirmed");
+          return st === "Confirmed" || st === "Checked-In";
+        }).length;
+        if (!targetItemId && operationalCount >= 2 && !forceSingleRoomModeRef.current) {
+          setStep("bulk_rooms");
+        } else {
+          setStep("rooms");
+        }
         return;
       }
 
@@ -298,6 +309,24 @@ export function useCheckInController(
 
   const dialogs = (
     <>
+      {bookingId && step === "bulk_rooms" && (
+        <BulkCheckInDialog
+          bookingId={bookingId}
+          open
+          onClose={reset}
+          allowDocsOverride={docsForcedRef.current}
+          onSwitchToSingleMode={() => {
+            forceSingleRoomModeRef.current = true;
+            setStep("rooms");
+          }}
+          onCompleted={() => {
+            const doneId = bookingId;
+            opts?.onCheckedIn?.(doneId);
+            reset();
+          }}
+        />
+      )}
+
       {bookingId && step === "rooms" && (
         <RoomAssignmentDialog
           bookingId={bookingId}
