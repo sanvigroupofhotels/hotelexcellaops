@@ -190,20 +190,28 @@ export async function enrollStaffFace(input: {
     .upload(path, compressed, { contentType: compressed.type || "image/jpeg", upsert: false });
   if (upErr) throw upErr;
 
-  const enrolledAt = new Date().toISOString();
-  const { error } = await supabase
-    .from("staff" as any)
-    .update({
-      face_descriptor: input.descriptor,
-      face_photo_path: path,
-      face_enrolled_at: enrolledAt,
-    } as any)
-    .eq("id", input.staffId);
+  const { data: enrolledAtData, error } = await supabase.rpc(
+    "enroll_staff_face_for_kiosk" as any,
+    {
+      _staff_id: input.staffId,
+      _face_descriptor: input.descriptor,
+      _face_photo_path: path,
+    },
+  );
 
   if (error) {
+    // Best-effort cleanup (may fail for fo_staff who has no storage delete access).
     await supabase.storage.from(FACE_BUCKET).remove([path]).catch(() => {});
+    if ((error as any)?.code === "42501") {
+      throw new Error("This face is already registered — ask Admin/Owner");
+    }
     throw error;
   }
+
+  const enrolledAt =
+    typeof enrolledAtData === "string" && enrolledAtData.length > 0
+      ? enrolledAtData
+      : new Date().toISOString();
 
   await logActivity({
     page: "/staff-management/master",

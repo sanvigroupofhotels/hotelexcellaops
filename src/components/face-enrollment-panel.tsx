@@ -12,10 +12,14 @@ export function FaceEnrollmentPanel({
   staff,
   onChanged,
   selfService = false,
+  canViewExistingPhoto = true,
+  canClear = true,
 }: {
   staff: StaffHrRow;
   onChanged: (s: StaffHrRow) => void;
   selfService?: boolean;
+  canViewExistingPhoto?: boolean;
+  canClear?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [camActive, setCamActive] = useState(false);
@@ -157,10 +161,10 @@ export function FaceEnrollmentPanel({
           </div>
         </div>
         <div className="flex gap-2">
-          {staff.face_photo_path && !previewUrl && (
+          {canViewExistingPhoto && staff.face_photo_path && !previewUrl && (
             <Button type="button" variant="outline" size="sm" onClick={() => void loadExistingPreview()}>View Photo</Button>
           )}
-          {isEnrolled && (
+          {canClear && isEnrolled && (
             <Button type="button" variant="outline" size="sm" onClick={() => void handleClear()} disabled={busy}>
               <Trash2 className="h-3.5 w-3.5 text-red-400" /> Clear
             </Button>
@@ -168,7 +172,7 @@ export function FaceEnrollmentPanel({
         </div>
       </div>
 
-      {previewUrl && (
+      {canViewExistingPhoto && previewUrl && (
         <img src={previewUrl} alt="Enrolled reference" className="w-36 h-36 object-cover rounded-lg border border-border" />
       )}
 
