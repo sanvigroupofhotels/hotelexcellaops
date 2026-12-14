@@ -5992,6 +5992,14 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: string[]
       }
+      enroll_staff_face_for_kiosk: {
+        Args: {
+          _face_descriptor: Json
+          _face_photo_path?: string
+          _staff_id: string
+        }
+        Returns: string
+      }
       expire_guest_documents_for_booking: {
         Args: { p_booking_id: string }
         Returns: undefined

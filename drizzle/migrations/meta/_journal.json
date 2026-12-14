@@ -498,6 +498,13 @@
       "when": 1797270579056,
       "tag": "0070_batch_a_security_rls_hardening",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1797272015431,
+      "tag": "0071_reception_kiosk_face_enrollment",
+      "breakpoints": true
     }
   ]
 }
