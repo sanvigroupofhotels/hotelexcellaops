@@ -53,6 +53,7 @@ import {
   type MenuItemRow,
 } from "@/lib/food-ordering-core";
 import { cloneMenuFromPropertyFn } from "@/lib/food-ordering.functions";
+import { emitMenuPriceChangedAlert } from "@/lib/notification-engine";
 import {
   approveMenuItemsBulk,
   deleteKitchen,
@@ -1440,6 +1441,7 @@ function MenuPhotoReviewModal({
     setSaving(true);
     try {
       const seenInSave = new Set<string>();
+      const pendingSaved: Array<{ name: string; vendor_price: number }> = [];
       let savedCount = 0;
       for (let i = 0; i < selectedRows.length; i++) {
         const key = normalizeMenuItemKey(selectedRows[i].name);
@@ -1456,8 +1458,24 @@ function MenuPhotoReviewModal({
           sortOrder: startSortOrder + i,
           existingIdOverride,
         });
-        await upsertMenuItem(payload);
+        const saved = await upsertMenuItem({ ...payload, suppressPriceAlert: true });
+        if (saved.pricing_status === "pending_review") {
+          pendingSaved.push({ name: saved.name, vendor_price: saved.vendor_price });
+        }
         savedCount++;
+      }
+      if (pendingSaved.length > 0) {
+        const sample = pendingSaved[0];
+        void emitMenuPriceChangedAlert({
+          kitchen_id: kitchen.id,
+          kitchen_name: kitchen.name,
+          item_name:
+            pendingSaved.length === 1
+              ? sample.name
+              : `${sample.name} (+${pendingSaved.length - 1} more)`,
+          vendor_price: sample.vendor_price,
+          property_id: propertyId,
+        });
       }
       toast.success(
         requiresApproval
