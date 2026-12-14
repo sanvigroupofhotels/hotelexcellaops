@@ -1565,6 +1565,8 @@ function RoomManagementGrid({
   // Occupant/Notes modal state — one editor at a time.
   const [editingItem, setEditingItem] = useState<any | null>(null);
   const [addOpen, setAddOpen] = useState(false);
+  const [removeTargetId, setRemoveTargetId] = useState<string | null>(null);
+  const [removeReason, setRemoveReason] = useState("");
 
   // ---- Group Booking Productivity ------------------------------------------
   // Status grouping keeps large group bookings scannable, and selection drives
@@ -1874,13 +1876,8 @@ function RoomManagementGrid({
                     {itemCanOperate && (
                       <DropdownMenuItem
                         onClick={() => {
-                          const reason = window.prompt(
-                            `Remove this room from the booking?\n\nHistorical occupancy is preserved and this room's remaining nights will be dropped from the booking total.\n\nReason (optional):`,
-                            "",
-                          );
-                          // Cancel = null; empty string = confirmed with no reason
-                          if (reason === null) return;
-                          onRemoveItem(item.id, reason.trim() || null);
+                          setRemoveReason("");
+                          setRemoveTargetId(item.id);
                         }}
                         className="cursor-pointer text-destructive focus:text-destructive"
                       >
@@ -2001,6 +1998,48 @@ function RoomManagementGrid({
           ))}
         </div>
       )}
+
+      <Dialog open={Boolean(removeTargetId)} onOpenChange={(o) => { if (!o) { setRemoveTargetId(null); setRemoveReason(""); } }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Remove Room from Booking?</DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-muted-foreground">
+            Historical occupancy is preserved and this room&apos;s remaining nights will be dropped from the booking total.
+          </p>
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Reason (optional)</span>
+            <input
+              value={removeReason}
+              onChange={(e) => setRemoveReason(e.target.value)}
+              placeholder="e.g. Guest reduced group size"
+              className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-base md:text-sm"
+            />
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => { setRemoveTargetId(null); setRemoveReason(""); }}
+              className="rounded-md border border-border px-3 py-1.5 text-xs hover:bg-muted"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                if (!removeTargetId) return;
+                onRemoveItem(removeTargetId, removeReason.trim() || null);
+                setRemoveTargetId(null);
+                setRemoveReason("");
+              }}
+              className="rounded-md bg-destructive px-3 py-1.5 text-xs font-semibold text-destructive-foreground disabled:opacity-50"
+            >
+              Remove Room
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <ItemOccupantNotesDialog
         item={editingItem}
