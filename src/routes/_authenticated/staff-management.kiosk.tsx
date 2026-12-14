@@ -1070,6 +1070,8 @@ function FaceKioskPage() {
                 </button>
                 <FaceEnrollmentPanel
                   staff={enrollStaff}
+                  canViewExistingPhoto={isAdmin || isOwner}
+                  canClear={isAdmin || isOwner}
                   onChanged={() => {
                     toast.success(`Face registered for ${enrollStaff.name} — ready to clock in!`);
                     setEnrollStaff(null);
