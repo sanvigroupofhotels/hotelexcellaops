@@ -733,7 +733,24 @@ function MenuMasterPage() {
 
         {/* Dish Table */}
         <div className="luxe-card rounded-xl overflow-hidden">
-          {itemsQ.isLoading ? (
+          {itemsQ.isError || kitchensQ.isError ? (
+            <div className="p-8 text-center space-y-3">
+              <div className="text-sm font-semibold text-destructive">Unable to load menu items</div>
+              <p className="text-xs text-muted-foreground">
+                Please check your internet connection and try again.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  void kitchensQ.refetch();
+                  void itemsQ.refetch();
+                }}
+                className="rounded-lg border border-gold/50 bg-gold-soft px-4 py-2 text-xs font-semibold text-gold hover:opacity-90"
+              >
+                Retry
+              </button>
+            </div>
+          ) : itemsQ.isLoading ? (
             <div className="p-10 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>
           ) : filteredItems.length === 0 ? (
             <div className="p-10 text-center space-y-2">
