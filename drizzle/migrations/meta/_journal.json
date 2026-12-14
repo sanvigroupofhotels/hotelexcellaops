@@ -505,6 +505,13 @@
       "when": 1797272015431,
       "tag": "0071_reception_kiosk_face_enrollment",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1797275074750,
+      "tag": "0072_hk_ops_modules",
+      "breakpoints": true
     }
   ]
 }

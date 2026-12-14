@@ -1430,6 +1430,7 @@ export type Database = {
           guest_impacted: boolean
           id: string
           issue_type: string | null
+          photo_paths: string[]
           priority: Database["public"]["Enums"]["complaint_priority"]
           property_id: string
           resolution_notes: string | null
@@ -1459,6 +1460,7 @@ export type Database = {
           guest_impacted?: boolean
           id?: string
           issue_type?: string | null
+          photo_paths?: string[]
           priority?: Database["public"]["Enums"]["complaint_priority"]
           property_id?: string
           resolution_notes?: string | null
@@ -1487,6 +1489,7 @@ export type Database = {
           guest_impacted?: boolean
           id?: string
           issue_type?: string | null
+          photo_paths?: string[]
           priority?: Database["public"]["Enums"]["complaint_priority"]
           property_id?: string
           resolution_notes?: string | null
@@ -2563,6 +2566,73 @@ export type Database = {
           },
         ]
       }
+      hk_restock_requests: {
+        Row: {
+          created_at: string
+          fulfilled_at: string | null
+          fulfilled_by_name: string | null
+          id: string
+          item_name: string
+          notes: string | null
+          priority: string
+          property_id: string
+          quantity: number
+          requested_by_name: string | null
+          requested_by_user_id: string | null
+          room_id: string | null
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          fulfilled_at?: string | null
+          fulfilled_by_name?: string | null
+          id?: string
+          item_name: string
+          notes?: string | null
+          priority?: string
+          property_id: string
+          quantity?: number
+          requested_by_name?: string | null
+          requested_by_user_id?: string | null
+          room_id?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          fulfilled_at?: string | null
+          fulfilled_by_name?: string | null
+          id?: string
+          item_name?: string
+          notes?: string | null
+          priority?: string
+          property_id?: string
+          quantity?: number
+          requested_by_name?: string | null
+          requested_by_user_id?: string | null
+          room_id?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "hk_restock_requests_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "hk_restock_requests_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       housekeeping_room_assignments: {
         Row: {
           assigned_at: string
@@ -2654,6 +2724,11 @@ export type Database = {
           created_at: string
           finished_at: string | null
           id: string
+          inspected_at: string | null
+          inspected_by_name: string | null
+          inspected_by_user_id: string | null
+          inspection_notes: string | null
+          inspection_status: string | null
           issues_snapshot: NonNullable<Json>
           linen_snapshot: NonNullable<Json>
           manual_reason: string | null
@@ -2679,6 +2754,11 @@ export type Database = {
           created_at?: string
           finished_at?: string | null
           id?: string
+          inspected_at?: string | null
+          inspected_by_name?: string | null
+          inspected_by_user_id?: string | null
+          inspection_notes?: string | null
+          inspection_status?: string | null
           issues_snapshot?: NonNullable<Json>
           linen_snapshot?: NonNullable<Json>
           manual_reason?: string | null
@@ -2703,6 +2783,11 @@ export type Database = {
           created_at?: string
           finished_at?: string | null
           id?: string
+          inspected_at?: string | null
+          inspected_by_name?: string | null
+          inspected_by_user_id?: string | null
+          inspection_notes?: string | null
+          inspection_status?: string | null
           issues_snapshot?: NonNullable<Json>
           linen_snapshot?: NonNullable<Json>
           manual_reason?: string | null
@@ -3624,6 +3709,89 @@ export type Database = {
           updated_at?: string
         }
         Relationships: []
+      }
+      lost_and_found_items: {
+        Row: {
+          booking_id: string | null
+          category: string
+          claimed_at: string | null
+          claimed_by_name: string | null
+          created_at: string
+          found_at: string
+          found_by_name: string | null
+          found_by_staff_id: string | null
+          found_location: string | null
+          id: string
+          item_description: string
+          notes: string | null
+          photo_path: string | null
+          property_id: string
+          room_id: string | null
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          booking_id?: string | null
+          category?: string
+          claimed_at?: string | null
+          claimed_by_name?: string | null
+          created_at?: string
+          found_at?: string
+          found_by_name?: string | null
+          found_by_staff_id?: string | null
+          found_location?: string | null
+          id?: string
+          item_description: string
+          notes?: string | null
+          photo_path?: string | null
+          property_id: string
+          room_id?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          booking_id?: string | null
+          category?: string
+          claimed_at?: string | null
+          claimed_by_name?: string | null
+          created_at?: string
+          found_at?: string
+          found_by_name?: string | null
+          found_by_staff_id?: string | null
+          found_location?: string | null
+          id?: string
+          item_description?: string
+          notes?: string | null
+          photo_path?: string | null
+          property_id?: string
+          room_id?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "lost_and_found_items_booking_id_fkey"
+            columns: ["booking_id"]
+            isOneToOne: false
+            referencedRelation: "bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "lost_and_found_items_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "lost_and_found_items_room_id_fkey"
+            columns: ["room_id"]
+            isOneToOne: false
+            referencedRelation: "rooms"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       master_data: {
         Row: {
