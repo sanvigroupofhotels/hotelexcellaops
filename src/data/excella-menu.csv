@@ -73,7 +73,7 @@ Sorter_by_Category,Type,Category,Name,Description,Price,ImageURL
 4,Veg,Biryanis,Avakai Biryani,Spicy veg biryani with avakai pickle flavor.,325,AvakaiBiryani.jpg
 4,Veg,Biryanis,Ulavacharu Biryani,Traditional veg biryani with ulavacharu.,325,UlavacharuBiryani.jpg
 4,Veg,Biryanis,Cashew Biryani,Biryani with cashew nut richness.,365,CashewBiryani.jpg
-4,Veg,Biryanis,Spl. Veg Biryani,Special biryani with paneer/mixed veg/mushroom.,375,
+4,Veg,Biryanis,Spl. Veg Biryani,Special biryani with paneer/mixed veg/mushroom.,375,SplVegBiryani.jpg
 5,NonVeg,Sea Food,Apollo Fish,Crispy fried fish tossed in tangy masala.,440,ApolloFish.jpg
 5,NonVeg,Sea Food,Loose Prawns,Simple fried prawns seasoned to perfection.,465,LoosePrawns.jpg
 5,NonVeg,Sea Food,Prawn Roast,Dry-roasted prawns coated in spicy masala.,465,PrawnsRoast.jpg
@@ -83,84 +83,84 @@ Sorter_by_Category,Type,Category,Name,Description,Price,ImageURL
 5,NonVeg,Sea Food,Chilly Garlic Prawn,Prawns tossed in zesty garlic-chili sauce.,440,ChillyGarlicPrawn.jpg
 5,NonVeg,Sea Food,Schezwan Prawn,Prawns cooked in fiery Schezwan sauce.,440,SchezwanPrawn.jpg
 5,Veg,Curries,Dal Fry,Yellow lentils tempered with spices.,220,DalFry.jpg
-5,Veg,Curries,Dal Thadka,Spicy tempered dal preparation.,230,
-5,Veg,Curries,Green Peas Masala,Green peas cooked in spiced gravy.,250,
-5,Veg,Curries,Kadai Veg,Vegetable curry cooked in kadai spices.,250,
-5,Veg,Curries,Mixed Veg Curry,Mixed vegetables cooked in curry sauce.,250,
-5,Veg,Curries,Veg Butter Masala,Rich buttery curry with mixed veggies.,250,
-5,Veg,Curries,Babycorn Masala,Babycorn cooked in flavorful masala.,270,
-5,Veg,Curries,Veg Chettinad,Chettinad-style spicy vegetable curry.,280,
-5,Veg,Curries,Veg Jaipoori,Traditional Jaipuri style vegetable curry.,280,
-5,Veg,Curries,Veg Kolhapuri,Fiery veg curry in Kolhapuri style.,280,
-5,Veg,Curries,Mushroom Masala,Spiced curry made with mushrooms.,285,
-5,Veg,Curries,Kadai Paneer,Paneer cooked in kadai style spices.,290,
-5,Veg,Curries,Mutter Paneer Masala,Green peas and paneer cooked in gravy.,290,
-5,Veg,Curries,Paneer Butter Masala,Classic rich butter gravy with paneer.,290,
-5,Veg,Curries,Methi Chaman,Paneer and greens cooked in spiced curry.,320,
-5,Veg,Curries,Paneer Chettinad,Chettinad style paneer curry.,320,
-5,Veg,Curries,Cashew Tomato Curry,Cashew and tomato-based curry.,350,
-5,Veg,Curries,Paneer Keema Masala,Paneer cooked like keema in spicy gravy.,350,
-5,Veg,Curries,Cashew Masala,Cashew nut curry in a spiced base.,375,
-5,Veg,Curries,Cashew Paneer,Paneer cooked with cashew-rich gravy.,375,
+5,Veg,Curries,Dal Thadka,Spicy tempered dal preparation.,230,DalThadka.jpg
+5,Veg,Curries,Green Peas Masala,Green peas cooked in spiced gravy.,250,GreenPeasMasala.jpg
+5,Veg,Curries,Kadai Veg,Vegetable curry cooked in kadai spices.,250,KadaiVeg.jpg
+5,Veg,Curries,Mixed Veg Curry,Mixed vegetables cooked in curry sauce.,250,MixedVegCurry.jpg
+5,Veg,Curries,Veg Butter Masala,Rich buttery curry with mixed veggies.,250,VegButterMasala.jpg
+5,Veg,Curries,Babycorn Masala,Babycorn cooked in flavorful masala.,270,BabycornMasala.jpg
+5,Veg,Curries,Veg Chettinad,Chettinad-style spicy vegetable curry.,280,VegChettinad.jpg
+5,Veg,Curries,Veg Jaipoori,Traditional Jaipuri style vegetable curry.,280,VegJaipoori.jpg
+5,Veg,Curries,Veg Kolhapuri,Fiery veg curry in Kolhapuri style.,280,VegKolhapuri.jpg
+5,Veg,Curries,Mushroom Masala,Spiced curry made with mushrooms.,285,MushroomMasala.jpg
+5,Veg,Curries,Kadai Paneer,Paneer cooked in kadai style spices.,290,KadaiPaneer.jpg
+5,Veg,Curries,Mutter Paneer Masala,Green peas and paneer cooked in gravy.,290,MutterPaneerMasala.jpg
+5,Veg,Curries,Paneer Butter Masala,Classic rich butter gravy with paneer.,290,PaneerButterMasala.jpg
+5,Veg,Curries,Methi Chaman,Paneer and greens cooked in spiced curry.,320,MethiChaman.jpg
+5,Veg,Curries,Paneer Chettinad,Chettinad style paneer curry.,320,PaneerChettinad.jpg
+5,Veg,Curries,Cashew Tomato Curry,Cashew and tomato-based curry.,350,CashewTomatoCurry.jpg
+5,Veg,Curries,Paneer Keema Masala,Paneer cooked like keema in spicy gravy.,350,PaneerKeemaMasala.jpg
+5,Veg,Curries,Cashew Masala,Cashew nut curry in a spiced base.,375,CashewMasala.jpg
+5,Veg,Curries,Cashew Paneer,Paneer cooked with cashew-rich gravy.,375,CashewPaneer.jpg
 6,NonVeg,Biryanis,Chi. Boneless Biryani,Fragrant biryani with tender boneless chicken.,350,ChickenBonelessBiryani.jpg
 6,NonVeg,Biryanis,Chi. Dum Biryani,Classic chicken dum biryani cooked on a slow flame.,315,ChickenDumBiryani.JPG
 6,NonVeg,Biryanis,Chi. Fry Biryani,Biryani served with crispy fried chicken pieces.,325,ChickenFryBiryani.jpg
 6,NonVeg,Biryanis,Chi. Mughlai Biryani,Rich chicken biryani infused with Mughlai spices.,375,ChickenMughalaiBiryani.jpg
 6,NonVeg,Biryanis,Tandoori Double Joint Biryani,Grand biryani topped with double tandoori joints.,550,TandooriDoubleJointBiryani.jpg
-6,NonVeg,Biryanis,Dum Rice,Slow-cooked dum style rice layered with spices.,215,
-6,NonVeg,Biryanis,Egg Biryani,Aromatic biryani layered with spiced eggs.,275,
-6,NonVeg,Biryanis,Chi. Avakai Biryani,Spicy chicken biryani with avakai pickle flavor.,400,
-6,NonVeg,Biryanis,Fish Biryani,Traditional biryani with seasoned fish.,400,
-6,NonVeg,Biryanis,Prawn Biryani,Flavorful biryani layered with marinated prawns.,400,
-6,NonVeg,Biryanis,Spl. Chicken Biryani,Special house-style chicken biryani.,400,
-6,NonVeg,Biryanis,Chi. Keema Biryani,Minced chicken biryani cooked with rich spices.,425,
-6,NonVeg,Biryanis,Chi. Tikka Biryani,Biryani topped with juicy chicken tikka.,425,
-6,NonVeg,Biryanis,Chi. Ulavacharu Biryani,Unique chicken biryani with ulavacharu gravy.,425,
-6,NonVeg,Biryanis,Fish Avakai Biryani,Fish biryani infused with avakai spice.,425,
-6,NonVeg,Biryanis,Gongura Chi. Biryani,Tangy chicken biryani with gongura leaves.,425,
-6,NonVeg,Biryanis,Prawn Avakai Biryani,Prawn biryani spiked with avakai flavors.,425,
-6,NonVeg,Biryanis,Tandoori Joint Biryani,Biryani loaded with smoky tandoori chicken joints.,425,
-6,NonVeg,Biryanis,Gongura Prawn Biryani,Prawn biryani flavored with gongura greens.,440,
-6,NonVeg,Biryanis,Kalmi Chicken Biryani,Biryani with succulent kalmi chicken pieces.,440,
-6,NonVeg,Biryanis,Prawn Mughlai Biryani,Royal-style prawn biryani with rich spices.,440,
-6,NonVeg,Biryanis,Mutton Fry Biryani,Biryani with spiced fried mutton pieces.,475,
-6,NonVeg,Biryanis,Gongura Mutton Biryani,Mutton biryani cooked with gongura gravy.,500,
-6,NonVeg,Biryanis,Mutton Mughlai Biryani,Rich Mughlai-style mutton biryani.,500,
-6,NonVeg,Biryanis,Mutton Ulavacharu Biryani,Mutton biryani blended with ulavacharu.,500,
-6,NonVeg,Biryanis,Mixed Mughlai Biryani,Assorted meats in a decadent Mughlai biryani.,525,
-6,Veg,Rices,Plain Rice,Steamed plain rice.,110,
-6,Veg,Rices,Steam Rice,Simple steamed rice.,120,
-6,Veg,Rices,Curd Rice,Cooling rice with yogurt.,180,
-6,Veg,Rices,Veg Fried Rice,Classic fried rice with vegetables.,300,
-6,Veg,Rices,Cashew Fried Rice,Rice tossed with cashew nuts.,350,
-6,Veg,Rices,Jeera Rice,Rice flavored with cumin seeds.,350,
-6,Veg,Rices,Sweet Corn Fried Rice,Fried rice with sweet corn.,350,
-6,Veg,Rices,Spl. Fried Rice,"Special fried rice with paneer, mushroom or babycorn.",360,
+6,NonVeg,Biryanis,Dum Rice,Slow-cooked dum style rice layered with spices.,215,DumRice.jpg
+6,NonVeg,Biryanis,Egg Biryani,Aromatic biryani layered with spiced eggs.,275,EggBiryani.jpg
+6,NonVeg,Biryanis,Chi. Avakai Biryani,Spicy chicken biryani with avakai pickle flavor.,400,ChiAvakaiBiryani.jpg
+6,NonVeg,Biryanis,Fish Biryani,Traditional biryani with seasoned fish.,400,FishBiryani.jpg
+6,NonVeg,Biryanis,Prawn Biryani,Flavorful biryani layered with marinated prawns.,400,PrawnBiryani.jpg
+6,NonVeg,Biryanis,Spl. Chicken Biryani,Special house-style chicken biryani.,400,SplChickenBiryani.jpg
+6,NonVeg,Biryanis,Chi. Keema Biryani,Minced chicken biryani cooked with rich spices.,425,ChiKeemaBiryani.jpg
+6,NonVeg,Biryanis,Chi. Tikka Biryani,Biryani topped with juicy chicken tikka.,425,ChiTikkaBiryani.jpg
+6,NonVeg,Biryanis,Chi. Ulavacharu Biryani,Unique chicken biryani with ulavacharu gravy.,425,ChiUlavacharuBiryani.jpg
+6,NonVeg,Biryanis,Fish Avakai Biryani,Fish biryani infused with avakai spice.,425,FishAvakaiBiryani.jpg
+6,NonVeg,Biryanis,Gongura Chi. Biryani,Tangy chicken biryani with gongura leaves.,425,GonguraChiBiryani.jpg
+6,NonVeg,Biryanis,Prawn Avakai Biryani,Prawn biryani spiked with avakai flavors.,425,PrawnAvakaiBiryani.jpg
+6,NonVeg,Biryanis,Tandoori Joint Biryani,Biryani loaded with smoky tandoori chicken joints.,425,TandooriJointBiryani.jpg
+6,NonVeg,Biryanis,Gongura Prawn Biryani,Prawn biryani flavored with gongura greens.,440,GonguraPrawnBiryani.jpg
+6,NonVeg,Biryanis,Kalmi Chicken Biryani,Biryani with succulent kalmi chicken pieces.,440,KalmiChickenBiryani.jpg
+6,NonVeg,Biryanis,Prawn Mughlai Biryani,Royal-style prawn biryani with rich spices.,440,PrawnMughlaiBiryani.jpg
+6,NonVeg,Biryanis,Mutton Fry Biryani,Biryani with spiced fried mutton pieces.,475,MuttonFryBiryani.jpg
+6,NonVeg,Biryanis,Gongura Mutton Biryani,Mutton biryani cooked with gongura gravy.,500,GonguraMuttonBiryani.jpg
+6,NonVeg,Biryanis,Mutton Mughlai Biryani,Rich Mughlai-style mutton biryani.,500,MuttonMughlaiBiryani.jpg
+6,NonVeg,Biryanis,Mutton Ulavacharu Biryani,Mutton biryani blended with ulavacharu.,500,MuttonUlavacharuBiryani.jpg
+6,NonVeg,Biryanis,Mixed Mughlai Biryani,Assorted meats in a decadent Mughlai biryani.,525,MixedMughlaiBiryani.jpg
+6,Veg,Rices,Plain Rice,Steamed plain rice.,110,PlainRice.jpg
+6,Veg,Rices,Steam Rice,Simple steamed rice.,120,SteamRice.jpg
+6,Veg,Rices,Curd Rice,Cooling rice with yogurt.,180,CurdRice.jpg
+6,Veg,Rices,Veg Fried Rice,Classic fried rice with vegetables.,300,VegFriedRice.jpg
+6,Veg,Rices,Cashew Fried Rice,Rice tossed with cashew nuts.,350,CashewFriedRice.jpg
+6,Veg,Rices,Jeera Rice,Rice flavored with cumin seeds.,350,JeeraRice.jpg
+6,Veg,Rices,Sweet Corn Fried Rice,Fried rice with sweet corn.,350,SweetCornFriedRice.jpg
+6,Veg,Rices,Spl. Fried Rice,"Special fried rice with paneer, mushroom or babycorn.",360,SplFriedRice.jpg
 7,NonVeg,Curries,Mutton Fry,Fried mutton pieces.,500,muttonfry.jpg
-7,NonVeg,Curries,Egg Bhurji,Scrambled eggs cooked with spices.,200,
-7,NonVeg,Curries,Egg Masala,Egg curry in spiced masala gravy.,225,
-7,NonVeg,Curries,Chicken Curry Bone,Traditional chicken curry with bone.,315,
-7,NonVeg,Curries,Chicken Curry B/L,Boneless chicken curry.,340,
-7,NonVeg,Curries,Chicken Fry Bone,Spiced chicken fry with bone.,340,
-7,NonVeg,Curries,Kadai Chicken,Chicken cooked with kadai spices.,340,
-7,NonVeg,Curries,Chicken Chettinad,Chettinad-style spicy chicken curry.,350,
-7,NonVeg,Curries,Chicken Fry Boneless,Boneless fried chicken curry.,375,
-7,NonVeg,Curries,Butter Chicken Curry,Classic butter chicken curry.,390,
-7,NonVeg,Curries,Chicken Moghalai Curry,Mughlai-style chicken curry.,390,
-7,NonVeg,Curries,Gongura Chicken Bone,Chicken curry cooked with gongura leaves.,390,
-7,NonVeg,Curries,Cashew Chicken Curry,Chicken curry with cashew-rich gravy.,400,
-7,NonVeg,Curries,Fish Curry Boneless,Boneless fish curry.,425,
-7,NonVeg,Curries,Fish Fry Boneless,Boneless fish fry.,425,
-7,NonVeg,Curries,Prawn Curry,Spicy prawn curry.,425,
-7,NonVeg,Curries,Mutton Curry,Classic mutton curry with spices.,440,
-7,NonVeg,Curries,Prawn Gongura Curry,Prawn curry cooked with gongura.,440,
-7,NonVeg,Curries,Prawn Moghali Curry,Mughlai-style prawn curry.,440,
-7,NonVeg,Curries,Mutton Gongura,Mutton curry cooked with gongura.,465,
-7,NonVeg,Curries,Mutton Moghali Curry,Rich Mughlai-style mutton curry.,465,
-7,NonVeg,Curries,Prawn Fry,Fried prawns with spices.,465,
-8,NonVeg,Rices,Egg Fried Rice,Stir-fried rice tossed with fluffy eggs.,265,
-8,NonVeg,Rices,Chicken Fried Rice,Wok-tossed rice with juicy chicken.,300,
-8,NonVeg,Rices,Prawn Fried Rice,Fried rice packed with prawns.,340,
-8,NonVeg,Rices,Spl. Chicken Fried Rice,Signature chicken fried rice with extra flavor.,365,
-8,NonVeg,Rices,Spl. Prawn Fried Rice,Special prawn fried rice with bold seasoning.,390,
-8,NonVeg,Rices,Mix. Non Veg Fried Rice,Combination fried rice with assorted meats.,435,
+7,NonVeg,Curries,Egg Bhurji,Scrambled eggs cooked with spices.,200,EggBhurji.jpg
+7,NonVeg,Curries,Egg Masala,Egg curry in spiced masala gravy.,225,EggMasala.jpg
+7,NonVeg,Curries,Chicken Curry Bone,Traditional chicken curry with bone.,315,ChickenCurryBone.jpg
+7,NonVeg,Curries,Chicken Curry B/L,Boneless chicken curry.,340,ChickenCurryBL.jpg
+7,NonVeg,Curries,Chicken Fry Bone,Spiced chicken fry with bone.,340,ChickenFryBone.jpg
+7,NonVeg,Curries,Kadai Chicken,Chicken cooked with kadai spices.,340,KadaiChicken.jpg
+7,NonVeg,Curries,Chicken Chettinad,Chettinad-style spicy chicken curry.,350,ChickenChettinad.jpg
+7,NonVeg,Curries,Chicken Fry Boneless,Boneless fried chicken curry.,375,ChickenFryBoneless.jpg
+7,NonVeg,Curries,Butter Chicken Curry,Classic butter chicken curry.,390,ButterChickenCurry.jpg
+7,NonVeg,Curries,Chicken Moghalai Curry,Mughlai-style chicken curry.,390,ChickenMoghalaiCurry.jpg
+7,NonVeg,Curries,Gongura Chicken Bone,Chicken curry cooked with gongura leaves.,390,GonguraChickenBone.jpg
+7,NonVeg,Curries,Cashew Chicken Curry,Chicken curry with cashew-rich gravy.,400,CashewChickenCurry.jpg
+7,NonVeg,Curries,Fish Curry Boneless,Boneless fish curry.,425,FishCurryBoneless.jpg
+7,NonVeg,Curries,Fish Fry Boneless,Boneless fish fry.,425,FishFryBoneless.jpg
+7,NonVeg,Curries,Prawn Curry,Spicy prawn curry.,425,PrawnCurry.jpg
+7,NonVeg,Curries,Mutton Curry,Classic mutton curry with spices.,440,MuttonCurry.jpg
+7,NonVeg,Curries,Prawn Gongura Curry,Prawn curry cooked with gongura.,440,PrawnGonguraCurry.jpg
+7,NonVeg,Curries,Prawn Moghali Curry,Mughlai-style prawn curry.,440,PrawnMoghaliCurry.jpg
+7,NonVeg,Curries,Mutton Gongura,Mutton curry cooked with gongura.,465,MuttonGongura.jpg
+7,NonVeg,Curries,Mutton Moghali Curry,Rich Mughlai-style mutton curry.,465,MuttonMoghaliCurry.jpg
+7,NonVeg,Curries,Prawn Fry,Fried prawns with spices.,465,PrawnFry.jpg
+8,NonVeg,Rices,Egg Fried Rice,Stir-fried rice tossed with fluffy eggs.,265,EggFriedRice.jpg
+8,NonVeg,Rices,Chicken Fried Rice,Wok-tossed rice with juicy chicken.,300,ChickenFriedRice.jpg
+8,NonVeg,Rices,Prawn Fried Rice,Fried rice packed with prawns.,340,PrawnFriedRice.jpg
+8,NonVeg,Rices,Spl. Chicken Fried Rice,Signature chicken fried rice with extra flavor.,365,SplChickenFriedRice.jpg
+8,NonVeg,Rices,Spl. Prawn Fried Rice,Special prawn fried rice with bold seasoning.,390,SplPrawnFriedRice.jpg
+8,NonVeg,Rices,Mix. Non Veg Fried Rice,Combination fried rice with assorted meats.,435,MixNonVegFriedRice.jpg
