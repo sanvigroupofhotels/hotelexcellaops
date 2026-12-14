@@ -11,6 +11,7 @@ export interface KioskGeofenceCheckInput {
  * for this staff member (`geofence_required === false`).
  */
 export function assertStaffKioskGeofence(input: KioskGeofenceCheckInput): void {
+  if (input.method === "manual") return;
   const needsGeofence = input.staffGeofenceRequired ?? true;
   if (!input.geoFenceEnabled || !needsGeofence) return;
 

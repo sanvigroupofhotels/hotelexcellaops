@@ -51,6 +51,7 @@ function HousekeepingPage() {
     queryKey: ["hk-tasks", businessDate, activePropertyId],
     queryFn: () => listTasksForDate(businessDate as string, undefined, activePropertyId),
     enabled: !!businessDate,
+    refetchInterval: 30_000,
   });
   const { data: rooms = [] } = useQuery({
     queryKey: ["rooms", "active", activePropertyId],
