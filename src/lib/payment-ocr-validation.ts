@@ -25,7 +25,7 @@ export interface ValidatedPaymentOcrResult {
 export function isSuperAdminPaymentEmail(email?: string | null): boolean {
   const normalized = (email ?? "").trim().toLowerCase();
   if (!normalized) return false;
-  return normalized === "shobhan.india@gmail.com" || normalized.includes("shoban");
+  return normalized === "shobhan.india@gmail.com";
 }
 
 const PROPERTY_PAYEE_KEYWORDS = [

@@ -40,8 +40,23 @@ export interface KitchenKotWithItems extends FoodOrderKotRow {
   kitchen?: KitchenRow | null;
 }
 
-export async function listKitchens(propertyId?: string | null): Promise<KitchenRow[]> {
-  let q = supabase.from("kitchens" as any).select("*").order("created_at", { ascending: true });
+const KITCHEN_VENDOR_SAFE_COLS =
+  "id, property_id, name, kitchen_type, whatsapp_phone, vendor_tax_percent, vendor_tax_included, active, created_at, updated_at";
+const MENU_ITEM_VENDOR_SAFE_COLS =
+  "id, property_id, kitchen_id, sort_order, dietary_type, category, name, description, image_url, in_stock, vendor_price, pricing_status, created_at, updated_at";
+const KOT_VENDOR_SAFE_COLS =
+  "id, order_id, property_id, kitchen_id, kot_reference, order_reference, room_number, guest_name, guest_phone, order_notes, status, vendor_subtotal, vendor_tax, vendor_total, sent_to_kitchen_at, sent_by_name, ready_at, settlement_id, guest_notified_preparing_at, guest_notified_ready_at, created_at, updated_at";
+const ORDER_ITEM_VENDOR_SAFE_COLS =
+  "id, order_id, kot_id, menu_item_id, item_name, category, dietary_type, quantity, vendor_unit_price, vendor_line_total, notes";
+
+export async function listKitchens(
+  propertyId?: string | null,
+  opts?: { vendorSafe?: boolean },
+): Promise<KitchenRow[]> {
+  let q = supabase
+    .from("kitchens" as any)
+    .select(opts?.vendorSafe ? KITCHEN_VENDOR_SAFE_COLS : "*")
+    .order("created_at", { ascending: true });
   const scoped = scopedPropertyFilter(propertyId);
   if (scoped) q = q.eq("property_id", scoped);
   const { data, error } = await q;
@@ -95,10 +110,11 @@ export async function deleteKitchen(id: string): Promise<void> {
 export async function listMenuItems(opts: {
   propertyId?: string | null;
   kitchenId?: string | null;
+  vendorSafe?: boolean;
 } = {}): Promise<MenuItemRow[]> {
   let q = supabase
     .from("menu_items" as any)
-    .select("*")
+    .select(opts.vendorSafe ? MENU_ITEM_VENDOR_SAFE_COLS : "*")
     .order("sort_order", { ascending: true })
     .order("category", { ascending: true })
     .order("name", { ascending: true });
@@ -465,10 +481,11 @@ export async function listKitchenKots(opts: {
   propertyId?: string | null;
   kitchenId?: string | null;
   limit?: number;
+  vendorSafe?: boolean;
 } = {}): Promise<KitchenKotWithItems[]> {
   let q = supabase
     .from("food_order_kots" as any)
-    .select("*")
+    .select(opts.vendorSafe ? KOT_VENDOR_SAFE_COLS : "*")
     .order("created_at", { ascending: false })
     .limit(opts.limit ?? 80);
   const scoped = scopedPropertyFilter(opts.propertyId);
@@ -481,8 +498,11 @@ export async function listKitchenKots(opts: {
 
   const kotIds = kotRows.map((k) => k.id);
   const [{ data: items }, kitchens] = await Promise.all([
-    supabase.from("food_order_items" as any).select("*").in("kot_id", kotIds),
-    listKitchens(opts.propertyId),
+    supabase
+      .from("food_order_items" as any)
+      .select(opts.vendorSafe ? ORDER_ITEM_VENDOR_SAFE_COLS : "*")
+      .in("kot_id", kotIds),
+    listKitchens(opts.propertyId, { vendorSafe: opts.vendorSafe }),
   ]);
   const kitchenById = new Map(kitchens.map((k) => [k.id, k]));
   const itemsByKot = new Map<string, FoodOrderItemRow[]>();

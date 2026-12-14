@@ -38,7 +38,8 @@ describe("Super Admin Audit Log Soft-Delete & Recycle Bin Controls", () => {
   it("recognizes only Shobhan Kumar emails and rejects regular admins/owners/staff", () => {
     expect(isAuditSuperAdminEmail("shobhan.india@gmail.com")).toBe(true);
     expect(isAuditSuperAdminEmail("SHOBHAN.INDIA@GMAIL.COM")).toBe(true);
-    expect(isAuditSuperAdminEmail("shoban.india@hotelexcella.in")).toBe(true);
+    expect(isAuditSuperAdminEmail("shoban.india@hotelexcella.in")).toBe(false);
+    expect(isAuditSuperAdminEmail("attacker+shoban@example.com")).toBe(false);
 
     expect(isAuditSuperAdminEmail("admin@hotelexcella.in")).toBe(false);
     expect(isAuditSuperAdminEmail("owner@hotelexcella.in")).toBe(false);

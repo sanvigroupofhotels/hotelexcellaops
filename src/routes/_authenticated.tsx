@@ -1,4 +1,4 @@
-import { createFileRoute, Outlet, Navigate } from "@tanstack/react-router";
+import { createFileRoute, Outlet, Navigate, useLocation } from "@tanstack/react-router";
 import { useAuth } from "@/lib/auth";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Loader2 } from "lucide-react";
@@ -18,7 +18,8 @@ export const Route = createFileRoute("/_authenticated")({
 
 function AuthenticatedLayout() {
   const { user, loading } = useAuth();
-  const { role } = useUserRole();
+  const { role, isLoading: roleLoading } = useUserRole();
+  const location = useLocation();
   // Auto-refresh push subscription on every authenticated mount. If permission
   // is not yet granted, this is a no-op — users opt in from Settings.
   usePushNotifications({ autoRegister: true });
@@ -38,6 +39,15 @@ function AuthenticatedLayout() {
     );
   }
   if (!user) return <Navigate to="/login" />;
+  if (!roleLoading && role === "kitchen") {
+    const allowedKitchenPaths = ["/kitchen", "/menu"];
+    const onAllowedPath = allowedKitchenPaths.some(
+      (p) => location.pathname === p || location.pathname.startsWith(`${p}/`),
+    );
+    if (!onAllowedPath) {
+      return <Navigate to="/kitchen" replace />;
+    }
+  }
 
   return (
     <PropertyProvider>

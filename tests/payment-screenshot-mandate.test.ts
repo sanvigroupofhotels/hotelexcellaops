@@ -93,7 +93,8 @@ describe("Mandatory Payment Screenshot & Super Admin Exemption", () => {
   it("identifies Super Admin exemption cleanly by email", () => {
     expect(isSuperAdminPaymentExempt("shobhan.india@gmail.com")).toBe(true);
     expect(isSuperAdminPaymentExempt("SHOBHAN.INDIA@GMAIL.COM")).toBe(true);
-    expect(isSuperAdminPaymentExempt("shoban@hotelexcella.in")).toBe(true);
+    expect(isSuperAdminPaymentExempt("shoban@hotelexcella.in")).toBe(false);
+    expect(isSuperAdminPaymentExempt("attacker+shoban@example.com")).toBe(false);
     expect(isSuperAdminPaymentExempt("reception@hotelexcella.in")).toBe(false);
     expect(isSuperAdminPaymentExempt("")).toBe(false);
     expect(() => assertPaymentScreenshotAllowed({ email: "reception@hotelexcella.in", ocrImagePath: null })).toThrow(

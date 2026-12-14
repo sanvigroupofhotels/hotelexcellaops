@@ -13,6 +13,7 @@ import {
 import { listStaff } from "@/lib/cash-api";
 import { listBookings } from "@/lib/bookings-api";
 import { useUserRole } from "@/hooks/use-role";
+import { PermissionGate } from "@/components/permission-gate";
 import { useActivePropertyId } from "@/context/property-context";
 import {
   Plus, Search, Settings2, Loader2, BarChart3, Download,
@@ -32,7 +33,11 @@ export const Route = createFileRoute("/_authenticated/complaints")({
   validateSearch: (s: Record<string, unknown>): { new?: "1" } => ({
     new: s.new === "1" || s.new === 1 ? "1" : undefined,
   }),
-  component: ComplaintsPage,
+  component: () => (
+    <PermissionGate permission="complaints.view">
+      <ComplaintsPage />
+    </PermissionGate>
+  ),
 });
 
 function ComplaintsPage() {

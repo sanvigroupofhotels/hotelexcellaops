@@ -3,7 +3,7 @@ export type AuditSoftDeleteTarget = "activity_log" | "booking_activities" | "boo
 export function isAuditSuperAdminEmail(email?: string | null): boolean {
   const normalized = (email ?? "").trim().toLowerCase();
   if (!normalized) return false;
-  return normalized === "shobhan.india@gmail.com" || normalized.includes("shoban");
+  return normalized === "shobhan.india@gmail.com";
 }
 
 export function assertSuperAdmin(user: { id?: string | null; email?: string | null } | null | undefined): asserts user is { id: string; email: string } {

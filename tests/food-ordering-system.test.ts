@@ -264,7 +264,8 @@ describe("Kitchen Role Security, Isolation & Migration 0044 Invariants", () => {
     const layoutSrc = readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated.tsx"), "utf8");
     const sidebarSrc = readFileSync(path.join(REPO_ROOT, "src/components/app-sidebar.tsx"), "utf8");
 
-    expect(indexSrc).toContain('if (!roleLoading && isKitchen) return <Navigate to="/kitchen" />');
+    expect(indexSrc).toContain('if (isKitchen) return <Navigate to="/kitchen" replace />');
+    expect(indexSrc).toContain("function HomePageGate()");
     expect(layoutSrc).toContain('role !== "kitchen"');
     expect(sidebarSrc).toContain("if (isKitchen)");
     expect(sidebarSrc).toContain('to: "/kitchen"');
