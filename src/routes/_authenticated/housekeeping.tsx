@@ -6,9 +6,9 @@
  * here after login. Design refs: §5.1, §5.2, §5.3.
  */
 import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Loader2, ChevronRight, Brush, Sparkles, ArrowLeft, Plus, X, History as HistoryIcon } from "lucide-react";
+import { Loader2, ChevronRight, Brush, Sparkles, ArrowLeft, Plus, X, History as HistoryIcon, Camera, CheckCircle2, RotateCcw, WifiOff } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { getBusinessDate } from "@/lib/night-audit-api";
@@ -26,6 +26,14 @@ import { NumField } from "@/components/num-field";
 import { useHkTaskDraftAutoSave, loadHkDraft, clearHkDraft } from "@/hooks/use-hk-task-draft";
 import { cn } from "@/lib/utils";
 import { FloatingFaceKioskButton } from "@/components/floating-face-kiosk-button";
+import { LostAndFoundPanel, RestockRequestsPanel } from "@/components/housekeeping/hk-ops-panels";
+import { inspectHousekeepingTask, uploadHkPhoto } from "@/lib/hk-ops-api";
+import {
+  enqueueOfflineTaskCompletion,
+  flushOfflineTaskQueue,
+  isLikelyNetworkError,
+  readOfflineTaskQueue,
+} from "@/lib/hk-offline-queue";
 
 export const Route = createFileRoute("/_authenticated/housekeeping")({
   component: GatedHousekeepingPage,
@@ -61,7 +69,37 @@ function HousekeepingPage() {
 
   const [openTaskId, setOpenTaskId] = useState<string | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState<"tasks" | "lost-found" | "restock">("tasks");
+  const [queuedCount, setQueuedCount] = useState(() => readOfflineTaskQueue().length);
+  const [syncingQueue, setSyncingQueue] = useState(false);
   const openTask = tasks.find((t) => t.id === openTaskId) ?? null;
+
+  const syncOfflineQueue = async () => {
+    setSyncingQueue(true);
+    try {
+      const res = await flushOfflineTaskQueue((tid, payload) => completeTask(tid, payload));
+      setQueuedCount(res.remaining.length);
+      if (res.synced > 0) {
+        toast.success(`Synced ${res.synced} offline completion(s)`);
+        qc.invalidateQueries({ queryKey: ["hk-tasks"] });
+        qc.invalidateQueries({ queryKey: ["rooms"] });
+      }
+      if (res.failed > 0) {
+        toast.error(`${res.failed} completion(s) still waiting to sync`);
+      }
+    } finally {
+      setSyncingQueue(false);
+    }
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOnline = () => {
+      if (readOfflineTaskQueue().length > 0) void syncOfflineQueue();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { selected: workingAs, candidates: waCandidates, setSelectedId } = useHkWorkingAs();
   const me = useCurrentStaff();
@@ -90,9 +128,25 @@ function HousekeepingPage() {
 
   const openAll = tasks.filter((t) => t.state === "open" || t.state === "in_progress");
   const done = tasks.filter((t) => t.state === "done" || t.state === "skipped");
+  const completedTasks = tasks.filter((t) => t.state === "done");
   const open = openAll.filter(roomMatches).sort(byRoomNumber);
   const checkouts = open.filter((t) => t.type === "checkout_clean");
   const services = open.filter((t) => t.type === "continue_service");
+
+  const inspectMut = useMutation({
+    mutationFn: ({ taskId, status }: { taskId: string; status: "approved" | "reclean_needed" }) =>
+      inspectHousekeepingTask({
+        taskId,
+        status,
+        inspectorId: me.id ?? "",
+        inspectorName: me.name || me.firstName || "Supervisor",
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["hk-tasks"] });
+      toast.success("Inspection status saved");
+    },
+    onError: (e: any) => toast.error(e?.message || "Could not update inspection"),
+  });
   const total = tasks.filter((t) => t.state !== "skipped" || t.skipped_reason !== "superseded_by_checkout").length;
 
   const startMut = useMutation({
@@ -195,7 +249,28 @@ function HousekeepingPage() {
             selectedId={workingAs?.id ?? null}
             onSelect={setSelectedId}
           />
-          {openAll.length > 4 && (
+          <div className="mt-3 flex gap-1.5">
+            {([
+              { id: "tasks", label: "Tasks" },
+              { id: "lost-found", label: "Lost & Found" },
+              { id: "restock", label: "Restock" },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  "px-3 py-1.5 rounded-full text-xs font-medium border transition",
+                  activeTab === tab.id
+                    ? "border-gold bg-gold-soft text-gold"
+                    : "border-border text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          {activeTab === "tasks" && openAll.length > 4 && (
             <div className="mt-2 relative">
               <input
                 type="search"
@@ -219,6 +294,41 @@ function HousekeepingPage() {
       </div>
 
       <div className="px-4 py-6 max-w-2xl mx-auto space-y-6">
+        {queuedCount > 0 && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
+              <WifiOff className="h-4 w-4 shrink-0" />
+              <span>{queuedCount} completed task(s) queued offline — waiting to sync.</span>
+            </div>
+            <button
+              type="button"
+              disabled={syncingQueue}
+              onClick={() => void syncOfflineQueue()}
+              className="shrink-0 rounded-md border border-amber-500/50 bg-background/80 px-2.5 py-1 text-[11px] font-semibold hover:bg-background disabled:opacity-50"
+            >
+              {syncingQueue ? "Syncing…" : "Sync Now"}
+            </button>
+          </div>
+        )}
+
+        {activeTab === "lost-found" ? (
+          <LostAndFoundPanel
+            propertyId={activePropertyId}
+            rooms={rooms as any[]}
+            staffId={workingAs?.id ?? me.id ?? null}
+            staffName={workingAs?.name ?? me.name ?? me.firstName ?? null}
+            canManageStatus={canCreateManual}
+          />
+        ) : activeTab === "restock" ? (
+          <RestockRequestsPanel
+            propertyId={activePropertyId}
+            rooms={rooms as any[]}
+            userId={me.id ?? null}
+            staffName={workingAs?.name ?? me.name ?? me.firstName ?? null}
+            canManageStatus={canCreateManual}
+          />
+        ) : (
+        <>
         {tLoading && (
           <div className="p-16 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>
         )}
@@ -259,6 +369,61 @@ function HousekeepingPage() {
           ))}
           {services.length === 0 && <EmptyMini>No service rooms in the queue.</EmptyMini>}
         </Section>
+
+        {completedTasks.length > 0 && (
+          <Section title="Completed Today" count={completedTasks.length} icon={<CheckCircle2 className="h-4 w-4 text-emerald-500" />}>
+            {completedTasks.map((t) => {
+              const room = roomById.get(t.room_id);
+              return (
+                <div key={t.id} className="luxe-card rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium">
+                      {room?.room_number ?? "?"} · {room?.room_type ?? ""}
+                    </div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Cleaned by {t.performed_by_name ?? "Staff"}
+                      {t.inspected_by_name ? ` · Checked by ${t.inspected_by_name}` : ""}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {t.inspection_status === "approved" && (
+                      <span className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        Approved
+                      </span>
+                    )}
+                    {t.inspection_status === "reclean_needed" && (
+                      <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                        Reclean Needed
+                      </span>
+                    )}
+                    {canCreateManual && t.inspection_status !== "approved" && (
+                      <button
+                        type="button"
+                        disabled={inspectMut.isPending}
+                        onClick={() => inspectMut.mutate({ taskId: t.id, status: "approved" })}
+                        className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-700 dark:text-emerald-300 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-3 w-3" /> Approve
+                      </button>
+                    )}
+                    {canCreateManual && t.inspection_status !== "reclean_needed" && (
+                      <button
+                        type="button"
+                        disabled={inspectMut.isPending}
+                        onClick={() => inspectMut.mutate({ taskId: t.id, status: "reclean_needed" })}
+                        className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[10px] text-muted-foreground hover:text-amber-600 disabled:opacity-50"
+                      >
+                        <RotateCcw className="h-3 w-3" /> Reclean
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </Section>
+        )}
+        </>
+        )}
       </div>
       {manualOpen && (
         <ManualTaskDialog
@@ -427,6 +592,10 @@ function TaskScreen({ task, room, onClose, workingAs, candidates, onSelectPerfor
   me: { id: string; name: string };
 }) {
   const qc = useQueryClient();
+  const activePropertyId = useActivePropertyId();
+  const [issuePhotoPaths, setIssuePhotoPaths] = useState<string[]>([]);
+  const [uploadingIssuePhoto, setUploadingIssuePhoto] = useState(false);
+  const issuePhotoRef = useRef<HTMLInputElement | null>(null);
   const { data: consumables = [] } = useQuery({
     queryKey: ["hk-consumables", room?.property_id ?? null],
     queryFn: async () => {
@@ -496,21 +665,38 @@ function TaskScreen({ task, room, onClose, workingAs, candidates, onSelectPerfor
                 label_at_time: it?.label ?? "",
                 note: v.note,
                 default_complaint_category_id: it?.default_complaint_category_id ?? null,
+                photo_paths: issuePhotoPaths,
               };
             });
-      await completeTask(task.id, {
+      const payload = {
         consumables: consLines,
         linen: linenLines,
         issues: issueLines,
         remarks,
         performer: workingAs,
         recorder:  me,
-      });
-      toast.success(isCheckout ? "Cleaning complete" : "Service complete");
-      clearHkDraft(me.id, workingAs?.id ?? null, task.id);
-      qc.invalidateQueries({ queryKey: ["hk-tasks"] });
-      qc.invalidateQueries({ queryKey: ["rooms"] });
-      onClose();
+      };
+      try {
+        await completeTask(task.id, payload);
+        toast.success(isCheckout ? "Cleaning complete" : "Service complete");
+        clearHkDraft(me.id, workingAs?.id ?? null, task.id);
+        qc.invalidateQueries({ queryKey: ["hk-tasks"] });
+        qc.invalidateQueries({ queryKey: ["rooms"] });
+        onClose();
+      } catch (e: any) {
+        if (isLikelyNetworkError(e)) {
+          enqueueOfflineTaskCompletion({
+            taskId: task.id,
+            roomLabel: room?.room_number ?? "Room",
+            payload,
+          });
+          clearHkDraft(me.id, workingAs?.id ?? null, task.id);
+          toast.info("Saved offline — will sync automatically when Wi-Fi returns");
+          onClose();
+          return;
+        }
+        throw e;
+      }
     } catch (e: any) {
       toast.error(e.message);
     } finally {
@@ -636,12 +822,52 @@ function TaskScreen({ task, room, onClose, workingAs, candidates, onSelectPerfor
                     value={sel.note}
                     onChange={(e) => setIssueSel((s) => ({ ...s, [it.id]: { on: sel.on, note: e.target.value } }))}
                     placeholder="Short note (optional)"
-                    className="w-full ml-6 bg-input/60 border border-border rounded-md px-2 py-1 text-xs"
+                    className="w-full ml-6 bg-input/60 border border-border rounded-md px-2 py-1 text-base md:text-xs"
                   />
                 )}
               </div>
             );
           })}
+          {!noIssue && (
+            <div className="pt-2 border-t border-border/50 flex flex-wrap items-center gap-2">
+              <input
+                ref={issuePhotoRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  setUploadingIssuePhoto(true);
+                  try {
+                    const p = await uploadHkPhoto({ propertyId: activePropertyId, folder: "issues", file });
+                    setIssuePhotoPaths((prev) => [...prev, p]);
+                    toast.success("Issue photo attached");
+                  } catch (err: any) {
+                    toast.error(err?.message || "Photo upload failed");
+                  } finally {
+                    setUploadingIssuePhoto(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                disabled={uploadingIssuePhoto}
+                onClick={() => issuePhotoRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs hover:bg-muted disabled:opacity-50"
+              >
+                {uploadingIssuePhoto ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5 text-gold" />}
+                Attach Issue Photo
+              </button>
+              {issuePhotoPaths.length > 0 && (
+                <span className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                  {issuePhotoPaths.length} photo(s) attached
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         <BlockTitle n={4}>Remarks (optional)</BlockTitle>

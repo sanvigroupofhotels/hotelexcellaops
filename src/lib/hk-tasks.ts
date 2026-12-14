@@ -49,13 +49,18 @@ export interface HkTaskRow {
   linen_snapshot: any;
   issues_snapshot: any;
   correlation_id: string | null;
+  inspected_by_user_id?: string | null;
+  inspected_by_name?: string | null;
+  inspected_at?: string | null;
+  inspection_status?: "approved" | "reclean_needed" | null;
+  inspection_notes?: string | null;
   created_at: string;
   updated_at: string;
 }
 
 export interface ConsumableLine { inventory_item_id: string; name_at_time: string; qty: number; }
 export interface LinenLine       { linen_type_id: string; name_at_time: string; qty: number; }
-export interface IssueLine       { issue_type_id: string; label_at_time: string; note?: string | null; default_complaint_category_id?: string | null; }
+export interface IssueLine       { issue_type_id: string; label_at_time: string; note?: string | null; default_complaint_category_id?: string | null; photo_paths?: string[]; }
 
 export interface CompleteTaskPayload {
   consumables: ConsumableLine[];
@@ -326,6 +331,7 @@ export async function completeTask(taskId: string, payload: CompleteTaskPayload)
     label_at_time: i.label_at_time,
     note: (i.note ?? "").trim() || null,
     default_complaint_category_id: i.default_complaint_category_id ?? null,
+    photo_paths: Array.isArray(i.photo_paths) ? i.photo_paths : [],
   }));
 
   // ── 1. Optimistic lock: flip state to done in a single UPDATE.
@@ -443,7 +449,7 @@ export async function completeTask(taskId: string, payload: CompleteTaskPayload)
 
 async function filePotentialComplaints(input: {
   task: HkTaskRow;
-  issues: Array<{ issue_type_id: string; label_at_time: string; note: string | null; default_complaint_category_id: string | null }>;
+  issues: Array<{ issue_type_id: string; label_at_time: string; note: string | null; default_complaint_category_id: string | null; photo_paths?: string[] }>;
   recorder: { id: string; name: string };
   correlation_id: string;
 }) {
@@ -482,6 +488,7 @@ async function filePotentialComplaints(input: {
         entered_by_name: input.recorder.name,
         description: `${issue.label_at_time}${issue.note ? " — " + issue.note : ""}`,
         issue_type: "Housekeeping",
+        ...(issue.photo_paths && issue.photo_paths.length > 0 ? { photo_paths: issue.photo_paths } : {}),
       });
     } catch (e: any) {
       void logActivity({

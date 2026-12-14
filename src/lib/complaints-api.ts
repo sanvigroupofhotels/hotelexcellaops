@@ -69,6 +69,7 @@ export interface ComplaintInput {
   guest_impacted?: boolean;
   resolution_notes?: string | null;
   property_id?: string | null;
+  photo_paths?: string[];
 }
 
 // ---------- Categories ----------
