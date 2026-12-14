@@ -248,8 +248,13 @@ function HousekeepingPage() {
               room={roomById.get(t.room_id)}
               actionLabel={t.state === "in_progress" ? "Continue" : "Start Service"}
               onAction={() => t.state === "in_progress" ? setOpenTaskId(t.id) : startMut.mutate(t.id)}
-              busy={startMut.isPending}
-              onSkip={(reason) => skipMut.mutate({ task: t, reason })}
+              busy={startMut.isPending || skipMut.isPending}
+              onSkip={(reason) => {
+                const label = reason === "dnd" ? "Do Not Disturb" : "Service Not Required";
+                const roomLabel = rooms.find((r: any) => r.id === t.room_id)?.room_number ?? "this room";
+                if (typeof window !== "undefined" && !window.confirm(`Mark Room ${roomLabel} as "${label}"?`)) return;
+                skipMut.mutate({ task: t, reason });
+              }}
             />
           ))}
           {services.length === 0 && <EmptyMini>No service rooms in the queue.</EmptyMini>}
@@ -389,14 +394,18 @@ function TaskCard({ task, room, actionLabel, onAction, busy, onSkip }: {
       {onSkip && task.state !== "in_progress" && (
         <div className="border-t border-border/60 flex text-[11px]">
           <button
+            type="button"
+            disabled={busy}
             onClick={(e) => { e.stopPropagation(); onSkip("not_required"); }}
-            className="flex-1 py-2 text-muted-foreground hover:text-foreground border-r border-border/60"
+            className="flex-1 py-2 text-muted-foreground hover:text-foreground border-r border-border/60 disabled:opacity-50"
           >
             Service Not Required
           </button>
           <button
+            type="button"
+            disabled={busy}
             onClick={(e) => { e.stopPropagation(); onSkip("dnd"); }}
-            className="flex-1 py-2 text-muted-foreground hover:text-foreground"
+            className="flex-1 py-2 text-muted-foreground hover:text-foreground disabled:opacity-50"
           >
             Do Not Disturb
           </button>
