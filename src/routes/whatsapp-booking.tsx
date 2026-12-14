@@ -297,7 +297,15 @@ function WhatsAppBooking() {
     property_id: propertyId,
     notes: `[${hotelName}] Unsubmitted WhatsApp quote request. ${timingLabels.checkIn}; ${timingLabels.checkOut}${extrasNote}`,
   }) : null;
-  const showPrice = canShowWhatsAppPrice(phone, roomsReq) && !!leadPayload && capturedPayload === leadPayload;
+  const showPrice = canShowWhatsAppPrice(phone, roomsReq);
+  const focusError = (msg: string) => {
+    setError(msg);
+    if (typeof document !== "undefined") {
+      window.setTimeout(() => {
+        document.querySelector('[role="alert"]')?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 30);
+    }
+  };
 
   useEffect(() => {
     setCounts({});
@@ -332,12 +340,12 @@ function WhatsAppBooking() {
   async function submit() {
     setError("");
     const digits = phone.replace(/\D/g, "");
-    if (!receptionWa) return setError(`WhatsApp booking contact is not configured yet for ${hotelName}.`);
-    if (name.trim().length < 2) return setError("Please enter your name.");
-    if (!canShowWhatsAppPrice(phone, roomsReq) && roomsReq > 0) return setError("Please enter a valid mobile number.");
-    if (checkOut <= checkIn) return setError("Check-out must be after check-in.");
-    if (roomsReq < 1) return setError("Please select at least one room.");
-    if (!estimate || loading) return setError(selectionError || "Please wait for room availability.");
+    if (!receptionWa) return focusError(`WhatsApp booking contact is not configured yet for ${hotelName}.`);
+    if (name.trim().length < 2) return focusError("Please enter your name.");
+    if (!canShowWhatsAppPrice(phone, roomsReq) && roomsReq > 0) return focusError("Please enter a valid mobile number.");
+    if (checkOut <= checkIn) return focusError("Check-out must be after check-in.");
+    if (roomsReq < 1) return focusError("Please select at least one room.");
+    if (!estimate || loading) return focusError(selectionError || "Please wait for room availability.");
     const intl = normalizeOrThrow(phone);
     const label = estimate.summary;
     setBusy(true);
