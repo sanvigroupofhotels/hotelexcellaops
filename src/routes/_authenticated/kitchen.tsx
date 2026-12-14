@@ -140,6 +140,20 @@ function KitchenQueuePage() {
   const [rejectTarget, setRejectTarget] = useState<KitchenKotWithItems | null>(null);
   const [rejectReason, setRejectReason] = useState("");
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [isOffline, setIsOffline] = useState(
+    () => typeof navigator !== "undefined" && navigator.onLine === false,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const goOnline = () => setIsOffline(false);
+    const goOffline = () => setIsOffline(true);
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => {
+      window.removeEventListener("online", goOnline);
+      window.removeEventListener("offline", goOffline);
+    };
+  }, []);
   const getGuestWaLink = useServerFn(getKotGuestWhatsAppLinkFn);
   const adjustKotItems = useServerFn(adjustKotItemsFn);
   const rejectKot = useServerFn(rejectKotOutOfStockFn);
@@ -318,6 +332,11 @@ function KitchenQueuePage() {
       <Topbar title="Kitchen Queue" subtitle="Live KOT Tickets & Preparation Console" />
 
       <div className="max-w-6xl mx-auto px-4 md:px-6 pt-5 space-y-5">
+        {isOffline && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+            You appear to be offline — live KOT updates will resume automatically when the connection returns.
+          </div>
+        )}
         {!roleLoading && isKitchen && !kitchenIdLoading && !assignedKitchenId && (
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-5 text-sm text-foreground">
             <div className="font-semibold">Kitchen account not linked yet</div>
@@ -507,6 +526,23 @@ function KitchenQueuePage() {
                 </div>
               </div>
             )}
+          </div>
+        ) : kotsQ.isError || kitchensQ.isError ? (
+          <div className="luxe-card rounded-xl border border-destructive/40 bg-destructive/5 p-8 text-center space-y-3">
+            <div className="font-display text-lg text-destructive">Unable to load KOT queue</div>
+            <p className="text-xs text-muted-foreground">
+              Check your internet connection and retry so you do not miss incoming room orders.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                void kitchensQ.refetch();
+                void kotsQ.refetch();
+              }}
+              className="rounded-lg border border-gold/50 bg-gold-soft px-4 py-2 text-xs font-semibold text-gold hover:opacity-90"
+            >
+              Retry
+            </button>
           </div>
         ) : kotsQ.isLoading ? (
           <div className="luxe-card rounded-xl p-12 flex justify-center">
