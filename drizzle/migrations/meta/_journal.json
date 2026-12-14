@@ -491,6 +491,13 @@
       "when": 1797143228504,
       "tag": "0069_safe_super_admin_profile_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "7",
+      "when": 1797270579056,
+      "tag": "0070_batch_a_security_rls_hardening",
+      "breakpoints": true
     }
   ]
 }
