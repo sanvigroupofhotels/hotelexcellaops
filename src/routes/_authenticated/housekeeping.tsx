@@ -20,6 +20,7 @@ import { listTasksForDate, startTask, completeTask, skipTask, createManualTask, 
 import { useHkWorkingAs } from "@/hooks/use-hk-working-as";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { useUserRole } from "@/hooks/use-role";
+import { usePermissions } from "@/hooks/use-permissions";
 import { useActivePropertyId } from "@/context/property-context";
 import { NumField } from "@/components/num-field";
 import { useHkTaskDraftAutoSave, loadHkDraft, clearHkDraft } from "@/hooks/use-hk-task-draft";
@@ -39,9 +40,10 @@ function GatedHousekeepingPage() {
 function HousekeepingPage() {
   const qc = useQueryClient();
   const activePropertyId = useActivePropertyId();
+  const { has } = usePermissions();
   const { data: businessDate } = useQuery({
-    queryKey: ["business-date"],
-    queryFn: () => getBusinessDate(),
+    queryKey: ["business-date", activePropertyId],
+    queryFn: () => getBusinessDate(undefined, activePropertyId),
     staleTime: 30_000,
   });
 
@@ -159,14 +161,16 @@ function HousekeepingPage() {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <Link
-                to="/reporting/housekeeping"
-                className="px-2.5 py-1.5 rounded-md border border-border text-muted-foreground text-[11px] flex items-center gap-1 hover:text-foreground hover:border-gold/40"
-                aria-label="Work History"
-                title="Work History"
-              >
-                <HistoryIcon className="h-3.5 w-3.5" /> History
-              </Link>
+              {has("reporting.housekeeping.view") && (
+                <Link
+                  to="/reporting/housekeeping"
+                  className="px-2.5 py-1.5 rounded-md border border-border text-muted-foreground text-[11px] flex items-center gap-1 hover:text-foreground hover:border-gold/40"
+                  aria-label="Work History"
+                  title="Work History"
+                >
+                  <HistoryIcon className="h-3.5 w-3.5" /> History
+                </Link>
+              )}
               {canCreateManual && (
                 <button
                   onClick={() => setManualOpen(true)}

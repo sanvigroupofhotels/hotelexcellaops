@@ -317,9 +317,10 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
     );
   }
 
-  // Housekeeping role: sidebar shows "Today's Tasks" + "My HR" self-service (if granted).
+  // Housekeeping role: sidebar shows "Today's Tasks" + "Laundry" (if granted) + "My HR" self-service (if granted).
   if (isHousekeeping) {
     const active = pathname === "/housekeeping" || pathname.startsWith("/housekeeping/");
+    const laundryActive = pathname === "/laundry" || pathname.startsWith("/laundry/");
     const myHrActive = pathname === "/my-hr" || pathname.startsWith("/my-hr/");
     return (
       <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
@@ -338,6 +339,23 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
           <ListChecks className={cn("relative h-4 w-4 shrink-0", active && "text-gold")} />
           <span className="relative flex-1">Today's Tasks</span>
         </Link>
+        {(has("laundry.view") || has("laundry.manage")) && (
+          <Link
+            to="/laundry"
+            onClick={onNavigate}
+            className={cn(
+              "relative flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-all duration-200",
+              laundryActive ? "text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent/60",
+            )}
+          >
+            {laundryActive && (
+              <motion.div layoutId="sidebar-active" className="absolute inset-0 rounded-md bg-gold-soft border border-gold/30"
+                transition={{ type: "spring", stiffness: 380, damping: 30 }} />
+            )}
+            <Layers className={cn("relative h-4 w-4 shrink-0", laundryActive && "text-gold")} />
+            <span className="relative flex-1">Laundry</span>
+          </Link>
+        )}
         {has("staff.self_service") && (
           <Link
             to="/my-hr"
@@ -501,11 +519,8 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col">
-      <div className="px-4 py-6 flex items-center justify-between gap-2">
+      <div className="px-4 py-6 pr-12 flex items-center justify-between gap-2">
         <BrandHeader />
-        <div className="md:hidden">
-          <UserMenu />
-        </div>
       </div>
       <div className="px-4 pb-4">
         <PropertySwitcher />
