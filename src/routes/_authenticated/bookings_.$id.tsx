@@ -697,7 +697,7 @@ function BookingDetail() {
   return (
     <>
       <Topbar title="Booking" hideOnMobile subtitle={b.booking_reference} />
-      <div className="md:hidden sticky top-0 z-30 flex items-center gap-2 bg-background/90 backdrop-blur border-b border-border px-3 py-2 print:hidden">
+      <div className="md:hidden sticky top-[61px] z-20 flex items-center gap-2 bg-background/90 backdrop-blur border-b border-border px-3 py-2 print:hidden">
         <div className="min-w-0 flex-1">
           <div className="font-display text-sm truncate">{b.guest_name}</div>
           <div className="text-[11px] text-muted-foreground truncate">{b.booking_reference} · {b.status}</div>

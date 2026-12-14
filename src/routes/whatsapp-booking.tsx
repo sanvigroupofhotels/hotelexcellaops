@@ -853,7 +853,7 @@ function WhatsAppBooking() {
           {estimate && showPrice && (
             <div className="flex items-center justify-between text-xs font-semibold text-[#111111]">
               <span>Published rate (incl. GST)</span>
-              <span className="text-sm tabular-nums">{fmtINR(estimate.pricing.total)}</span>
+              <span className="text-sm tabular-nums">{fmtINR(estimate.pricing.grandTotal)}</span>
             </div>
           )}
           <Button
