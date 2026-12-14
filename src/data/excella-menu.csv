@@ -20,7 +20,7 @@ Sorter_by_Category,Type,Category,Name,Description,Price,ImageURL
 2,NonVeg,Sides,Boiled Eggs (2 Pcs),Two protein-rich boiled eggs.,40,BoiledEggs.jpg
 2,General,Sides,Plain Curd,Cooling plain curd.,40,PlainCurd.jpg
 2,General,Sides,Green Salad,Fresh seasonal salad.,120,GreenSalad.jpg
-2,NonVeg,Sides,Omelette,Fluffy omelette made to order.,120,
+2,NonVeg,Sides,Omelette,Fluffy omelette made to order.,120,Omelette.jpg
 2,NonVeg,Starters,Chicken 65,South Indian style fried chicken with spices.,340,Chicken65.jpg
 2,NonVeg,Starters,Chicken Manchurian,Crispy chicken balls in tangy manchurian sauce.,340,ChickenManchurian.JPG
 2,NonVeg,Starters,Chilly Chicken,Stir-fried chicken tossed in chili sauce.,340,ChillyChicken.jpg
@@ -53,9 +53,9 @@ Sorter_by_Category,Type,Category,Name,Description,Price,ImageURL
 2,Veg,Starters,Paneer Fingers,Crunchy paneer sticks served with dip.,360,paneerfingers.jpg
 2,Veg,Starters,Paneer Manchurian,Paneer cubes tossed in savory manchurian sauce.,260,PaneerManchurian.jpg
 2,Veg,Starters,Veg Manchurian,Crispy veg dumplings tossed in tangy manchurian sauce.,230,VegManchurian.jpg
-3,General,Hot Beverages,Special Coffee,Freshly brewed coffee.,50,
-3,General,Hot Beverages,Special Tea,Fragrant hot tea.,50,
-3,General,Hot Beverages,Hot Badam Milk,Warm almond milk.,120,
+3,General,Hot Beverages,Special Coffee,Freshly brewed coffee.,50,SpecialCoffee.jpg
+3,General,Hot Beverages,Special Tea,Fragrant hot tea.,50,SpecialTea.jpg
+3,General,Hot Beverages,Hot Badam Milk,Warm almond milk.,120,HotBadamMilk.jpg
 3,NonVeg,Tandoor Starters,Tandoori Chicken Full,Full portion of classic tandoori chicken.,630,TandooriChickenFull.jpg
 3,NonVeg,Tandoor Starters,Tangdi Kabab Half,"Half portion of tangdi kabab, smoky & juicy.",230,chickenthangdikababhalf.jpg
 3,NonVeg,Tandoor Starters,Tandoori Chicken Half,Half portion of classic tandoori chicken.,370,TandooriChickenHalf.jpg
@@ -65,14 +65,14 @@ Sorter_by_Category,Type,Category,Name,Description,Price,ImageURL
 3,NonVeg,Tandoor Starters,Tangdi Kabab Full,"Full portion of tangdi kabab, smoky & juicy.",450,chickenthangdikababfull.jpg
 3,Veg,Tandoor Starters,Paneer Tikka,Marinated paneer cubes grilled in tandoor.,400,paneertikka.jpg
 3,Veg,Tandoor Starters,Paneer Malai Tikka,Creamy marinated paneer cooked in clay oven.,415,paneermalaitikka.jpg
-4,General,Cold Beverages,Water Bottle,Refreshing bottled water.,25,
-4,General,Cold Beverages,Nimboo Pani,Chilled lemon drink with a sweet-salty kick.,70,
-4,General,Cold Beverages,Cold Badam Milk,Chilled almond-flavored milk.,120,
-4,General,Cold Beverages,Mango Milk Shake,Creamy mango milkshake.,120,
-4,Veg,Biryanis,Veg Biryani,Fragrant biryani with seasonal vegetables.,275,
-4,Veg,Biryanis,Avakai Biryani,Spicy veg biryani with avakai pickle flavor.,325,
-4,Veg,Biryanis,Ulavacharu Biryani,Traditional veg biryani with ulavacharu.,325,
-4,Veg,Biryanis,Cashew Biryani,Biryani with cashew nut richness.,365,
+4,General,Cold Beverages,Water Bottle,Refreshing bottled water.,25,WaterBottle.jpg
+4,General,Cold Beverages,Nimboo Pani,Chilled lemon drink with a sweet-salty kick.,70,NimbooPani.jpg
+4,General,Cold Beverages,Cold Badam Milk,Chilled almond-flavored milk.,120,ColdBadamMilk.jpg
+4,General,Cold Beverages,Mango Milk Shake,Creamy mango milkshake.,120,MangoMilkShake.jpg
+4,Veg,Biryanis,Veg Biryani,Fragrant biryani with seasonal vegetables.,275,VegBiryani.jpg
+4,Veg,Biryanis,Avakai Biryani,Spicy veg biryani with avakai pickle flavor.,325,AvakaiBiryani.jpg
+4,Veg,Biryanis,Ulavacharu Biryani,Traditional veg biryani with ulavacharu.,325,UlavacharuBiryani.jpg
+4,Veg,Biryanis,Cashew Biryani,Biryani with cashew nut richness.,365,CashewBiryani.jpg
 4,Veg,Biryanis,Spl. Veg Biryani,Special biryani with paneer/mixed veg/mushroom.,375,
 5,NonVeg,Sea Food,Apollo Fish,Crispy fried fish tossed in tangy masala.,440,ApolloFish.jpg
 5,NonVeg,Sea Food,Loose Prawns,Simple fried prawns seasoned to perfection.,465,LoosePrawns.jpg
@@ -82,7 +82,7 @@ Sorter_by_Category,Type,Category,Name,Description,Price,ImageURL
 5,NonVeg,Sea Food,Butter Garlic Prawn,Juicy prawns glazed with butter and garlic.,440,ButterGarlicPrawn.jpg
 5,NonVeg,Sea Food,Chilly Garlic Prawn,Prawns tossed in zesty garlic-chili sauce.,440,ChillyGarlicPrawn.jpg
 5,NonVeg,Sea Food,Schezwan Prawn,Prawns cooked in fiery Schezwan sauce.,440,SchezwanPrawn.jpg
-5,Veg,Curries,Dal Fry,Yellow lentils tempered with spices.,220,
+5,Veg,Curries,Dal Fry,Yellow lentils tempered with spices.,220,DalFry.jpg
 5,Veg,Curries,Dal Thadka,Spicy tempered dal preparation.,230,
 5,Veg,Curries,Green Peas Masala,Green peas cooked in spiced gravy.,250,
 5,Veg,Curries,Kadai Veg,Vegetable curry cooked in kadai spices.,250,
