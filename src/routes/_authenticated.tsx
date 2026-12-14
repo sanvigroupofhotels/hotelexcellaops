@@ -56,7 +56,7 @@ function AuthenticatedLayout() {
         <main className="md:pl-64 min-h-screen">
           <Outlet />
         </main>
-        {role !== "kitchen" && (
+        {role !== "kitchen" && role !== "housekeeping" && (
           <>
             <CopilotDrawer />
             <WhatsAppPitchDialog />

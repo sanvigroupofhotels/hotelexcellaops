@@ -34,7 +34,7 @@ function bindFirstGestureUnlock() {
       void ctx.resume().catch(() => {});
     }
   };
-  const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown", "touchstart", "click"];
+  const events: Array<keyof WindowEventMap> = ["pointerdown", "keydown", "touchstart", "touchend", "click"];
   events.forEach((ev) => window.addEventListener(ev, unlock, { passive: true }));
 }
 
