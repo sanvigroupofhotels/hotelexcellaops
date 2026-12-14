@@ -304,6 +304,7 @@ describe("Task 4: cash register & night audit property isolation", () => {
           lte() { return chain; },
           order() { return chain; },
           limit() { return Promise.resolve({ data: [], error: null }); },
+          range() { return Promise.resolve({ data: [], error: null }); },
         };
         return chain;
       },

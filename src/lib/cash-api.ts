@@ -152,14 +152,23 @@ export async function listCashTx(
   opts?: { from?: string; to?: string; includeInactive?: boolean; propertyId?: string },
   client: Db = supabase,
 ) {
-  let q = client.from("cash_transactions" as any).select("*");
-  if (!opts?.includeInactive) q = q.eq("active", true);
-  if (opts?.propertyId) q = q.eq("property_id", opts.propertyId);
-  if (opts?.from) q = q.gte("occurred_at", opts.from);
-  if (opts?.to) q = q.lte("occurred_at", opts.to);
-  const { data, error } = await q.order("occurred_at", { ascending: false }).limit(500);
-  if (error) throw error;
-  return (data ?? []) as unknown as CashTxRow[];
+  const rows: CashTxRow[] = [];
+  let from = 0;
+  const pageSize = 1000;
+  while (true) {
+    let q = client.from("cash_transactions" as any).select("*");
+    if (!opts?.includeInactive) q = q.eq("active", true);
+    if (opts?.propertyId && opts.propertyId !== "all") q = q.eq("property_id", opts.propertyId);
+    if (opts?.from) q = q.gte("occurred_at", opts.from);
+    if (opts?.to) q = q.lte("occurred_at", opts.to);
+    const { data, error } = await q.order("occurred_at", { ascending: false }).range(from, from + pageSize - 1);
+    if (error) throw error;
+    const batch = (data ?? []) as unknown as CashTxRow[];
+    rows.push(...batch);
+    if (batch.length < pageSize) break;
+    from += pageSize;
+  }
+  return rows;
 }
 
 export async function getCurrentCashBalance(propertyIdOrContext?: string | unknown) {

@@ -133,17 +133,21 @@ export interface MaintenanceBlock {
 
 /** Active maintenance blocks overlapping [check_in, check_out). */
 export async function listMaintenanceBlocks(
-  win: Pick<OccupancyWindow, "check_in" | "check_out">,
+  win: Pick<OccupancyWindow, "check_in" | "check_out"> & { property_id?: string | null },
   client: Db = supabase,
 ): Promise<MaintenanceBlock[]> {
-  const { check_in, check_out } = win;
+  const { check_in, check_out, property_id } = win;
   if (!check_in || !check_out || check_out < check_in) return [];
-  const { data, error } = await client
+  let q = client
     .from("room_maintenance" as any)
-    .select("room_id, start_date, end_date, active, rooms!inner(room_type)")
+    .select("room_id, start_date, end_date, active, rooms!inner(room_type, property_id)")
     .eq("active", true)
     .lt("start_date", effectiveEnd(check_in, check_out))
     .gte("end_date", check_in);
+  if (property_id && property_id !== "all") {
+    q = q.eq("rooms.property_id", property_id);
+  }
+  const { data, error } = await q;
   if (error) throw error;
   return ((data ?? []) as any[]).filter((m) => datesOverlap(check_in, check_out, m.start_date, m.end_date)).map((m) => ({
     room_id: m.room_id ?? null,

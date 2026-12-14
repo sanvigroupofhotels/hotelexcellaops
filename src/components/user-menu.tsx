@@ -80,9 +80,6 @@ export function UserMenu() {
         <ThemeRow />
         <div className="h-px bg-border my-1" />
         <InstallAppButton />
-        <button className="flex w-full items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground hover:text-foreground hover:bg-accent/60 transition">
-          <HelpCircle className="h-4 w-4 text-gold" /> Help & Support
-        </button>
         <div className="h-px bg-border my-1" />
         <button
           onClick={async () => {

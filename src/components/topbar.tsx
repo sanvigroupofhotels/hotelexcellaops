@@ -6,6 +6,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { NotificationBell } from "@/components/notification-bell";
 import { WhatsAppPitchButton } from "@/components/whatsapp-pitch";
 import { usePropertyBranding } from "@/hooks/use-property-branding";
+import { useUserRole } from "@/hooks/use-role";
 
 export function Topbar({
   title,
@@ -27,6 +28,7 @@ export function Topbar({
 }) {
   const compact = !!toolbar;
   const branding = usePropertyBranding();
+  const { isAdmin, isOwner } = useUserRole();
   const navigate = useNavigate();
   const [quickSearch, setQuickSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
@@ -42,7 +44,8 @@ export function Topbar({
   }, []);
   const submitQuickSearch = () => {
     const term = quickSearch.trim();
-    void navigate({ to: "/bookings", search: term ? ({ q: term } as any) : ({} as any) });
+    const target = isAdmin || isOwner ? "/bookings" : "/house-view";
+    void navigate({ to: target as any, search: term ? ({ q: term } as any) : ({} as any) });
   };
   return (
     <>
