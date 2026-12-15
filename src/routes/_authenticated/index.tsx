@@ -103,28 +103,37 @@ function HomePage() {
     queryKey: ["complaints", activePropertyId, bookings.length],
     queryFn: () => listComplaints({ propertyId: activePropertyId, propertyBookingIds }),
   });
-  const { data: tx = [] } = useQuery({
-    queryKey: ["cash-tx-home", activePropertyId],
-    queryFn: () => listCashTx({ propertyId: activePropertyId }),
-  });
   const { data: counterCash = 0 } = useQuery({
     queryKey: ["cash-current-balance-home", activePropertyId],
     queryFn: () => getCurrentCashBalance(activePropertyId),
+    staleTime: 60_000,
   });
-  const { data: rooms = [] } = useQuery({ queryKey: ["rooms-home", activePropertyId], queryFn: () => listRooms(false, activePropertyId) });
+  const { data: rooms = [] } = useQuery({
+    queryKey: ["rooms-home", activePropertyId],
+    queryFn: () => listRooms(false, activePropertyId),
+    staleTime: 60_000,
+  });
   const { values: chargeCategories } = useChargeCategories();
   // Revenue / Today's Collection / Payment-mode breakdown source from booking_payments (Payment Reports),
-  // NOT from cash_transactions. Cashbook is reserved for counter cash + cash report only.
+  // NOT from cash_transactions. Filter server-side to today (IST) instead of scanning entire history.
+  const todayStartIso = `${today}T00:00:00+05:30`;
+  const todayEndIso = `${today}T23:59:59.999+05:30`;
   const { data: bookingPaymentsToday = [] } = useQuery({
-    queryKey: ["booking-payments-today-home", activePropertyId],
+    queryKey: ["booking-payments-today-home", activePropertyId, today],
     queryFn: async () => {
-      const { data, error } = await supabase
+      let q = supabase
         .from("booking_payments" as any)
-        .select("amount,occurred_at,payment_mode,bookings!inner(property_id)")
-        .eq("bookings.property_id", activePropertyId);
+        .select("amount,occurred_at,payment_mode,is_refund,bookings!inner(property_id)")
+        .gte("occurred_at", todayStartIso)
+        .lte("occurred_at", todayEndIso);
+      if (activePropertyId && activePropertyId !== "all") {
+        q = q.eq("bookings.property_id", activePropertyId);
+      }
+      const { data, error } = await q;
       if (error) throw error;
       return (data ?? []) as any[];
     },
+    staleTime: 30_000,
   });
 
   const todayKey = today;
@@ -188,7 +197,7 @@ function HomePage() {
   // Revenue Today is sourced from booking_payments (Payment Reports) — NOT cashbook.
   const revenueCollectedToday = (bookingPaymentsToday as any[])
     .filter((p) => ymd(new Date(p.occurred_at)) === todayKey)
-    .reduce((s, p) => s + Number(p.amount || 0), 0);
+    .reduce((s, p) => s + (p.is_refund ? -1 : 1) * Number(p.amount || 0), 0);
   const newBookingsToday = bookings.filter((b) => ymd(new Date(b.created_at)) === todayKey).length;
   const totalRooms = rooms.filter((r: any) => r.active !== false).length;
   const occupancyPct = totalRooms > 0 ? Math.round((occupied / totalRooms) * 100) : 0;
@@ -254,6 +263,7 @@ function HomePage() {
   const copyTodaysCashReport = async () => {
     try {
       const day = new Date(); day.setHours(0,0,0,0);
+      const tx = await listCashTx({ propertyId: activePropertyId });
       const opening = computeOpeningBalance(tx as any, day);
       const report = buildDailyCashReport(tx as any, day, opening);
       await navigator.clipboard.writeText(report);
