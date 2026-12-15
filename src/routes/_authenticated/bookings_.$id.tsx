@@ -3,7 +3,7 @@ import { bookingLabel } from "@/lib/copilot-update";
 import { BotMessageSquare, Building2 } from "lucide-react";
 import { confirmEarlyCheckout, nightsRemaining } from "@/lib/early-checkout";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Fragment, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import {
@@ -136,7 +136,7 @@ function BookingDetail() {
   const currentStaff = useCurrentStaff();
   // UAT-028: Payment Mode dropdowns everywhere read from the same shared
   // hook (Master Data → Finance → Payment Modes).
-  const { modes: paymentModes } = usePaymentModes({ purpose: "reporting" });
+  const { modes: paymentModes } = usePaymentModes({ purpose: "collection" });
   useRealtimeInvalidate(["bookings"], [["booking", id], "bookings"], `booking-${id}`);
 
   const { data: b, isLoading } = useQuery({ queryKey: ["booking", id], queryFn: () => getBooking(id) });
@@ -416,11 +416,20 @@ function BookingDetail() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelRefundAmount, setCancelRefundAmount] = useState<number>(0);
-  const [cancelRefundMode, setCancelRefundMode] = useState<string>("Cash");
+  const [cancelRefundMode, setCancelRefundMode] = useState<string>("");
   const [cancelRefundBy, setCancelRefundBy] = useState<string>("");
   const [refundOpen, setRefundOpen] = useState(false);
   const [refundAmount, setRefundAmount] = useState<number>(0);
-  const [refundMode, setRefundMode] = useState<string>("Cash");
+  const [refundMode, setRefundMode] = useState<string>("");
+  useEffect(() => {
+    if (paymentModes.length === 0) return;
+    if (!paymentModes.includes(cancelRefundMode)) {
+      setCancelRefundMode(paymentModes[0]);
+    }
+    if (!paymentModes.includes(refundMode)) {
+      setRefundMode(paymentModes[0]);
+    }
+  }, [paymentModes, cancelRefundMode, refundMode]);
   const [refundRef, setRefundRef] = useState<string>("");
   const [refundBy, setRefundBy] = useState<string>("");
   const [refundReason, setRefundReason] = useState<string>("Overpayment refund");

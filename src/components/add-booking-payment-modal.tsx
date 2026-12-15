@@ -4,7 +4,7 @@ import { listStaff } from "@/lib/cash-api";
 import { supabase } from "@/integrations/supabase/client";
 import {
   createBookingPayment, updateBookingPayment, replacePaymentAttachment,
-  signedAttachmentUrl, isSuperAdminPaymentExempt, isCashPaymentMode, PAYMENT_MODES, type BookingPaymentRow,
+  signedAttachmentUrl, isSuperAdminPaymentExempt, isCashPaymentMode, type BookingPaymentRow,
 } from "@/lib/booking-payments-api";
 import { verifyPaymentPayee } from "@/lib/payment-ocr-validation";
 import { useActivePropertyId } from "@/context/property-context";
@@ -46,10 +46,16 @@ export function AddBookingPaymentModal({
   const isSuperAdmin = isSuperAdminPaymentExempt(activeUser?.email);
   const activePropertyId = useActivePropertyId();
   const currentStaff = useCurrentStaff();
-  const { modes: paymentModes } = usePaymentModes({ purpose: isEdit ? "reporting" : "collection" });
+  const { modes: paymentModes, isLoading: paymentModesLoading } = usePaymentModes({ purpose: "collection" });
 
   const [amount, setAmount] = useState<number>(payment ? Number(payment.amount) : Math.max(0, maxAmount));
-  const [mode, setMode] = useState<string>(payment?.payment_mode ?? paymentModes[0] ?? PAYMENT_MODES[0]);
+  const [mode, setMode] = useState<string>(payment?.payment_mode ?? "");
+  const isLegacyModeReadOnly = Boolean(
+    isEdit &&
+      payment?.payment_mode &&
+      !paymentModesLoading &&
+      !paymentModes.includes(payment.payment_mode),
+  );
   useEffect(() => {
     if (!isEdit && paymentModes.length > 0 && !paymentModes.includes(mode)) {
       setMode(paymentModes[0]);
@@ -318,9 +324,20 @@ export function AddBookingPaymentModal({
           <label className="block">
             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Mode *</span>
             <select value={mode} onChange={(e) => setMode(e.target.value)}
-              className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm">
-              {paymentModes.map((m) => <option key={m}>{m}</option>)}
+              disabled={paymentModesLoading && !isEdit}
+              className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm disabled:opacity-60">
+              {isLegacyModeReadOnly && payment?.payment_mode && (
+                <option value={payment.payment_mode} disabled>
+                  {payment.payment_mode} (read-only)
+                </option>
+              )}
+              {paymentModes.map((m) => <option key={m} value={m}>{m}</option>)}
             </select>
+            {isLegacyModeReadOnly && (
+              <p className="mt-1 text-[10px] text-muted-foreground">
+                Existing mode is read-only for your role; you can keep it or switch to a permitted mode.
+              </p>
+            )}
           </label>
           <label className="block">
             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">UTR / Txn Ref</span>

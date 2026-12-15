@@ -96,8 +96,8 @@ function NewBooking() {
 
   // Booking-only fields. Payment status (Pending/Advance Paid/Full Paid) is auto-derived server-side.
   const [advancePaid, setAdvancePaid] = useState<number>(0);
-  const { modes: paymentModes } = usePaymentModes();
-  const [paymentMethod, setPaymentMethod] = useState<string>("Cash");
+  const { modes: paymentModes, isLoading: paymentModesLoading } = usePaymentModes({ purpose: "collection" });
+  const [paymentMethod, setPaymentMethod] = useState<string>("");
   useEffect(() => {
     if (paymentModes.length > 0 && !paymentModes.includes(paymentMethod)) {
       setPaymentMethod(paymentModes[0]);
@@ -592,7 +592,8 @@ function NewBooking() {
               </div>
               <label className="block">
                 <span className="block text-[11px] uppercase tracking-wider text-muted-foreground mb-1.5">Advance Payment Method</span>
-                <select className={inputCls} value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
+                <select className={inputCls} value={paymentMethod} disabled={paymentModesLoading} onChange={(e) => setPaymentMethod(e.target.value)}>
+                  {paymentModesLoading && <option value="">Loading…</option>}
                   {paymentModes.map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
               </label>

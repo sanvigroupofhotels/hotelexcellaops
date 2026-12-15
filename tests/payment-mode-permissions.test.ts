@@ -369,4 +369,36 @@ describe("migration 0058 & UI wiring", () => {
     expect(masterSrc).toContain("PAYMENT_MODE_ROLE_OPTIONS");
     expect(masterSrc).toContain("allowed_user_emails");
   });
+
+  it("enforces collection-scoped payment modes on Edit Payment, Refunds, and avoids Cash initial flash", () => {
+    const modalSrc = fs.readFileSync(
+      path.join(repoRoot, "src/components/add-booking-payment-modal.tsx"),
+      "utf8",
+    );
+    expect(modalSrc).toContain('usePaymentModes({ purpose: "collection" })');
+    expect(modalSrc).not.toContain('isEdit ? "reporting" : "collection"');
+    expect(modalSrc).toContain("isLegacyModeReadOnly");
+
+    const detailSrc = fs.readFileSync(
+      path.join(repoRoot, "src/routes/_authenticated/bookings_.$id.tsx"),
+      "utf8",
+    );
+    expect(detailSrc).toContain('usePaymentModes({ purpose: "collection" })');
+    expect(detailSrc).not.toContain('usePaymentModes({ purpose: "reporting" })');
+    expect(detailSrc).not.toContain('useState<string>("Cash")');
+
+    const newSrc = fs.readFileSync(
+      path.join(repoRoot, "src/routes/_authenticated/bookings_.new.tsx"),
+      "utf8",
+    );
+    expect(newSrc).toContain('usePaymentModes({ purpose: "collection" })');
+    expect(newSrc).not.toContain('useState<string>("Cash")');
+
+    const quickSrc = fs.readFileSync(
+      path.join(repoRoot, "src/routes/_authenticated/bookings_.quick.tsx"),
+      "utf8",
+    );
+    expect(quickSrc).toContain('usePaymentModes({ purpose: "collection" })');
+    expect(quickSrc).not.toContain('useState("Cash")');
+  });
 });
