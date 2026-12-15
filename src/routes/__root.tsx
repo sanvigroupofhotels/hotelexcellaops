@@ -99,6 +99,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       {
         rel: "stylesheet",
         href: "https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=Fraunces:wght@500;600;700&family=Inter:wght@300;400;500;600;700&display=swap",
+        media: "print",
       },
     ],
   }),
@@ -127,6 +128,13 @@ function RootShell({ children }: { children: React.ReactNode }) {
   const portalGuard = `
     (function(){
       try {
+        try {
+          var fl = document.querySelector('link[href*="fonts.googleapis.com/css2"]');
+          if (fl && fl.media === 'print') {
+            if (fl.sheet) fl.media = 'all';
+            else fl.addEventListener('load', function(){ fl.media = 'all'; });
+          }
+        } catch(e) {}
         if (location.pathname.indexOf('/portal') === 0) {
           var m = document.querySelector('link[rel="manifest"]');
           if (m && m.parentNode) m.parentNode.removeChild(m);
