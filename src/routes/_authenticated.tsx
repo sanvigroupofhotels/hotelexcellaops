@@ -2,15 +2,40 @@ import { createFileRoute, Outlet, Navigate, useLocation } from "@tanstack/react-
 import { useAuth } from "@/lib/auth";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Loader2 } from "lucide-react";
-import { CopilotDrawer } from "@/components/copilot/copilot-drawer";
-import { WhatsAppPitchDialog } from "@/components/whatsapp-pitch";
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { usePushNotifications } from "@/hooks/use-push-notifications";
 import { useUserRole } from "@/hooks/use-role";
 import { canAccessFrontdeskData } from "@/lib/access-policy";
 import { PropertyProvider } from "@/context/property-context";
+
+const CopilotDrawer = lazy(() =>
+  import("@/components/copilot/copilot-drawer").then((m) => ({ default: m.CopilotDrawer })),
+);
+const WhatsAppPitchDialog = lazy(() =>
+  import("@/components/whatsapp-pitch").then((m) => ({ default: m.WhatsAppPitchDialog })),
+);
+
+function DeferredPushRegistration() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const w = window as any;
+    if (typeof w.requestIdleCallback === "function") {
+      const id = w.requestIdleCallback(() => setReady(true), { timeout: 4000 });
+      return () => w.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(() => setReady(true), 3500);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return ready ? <PushAutoRegistrar /> : null;
+}
+
+function PushAutoRegistrar() {
+  usePushNotifications({ autoRegister: true });
+  return null;
+}
 
 export const Route = createFileRoute("/_authenticated")({
   component: AuthenticatedLayout,
@@ -20,9 +45,6 @@ function AuthenticatedLayout() {
   const { user, loading } = useAuth();
   const { role, isLoading: roleLoading } = useUserRole();
   const location = useLocation();
-  // Auto-refresh push subscription on every authenticated mount. If permission
-  // is not yet granted, this is a no-op — users opt in from Settings.
-  usePushNotifications({ autoRegister: true });
   const queryClient = useQueryClient();
   // Stay sweep runs only once signed in, so the login screen never waits on it.
   useEffect(() => {
@@ -56,11 +78,12 @@ function AuthenticatedLayout() {
         <main className="md:pl-64 min-h-screen">
           <Outlet />
         </main>
+        <DeferredPushRegistration />
         {role !== "kitchen" && role !== "housekeeping" && (
-          <>
+          <Suspense fallback={null}>
             <CopilotDrawer />
             <WhatsAppPitchDialog />
-          </>
+          </Suspense>
         )}
       </div>
     </PropertyProvider>

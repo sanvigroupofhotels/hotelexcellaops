@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate, Navigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -13,7 +13,9 @@ import { supabase } from "@/integrations/supabase/client";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { toLocalYMD } from "@/lib/utils";
 import { buildDailyCashReport, computeOpeningBalance } from "@/lib/cash-report";
-import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
+const AddBookingPaymentModal = lazy(() =>
+  import("@/components/add-booking-payment-modal").then((m) => ({ default: m.AddBookingPaymentModal })),
+);
 import { ChargeFormDialog } from "@/components/in-house-charges-section";
 import { useCheckInController } from "@/lib/check-in-flow";
 import { useChargeCategories } from "@/hooks/use-charge-categories";
@@ -392,13 +394,15 @@ function HomePage() {
       />
 
       {paymentTarget && (
-        <AddBookingPaymentModal
-          bookingId={paymentTarget.booking.id}
-          customerId={paymentTarget.booking.customer_id ?? null}
-          maxAmount={paymentTarget.due}
-          onClose={() => setPaymentTarget(null)}
-          onSaved={() => setPaymentTarget(null)}
-        />
+        <Suspense fallback={null}>
+          <AddBookingPaymentModal
+            bookingId={paymentTarget.booking.id}
+            customerId={paymentTarget.booking.customer_id ?? null}
+            maxAmount={paymentTarget.due}
+            onClose={() => setPaymentTarget(null)}
+            onSaved={() => setPaymentTarget(null)}
+          />
+        </Suspense>
       )}
 
       <ChargeFormDialog
