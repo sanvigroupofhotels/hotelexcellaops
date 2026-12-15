@@ -1,8 +1,8 @@
-import { createFileRoute, Outlet, Navigate, useLocation } from "@tanstack/react-router";
+import { createFileRoute, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useAuth } from "@/lib/auth";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Loader2 } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { usePushNotifications } from "@/hooks/use-push-notifications";
@@ -37,6 +37,34 @@ function PushAutoRegistrar() {
   return null;
 }
 
+function RedirectOnce({ to, replace = true }: { to: "/login" | "/kitchen"; replace?: boolean }) {
+  const navigate = useNavigate();
+  const firedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (firedRef.current === to) return;
+    firedRef.current = to;
+    void navigate({ to, replace });
+  }, [navigate, to, replace]);
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-background">
+      <Loader2 className="h-6 w-6 animate-spin text-gold" />
+    </div>
+  );
+}
+
+const ALLOWED_KITCHEN_PATHS = ["/kitchen", "/menu"] as const;
+
+function KitchenRouteGuard({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const onAllowedPath = ALLOWED_KITCHEN_PATHS.some(
+    (p) => location.pathname === p || location.pathname.startsWith(`${p}/`),
+  );
+  if (!onAllowedPath) {
+    return <RedirectOnce to="/kitchen" replace />;
+  }
+  return <>{children}</>;
+}
+
 export const Route = createFileRoute("/_authenticated")({
   component: AuthenticatedLayout,
 });
@@ -44,7 +72,6 @@ export const Route = createFileRoute("/_authenticated")({
 function AuthenticatedLayout() {
   const { user, loading } = useAuth();
   const { role, isLoading: roleLoading } = useUserRole();
-  const location = useLocation();
   const queryClient = useQueryClient();
   // Stay sweep runs only once signed in, so the login screen never waits on it.
   useEffect(() => {
@@ -60,18 +87,9 @@ function AuthenticatedLayout() {
       </div>
     );
   }
-  if (!user) return <Navigate to="/login" />;
-  if (!roleLoading && role === "kitchen") {
-    const allowedKitchenPaths = ["/kitchen", "/menu"];
-    const onAllowedPath = allowedKitchenPaths.some(
-      (p) => location.pathname === p || location.pathname.startsWith(`${p}/`),
-    );
-    if (!onAllowedPath) {
-      return <Navigate to="/kitchen" replace />;
-    }
-  }
+  if (!user) return <RedirectOnce to="/login" replace />;
 
-  return (
+  const layout = (
     <PropertyProvider>
       <div className="min-h-screen bg-background grain">
         <AppSidebar />
@@ -88,4 +106,10 @@ function AuthenticatedLayout() {
       </div>
     </PropertyProvider>
   );
+
+  if (!roleLoading && role === "kitchen") {
+    return <KitchenRouteGuard>{layout}</KitchenRouteGuard>;
+  }
+
+  return layout;
 }
