@@ -321,8 +321,8 @@ function QuickBookingPage() {
   // ---- Advance payment captured inline (stored via createBookingPayment) ----
   const { user } = useAuth();
   const [advanceAmount, setAdvanceAmount] = useState(0);
-  const { modes: paymentModes } = usePaymentModes();
-  const [paymentMode, setPaymentMode] = useState("Cash");
+  const { modes: paymentModes, isLoading: paymentModesLoading } = usePaymentModes({ purpose: "collection" });
+  const [paymentMode, setPaymentMode] = useState("");
   useEffect(() => {
     if (paymentModes.length > 0 && !paymentModes.includes(paymentMode)) {
       setPaymentMode(paymentModes[0]);
@@ -345,6 +345,7 @@ function QuickBookingPage() {
     if (effectiveAdults < 1) e.push("At least one adult required");
     if (
       advanceAmount > 0 &&
+      paymentMode &&
       paymentMode.trim().toLowerCase() !== "cash" &&
       !isSuperAdminPaymentEmail(user?.email)
     ) {
@@ -799,7 +800,8 @@ function QuickBookingPage() {
               <NumField value={advanceAmount} onChange={(n) => setAdvanceAmount(Math.max(0, Math.min(pricing.grandTotal, Number(n) || 0)))} min={0} />
             </Field>
             <Field label="Mode">
-              <select value={paymentMode} onChange={(e) => setPaymentMode(e.target.value)} className="qb-input">
+              <select value={paymentMode} disabled={paymentModesLoading} onChange={(e) => setPaymentMode(e.target.value)} className="qb-input">
+                {paymentModesLoading && <option value="">Loading…</option>}
                 {paymentModes.map((m) => <option key={m}>{m}</option>)}
               </select>
             </Field>
