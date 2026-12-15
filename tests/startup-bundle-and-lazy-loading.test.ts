@@ -28,11 +28,11 @@ describe("Startup Bundle & Lazy Loading Optimizations", () => {
     expect(src).not.toContain('onLoad: "this.media=');
   });
 
-  it("consolidates lucide-react, framer-motion, and supabase chunks in vite.config.ts", () => {
-    const src = read("vite.config.ts");
-    expect(src).toContain('manualChunks(id)');
-    expect(src).toContain('"icons"');
-    expect(src).toContain('"motion"');
-    expect(src).toContain('"supabase"');
+  it("keeps Rollup native chunking (no manualChunks deadlock) and enforces a 3.5s splash safety timeout", () => {
+    const viteSrc = read("vite.config.ts");
+    const splashSrc = read("src/components/startup-splash.tsx");
+    expect(viteSrc).not.toContain("manualChunks");
+    expect(splashSrc).toContain("SPLASH_SAFETY_TIMEOUT_MS = 3500");
+    expect(splashSrc).toContain("isReady: isReady || safetyExpired");
   });
 });

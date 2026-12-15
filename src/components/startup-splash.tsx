@@ -18,6 +18,7 @@ import {
 
 export const SPLASH_REVEAL_MS = 900;
 export const SPLASH_FADEOUT_MS = 300;
+export const SPLASH_SAFETY_TIMEOUT_MS = 3500;
 
 export type SplashPhase = "hidden" | "playing" | "resting" | "exiting" | "done";
 
@@ -63,6 +64,7 @@ function useSplashLifecycle({
 }) {
   const [claimed, setClaimed] = useState(false);
   const [minElapsed, setMinElapsed] = useState(false);
+  const [safetyExpired, setSafetyExpired] = useState(false);
   const [exitCompleted, setExitCompleted] = useState(false);
 
   useEffect(() => {
@@ -71,12 +73,17 @@ function useSplashLifecycle({
     if (reduced || !claimStartupReveal(window.sessionStorage, revealKey)) return;
     setClaimed(true);
     setMinElapsed(false);
+    setSafetyExpired(false);
     setExitCompleted(false);
     const minTimer = window.setTimeout(() => setMinElapsed(true), SPLASH_REVEAL_MS);
-    return () => window.clearTimeout(minTimer);
+    const safetyTimer = window.setTimeout(() => setSafetyExpired(true), SPLASH_SAFETY_TIMEOUT_MS);
+    return () => {
+      window.clearTimeout(minTimer);
+      window.clearTimeout(safetyTimer);
+    };
   }, [enabled, revealKey]);
 
-  const phase = computeSplashPhase({ claimed, minElapsed, isReady, exitCompleted });
+  const phase = computeSplashPhase({ claimed, minElapsed, isReady: isReady || safetyExpired, exitCompleted });
 
   useEffect(() => {
     if (phase !== "exiting" || typeof window === "undefined") return;
