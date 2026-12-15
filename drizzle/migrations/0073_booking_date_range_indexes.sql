@@ -1,0 +1,2 @@
+CREATE INDEX IF NOT EXISTS idx_bookings_property_dates ON public.bookings (property_id, check_in, check_out) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_booking_items_property_dates ON public.booking_items (property_id, check_in, check_out) WHERE removed_at IS NULL;
