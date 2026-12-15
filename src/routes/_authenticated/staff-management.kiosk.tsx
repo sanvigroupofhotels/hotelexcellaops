@@ -223,7 +223,7 @@ function FaceKioskPage() {
 
     async function init() {
       try {
-        await ensureFaceModelsLoaded("/models/face-api");
+        await ensureFaceModelsLoaded();
         if (active) setModelsReady(true);
       } catch (e: any) {
         if (active) setCameraError(e?.message || "Could not load face recognition models");

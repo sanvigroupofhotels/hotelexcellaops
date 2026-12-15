@@ -54,7 +54,7 @@ export function FaceEnrollmentPanel({
   async function handleFileEnroll(file: File) {
     setBusy(true);
     try {
-      const descriptor = await extractFaceDescriptorFromImageFile(file, "/models/face-api");
+      const descriptor = await extractFaceDescriptorFromImageFile(file);
       if (selfService) {
         const compressed = await compressUploadImage(file);
         const base64Data = await fileToBase64(compressed);
