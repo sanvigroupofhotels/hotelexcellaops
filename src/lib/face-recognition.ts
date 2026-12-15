@@ -168,7 +168,9 @@ async function getFaceApi() {
   return import("@vladmandic/face-api");
 }
 
-export async function ensureFaceModelsLoaded(modelBaseUrl = "/models/face-api"): Promise<void> {
+export const DEFAULT_FACE_MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model";
+
+export async function ensureFaceModelsLoaded(modelBaseUrl = DEFAULT_FACE_MODEL_URL): Promise<void> {
   if (_modelsLoaded) return;
   if (_modelsPromise) return _modelsPromise;
 
@@ -180,9 +182,9 @@ export async function ensureFaceModelsLoaded(modelBaseUrl = "/models/face-api"):
       faceapi.nets.faceRecognitionNet.loadFromUri(modelBaseUrl),
     ]);
     _modelsLoaded = true;
-  })().catch((err) => {
+  })().catch(() => {
     _modelsPromise = null;
-    throw err;
+    throw new Error("Failed to load Face ID neural models from CDN. Please check internet connectivity.");
   });
 
   return _modelsPromise;
@@ -190,7 +192,7 @@ export async function ensureFaceModelsLoaded(modelBaseUrl = "/models/face-api"):
 
 export async function extractFaceDescriptorFromVideo(
   videoEl: HTMLVideoElement,
-  modelBaseUrl = "/models/face-api",
+  modelBaseUrl = DEFAULT_FACE_MODEL_URL,
 ): Promise<number[] | null> {
   const frame = await extractFaceFrameWithLandmarksFromVideo(videoEl, modelBaseUrl);
   return frame?.descriptor ?? null;
@@ -198,7 +200,7 @@ export async function extractFaceDescriptorFromVideo(
 
 export async function extractFaceFrameWithLandmarksFromVideo(
   videoEl: HTMLVideoElement,
-  modelBaseUrl = "/models/face-api",
+  modelBaseUrl = DEFAULT_FACE_MODEL_URL,
 ): Promise<{ descriptor: number[]; ear: number; landmarks: Point2D[] } | null> {
   await ensureFaceModelsLoaded(modelBaseUrl);
   const faceapi = await getFaceApi();
@@ -232,7 +234,7 @@ export async function extractFaceFrameWithLandmarksFromVideo(
 
 export async function extractFaceDescriptorFromImageFile(
   file: File,
-  modelBaseUrl = "/models/face-api",
+  modelBaseUrl = DEFAULT_FACE_MODEL_URL,
 ): Promise<number[]> {
   await ensureFaceModelsLoaded(modelBaseUrl);
   const faceapi = await getFaceApi();
