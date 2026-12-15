@@ -18,9 +18,9 @@ export function usePermissions() {
       return new Set(list.filter(Boolean));
     },
     enabled: !!user,
-    staleTime: 0,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
+    staleTime: 5 * 60_000,
+    refetchOnMount: true,
+    refetchOnWindowFocus: false,
   });
   const set = data ?? new Set<string>();
   return {

@@ -16,8 +16,8 @@ import {
   startupRevealKeyForProperty,
 } from "@/lib/startup-reveal";
 
-export const SPLASH_REVEAL_MS = 3000;
-export const SPLASH_FADEOUT_MS = 600;
+export const SPLASH_REVEAL_MS = 900;
+export const SPLASH_FADEOUT_MS = 300;
 
 export type SplashPhase = "hidden" | "playing" | "resting" | "exiting" | "done";
 

@@ -100,9 +100,9 @@ describe("Dynamic Property Launch Splash Screen", () => {
     expect(css).toContain("startup-splash-exit 0.6s");
 
     const splashSrc = readFileSync(resolve(process.cwd(), "src/components/startup-splash.tsx"), "utf8");
-    expect(SPLASH_REVEAL_MS).toBe(3000);
-    expect(SPLASH_FADEOUT_MS).toBe(600);
-    expect(splashSrc).toContain("SPLASH_REVEAL_MS = 3000");
+    expect(SPLASH_REVEAL_MS).toBe(900);
+    expect(SPLASH_FADEOUT_MS).toBe(300);
+    expect(splashSrc).toContain("SPLASH_REVEAL_MS = 900");
 
     expect(computeSplashPhase({ claimed: false, minElapsed: false, isReady: false, exitCompleted: false })).toBe("hidden");
     expect(computeSplashPhase({ claimed: true, minElapsed: false, isReady: false, exitCompleted: false })).toBe("playing");
