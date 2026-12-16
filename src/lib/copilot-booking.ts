@@ -737,7 +737,9 @@ export async function createCopilotBooking(
       notes: null,
       internal_notes: "Created via HEOS Copilot",
       payment_status: "None",
-      lead_source: "Direct",
+      lead_source: /\bfab\s*hotels?\b/i.test(`${d.guest_name ?? ""} ${pv.roomSummary ?? ""}`)
+        ? "FabHotels"
+        : "Direct",
       total_override: pv.totalOverride ?? null,
       taxes_included: pv.taxesIncluded ?? true,
       allow_full_payment: s.allow_full_payment,

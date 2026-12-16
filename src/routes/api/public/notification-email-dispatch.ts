@@ -48,11 +48,14 @@ export const Route = createFileRoute("/api/public/notification-email-dispatch")(
 
           const { data: n, error: nErr } = await supabaseAdmin
             .from("notifications" as any)
-            .select("id,type,title,body,entity_type,entity_id,entity_reference,metadata,priority,created_at")
+            .select("id,type,title,body,entity_type,entity_id,entity_reference,audience_role,metadata,priority,created_at")
             .eq("id", notification_id)
             .maybeSingle();
           if (nErr || !n) return Response.json({ ok: false, error: nErr?.message ?? "not_found" });
           const notif: any = n;
+          if (notif.metadata?.super_admin_only === true || notif.audience_role === "super_admin") {
+            return Response.json({ ok: true, skipped: "super_admin_only", sent: 0 });
+          }
 
           // Recipients
           const { data: recRow } = await supabaseAdmin

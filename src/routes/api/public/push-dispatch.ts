@@ -49,8 +49,14 @@ export const Route = createFileRoute("/api/public/push-dispatch")({
             return Response.json({ ok: false, error: nErr?.message ?? "not_found" });
           }
           const notif: any = n;
+          const isSuperAdminOnly =
+            notif.metadata?.super_admin_only === true || notif.audience_role === "super_admin";
 
           // Fetch subscriptions: targeted user OR role audience OR all (broadcast).
+          // Super-Admin-only notifications must never broadcast to other admins or reception.
+          if (isSuperAdminOnly && !notif.user_id) {
+            return Response.json({ ok: true, skipped: "super_admin_only_no_target", sent: 0 });
+          }
           let query = supabaseAdmin.from("push_subscriptions" as any).select("*");
           if (notif.user_id) query = query.eq("user_id", notif.user_id);
           const { data: candidates = [], error: sErr } = await query;
@@ -61,7 +67,10 @@ export const Route = createFileRoute("/api/public/push-dispatch")({
             ? await supabaseAdmin.from("user_roles").select("user_id,role").in("user_id", ids)
             : { data: [], error: null };
           if (roleError) return Response.json({ ok: false, error: roleError.message });
-          const subs = (candidates as any[]).filter((s) => notif.user_id || pushAudienceMatches(notif.audience_role, (roles ?? []).filter((r) => r.user_id === s.user_id).map((r) => String(r.role))));
+          const subs = (candidates as any[]).filter((s) => {
+            if (isSuperAdminOnly) return Boolean(notif.user_id && s.user_id === notif.user_id);
+            return notif.user_id || pushAudienceMatches(notif.audience_role, (roles ?? []).filter((r) => r.user_id === s.user_id).map((r) => String(r.role)));
+          });
 
           const vapidPublic = process.env.VAPID_PUBLIC_KEY;
           const vapidPrivate = process.env.VAPID_PRIVATE_KEY;
