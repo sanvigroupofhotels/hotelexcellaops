@@ -254,7 +254,13 @@ async function processIntegration(
   const subjectFilters: string[] = Array.isArray(cfg.subject_filters) ? cfg.subject_filters : [];
   const days = cfg.lookback_days ?? 30;
   const customQuery: string | undefined = cfg.search_query;
-  const leadSource: string = cfg.lead_source ?? (provider === "hotelzify" ? "Hotelzify" : provider === "fabhotels" ? "FabHotels" : provider);
+  const rawLeadSource = typeof cfg.lead_source === "string" ? cfg.lead_source.trim() : "";
+  const leadSource: string =
+    provider === "fabhotels"
+      ? (!rawLeadSource || rawLeadSource.toLowerCase() === "direct" || rawLeadSource.toLowerCase() === "fabhotels"
+          ? "FabHotels"
+          : rawLeadSource)
+      : (rawLeadSource || (provider === "hotelzify" ? "Hotelzify" : provider));
   const blockedEmails: string[] = [cfg.inbox_email, cfg.hotel_email, cfg.property_email].filter((v): v is string => typeof v === "string" && !!v.trim());
   const targetBookingId = opts.targetBookingId?.trim() || undefined;
   const overridePhone = opts.overridePhone?.trim() || undefined;
@@ -638,6 +644,12 @@ async function processIntegration(
             const incomingAdv = Number(bookingPayload.advance_paid ?? 0);
             const currentAdv = Number((existing as any).advance_paid ?? 0);
             if (incomingAdv > currentAdv) (contactRepairPayload as any).advance_paid = incomingAdv;
+            if (
+              provider === "fabhotels" &&
+              (!(existing as any).lead_source || String((existing as any).lead_source).trim().toLowerCase() === "direct")
+            ) {
+              (contactRepairPayload as any).lead_source = "FabHotels";
+            }
             if (Object.keys(contactRepairPayload).length > 0) {
               if (!dryRun) {
                 const { error: repairErr } = await supabaseAdmin

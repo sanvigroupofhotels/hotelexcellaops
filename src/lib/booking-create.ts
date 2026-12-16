@@ -72,6 +72,29 @@ export interface SubmitNewBookingResult {
   carriedForward?: number;
 }
 
+/**
+ * Ensure FabHotels bookings always carry lead_source = "FabHotels" when
+ * created from OTA/channel/reference/notes metadata and no explicit non-Direct
+ * source was chosen.
+ */
+export function resolveBookingLeadSource(booking: {
+  lead_source?: string | null;
+  ota_provider?: string | null;
+  source?: string | null;
+  source_channel?: string | null;
+  external_ref?: string | null;
+  notes?: string | null;
+  internal_notes?: string | null;
+}): string {
+  const explicit = (booking.lead_source ?? "").trim();
+  if (explicit && explicit.toLowerCase() !== "direct") return explicit;
+  const hay = `${booking.ota_provider ?? ""} ${booking.source ?? ""} ${booking.source_channel ?? ""} ${booking.external_ref ?? ""} ${booking.notes ?? ""} ${booking.internal_notes ?? ""}`.toLowerCase();
+  if (hay.includes("fabhotel") || hay.includes("fab hotel") || hay.includes("ota:fab") || /\bfab\b/.test(hay)) {
+    return "FabHotels";
+  }
+  return explicit || "Direct";
+}
+
 export async function submitNewBooking(input: SubmitNewBookingInput): Promise<SubmitNewBookingResult> {
   if (input.booking.check_in === input.booking.check_out || input.items.some((item) => item.check_in === item.check_out)) {
     const { data: { user } } = await supabase.auth.getUser();
@@ -82,12 +105,14 @@ export async function submitNewBooking(input: SubmitNewBookingInput): Promise<Su
   let effectiveCustomerId: string | null = input.linkedCustomerId ?? null;
   let createdCustomerId: string | null = null;
 
+  const resolvedLeadSource = resolveBookingLeadSource(input.booking as any);
+
   if (!effectiveCustomerId && input.forceNew) {
     const created = await createCustomer({
       guest_name: input.booking.guest_name,
       phone: input.booking.phone ?? null,
       email: input.booking.email ?? null,
-      lead_source: input.booking.lead_source ?? "Direct",
+      lead_source: resolvedLeadSource,
     });
     effectiveCustomerId = created.id;
     createdCustomerId = created.id;
@@ -104,6 +129,7 @@ export async function submitNewBooking(input: SubmitNewBookingInput): Promise<Su
 
   const payload: BookingInput = {
     ...input.booking,
+    lead_source: resolvedLeadSource,
     check_in: derivedDates.check_in,
     check_out: derivedDates.check_out,
     room_details: input.booking.room_details || derivedRoomDetails || null,

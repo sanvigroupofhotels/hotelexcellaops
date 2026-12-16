@@ -11,8 +11,8 @@ export function isNotificationVisibleToUser(
 ): boolean {
   if (isSuperAdminPaymentEmail(userEmail)) return true;
   if (n.metadata?.super_admin_only === true) return false;
-  if (n.audience_role === "super_admin" && n.user_id && (!userId || n.user_id !== userId)) {
-    return false;
+  if (n.audience_role === "super_admin") {
+    return Boolean(n.user_id && userId && n.user_id === userId);
   }
   return true;
 }
@@ -174,9 +174,14 @@ export async function listAllNotifications(opts: {
     q = q.or(`title.ilike.${s},body.ilike.${s},entity_reference.ilike.${s}`);
   }
   q = q.limit(opts.limit ?? 200);
-  const { data, error } = await q;
+  const [{ data, error }, viewer] = await Promise.all([
+    q,
+    resolveCurrentNotificationViewer(client),
+  ]);
   if (error) throw error;
-  return (data ?? []) as any;
+  return ((data ?? []) as any[]).filter((n) =>
+    isNotificationVisibleToUser(n, viewer.email, viewer.id),
+  ) as any;
 }
 
 /**
