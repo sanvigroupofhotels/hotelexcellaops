@@ -519,6 +519,13 @@
       "when": 1797301100694,
       "tag": "0073_booking_date_range_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1797393000000,
+      "tag": "0074_repair_hexb_93832b_package_alignment",
+      "breakpoints": true
     }
   ]
 }

@@ -196,7 +196,23 @@ function HouseView() {
     staleTime: 60_000,
   });
   const [anchor, setAnchor] = useState(() => { const t = new Date(); t.setHours(0,0,0,0); return t; });
-  const [dayCount, setDayCount] = useState<number>(7);
+  const [dayCount, setDayCount] = useState<number>(() => {
+    if (typeof window === "undefined") return 7;
+    try {
+      const saved = Number(window.localStorage.getItem("heos_houseview_range"));
+      return (RANGE_OPTIONS as readonly number[]).includes(saved) ? saved : 7;
+    } catch {
+      return 7;
+    }
+  });
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem("heos_houseview_range", String(dayCount));
+    } catch {
+      /* ignore storage quota errors */
+    }
+  }, [dayCount]);
   const [gridEl, setGridEl] = useState<HTMLDivElement | null>(null);
   const [gridContainerW, setGridContainerW] = useState<number>(0);
   useEffect(() => {

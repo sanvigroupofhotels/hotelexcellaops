@@ -9,15 +9,22 @@ import { Textarea } from "@/components/ui/textarea";
 import { listLeads, markLeadLost, listLeadActivities, addInboxActivity } from "@/lib/leads.functions";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { LEAD_STAGES, buildLeadReceptionWhatsappUrl, buildWhatsAppInboxTemplates, directOfferAmount } from "@/lib/whatsapp-inbox-tools";
+import {
+  DEFAULT_QUOTE_ADVANCE,
+  LEAD_STAGES,
+  buildLeadReceptionWhatsappUrl,
+  buildWhatsAppInboxTemplates,
+  directOfferAmount,
+  normalizeQuoteAdvance,
+} from "@/lib/whatsapp-inbox-tools";
 import { getBooking } from "@/lib/bookings-api";
 import { issueBookingToken } from "@/lib/portal.functions";
 import { paymentLinkMessage } from "@/lib/booking-messages";
 import { checkBookingDuplicates } from "@/lib/booking-duplicates-api";
 import { waLink } from "@/lib/whatsapp-pitch";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
-import { getBrandingSettings, type BrandingSettings } from "@/lib/app-settings-api";
-import { getPropertyDisplayName } from "@/lib/property-domain";
+import { getBrandingSettings, getPaymentSettings, type BrandingSettings } from "@/lib/app-settings-api";
+import { getGuestPortalUrl, getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/whatsapp-inbox")({
@@ -48,13 +55,23 @@ function ago(iso: string) {
 function templates(
   l: Lead,
   offer: number | null = null,
-  ctx?: { propertyId: string; propertyName: string; branding?: BrandingSettings | null },
+  ctx?: {
+    propertyId: string;
+    propertyName: string;
+    branding?: BrandingSettings | null;
+    upiId?: string | null;
+    advanceAmount?: string | number | null;
+    paymentLinkUrl?: string | null;
+  },
 ) {
   return buildWhatsAppInboxTemplates(l, offer, {
     propertyId: ctx?.propertyId,
     propertyName: ctx?.propertyName,
     phone: ctx?.branding?.phone,
     address: ctx?.branding?.address,
+    upiId: ctx?.upiId ?? null,
+    advanceAmount: ctx?.advanceAmount,
+    paymentLinkUrl: ctx?.paymentLinkUrl ?? null,
   });
 }
 
@@ -75,7 +92,16 @@ function WhatsAppInbox() {
     queryFn: () => getBrandingSettings(propertyId),
     staleTime: 60_000,
   });
-  const tplCtx = useMemo(() => ({ propertyId, propertyName, branding }), [propertyId, propertyName, branding]);
+  const { data: paymentSettings } = useQuery({
+    queryKey: ["payment-settings", propertyId],
+    queryFn: () => getPaymentSettings(propertyId),
+    staleTime: 60_000,
+  });
+  const propertyUpiId = ((paymentSettings as any)?.upi_id as string | undefined) ?? null;
+  const tplCtx = useMemo(
+    () => ({ propertyId, propertyName, branding, upiId: propertyUpiId }),
+    [propertyId, propertyName, branding, propertyUpiId],
+  );
   const rows = useMemo(() => (leads.data ?? []).filter((l) => (tab === "live") === LIVE.includes(l.status)), [leads.data, tab]);
   const sel = selId === "__none__" ? null : rows.find((l) => l.id === selId) ?? rows[0] ?? null;
 
@@ -124,13 +150,36 @@ function WhatsAppInbox() {
 
 function LeadWorkspace({ lead, tplCtx, onLost }: {
   lead: Lead;
-  tplCtx: { propertyId: string; propertyName: string; branding?: BrandingSettings | null };
+  tplCtx: { propertyId: string; propertyName: string; branding?: BrandingSettings | null; upiId?: string | null };
   onLost: () => void;
 }) {
   const qc = useQueryClient();
   const [offerInput, setOfferInput] = useState("");
   const offer = directOfferAmount(offerInput);
-  const tpls = templates(lead, offer, tplCtx);
+  const originalTotal =
+    lead.estimated_total != null && Number.isFinite(Number(lead.estimated_total)) && Number(lead.estimated_total) > 0
+      ? Number(lead.estimated_total)
+      : null;
+  const finalQuotedTotal = offer ?? originalTotal;
+  const [advanceInput, setAdvanceInput] = useState<string>(
+    originalTotal != null ? String(Math.min(DEFAULT_QUOTE_ADVANCE, originalTotal)) : "",
+  );
+  const advanceValidation = normalizeQuoteAdvance(advanceInput, finalQuotedTotal);
+  const [activeTemplate, setActiveTemplate] = useState<"quote" | "location" | "custom">("quote");
+  const convertedBookingQuery = useQuery({
+    queryKey: ["lead-booking-portal", lead.booking_id],
+    enabled: Boolean(lead.booking_id),
+    staleTime: 60_000,
+    queryFn: () => (lead.booking_id ? getBooking(lead.booking_id) : null),
+  });
+  const paymentLinkUrl = convertedBookingQuery.data
+    ? getGuestPortalUrl(convertedBookingQuery.data.property_id, convertedBookingQuery.data.booking_reference)
+    : null;
+  const effectiveTplCtx = useMemo(
+    () => ({ ...tplCtx, advanceAmount: advanceInput, paymentLinkUrl }),
+    [tplCtx, advanceInput, paymentLinkUrl],
+  );
+  const tpls = templates(lead, offer, effectiveTplCtx);
   const [text, setText] = useState(tpls[0]?.text ?? "");
   const [note, setNote] = useState("");
   const history = useQuery({ queryKey: ["lead-activities", lead.id], queryFn: () => listLeadActivities({ data: { lead_id: lead.id } }) });
@@ -196,16 +245,66 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
       <div className="flex flex-wrap gap-2">
         {lead.booking_id ? <Button variant="outline" size="sm" disabled={portal.isPending} onClick={() => portal.mutate()}><Link2 className="h-4 w-4 mr-1" />Share Payment Link</Button> :
           <Button asChild variant="outline" size="sm"><Link to="/bookings/new" search={{ fromLeadId: lead.id }}><Plus className="h-4 w-4 mr-1" />Convert to Booking</Link></Button>}
-        {tpls.map((t) => <Button key={t.key} size="sm" variant="outline" onClick={() => setText(t.text)}>{t.label}</Button>)}
+        {tpls.map((t) => (
+          <Button
+            key={t.key}
+            size="sm"
+            variant={activeTemplate === t.key ? "default" : "outline"}
+            onClick={() => { setActiveTemplate(t.key as "quote" | "location" | "custom"); setText(t.text); }}
+          >
+            {t.label}
+          </Button>
+        ))}
       </div>
-      <div>
-        <label htmlFor={`offer-${lead.id}`} className="text-sm font-medium">Direct Offer Price · incl. taxes</label>
-        <div className="flex gap-2 mt-1">
-          <Input id={`offer-${lead.id}`} type="number" min="0.01" step="0.01" value={offerInput} onChange={(e) => { setOfferInput(e.target.value); setText(templates(lead, directOfferAmount(e.target.value), tplCtx)[0]?.text ?? ""); }} />
-          <Button variant="outline" size="icon" title="Save direct offer" aria-label="Save direct offer" disabled={!offer || activity.isPending} onClick={() => { if (offer) activity.mutate({ kind: "offer", value: String(offer) }); }}><Save className="h-4 w-4" /></Button>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="min-w-0">
+          <label htmlFor={`offer-${lead.id}`} className="text-sm font-medium">Direct Offer Price · incl. taxes</label>
+          <div className="flex gap-2 mt-1">
+            <Input
+              id={`offer-${lead.id}`}
+              type="number"
+              min="0.01"
+              step="0.01"
+              placeholder="Optional offer ₹"
+              value={offerInput}
+              onChange={(e) => {
+                const nextOfferRaw = e.target.value;
+                setOfferInput(nextOfferRaw);
+                const nextOffer = directOfferAmount(nextOfferRaw);
+                setActiveTemplate("quote");
+                setText(templates(lead, nextOffer, effectiveTplCtx)[0]?.text ?? "");
+              }}
+            />
+            <Button variant="outline" size="icon" className="shrink-0" title="Save direct offer" aria-label="Save direct offer" disabled={!offer || activity.isPending} onClick={() => { if (offer) activity.mutate({ kind: "offer", value: String(offer) }); }}><Save className="h-4 w-4" /></Button>
+          </div>
+        </div>
+        <div className="min-w-0">
+          <label htmlFor={`advance-${lead.id}`} className="text-sm font-medium">Advance to Confirm (₹)</label>
+          <Input
+            id={`advance-${lead.id}`}
+            type="number"
+            min="0"
+            step="1"
+            className="mt-1"
+            placeholder={finalQuotedTotal != null ? "1000" : "No quote total"}
+            disabled={finalQuotedTotal == null}
+            value={advanceInput}
+            onChange={(e) => {
+              const nextAdv = e.target.value;
+              setAdvanceInput(nextAdv);
+              setActiveTemplate("quote");
+              setText(templates(lead, offer, { ...effectiveTplCtx, advanceAmount: nextAdv })[0]?.text ?? "");
+            }}
+          />
+          {advanceValidation.error && (
+            <p className="mt-1 text-xs text-destructive">{advanceValidation.error}</p>
+          )}
         </div>
       </div>
-      <Textarea aria-label="WhatsApp message" rows={5} value={text} onChange={(e) => setText(e.target.value)} />
+      <div className="space-y-1.5">
+        <div className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Guest WhatsApp Reply</div>
+        <Textarea aria-label="WhatsApp message" rows={10} value={text} onChange={(e) => setText(e.target.value)} />
+      </div>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="icon" title="Copy message" aria-label="Copy message" onClick={async () => { try { await navigator.clipboard.writeText(text); toast.success("Message copied"); } catch { toast.error("Could not copy message"); } }}><Copy className="h-4 w-4" /></Button>
         <Button asChild><a href={waLink(lead.phone, text)} target="_blank" rel="noreferrer"><MessageCircle className="h-4 w-4 mr-1" />Reply with Template</a></Button>

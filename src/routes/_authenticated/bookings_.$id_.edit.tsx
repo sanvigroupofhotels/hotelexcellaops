@@ -340,15 +340,30 @@ function EditBooking() {
                     }}
                     prefix="₹"
                   />
-                  <label className="mt-1.5 inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
-                    <input
-                      type="checkbox"
-                      className="h-3.5 w-3.5 accent-gold"
-                      checked={taxesIncluded}
-                      onChange={(e) => setTaxesIncluded(e.target.checked)}
-                    />
-                    <span>Taxes Included</span>
-                  </label>
+                  <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="h-3.5 w-3.5 accent-gold"
+                        checked={taxesIncluded}
+                        onChange={(e) => setTaxesIncluded(e.target.checked)}
+                      />
+                      <span>Taxes Included</span>
+                    </label>
+                    {(totalOverride != null || originalOverride != null) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTotalOverride(null);
+                          setOriginalOverride(null);
+                          setOriginalNights(null);
+                        }}
+                        className="text-[11px] font-medium text-gold hover:underline"
+                      >
+                        Reset to Tariff
+                      </button>
+                    )}
+                  </div>
                 </div>
                 <NumField label="Discount (₹)" value={stay.discount} min={0}
                   onChange={(v) => setStay((s) => ({ ...s, discount: v }))} prefix="₹" />
