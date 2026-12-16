@@ -17,7 +17,8 @@ describe("Batch E — Final Critical Fixes (GU-C2, RC-C1, RC-M1)", () => {
     const src = read("src/routes/_authenticated/bookings_.quick.tsx");
     expect(src).toContain('paymentMode.trim().toLowerCase() !== "cash"');
     expect(src).toContain("isSuperAdminPaymentEmail(user?.email)");
-    expect(src).toContain("For non-cash advances (UPI/Card/Bank), save with ₹0 advance and use Add Payment to upload the screenshot.");
+    expect(src).toContain("AdvanceAttachmentDialog");
+    expect(src).toContain("setAdvanceDialogOpen(true)");
     expect(src).toContain("propertyId, guestName, phone, email, checkIn, checkOut");
   });
 
@@ -25,6 +26,7 @@ describe("Batch E — Final Critical Fixes (GU-C2, RC-C1, RC-M1)", () => {
     const src = read("src/routes/_authenticated/bookings_.new.tsx");
     expect(src).toContain('paymentMethod.trim().toLowerCase() !== "cash"');
     expect(src).toContain("isSuperAdminPaymentEmail(user?.email)");
-    expect(src).toContain("For non-cash advances (UPI/Card/Bank), save with ₹0 advance and use Add Payment to upload the screenshot.");
+    expect(src).toContain("AdvanceAttachmentDialog");
+    expect(src).toContain("setAdvanceDialogOpen(true)");
   });
 });

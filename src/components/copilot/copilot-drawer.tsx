@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import { openWhatsAppPitch } from "@/components/whatsapp-pitch";
-import { History, BotMessageSquare, Loader2, Mic, MicOff, Plus, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
+import { History, BotMessageSquare, Loader2, Mic, MicOff, Paperclip, Plus, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -625,7 +625,7 @@ function AdvanceModeGuardNotice({ mode }: { mode: string }) {
   );
 }
 
-export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (opts?: { allowZeroAdvanceFallback?: boolean; superAdminConfirmNoScreenshot?: boolean }) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
+export function PreviewCard({ m, onConfirm, onDismiss, onOpen, onAttachPayment }: { m: CopilotMessage; onConfirm: (opts?: { allowZeroAdvanceFallback?: boolean; superAdminConfirmNoScreenshot?: boolean }) => Promise<void>; onDismiss: () => void; onOpen: () => void; onAttachPayment?: () => void }) {
   const { user } = useAuth();
   const isSuperAdmin = isSuperAdminPaymentEmail(user?.email);
   const { modes: permittedModes, isLoading: modesLoading } = usePaymentModes({ purpose: "collection" });
@@ -734,18 +734,29 @@ export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMes
       ) : (
         <div className="flex flex-wrap gap-2 pt-1">
           {p.needsPaymentScreenshot || advanceModeDisallowed ? (
-            <>
-              <Button size="sm" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm({ allowZeroAdvanceFallback: true }); } finally { setBusy(false); } }}>
-                {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
-                Continue without Payment (₹0 Advance)
-              </Button>
-              {isSuperAdmin && p.needsPaymentScreenshot && (
+            isSuperAdmin ? (
+              <>
+                <Button size="sm" disabled={busy || short} onClick={() => onAttachPayment?.()}>
+                  <Paperclip className="h-3.5 w-3.5 mr-1" />
+                  Add Attachment
+                </Button>
                 <Button size="sm" variant="outline" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm({ superAdminConfirmNoScreenshot: true }); } finally { setBusy(false); } }}>
                   {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
-                  Proceed without Screenshot
+                  Proceed without Attachment
                 </Button>
-              )}
-            </>
+              </>
+            ) : (
+              <>
+                <Button size="sm" disabled={busy || short} onClick={() => onAttachPayment?.()}>
+                  <Paperclip className="h-3.5 w-3.5 mr-1" />
+                  Add Attachment
+                </Button>
+                <Button size="sm" variant="outline" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm({ allowZeroAdvanceFallback: true }); } finally { setBusy(false); } }}>
+                  {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+                  Continue without Payment (₹0 Advance)
+                </Button>
+              </>
+            )
           ) : (
             <Button size="sm" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm(); } finally { setBusy(false); } }}>
               {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
@@ -954,6 +965,7 @@ export function CopilotDrawer() {
                         m={m}
                         onDismiss={() => c.dismissPreview(m.id)}
                         onOpen={() => setOpen(false)}
+                        onAttachPayment={() => fileInputRef.current?.click()}
                         onConfirm={async (opts) => {
                           try {
                             await c.confirmPreview(m.id, opts);

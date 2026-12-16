@@ -43,6 +43,7 @@ import { resolveAverageRate } from "@/lib/rates";
 import { useRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
 import { submitNewBooking } from "@/lib/booking-create";
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
+import { AdvanceAttachmentDialog, type AdvanceAttachmentPayload } from "@/components/advance-attachment-dialog";
 import { assertZeroBookingAllowed, updateBooking, type BookingInput } from "@/lib/bookings-api";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { updateBookingStay } from "@/lib/booking-stay";
@@ -346,14 +347,6 @@ function QuickBookingPage() {
     if (!isSuperAdminPaymentEmail(user?.email) && (pricing.total <= 0 || (pricing.itemsTotal > 0 && discount >= pricing.itemsTotal))) {
       e.push("Only Super Admin (shobhan.india@gmail.com) is authorized to create a ₹0 booking or grant 100% discount.");
     }
-    if (
-      advanceAmount > 0 &&
-      paymentMode &&
-      paymentMode.trim().toLowerCase() !== "cash" &&
-      !isSuperAdminPaymentEmail(user?.email)
-    ) {
-      e.push("For non-cash advances (UPI/Card/Bank), save with ₹0 advance and use Add Payment to upload the screenshot.");
-    }
     return e;
   }, [guestName, phoneValid, checkIn, checkOut, activeCategories, extraLines, categoryInventories, effectiveAdults, dayUse, arrivalTime, departureTime, advanceAmount, paymentMode, user?.email]);
 
@@ -366,10 +359,13 @@ function QuickBookingPage() {
     phone: normalizedPhone, customerId: linkedCustomer?.id ?? null, checkIn, checkOut,
   });
 
+  const [advanceDialogOpen, setAdvanceDialogOpen] = useState(false);
+
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (opts?: { skipAdvance?: boolean; attachment?: AdvanceAttachmentPayload }) => {
       assertZeroBookingAllowed(pricing.total, discount, pricing.itemsTotal, user?.email);
       if (errors.length > 0) throw new Error(errors[0]);
+      const effectiveAdvance = opts?.skipAdvance ? 0 : advanceAmount;
       const settings = await getPaymentSettings(propertyId).catch(() => DEFAULT_PAYMENT_SETTINGS);
       const totalRooms = activeCategories.reduce((s, c) => s + c.rooms, 0);
       const roomDetails = formatQuickBookingRoomDetails(activeCategories, items);
@@ -417,7 +413,9 @@ function QuickBookingPage() {
         forceNew: false,
         booking,
         items, // rooms only — Other Charges is NOT in booking_items
-        advance: advanceAmount > 0 ? { amount: advanceAmount, payment_mode: paymentMode } : undefined,
+        advance: effectiveAdvance > 0
+          ? { amount: effectiveAdvance, payment_mode: paymentMode, ...(opts?.attachment ?? {}) }
+          : undefined,
       });
 
       // Persist Other Charges via the existing charge pipeline.
@@ -438,6 +436,7 @@ function QuickBookingPage() {
       return created;
     },
     onSuccess: (b) => {
+      setAdvanceDialogOpen(false);
       qc.invalidateQueries({ queryKey: ["bookings"] });
       setCreatedBookingId(b.id);
       setCreatedCustomerId(b.customer_id);
@@ -810,16 +809,22 @@ function QuickBookingPage() {
               </select>
             </Field>
           </div>
-          {advanceAmount > 0 && paymentMode && paymentMode.trim().toLowerCase() !== "cash" && !isSuperAdminPaymentEmail(user?.email) && (
+          {advanceAmount > 0 && paymentMode && paymentMode.trim().toLowerCase() !== "cash" && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-              <span>Non-cash advances require a screenshot via Add Payment after saving.</span>
-              <button
-                type="button"
-                onClick={() => setAdvanceAmount(0)}
-                className="rounded-md border border-amber-400/50 bg-background/60 px-2.5 py-1 font-medium text-foreground hover:border-gold"
-              >
-                Continue without Payment (₹0 Advance)
-              </button>
+              <span>
+                {isSuperAdminPaymentEmail(user?.email)
+                  ? "You will be prompted to attach a payment screenshot or proceed without attachment when saving."
+                  : "Non-cash advances require a screenshot. You will be prompted to attach it when saving."}
+              </span>
+              {!isSuperAdminPaymentEmail(user?.email) && (
+                <button
+                  type="button"
+                  onClick={() => setAdvanceAmount(0)}
+                  className="rounded-md border border-amber-400/50 bg-background/60 px-2.5 py-1 font-medium text-foreground hover:border-gold"
+                >
+                  Continue without Payment (₹0 Advance)
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -862,7 +867,14 @@ function QuickBookingPage() {
           {!createdBookingId ? (
             <button
               type="button"
-              onClick={async () => { if (await confirmNotDuplicate()) save.mutate(); }}
+              onClick={async () => {
+                if (!(await confirmNotDuplicate())) return;
+                if (advanceAmount > 0 && paymentMode && paymentMode.trim().toLowerCase() !== "cash") {
+                  setAdvanceDialogOpen(true);
+                  return;
+                }
+                save.mutate({});
+              }}
               disabled={save.isPending || errors.length > 0}
               className="flex-[1.2] inline-flex items-center justify-center gap-1.5 rounded-md gold-gradient text-charcoal text-sm py-2.5 font-medium disabled:opacity-50"
             >
@@ -911,6 +923,20 @@ function QuickBookingPage() {
           onSaved={() => setPaymentOpen(false)}
         />
       )}
+      <AdvanceAttachmentDialog
+        open={advanceDialogOpen}
+        onOpenChange={setAdvanceDialogOpen}
+        amount={advanceAmount}
+        paymentMode={paymentMode}
+        isSuperAdmin={isSuperAdminPaymentEmail(user?.email)}
+        isSubmitting={save.isPending}
+        onSaveWithAttachment={(attachment) => save.mutate({ attachment })}
+        onProceedWithoutAttachment={() => save.mutate({})}
+        onContinueWithoutPayment={() => {
+          setAdvanceAmount(0);
+          save.mutate({ skipAdvance: true });
+        }}
+      />
     </div>
   );
 }
