@@ -84,6 +84,12 @@ export function isFabHotelsBooking(b: any): boolean {
   return hay.includes("fabhotel") || hay.includes("ota:fab") || /\bfab\b/.test(hay);
 }
 
+export function isDilipBooking(b: any, dilipUserIds?: ReadonlySet<string>): boolean {
+  if (dilipUserIds && b?.user_id && dilipUserIds.has(String(b.user_id))) return true;
+  const hay = `${b?.lead_source ?? ""} ${b?.source_channel ?? ""} ${b?.source ?? ""} ${b?.created_by_name ?? ""} ${b?.internal_notes ?? ""} ${b?.notes ?? ""}`.toLowerCase();
+  return /\bdilip\b/.test(hay);
+}
+
 const MOVE_ELIGIBLE_STATUSES = new Set([
   "pending",
   "confirmed",
@@ -194,6 +200,25 @@ function HouseView() {
       return getBusinessDate();
     },
     staleTime: 60_000,
+  });
+  const { data: dilipUserIds } = useQuery({
+    queryKey: ["dilip-profile-ids"],
+    staleTime: 5 * 60_000,
+    queryFn: async (): Promise<Set<string>> => {
+      try {
+        const { data } = await supabase
+          .from("profiles")
+          .select("id, display_name, username, email");
+        const ids = new Set<string>();
+        for (const p of (data ?? []) as any[]) {
+          const hay = `${p?.display_name ?? ""} ${p?.username ?? ""} ${p?.email ?? ""}`;
+          if (/\bdilip\b/i.test(hay)) ids.add(String(p.id));
+        }
+        return ids;
+      } catch {
+        return new Set<string>();
+      }
+    },
   });
   const [anchor, setAnchor] = useState(() => { const t = new Date(); t.setHours(0,0,0,0); return t; });
   const [dayCount, setDayCount] = useState<number>(() => {
@@ -1181,6 +1206,7 @@ function HouseView() {
                                           cellW={cellW}
                                           hasBreakfast={hasBreakfast}
                                           hasPet={hasPet}
+                                          isDilip={isDilipBooking(b, dilipUserIds)}
                                           balanceDue={balanceDue}
                                           moveEligible={moveEligibility.eligible}
                                           moveReason={moveEligibility.reason}
@@ -1401,6 +1427,7 @@ function HouseViewLegendContent() {
     <div className="flex items-center gap-1.5"><span className="font-semibold text-foreground">*</span> Unassigned / Unconfirmed Booking</div>
     <div className="flex items-center gap-1.5"><span>🐾</span> Pet-Friendly Booking</div>
     <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">FH</span> FabHotels Booking</div>
+    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">D</span> Dilip Booking</div>
   </div>;
 }
 
@@ -2004,6 +2031,7 @@ interface BookingChipProps {
   cellW: number;
   hasBreakfast: boolean;
   hasPet: boolean;
+  isDilip?: boolean;
   balanceDue: number;
   moveEligible: boolean;
   moveReason: string;
@@ -2031,7 +2059,7 @@ interface BookingChipProps {
 }
 const BookingChip = memo(function BookingChip(props: BookingChipProps) {
   const {
-    b, roomId, span, cellW, hasBreakfast, hasPet, balanceDue, moveEligible, moveReason,
+    b, roomId, span, cellW, hasBreakfast, hasPet, isDilip = false, balanceDue, moveEligible, moveReason,
     isMobile, highlight, continuesLeft, continuesRight, origCheckIn, origCheckOut,
     groupSlot = 0, groupSlots = 1, stackedGroup = false, lateFractionDays = 0, incomingLateDays = 0,
     isHistorical = false,
@@ -2127,6 +2155,15 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
           aria-label="FabHotels"
         >
           FH
+        </span>
+      )}
+      {isDilip && (
+        <span
+          className="shrink-0 rounded px-1 py-0 text-[9px] font-bold leading-tight bg-amber-600 text-white border border-amber-800 shadow-xs"
+          title="Dilip Kumar (Owner) Booking"
+          aria-label="Dilip"
+        >
+          D
         </span>
       )}
       {balanceDue > 0 && <span className="shrink-0" aria-label="Balance due">💳</span>}
