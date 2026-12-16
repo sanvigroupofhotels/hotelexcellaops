@@ -95,6 +95,8 @@ export interface SharedStayValue {
   drivers: number;
   line1_check_in?: string;
   line1_check_out?: string;
+  line1_adults?: number;
+  line1_children?: number;
   line1_notes?: string | null;
 
   // 5. Additional
@@ -119,7 +121,7 @@ export function emptyStayValue(): SharedStayValue {
     early_check_in_override: null, late_check_out_override: null,
     pet_size: "none", pet_charges: false,
     extra_adults: 0, drivers: 0,
-    line1_check_in: today, line1_check_out: tomorrow, line1_notes: null,
+    line1_check_in: today, line1_check_out: tomorrow, line1_adults: 2, line1_children: 0, line1_notes: null,
     discount: 0, internal_notes: "",
   };
 }
@@ -131,13 +133,15 @@ export function primaryToLineItem(v: SharedStayValue, rate: number): LineItem {
   const effectiveRate = v.rate != null && Number.isFinite(v.rate) ? v.rate : rate;
   const lineCheckIn = v.line1_check_in || v.check_in;
   const lineCheckOut = v.line1_check_out || v.check_out;
+  const line1Adults = v.line1_adults ?? v.adults;
+  const line1Children = v.line1_children ?? v.children;
   return normalizeLineGuests({
     room_type: v.room_type,
     rooms: v.rooms,
-    adults: v.adults,
+    adults: line1Adults,
     adults_per_room: v.adults_per_room,
     extra_adults_per_room: v.extra_adults_per_room,
-    children: v.children,
+    children: line1Children,
     check_in: lineCheckIn,
     check_out: lineCheckOut,
     breakfast_included: v.breakfast_included,
@@ -171,6 +175,8 @@ export function lineItemToPrimary(it: LineItem): Partial<SharedStayValue> {
     check_out: it.check_out,
     line1_check_in: it.check_in,
     line1_check_out: it.check_out,
+    line1_adults: it.adults,
+    line1_children: it.children,
     breakfast_included: it.breakfast_included,
     extra_bed: it.extra_bed,
     early_check_in: it.early_check_in,
@@ -213,6 +219,42 @@ export interface StayFormSectionsProps {
   excludeBookingId?: string | null;
 }
 
+/**
+ * Pure schedule-change reducer for StayFormSections.
+ * Keeps first-line guest counts (`line1_adults` / `line1_children`) isolated
+ * from whole-booking totals (`adults` / `children` / `guests`) so multi-room
+ * edits never feed aggregate totals back into Line 1.
+ */
+export function applyScheduleChange(
+  value: SharedStayValue,
+  defaultLineRate: number,
+  nextLines: LineItem[],
+  mode?: "quote" | "booking",
+): { nextValue: SharedStayValue; nextExtras: LineItem[] } {
+  const fallbackLine0 = primaryToLineItem(value, defaultLineRate);
+  const safeLines = nextLines.length > 0 ? nextLines : [fallbackLine0];
+  const [first, ...rest] = safeLines;
+  const dates = computeBookingDatesFromItems(safeLines, { check_in: value.check_in, check_out: value.check_out });
+  const totals = aggregateGuests(safeLines, value);
+  const firstPatch = lineItemToPrimary(first);
+  const nextDepartureTime = mode === "booking"
+    ? departureAfterDateChange(dates.check_in, dates.check_out, value.expected_departure_time)
+    : value.expected_departure_time;
+  return {
+    nextValue: {
+      ...value,
+      ...firstPatch,
+      check_in: dates.check_in,
+      check_out: dates.check_out,
+      adults: totals.adults,
+      children: totals.children,
+      guests: totals.guests,
+      expected_departure_time: nextDepartureTime,
+    },
+    nextExtras: rest,
+  };
+}
+
 export function StayFormSections({
   value, onChange, extras, onExtrasChange, customerSlot, nightsLabel, hideAdditional, excludeBookingId, mode, primaryRate,
 }: StayFormSectionsProps) {
@@ -247,25 +289,9 @@ export function StayFormSections({
   const totalRoomCount = allLines.reduce((s, l) => s + Math.max(1, l.rooms || 1), 0);
 
   const handleScheduleChange = (nextLines: LineItem[]) => {
-    const safeLines = nextLines.length > 0 ? nextLines : [line0];
-    const [first, ...rest] = safeLines;
-    const dates = computeBookingDatesFromItems(safeLines, { check_in: value.check_in, check_out: value.check_out });
-    const totals = aggregateGuests(safeLines, value);
-    const firstPatch = lineItemToPrimary(first);
-    const nextDepartureTime = mode === "booking"
-      ? departureAfterDateChange(dates.check_in, dates.check_out, value.expected_departure_time)
-      : value.expected_departure_time;
-    onChange({
-      ...value,
-      ...firstPatch,
-      check_in: dates.check_in,
-      check_out: dates.check_out,
-      adults: totals.adults,
-      children: totals.children,
-      guests: totals.guests,
-      expected_departure_time: nextDepartureTime,
-    });
-    onExtrasChange(rest);
+    const { nextValue, nextExtras } = applyScheduleChange(value, defaultLineRate, nextLines, mode);
+    onChange(nextValue);
+    onExtrasChange(nextExtras);
   };
 
   // Live preview of the derived Early/Late window (pricing itself is applied
