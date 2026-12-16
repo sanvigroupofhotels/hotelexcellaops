@@ -372,7 +372,7 @@ function WhatsAppBooking() {
         },
       });
       const extraLine = extraAdultsTotal > 0 ? `\nExtra Adults: ${extraAdultsTotal}` : "";
-      const msg = `Hi ${hotelName}, please send me your best direct quote.\nName: ${name.trim()}\nMobile: ${digits}\nStay: ${checkIn} to ${checkOut}\nRoom: ${label}\nGuests: ${effectiveAdults} adults, ${children} children${extraLine}\nPublished rate: ${fmtINR(estimate.pricing.total)} (incl. GST)\nCheck-in: ${timing.checkIn}\nCheck-out: ${timing.checkOut}\nPlease share your best discounted price.`;
+      const msg = `Hi ${hotelName}, please send me your best direct quote.\nName: ${name.trim()}\nMobile: ${digits}\nStay: ${checkIn} to ${checkOut}\nRoom: ${label}\nGuests: ${effectiveAdults} adults, ${children} children${extraLine}\nPublished rate: ${fmtINR(estimate.pricing.grandTotal)} (incl. GST)\nCheck-in: ${timing.checkIn}\nCheck-out: ${timing.checkOut}\nPlease share your best discounted price.`;
       const link = waLink(receptionWa, msg);
       setDone({ link });
       window.location.href = link;

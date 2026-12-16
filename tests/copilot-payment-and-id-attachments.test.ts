@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 const mocks = vi.hoisted(() => ({
   booking: {
@@ -61,6 +62,7 @@ vi.mock("@/lib/checkout-validation", () => ({
 }));
 
 vi.mock("@/lib/booking-payments-api", () => ({
+  PAYMENT_MODES: ["Cash", "UPI", "Card", "Bank Transfer", "Cheque", "OTA Virtual Card", "Complimentary", "Other"],
   createBookingPayment: (...args: any[]) => mocks.createBookingPayment(...args),
   replacePaymentAttachment: (...args: any[]) => mocks.replacePaymentAttachment(...args),
 }));
@@ -242,31 +244,36 @@ describe("Copilot Payment & Guest ID Attachments", () => {
   });
 
   it("renders editable Guest ID and Payment receipt StayCards cleanly", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const html = renderToStaticMarkup(
-      createElement(StayCard, {
-        m: {
-          id: "msg-1",
-          role: "assistant",
-          text: "Attach Aadhaar",
-          at: Date.now(),
-          status: "pending",
-          stay: {
-            kind: "guest_id_doc",
-            bookingId: "bk-204",
-            label: "Mohan Rao (HEXB-204)",
-            guest_name: "Mohan Rao",
-            customer_id: "cust-204",
-            doc_type: "Aadhaar",
-            doc_number: "XXXX-XXXX-4321",
-            address: "Vizag",
-            side: "front",
-            imageData: SAMPLE_DATA_URL,
+      createElement(
+        QueryClientProvider,
+        { client: qc },
+        createElement(StayCard, {
+          m: {
+            id: "msg-1",
+            role: "assistant",
+            text: "Attach Aadhaar",
+            at: Date.now(),
+            status: "pending",
+            stay: {
+              kind: "guest_id_doc",
+              bookingId: "bk-204",
+              label: "Mohan Rao (HEXB-204)",
+              guest_name: "Mohan Rao",
+              customer_id: "cust-204",
+              doc_type: "Aadhaar",
+              doc_number: "XXXX-XXXX-4321",
+              address: "Vizag",
+              side: "front",
+              imageData: SAMPLE_DATA_URL,
+            },
           },
-        },
-        onConfirm: async () => {},
-        onDismiss: () => {},
-        onOpen: () => {},
-      }),
+          onConfirm: async () => {},
+          onDismiss: () => {},
+          onOpen: () => {},
+        }),
+      ),
     );
 
     expect(html).toContain("Attach Guest ID Document");
