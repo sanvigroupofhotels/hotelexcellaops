@@ -628,6 +628,7 @@ function AdvanceModeGuardNotice({ mode }: { mode: string }) {
 export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (opts?: { allowZeroAdvanceFallback?: boolean; superAdminConfirmNoScreenshot?: boolean }) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
   const { user } = useAuth();
   const isSuperAdmin = isSuperAdminPaymentEmail(user?.email);
+  const { modes: permittedModes, isLoading: modesLoading } = usePaymentModes({ purpose: "collection" });
   const [busy, setBusy] = useState(false);
   const p = m.preview;
   if (!p) return null;
@@ -639,6 +640,14 @@ export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMes
   const securityDeposit = p.securityDeposit ?? 0;
   const grandTotal = p.grandTotal ?? p.total ?? 0;
   const advancePaid = p.advancePaid ?? 0;
+  const advanceModeDisallowed = Boolean(
+    advancePaid > 0 &&
+      !isSuperAdmin &&
+      p.advanceMode &&
+      !modesLoading &&
+      permittedModes.length > 0 &&
+      !permittedModes.some((x) => x.trim().toLowerCase() === p.advanceMode!.trim().toLowerCase()),
+  );
   const balanceDue = p.balanceDue ?? Math.max(0, grandTotal - advancePaid);
   const isGroup = (items?.length ?? 0) > 1 || (d?.rooms ?? 0) > 1 || securityDeposit > 0;
   return (
@@ -724,13 +733,13 @@ export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMes
         <div className="text-xs text-muted-foreground">Dismissed</div>
       ) : (
         <div className="flex flex-wrap gap-2 pt-1">
-          {p.needsPaymentScreenshot ? (
+          {p.needsPaymentScreenshot || advanceModeDisallowed ? (
             <>
               <Button size="sm" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm({ allowZeroAdvanceFallback: true }); } finally { setBusy(false); } }}>
                 {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
-                Create with ₹0 Advance
+                Continue without Payment (₹0 Advance)
               </Button>
-              {isSuperAdmin && (
+              {isSuperAdmin && p.needsPaymentScreenshot && (
                 <Button size="sm" variant="outline" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm({ superAdminConfirmNoScreenshot: true }); } finally { setBusy(false); } }}>
                   {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
                   Proceed without Screenshot

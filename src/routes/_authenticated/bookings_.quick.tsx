@@ -806,6 +806,18 @@ function QuickBookingPage() {
               </select>
             </Field>
           </div>
+          {advanceAmount > 0 && paymentMode && paymentMode.trim().toLowerCase() !== "cash" && !isSuperAdminPaymentEmail(user?.email) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+              <span>Non-cash advances require a screenshot via Add Payment after saving.</span>
+              <button
+                type="button"
+                onClick={() => setAdvanceAmount(0)}
+                className="rounded-md border border-amber-400/50 bg-background/60 px-2.5 py-1 font-medium text-foreground hover:border-gold"
+              >
+                Continue without Payment (₹0 Advance)
+              </button>
+            </div>
+          )}
         </section>
 
         {errors.length > 0 && (
