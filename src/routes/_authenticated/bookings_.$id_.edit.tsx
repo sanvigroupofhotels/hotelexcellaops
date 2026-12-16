@@ -31,6 +31,9 @@ import { ArrowLeft, Loader2, Save } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { PaymentSettingsSection, type BookingPaymentFlags } from "@/components/payment-settings-section";
+import { AdvanceAttachmentDialog, type AdvanceAttachmentPayload } from "@/components/advance-attachment-dialog";
+import { usePaymentModes } from "@/hooks/use-payment-modes";
+import { createBookingPayment } from "@/lib/booking-payments-api";
 
 export const Route = createFileRoute("/_authenticated/bookings_/$id_/edit")({
   head: () => ({ meta: [
@@ -180,8 +183,21 @@ function EditBooking() {
 
   const { user } = useAuth();
   const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email);
+  const { modes: paymentModes = [], isLoading: paymentModesLoading } = usePaymentModes({ purpose: "collection" });
+  const [advancePaymentMode, setAdvancePaymentMode] = useState<string>("");
+  const [advanceDialogOpen, setAdvanceDialogOpen] = useState(false);
+
+  useEffect(() => {
+    if (paymentModes.length > 0 && (!advancePaymentMode || !paymentModes.includes(advancePaymentMode))) {
+      setAdvancePaymentMode(paymentModes[0]);
+    }
+  }, [paymentModes, advancePaymentMode]);
+
+  const existingAdvancePaid = Number(b?.advance_paid ?? 0);
+  const addedAdvance = Math.max(0, Number(advancePaid) - existingAdvancePaid);
+
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (opts?: { skipNewAdvance?: boolean; attachment?: AdvanceAttachmentPayload }) => {
       assertZeroBookingAllowed(pricing.total, Number(stay.discount) || 0, pricing.itemsTotal, user?.email);
       const primary = primaryToLineItem(stay, effectivePrimaryRate);
       const allLines = [primary, ...extras];
@@ -261,9 +277,20 @@ function EditBooking() {
         syncEarly: true,
         syncLate: true,
       });
+      if (!opts?.skipNewAdvance && addedAdvance > 0) {
+        await createBookingPayment({
+          booking_id: id,
+          amount: addedAdvance,
+          payment_mode: advancePaymentMode || paymentModes[0] || "UPI",
+          collected_by: user?.email || "Front Desk",
+          ...(opts?.attachment ?? {}),
+        });
+      }
     },
     onSuccess: () => {
+      setAdvanceDialogOpen(false);
       qc.invalidateQueries({ queryKey: ["booking", id] });
+      qc.invalidateQueries({ queryKey: ["booking-payments", id] });
       qc.invalidateQueries({ queryKey: ["booking-items", id] });
       qc.invalidateQueries({ queryKey: ["booking-charges", id] });
       qc.invalidateQueries({ queryKey: ["bookings"] });
@@ -377,6 +404,20 @@ function EditBooking() {
                     discount: isSuperAdminBooking ? v : Math.min(v, Math.max(0, pricing.itemsTotal - 1)),
                   }))} prefix="₹" />
                 <NumField label="Advance Paid (₹)" value={advancePaid} min={0} onChange={setAdvancePaid} prefix="₹" />
+                {addedAdvance > 0 && (
+                  <label className="block">
+                    <span className="block text-[11px] uppercase tracking-wider text-muted-foreground mb-1.5">New Advance Mode</span>
+                    <select
+                      className={inputCls}
+                      value={advancePaymentMode}
+                      disabled={paymentModesLoading}
+                      onChange={(e) => setAdvancePaymentMode(e.target.value)}
+                    >
+                      {paymentModesLoading && <option value="">Loading…</option>}
+                      {paymentModes.map((m) => <option key={m} value={m}>{m}</option>)}
+                    </select>
+                  </label>
+                )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                 <div>
@@ -454,7 +495,13 @@ function EditBooking() {
                 </div>
               </div>
             )}
-            <button onClick={() => save.mutate()} disabled={save.isPending}
+            <button onClick={() => {
+              if (addedAdvance > 0 && (advancePaymentMode || "UPI").trim().toLowerCase() !== "cash") {
+                setAdvanceDialogOpen(true);
+                return;
+              }
+              save.mutate({});
+            }} disabled={save.isPending}
               className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-3 text-sm font-medium text-charcoal disabled:opacity-60">
               {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save Changes
             </button>
@@ -469,13 +516,34 @@ function EditBooking() {
           onOverrideChange={setTotalOverride}
           onTaxesIncludedChange={setTaxesIncluded}
           actions={
-            <button onClick={() => save.mutate()} disabled={save.isPending}
+            <button onClick={() => {
+              if (addedAdvance > 0 && (advancePaymentMode || "UPI").trim().toLowerCase() !== "cash") {
+                setAdvanceDialogOpen(true);
+                return;
+              }
+              save.mutate({});
+            }} disabled={save.isPending}
               className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal disabled:opacity-60">
               {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save Changes
             </button>
           }
         />
       </div>
+      <AdvanceAttachmentDialog
+        open={advanceDialogOpen}
+        onOpenChange={setAdvanceDialogOpen}
+        amount={addedAdvance}
+        paymentMode={advancePaymentMode || paymentModes[0] || "UPI"}
+        bookingId={id}
+        isSuperAdmin={isSuperAdminBooking}
+        isSubmitting={save.isPending}
+        onSaveWithAttachment={(attachment) => save.mutate({ attachment })}
+        onProceedWithoutAttachment={() => save.mutate({})}
+        onContinueWithoutPayment={() => {
+          setAdvancePaid(existingAdvancePaid);
+          save.mutate({ skipNewAdvance: true });
+        }}
+      />
     </>
   );
 }

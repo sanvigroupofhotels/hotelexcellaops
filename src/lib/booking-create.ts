@@ -54,6 +54,14 @@ export interface SubmitNewBookingInput {
   advance?: {
     amount: number;
     payment_mode: string;
+    utr?: string | null;
+    paid_to?: string | null;
+    ocr_image_path?: string | null;
+    ocr_extracted_text?: string | null;
+    ocr_data?: any;
+    ocr_amount_unverified?: boolean;
+    ocr_payee_unverified?: boolean;
+    ocr_extracted_payee?: string | null;
   };
 }
 

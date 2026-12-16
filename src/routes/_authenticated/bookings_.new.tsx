@@ -41,6 +41,7 @@ import { toast } from "sonner";
 import { getPaymentLink, linkPaymentLinkToBooking } from "@/lib/payment-links.functions";
 import { PaymentSettingsSection, type BookingPaymentFlags } from "@/components/payment-settings-section";
 import { departureAfterDateChange, stayTimeISO } from "@/lib/day-use";
+import { AdvanceAttachmentDialog, type AdvanceAttachmentPayload } from "@/components/advance-attachment-dialog";
 
 export const Route = createFileRoute("/_authenticated/bookings_/new")({
   validateSearch: (
@@ -391,18 +392,11 @@ function NewBooking() {
 
   const { user } = useAuth();
   const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email);
+  const [advanceDialogOpen, setAdvanceDialogOpen] = useState(false);
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (opts?: { skipAdvance?: boolean; attachment?: AdvanceAttachmentPayload }) => {
       assertZeroBookingAllowed(pricing.total, Number(stay.discount) || 0, pricing.itemsTotal, user?.email);
-      if (
-        advancePaid > 0 &&
-        paymentMethod.trim().toLowerCase() !== "cash" &&
-        !isSuperAdminBooking
-      ) {
-        throw new Error(
-          "For non-cash advances (UPI/Card/Bank), save with ₹0 advance and use Add Payment to upload the screenshot.",
-        );
-      }
+      const effectiveAdvance = opts?.skipAdvance ? 0 : advancePaid;
       if (stay.check_in === stay.check_out && stay.expected_arrival_time && stay.expected_departure_time && stay.expected_departure_time <= stay.expected_arrival_time) {
         throw new Error("Day-use departure must be after arrival.");
       }
@@ -445,7 +439,9 @@ function NewBooking() {
         fromQuoteId: fromQuoteId ?? null,
         booking,
         items: allLines,
-        advance: advancePaid > 0 ? { amount: advancePaid, payment_mode: paymentMethod } : undefined,
+        advance: effectiveAdvance > 0
+          ? { amount: effectiveAdvance, payment_mode: paymentMethod, ...(opts?.attachment ?? {}) }
+          : undefined,
       });
       if (fromLeadId) {
         try { await linkInboxBooking({ data: { lead_id: fromLeadId, booking_id: b.id } }); }
@@ -480,6 +476,7 @@ function NewBooking() {
       return b;
     },
     onSuccess: async (b) => {
+      setAdvanceDialogOpen(false);
       await queryClient.invalidateQueries();
       toast.success(`Booking ${b.booking_reference} created`);
       navigate({ to: "/bookings/$id", params: { id: b.id } });
@@ -605,14 +602,20 @@ function NewBooking() {
               </label>
               {advancePaid > 0 && paymentMethod && paymentMethod.trim().toLowerCase() !== "cash" && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-                  <span>Non-cash advances require a screenshot via Add Payment after saving.</span>
-                  <button
-                    type="button"
-                    onClick={() => setAdvancePaid(0)}
-                    className="rounded-md border border-amber-400/50 bg-background/60 px-2.5 py-1 font-medium text-foreground hover:border-gold"
-                  >
-                    Continue without Payment (₹0 Advance)
-                  </button>
+                  <span>
+                    {isSuperAdminBooking
+                      ? "You will be prompted to attach a payment screenshot or proceed without attachment when saving."
+                      : "Non-cash advances require a screenshot. You will be prompted to attach it when saving."}
+                  </span>
+                  {!isSuperAdminBooking && (
+                    <button
+                      type="button"
+                      onClick={() => setAdvancePaid(0)}
+                      className="rounded-md border border-amber-400/50 bg-background/60 px-2.5 py-1 font-medium text-foreground hover:border-gold"
+                    >
+                      Continue without Payment (₹0 Advance)
+                    </button>
+                  )}
                 </div>
               )}
               <p className="text-[10px] text-muted-foreground">
@@ -684,7 +687,14 @@ function NewBooking() {
                 </div>
               </div>
             )}
-            <button onClick={async () => { if (await confirmNotDuplicate()) save.mutate(); }} disabled={save.isPending || !stay.guest_name.trim() || !stay.phone.trim()}
+            <button onClick={async () => {
+              if (!(await confirmNotDuplicate())) return;
+              if (advancePaid > 0 && paymentMethod.trim().toLowerCase() !== "cash") {
+                setAdvanceDialogOpen(true);
+                return;
+              }
+              save.mutate({});
+            }} disabled={save.isPending || !stay.guest_name.trim() || !stay.phone.trim()}
               className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-3 text-sm font-medium text-charcoal hover:shadow-[0_0_24px_oklch(0.82_0.13_82/0.35)] disabled:opacity-60">
               {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
               <BedDouble className="h-4 w-4" /> Create Booking
@@ -701,7 +711,14 @@ function NewBooking() {
           onOverrideChange={setTotalOverride}
           onTaxesIncludedChange={setTaxesIncluded}
           actions={
-            <button onClick={async () => { if (await confirmNotDuplicate()) save.mutate(); }} disabled={save.isPending || !stay.guest_name.trim() || !stay.phone.trim()}
+            <button onClick={async () => {
+              if (!(await confirmNotDuplicate())) return;
+              if (advancePaid > 0 && paymentMethod.trim().toLowerCase() !== "cash") {
+                setAdvanceDialogOpen(true);
+                return;
+              }
+              save.mutate({});
+            }} disabled={save.isPending || !stay.guest_name.trim() || !stay.phone.trim()}
               className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal disabled:opacity-60">
               {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
               Create Booking
@@ -709,6 +726,20 @@ function NewBooking() {
           }
         />
       </div>
+      <AdvanceAttachmentDialog
+        open={advanceDialogOpen}
+        onOpenChange={setAdvanceDialogOpen}
+        amount={advancePaid}
+        paymentMode={paymentMethod}
+        isSuperAdmin={isSuperAdminBooking}
+        isSubmitting={save.isPending}
+        onSaveWithAttachment={(attachment) => save.mutate({ attachment })}
+        onProceedWithoutAttachment={() => save.mutate({})}
+        onContinueWithoutPayment={() => {
+          setAdvancePaid(0);
+          save.mutate({ skipAdvance: true });
+        }}
+      />
     </>
   );
 }
