@@ -4,7 +4,7 @@
 - [x] Confirm main is merged at d5f86db7 and inspect migration 0074 against live booking HEXB-93832B.
 - [ ] Apply migration 0074: blocked because the live booking is now Dec 15–16 with amount and advance ₹3,500; the migration requires three nights, amount ₹12,000 and advance ₹3,000. Await owner's confirmation; do not overwrite newer changes.
 - [x] Basic security scan passed with no findings; latest platform build check is OK.
-- [ ] Complete running regression suite and request publication of PR 113.
+- [x] Regression suite: 724 tests passed, 1 skipped. Publication including PR 113 requested for ops.hotelexcella.in; deployment completion not yet confirmed.
 
 ## Current request — PR 67 review, database activation and sync
 - [x] Confirm merged history includes Lovable WhatsApp availability recovery and Kitchen activation; availability changes remain intact.
