@@ -774,7 +774,6 @@ export async function transferFoodOrderFolio(opts: {
     .from("food_orders" as any)
     .update({
       booking_id: opts.newBookingId,
-      booking_item_id: null,
       folio_charge_id: null,
       folio_posted_at: null,
       notes: nextNotes,
@@ -833,7 +832,6 @@ export async function detachFoodOrderFolio(opts: {
     .from("food_orders" as any)
     .update({
       booking_id: null,
-      booking_item_id: null,
       folio_charge_id: null,
       folio_posted_at: null,
       notes: nextNotes,
