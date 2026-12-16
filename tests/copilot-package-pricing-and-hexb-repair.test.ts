@@ -114,24 +114,15 @@ describe("Copilot package pricing, children safeguard & HEXB-93832B repair", () 
     void primaryToLineItem;
   });
 
-  it("6. registers guarded, idempotent migration 0074 exclusively for HEXB-93832B", () => {
+  it("6. keeps migration journal aligned at 0073 (unused 0074 repair removed)", () => {
     const sqlPath = path.join(repoRoot, "drizzle/migrations/0074_repair_hexb_93832b_package_alignment.sql");
-    expect(fs.existsSync(sqlPath)).toBe(true);
-    const sql = fs.readFileSync(sqlPath, "utf8");
-    expect(sql).toContain("HEXB-93832B");
-    expect(sql).toContain("SET rate = 4000");
-    expect(sql).toContain("subtotal = 12000");
-    expect(sql).toContain("total_override = NULL");
-    expect(sql).toContain("IF v_nights <> 3 THEN");
-    expect(sql).toContain("IF coalesce(v_booking.amount, 0) <> 12000 THEN");
-    expect(sql).toContain("IF coalesce(v_booking.advance_paid, 0) <> 3000 THEN");
+    expect(fs.existsSync(sqlPath)).toBe(false);
 
     const journal = JSON.parse(
       fs.readFileSync(path.join(repoRoot, "drizzle/migrations/meta/_journal.json"), "utf8"),
     );
-    expect(journal.entries.find((e: { idx: number }) => e.idx === 74)?.tag).toBe(
-      "0074_repair_hexb_93832b_package_alignment",
-    );
+    expect(journal.entries.find((e: { idx: number }) => e.idx === 74)).toBeUndefined();
+    expect(journal.entries[journal.entries.length - 1]?.tag).toBe("0073_booking_date_range_indexes");
   });
 
   it("verifies Part 3 UX guardrails (Guest Portal, House View persistence, In-House Charges touch targets)", () => {
