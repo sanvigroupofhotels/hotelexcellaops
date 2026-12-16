@@ -597,6 +597,18 @@ function NewBooking() {
                   {paymentModes.map((m) => <option key={m} value={m}>{m}</option>)}
                 </select>
               </label>
+              {advancePaid > 0 && paymentMethod && paymentMethod.trim().toLowerCase() !== "cash" && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+                  <span>Non-cash advances require a screenshot via Add Payment after saving.</span>
+                  <button
+                    type="button"
+                    onClick={() => setAdvancePaid(0)}
+                    className="rounded-md border border-amber-400/50 bg-background/60 px-2.5 py-1 font-medium text-foreground hover:border-gold"
+                  >
+                    Continue without Payment (₹0 Advance)
+                  </button>
+                </div>
+              )}
               <p className="text-[10px] text-muted-foreground">
                 Room number is assigned later from Check-In or House View. Dates: {derivedDates.check_in} → {derivedDates.check_out}.
               </p>

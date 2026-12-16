@@ -128,8 +128,26 @@ describe("Copilot session deserialization & PreviewCard resilience", () => {
       },
     } as unknown as CopilotMessage;
 
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     expect(() =>
       renderToStaticMarkup(
+        createElement(
+          QueryClientProvider,
+          { client: qc },
+          createElement(PreviewCard, {
+            m: rawDraftMessage,
+            onConfirm: async () => {},
+            onDismiss: () => {},
+            onOpen: () => {},
+          }),
+        ),
+      ),
+    ).not.toThrow();
+
+    const html = renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client: qc },
         createElement(PreviewCard, {
           m: rawDraftMessage,
           onConfirm: async () => {},
@@ -137,15 +155,6 @@ describe("Copilot session deserialization & PreviewCard resilience", () => {
           onOpen: () => {},
         }),
       ),
-    ).not.toThrow();
-
-    const html = renderToStaticMarkup(
-      createElement(PreviewCard, {
-        m: rawDraftMessage,
-        onConfirm: async () => {},
-        onDismiss: () => {},
-        onOpen: () => {},
-      }),
     );
     expect(html).toContain("Legacy Guest");
     expect(html).toContain("Oak Room");

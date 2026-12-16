@@ -62,6 +62,20 @@ describe("Copilot payment mode role enforcement & screenshot mandate", () => {
     expect(drawerSrc).not.toContain('[...MODES, "Bank Transfer"]');
     expect(drawerSrc).toContain('usePaymentModes({ purpose: "collection" })');
     expect(drawerSrc).toContain("AdvanceModeGuardNotice");
+    expect(drawerSrc).toContain("Continue without Payment (₹0 Advance)");
+    expect(drawerSrc).toContain("advanceModeDisallowed");
+
+    const quickSrc = fs.readFileSync(
+      path.join(repoRoot, "src/routes/_authenticated/bookings_.quick.tsx"),
+      "utf8",
+    );
+    expect(quickSrc).toContain("Continue without Payment (₹0 Advance)");
+
+    const newSrc = fs.readFileSync(
+      path.join(repoRoot, "src/routes/_authenticated/bookings_.new.tsx"),
+      "utf8",
+    );
+    expect(newSrc).toContain("Continue without Payment (₹0 Advance)");
   });
 
   it("passes permittedModes from useCopilotChat and enforces screenshot check on non-cash checkout/payment", () => {
