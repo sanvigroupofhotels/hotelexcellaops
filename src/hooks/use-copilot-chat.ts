@@ -584,7 +584,7 @@ export function useCopilotChat() {
     push({ role: "assistant", text: `Updated ${msg.update.guest_name}'s booking.` });
   }, [messages, qc]);
 
-  const confirmPreview = useCallback(async (id: string, opts?: { allowZeroAdvanceFallback?: boolean }) => {
+  const confirmPreview = useCallback(async (id: string, opts?: { allowZeroAdvanceFallback?: boolean; superAdminConfirmNoScreenshot?: boolean }) => {
     const msg = messages.find((m) => m.id === id);
     if (!msg?.preview) return;
     const effectivePreview: CopilotPreviewWithDoc = opts?.allowZeroAdvanceFallback
@@ -594,9 +594,16 @@ export function useCopilotChat() {
           balanceDue: msg.preview.grandTotal ?? msg.preview.total ?? 0,
           needsPaymentScreenshot: false,
         }
-      : msg.preview;
+      : opts?.superAdminConfirmNoScreenshot
+        ? {
+            ...msg.preview,
+            needsPaymentScreenshot: false,
+            advanceVerification: undefined,
+          }
+        : msg.preview;
     const b = await createCopilotBooking(effectivePreview, {
       allowZeroAdvanceFallback: opts?.allowZeroAdvanceFallback,
+      superAdminConfirmNoScreenshot: opts?.superAdminConfirmNoScreenshot,
       userEmail: authUser?.email ?? null,
       permittedModes: permittedPaymentModes,
       extractOcr: ({ imageData }) => extractOcrFn({ data: { imageData } }) as any,

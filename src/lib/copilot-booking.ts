@@ -629,6 +629,7 @@ export async function createCopilotBooking(
   pv: CopilotPreview,
   opts?: {
     allowZeroAdvanceFallback?: boolean;
+    superAdminConfirmNoScreenshot?: boolean;
     userEmail?: string | null;
     permittedModes?: ReadonlyArray<string>;
     extractOcr?: (input: { imageData: string }) => Promise<{
@@ -669,7 +670,7 @@ export async function createCopilotBooking(
     const isCash = effectiveMode.trim().toLowerCase() === "cash";
     const hasAttachedImg = Boolean(pv.attachedPaymentImage?.startsWith("data:image/"));
 
-    if (effectiveAdvance > 0 && !verification && (!isCash && !isSuperAdmin || hasAttachedImg)) {
+    if (effectiveAdvance > 0 && !verification && (!isCash && !(isSuperAdmin && opts?.superAdminConfirmNoScreenshot) || hasAttachedImg)) {
       verification = await verifyCopilotPaymentScreenshot({
         imageData: pv.attachedPaymentImage ?? null,
         paymentMode: effectiveMode,
@@ -677,6 +678,7 @@ export async function createCopilotBooking(
         propertyId,
         userEmail: opts?.userEmail,
         upiId: (s as any).upi_id ?? null,
+        superAdminConfirmNoScreenshot: opts?.superAdminConfirmNoScreenshot,
         extractOcr: opts?.extractOcr,
       });
     }

@@ -21,6 +21,8 @@ import { buildKitchenKotMessage, buildKitchenKotWhatsAppLink } from "@/lib/food-
 import { markKotSentToKitchen } from "@/lib/food-ordering-api";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { formatCopilotDisallowedModeMessage } from "@/lib/copilot-payment-verification";
+import { useAuth } from "@/lib/auth";
+import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 
 const COPILOT_MAX_IMAGE_EDGE = 1280;
 const COPILOT_JPEG_QUALITY = 0.82;
@@ -623,7 +625,9 @@ function AdvanceModeGuardNotice({ mode }: { mode: string }) {
   );
 }
 
-export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (opts?: { allowZeroAdvanceFallback?: boolean }) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
+export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (opts?: { allowZeroAdvanceFallback?: boolean; superAdminConfirmNoScreenshot?: boolean }) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
+  const { user } = useAuth();
+  const isSuperAdmin = isSuperAdminPaymentEmail(user?.email);
   const [busy, setBusy] = useState(false);
   const p = m.preview;
   if (!p) return null;
@@ -721,10 +725,18 @@ export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMes
       ) : (
         <div className="flex flex-wrap gap-2 pt-1">
           {p.needsPaymentScreenshot ? (
-            <Button size="sm" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm({ allowZeroAdvanceFallback: true }); } finally { setBusy(false); } }}>
-              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
-              Create with ₹0 Advance
-            </Button>
+            <>
+              <Button size="sm" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm({ allowZeroAdvanceFallback: true }); } finally { setBusy(false); } }}>
+                {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+                Create with ₹0 Advance
+              </Button>
+              {isSuperAdmin && (
+                <Button size="sm" variant="outline" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm({ superAdminConfirmNoScreenshot: true }); } finally { setBusy(false); } }}>
+                  {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+                  Proceed without Screenshot
+                </Button>
+              )}
+            </>
           ) : (
             <Button size="sm" disabled={busy || short} onClick={async () => { setBusy(true); try { await onConfirm(); } finally { setBusy(false); } }}>
               {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
