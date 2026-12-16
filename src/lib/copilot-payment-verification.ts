@@ -10,11 +10,11 @@ export const COPILOT_MISSING_SCREENSHOT_PROMPT =
   "Please attach the payment screenshot to record the advance. If you do not have the screenshot right now, Copilot can create the booking with ₹0 advance and full balance due.";
 
 export const COPILOT_ONLY_UPI_MESSAGE =
-  "Only UPI is accepted for your role. Please switch to UPI and attach the payment screenshot to record this payment.";
+  "Only UPI can be selected. Please switch to UPI and attach the payment screenshot to record this payment.";
 
 /**
- * Human-friendly message explaining which collection payment modes are allowed
- * for the current user when they attempt an unpermitted mode in Copilot.
+ * Human-friendly message explaining which collection payment modes can be
+ * selected when an unpermitted mode is attempted in Copilot.
  */
 export function formatCopilotDisallowedModeMessage(
   requestedMode: string,
@@ -25,9 +25,9 @@ export function formatCopilotDisallowedModeMessage(
     permittedModes[0].trim().toLowerCase() === "upi";
   if (onlyUpi) return COPILOT_ONLY_UPI_MESSAGE;
   if (permittedModes.length === 0) {
-    return `Payment mode "${requestedMode}" is not permitted for your role.`;
+    return `Payment mode "${requestedMode}" cannot be selected.`;
   }
-  return `Payment mode "${requestedMode}" is not permitted for your role. Allowed modes: ${permittedModes.join(", ")}.`;
+  return `Payment mode "${requestedMode}" cannot be selected. Allowed modes: ${permittedModes.join(", ")}.`;
 }
 
 export interface CopilotPaymentVerificationResult {
@@ -65,6 +65,8 @@ export async function verifyCopilotPaymentScreenshot(opts: {
   propertyId?: string | null;
   userEmail?: string | null;
   upiId?: string | null;
+  /** Super Admin only: explicitly confirm proceeding without a screenshot. */
+  superAdminConfirmNoScreenshot?: boolean;
   extractOcr?: (input: { imageData: string }) => Promise<{
     extracted: Partial<ValidatedPaymentOcrResult>;
     raw_text?: string;
@@ -88,7 +90,7 @@ export async function verifyCopilotPaymentScreenshot(opts: {
     : null;
 
   if (!img) {
-    if (cash || superAdmin) {
+    if (cash || (superAdmin && opts.superAdminConfirmNoScreenshot)) {
       return {
         verified: true,
         exempt: true,
@@ -100,7 +102,10 @@ export async function verifyCopilotPaymentScreenshot(opts: {
     return {
       verified: false,
       needsScreenshot: true,
-      promptMessage: COPILOT_MISSING_SCREENSHOT_PROMPT,
+      exempt: superAdmin,
+      promptMessage: superAdmin
+        ? "Payment screenshot is requested. If it is not with you right now, you may choose to proceed without it."
+        : COPILOT_MISSING_SCREENSHOT_PROMPT,
       ocrAmountUnverified: false,
       ocrPayeeUnverified: false,
       ocrExtractedPayee: null,
