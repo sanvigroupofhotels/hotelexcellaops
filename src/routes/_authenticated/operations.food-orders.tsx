@@ -1,4 +1,4 @@
-import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -61,6 +61,9 @@ import { getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/operations/food-orders")({
+  validateSearch: (s: Record<string, unknown>): { order?: string } => ({
+    order: typeof s.order === "string" && s.order.trim() ? s.order.trim() : undefined,
+  }),
   component: FoodOrdersOperationsGate,
   head: () => ({ meta: [
     { title: "Food Orders & Settlements — Sanvi Group HEOS" },
@@ -93,9 +96,20 @@ function FoodOrdersOperationsPage() {
   const qc = useQueryClient();
   const { user } = useAuth();
   const propertyId = useActivePropertyId();
+  const { order: deepLinkOrder } = Route.useSearch();
   const [activeTab, setActiveTab] = useState<"orders" | "settlements">("orders");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(deepLinkOrder ?? "");
   const [filter, setFilter] = useState<"all" | "unposted" | "posted">("all");
+  useEffect(() => {
+    if (!deepLinkOrder) return;
+    setActiveTab("orders");
+    setSearch(deepLinkOrder);
+    if (typeof document !== "undefined") {
+      window.setTimeout(() => {
+        document.getElementById(`food-order-${deepLinkOrder}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 150);
+    }
+  }, [deepLinkOrder]);
   const [newOrderOpen, setNewOrderOpen] = useState(false);
   const [payoutTarget, setPayoutTarget] = useState<VendorSettlementSummary | null>(null);
   const [cancelTarget, setCancelTarget] = useState<FoodOrderWithKots | null>(null);
@@ -117,6 +131,37 @@ function FoodOrdersOperationsPage() {
     queryKey: ["food-orders", propertyId],
     queryFn: () => listFoodOrders(propertyId),
     refetchInterval: 30_000,
+  });
+  const linkedBookingIds = useMemo(
+    () => [...new Set((ordersQ.data ?? []).map((o) => o.booking_id).filter(Boolean) as string[])],
+    [ordersQ.data],
+  );
+  const bookingMetaQ = useQuery({
+    queryKey: ["food-order-booking-meta", linkedBookingIds.join(",")],
+    enabled: linkedBookingIds.length > 0,
+    staleTime: 30_000,
+    queryFn: async () => {
+      const [{ data: bks }, { data: items }, { data: rms }] = await Promise.all([
+        supabase.from("bookings" as any).select("id,booking_reference").in("id", linkedBookingIds),
+        supabase.from("booking_items" as any).select("booking_id,assigned_room_id").in("booking_id", linkedBookingIds),
+        supabase.from("rooms" as any).select("id,room_number"),
+      ]);
+      const roomById = new Map<string, string>(((rms ?? []) as any[]).map((r) => [r.id, String(r.room_number)]));
+      const roomByBooking = new Map<string, string>();
+      for (const it of (items ?? []) as any[]) {
+        if (it.assigned_room_id && roomById.has(it.assigned_room_id) && !roomByBooking.has(it.booking_id)) {
+          roomByBooking.set(it.booking_id, roomById.get(it.assigned_room_id)!);
+        }
+      }
+      const map = new Map<string, { booking_reference: string; room_number: string | null }>();
+      for (const b of (bks ?? []) as any[]) {
+        map.set(b.id, {
+          booking_reference: b.booking_reference ?? b.id.slice(0, 8),
+          room_number: roomByBooking.get(b.id) ?? null,
+        });
+      }
+      return map;
+    },
   });
 
   const menuQ = useQuery({
@@ -373,9 +418,23 @@ function FoodOrdersOperationsPage() {
                   const propName = getPropertyDisplayName(o.property_id);
                   const vendorSum = o.kots.reduce((s, k) => s + Number(k.vendor_total || 0), 0);
                   const hotelProfit = Math.round(Number(o.subtotal || 0) - vendorSum);
+                  const bkMeta = o.booking_id ? bookingMetaQ.data?.get(o.booking_id) : undefined;
+                  const stayRoom = bkMeta?.room_number ?? null;
+                  const roomMismatch = Boolean(o.room_number && stayRoom && o.room_number.trim() !== stayRoom.trim());
+                  const matchTagMatch = o.notes?.match(/\[Matched:\s*([^\]]+)\]/i);
+                  const isHighlighted = Boolean(
+                    deepLinkOrder && o.order_reference.toLowerCase() === deepLinkOrder.toLowerCase(),
+                  );
 
                   return (
-                    <div key={o.id} className="luxe-card rounded-xl p-4 sm:p-5 space-y-3">
+                    <div
+                      key={o.id}
+                      id={`food-order-${o.order_reference}`}
+                      className={cn(
+                        "luxe-card rounded-xl p-4 sm:p-5 space-y-3",
+                        isHighlighted && "ring-2 ring-gold",
+                      )}
+                    >
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
@@ -404,6 +463,25 @@ function FoodOrdersOperationsPage() {
                                   <Banknote className="h-3 w-3" /> Collect Cash / UPI
                                 </button>
                               </>
+                            )}
+                            {o.booking_id && bkMeta && (
+                              <Link
+                                to="/bookings/$id"
+                                params={{ id: o.booking_id }}
+                                className="rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-400 hover:underline"
+                              >
+                                Folio: {bkMeta.booking_reference}{stayRoom ? ` (Room ${stayRoom})` : ""}
+                              </Link>
+                            )}
+                            {roomMismatch && (
+                              <span className="rounded-full border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300">
+                                Room Mismatch: Order Room {o.room_number} vs Stay Room {stayRoom}
+                              </span>
+                            )}
+                            {matchTagMatch?.[1] && (
+                              <span className="rounded-full border border-border bg-secondary/30 px-2 py-0.5 text-[10px] text-muted-foreground">
+                                Matched via: {matchTagMatch[1]}
+                              </span>
                             )}
                             {propertyId === "all" && (
                               <span className="rounded-full border border-gold/30 bg-gold-soft/30 px-2 py-0.5 text-[10px] text-gold">
@@ -631,11 +709,16 @@ function FoodOrdersOperationsPage() {
                                 </button>
                               )}
                             </div>
-                            {o.folio_charge_id && (
-                              <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
-                                <Receipt className="h-3.5 w-3.5" /> Billed to room folio
-                              </span>
-                            )}
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              {o.folio_charge_id && (
+                                <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
+                                  <Receipt className="h-3.5 w-3.5" /> Billed to room folio
+                                </span>
+                              )}
+                              {o.status !== "paid_direct" && (
+                                <FoodOrderNotificationActions orderId={o.id} propertyId={o.property_id} compact />
+                              )}
+                            </div>
                           </>
                         )}
                       </div>

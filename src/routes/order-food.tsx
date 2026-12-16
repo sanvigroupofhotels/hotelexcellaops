@@ -151,6 +151,7 @@ function PublicOrderFoodPage() {
   const [guestName, setGuestName] = useState(search.name?.trim() || "");
   const [phone, setPhone] = useState(search.mobile?.trim() || "");
   const [roomNumber, setRoomNumber] = useState(lockedRoom || multiRooms[0] || search.room?.trim() || "");
+  const [bookingReference, setBookingReference] = useState(search.ref?.trim() || "");
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -456,7 +457,7 @@ function PublicOrderFoodPage() {
           room_number: (lockedRoom || roomNumber).trim() || null,
           notes: notes.trim() || null,
           source: src,
-          booking_reference: search.ref?.trim() || null,
+          booking_reference: bookingReference.trim() || search.ref?.trim() || null,
           external_order_id: clientOrderIdRef.current,
           items: cartLines.map((c) => ({
             menu_item_id: c.item.id,
@@ -1329,6 +1330,19 @@ function PublicOrderFoodPage() {
               <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Mobile Number *</span>
               <PhoneField value={phone} onChange={setPhone} showError />
             </div>
+
+            <label className="block space-y-1">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Booking Reference (Optional)</span>
+              <input
+                value={bookingReference}
+                onChange={(e) => setBookingReference(e.target.value.toUpperCase())}
+                placeholder="e.g. HEXB-DEDA7A"
+                className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-base md:text-sm uppercase"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                If left blank, please ensure your Room Number and WhatsApp Mobile match your check-in details.
+              </p>
+            </label>
 
             <label className="block space-y-1">
               <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Special Instructions</span>

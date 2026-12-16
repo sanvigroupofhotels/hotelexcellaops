@@ -3,7 +3,7 @@
  * Strictly property-scoped and role-enforced via Postgres RLS.
  */
 import { supabase } from "@/integrations/supabase/client";
-import { createBookingCharge } from "@/lib/booking-charges-api";
+import { createBookingCharge, deleteBookingCharge } from "@/lib/booking-charges-api";
 import { logBookingActivity } from "@/lib/booking-activities-api";
 import { createCashTx, softDeleteCashTx, uploadCashTxAttachment } from "@/lib/cash-api";
 import { getActiveAuditClose, isTxLocked } from "@/lib/cash-audit-api";
@@ -711,6 +711,149 @@ export async function postFoodOrderToFolio(opts: {
   }).catch(() => {});
 
   return { chargeId: charge.id, order: updated as unknown as FoodOrderRow };
+}
+
+/**
+ * Transfer a food order's folio charge from its current booking to a different
+ * checked-in/active booking: voids/deletes the old booking_charges row, posts
+ * the SAC 996331 5% GST charge onto the new booking, and records an audit note.
+ */
+export async function transferFoodOrderFolio(opts: {
+  orderId: string;
+  newBookingId: string;
+  reason?: string | null;
+  transferredBy?: string | null;
+}): Promise<{ chargeId: string; order: FoodOrderRow }> {
+  const { data: orderData, error: oErr } = await supabase
+    .from("food_orders" as any)
+    .select("*")
+    .eq("id", opts.orderId)
+    .single();
+  if (oErr) throw oErr;
+  const order = orderData as unknown as FoodOrderRow;
+  if (order.status === "cancelled") {
+    throw new Error("Cancelled food orders cannot be transferred.");
+  }
+  if (!opts.newBookingId) {
+    throw new Error("Select a destination booking to transfer the folio charge.");
+  }
+  if (order.booking_id === opts.newBookingId && order.folio_charge_id) {
+    return { chargeId: order.folio_charge_id, order };
+  }
+
+  const oldBookingId = order.booking_id;
+  const actor = opts.transferredBy?.trim() || "Front Desk";
+  const reasonClean = opts.reason?.trim() || "";
+
+  // Look up readable booking references for the audit trail (best-effort)
+  let oldRef = oldBookingId ? oldBookingId.slice(0, 8) : "Unassigned";
+  let newRef = opts.newBookingId.slice(0, 8);
+  try {
+    const ids = [oldBookingId, opts.newBookingId].filter(Boolean) as string[];
+    const { data: bkRows } = await supabase
+      .from("bookings" as any)
+      .select("id,booking_reference")
+      .in("id", ids);
+    for (const r of (bkRows ?? []) as any[]) {
+      if (r.id === oldBookingId && r.booking_reference) oldRef = r.booking_reference;
+      if (r.id === opts.newBookingId && r.booking_reference) newRef = r.booking_reference;
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  if (order.folio_charge_id) {
+    await deleteBookingCharge(order.folio_charge_id);
+  }
+
+  const dateLabel = new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  const auditEntry = `Transferred from ${oldRef} to ${newRef} by ${actor} on ${dateLabel}${reasonClean ? ` (${reasonClean})` : ""} | [Matched: Manual Staff Link by ${actor}]`;
+  const nextNotes = order.notes?.trim() ? `${order.notes.trim()} | ${auditEntry}` : auditEntry;
+
+  const { error: resetErr } = await supabase
+    .from("food_orders" as any)
+    .update({
+      booking_id: opts.newBookingId,
+      booking_item_id: null,
+      folio_charge_id: null,
+      folio_posted_at: null,
+      notes: nextNotes,
+      updated_at: new Date().toISOString(),
+    } as any)
+    .eq("id", order.id);
+  if (resetErr) throw resetErr;
+
+  const res = await postFoodOrderToFolio({
+    orderId: order.id,
+    bookingId: opts.newBookingId,
+    addedBy: actor,
+  });
+
+  if (oldBookingId) {
+    void logBookingActivity({
+      booking_id: oldBookingId,
+      action: "booking_updated",
+      notes: `Food order #${order.order_reference} (₹${Math.round(order.total)}) transferred out to ${newRef} by ${actor}`,
+      metadata: { food_order_id: order.id, new_booking_id: opts.newBookingId },
+    }).catch(() => {});
+  }
+
+  return res;
+}
+
+/**
+ * Detach a food order from its currently linked booking & delete any folio
+ * charge so it becomes Unbilled / pending verification.
+ */
+export async function detachFoodOrderFolio(opts: {
+  orderId: string;
+  reason?: string | null;
+  detachedBy?: string | null;
+}): Promise<FoodOrderRow> {
+  const { data: orderData, error: oErr } = await supabase
+    .from("food_orders" as any)
+    .select("*")
+    .eq("id", opts.orderId)
+    .single();
+  if (oErr) throw oErr;
+  const order = orderData as unknown as FoodOrderRow;
+  const oldBookingId = order.booking_id;
+  const actor = opts.detachedBy?.trim() || "Front Desk";
+  const reasonClean = opts.reason?.trim() || "";
+
+  if (order.folio_charge_id) {
+    await deleteBookingCharge(order.folio_charge_id);
+  }
+
+  const dateLabel = new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  const auditEntry = `Detached from folio by ${actor} on ${dateLabel}${reasonClean ? ` (${reasonClean})` : ""}`;
+  const nextNotes = order.notes?.trim() ? `${order.notes.trim()} | ${auditEntry}` : auditEntry;
+
+  const { data: updated, error: uErr } = await supabase
+    .from("food_orders" as any)
+    .update({
+      booking_id: null,
+      booking_item_id: null,
+      folio_charge_id: null,
+      folio_posted_at: null,
+      notes: nextNotes,
+      updated_at: new Date().toISOString(),
+    } as any)
+    .eq("id", order.id)
+    .select()
+    .single();
+  if (uErr) throw uErr;
+
+  if (oldBookingId) {
+    void logBookingActivity({
+      booking_id: oldBookingId,
+      action: "booking_updated",
+      notes: `Food order #${order.order_reference} (₹${Math.round(order.total)}) detached from folio by ${actor}`,
+      metadata: { food_order_id: order.id },
+    }).catch(() => {});
+  }
+
+  return updated as unknown as FoodOrderRow;
 }
 
 /**

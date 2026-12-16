@@ -18,6 +18,7 @@
 export interface NotificationLike {
   entity_type?: string | null;
   entity_id?: string | null;
+  entity_reference?: string | null;
   metadata?: Record<string, any> | null;
 }
 
@@ -34,6 +35,17 @@ export function resolveNotificationRoute(n: NotificationLike): string {
   }
   if (m.source_channel === "WhatsApp" && NULLISH(m.lead_id) && !NULLISH(m.booking_id) && !NULLISH(m.draft_booking_id)) {
     return "/whatsapp-inbox";
+  }
+
+  // Food order / KOT notifications must route to food operations or KDS even when metadata.booking_id is set.
+  if (n.entity_type === "food_order") {
+    const ref = m.order_reference || m.orderReference || n.entity_reference;
+    return NULLISH(ref)
+      ? `/operations/food-orders?order=${encodeURIComponent(ref)}`
+      : "/operations/food-orders";
+  }
+  if (n.entity_type === "food_kot") {
+    return "/kitchen";
   }
 
   // 1. Booking — direct entity OR metadata reference
