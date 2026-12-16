@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { listStaff } from "@/lib/cash-api";
 import { supabase } from "@/integrations/supabase/client";
 import {
   createBookingPayment, updateBookingPayment, replacePaymentAttachment,
@@ -61,10 +60,15 @@ export function AddBookingPaymentModal({
       setMode(paymentModes[0]);
     }
   }, [isEdit, paymentModes, mode]);
-  void currentStaff;
-  // Collector must be explicitly chosen (staff or owner who physically received it).
-  const [collectedBy, setCollectedBy] = useState<string>(payment?.collected_by ?? "");
-  const { data: staffList = [] } = useQuery({ queryKey: ["staff", "active"], queryFn: () => listStaff(true) });
+  const [collectedBy, setCollectedBy] = useState<string>(
+    payment?.collected_by ?? currentStaff.name ?? activeUser?.email ?? "",
+  );
+  useEffect(() => {
+    if (!isEdit && !collectedBy) {
+      const resolved = currentStaff.name || activeUser?.email || "";
+      if (resolved) setCollectedBy(resolved);
+    }
+  }, [isEdit, collectedBy, currentStaff.name, activeUser?.email]);
   const [occurredAt, setOccurredAt] = useState<string>(() => {
     const d = payment ? new Date(payment.occurred_at) : new Date();
     const tz = d.getTimezoneOffset();
@@ -167,9 +171,10 @@ export function AddBookingPaymentModal({
 
   const save = useMutation({
     mutationFn: async () => {
+      const effectiveCollector = collectedBy || currentStaff.name || activeUser?.email || "Signed-in user";
       if (isEdit) {
         return updateBookingPayment(payment!.id, {
-          amount, payment_mode: mode, collected_by: collectedBy,
+          amount, payment_mode: mode, collected_by: effectiveCollector,
           occurred_at: new Date(occurredAt).toISOString(),
           notes: notes || null, utr: utr || null, paid_to: paidTo || null,
         });
@@ -181,7 +186,7 @@ export function AddBookingPaymentModal({
       const extras = buildPatchExtras();
       const row = await createBookingPayment({
         booking_id: bookingId, customer_id: customerId,
-        amount, payment_mode: mode, collected_by: collectedBy,
+        amount, payment_mode: mode, collected_by: effectiveCollector,
         occurred_at: new Date(occurredAt).toISOString(),
         notes: notes || null, utr: utr || null, paid_to: paidTo || null,
         ocr_image_path: ocrImagePath,
@@ -312,15 +317,6 @@ export function AddBookingPaymentModal({
               </p>
             )}
           </div>
-          <label className="col-span-2 block">
-            <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Collected By *</span>
-            <select value={collectedBy} onChange={(e) => setCollectedBy(e.target.value)}
-              className="mt-1 w-full rounded-md border border-border bg-input px-3 py-2 text-sm">
-              <option value="">Select who collected…</option>
-              {collectedBy && !staffList.some((s) => s.name === collectedBy) && <option>{collectedBy}</option>}
-              {staffList.map((s) => <option key={s.id}>{s.name}</option>)}
-            </select>
-          </label>
           <label className="block">
             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Mode *</span>
             <select value={mode} onChange={(e) => setMode(e.target.value)}
@@ -399,7 +395,7 @@ export function AddBookingPaymentModal({
 
         <div className="flex justify-end gap-2 pt-1">
           <button onClick={onClose} className="rounded-md border border-border bg-card px-3 py-2 text-xs">Cancel</button>
-          <button onClick={() => save.mutate()} disabled={save.isPending || !collectedBy || !(amount > 0) || (requiresScreenshot && !ocrImagePath)}
+          <button onClick={() => save.mutate()} disabled={save.isPending || !(amount > 0) || (requiresScreenshot && !ocrImagePath)}
             className="rounded-md gold-gradient px-4 py-2 text-xs font-medium text-charcoal disabled:opacity-50">
             {save.isPending ? "Saving…" : isEdit ? "Save Changes" : "Save Payment"}
           </button>

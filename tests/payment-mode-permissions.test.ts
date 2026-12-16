@@ -378,6 +378,8 @@ describe("migration 0058 & UI wiring", () => {
     expect(modalSrc).toContain('usePaymentModes({ purpose: "collection" })');
     expect(modalSrc).not.toContain('isEdit ? "reporting" : "collection"');
     expect(modalSrc).toContain("isLegacyModeReadOnly");
+    expect(modalSrc).not.toContain("Select who collected");
+    expect(modalSrc).toContain("effectiveCollector");
 
     const detailSrc = fs.readFileSync(
       path.join(repoRoot, "src/routes/_authenticated/bookings_.$id.tsx"),
