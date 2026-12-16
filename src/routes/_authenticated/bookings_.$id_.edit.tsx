@@ -3,7 +3,9 @@ import { motion } from "framer-motion";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
-import { getBooking, updateBooking } from "@/lib/bookings-api";
+import { assertZeroBookingAllowed, getBooking, updateBooking } from "@/lib/bookings-api";
+import { useAuth } from "@/lib/auth";
+import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 import { updateBookingStay } from "@/lib/booking-stay";
 import { syncExpectedTimes } from "@/lib/expected-time-charges";
 
@@ -176,8 +178,11 @@ function EditBooking() {
   const amount = pricing.total;
   const balance = Math.max(0, pricing.grandTotal - Number(advancePaid));
 
+  const { user } = useAuth();
+  const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email);
   const save = useMutation({
     mutationFn: async () => {
+      assertZeroBookingAllowed(pricing.total, Number(stay.discount) || 0, pricing.itemsTotal, user?.email);
       const primary = primaryToLineItem(stay, effectivePrimaryRate);
       const allLines = [primary, ...extras];
       const masterDates = computeBookingDatesFromItems(allLines, { check_in: stay.check_in, check_out: stay.check_out });
@@ -329,7 +334,7 @@ function EditBooking() {
                   <NumField
                     label="Accommodation Total (₹)"
                     value={totalOverride != null ? totalOverride : amount}
-                    min={0}
+                    min={isSuperAdminBooking ? 0 : 1}
                     onChange={(v) => {
                       const next = Number(v);
                       setTotalOverride(next);
@@ -366,7 +371,11 @@ function EditBooking() {
                   </div>
                 </div>
                 <NumField label="Discount (₹)" value={stay.discount} min={0}
-                  onChange={(v) => setStay((s) => ({ ...s, discount: v }))} prefix="₹" />
+                  max={isSuperAdminBooking ? undefined : Math.max(0, pricing.itemsTotal - 1)}
+                  onChange={(v) => setStay((s) => ({
+                    ...s,
+                    discount: isSuperAdminBooking ? v : Math.min(v, Math.max(0, pricing.itemsTotal - 1)),
+                  }))} prefix="₹" />
                 <NumField label="Advance Paid (₹)" value={advancePaid} min={0} onChange={setAdvancePaid} prefix="₹" />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

@@ -10,7 +10,7 @@ import { useExistingCustomerByContact } from "@/lib/customer-resolution";
 import { getQuote } from "@/lib/quotes-api";
 import { getLead, linkInboxBooking } from "@/lib/leads.functions";
 import { leadRoomLines, parseLeadTimingFromNotes } from "@/lib/whatsapp-inbox-tools";
-import { type BookingInput } from "@/lib/bookings-api";
+import { assertZeroBookingAllowed, type BookingInput } from "@/lib/bookings-api";
 import { submitNewBooking } from "@/lib/booking-create";
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
 import { applyClonedOccupants, buildBookingClonePrefill } from "@/lib/booking-clone";
@@ -390,12 +390,14 @@ function NewBooking() {
   });
 
   const { user } = useAuth();
+  const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email);
   const save = useMutation({
     mutationFn: async () => {
+      assertZeroBookingAllowed(pricing.total, Number(stay.discount) || 0, pricing.itemsTotal, user?.email);
       if (
         advancePaid > 0 &&
         paymentMethod.trim().toLowerCase() !== "cash" &&
-        !isSuperAdminPaymentEmail(user?.email)
+        !isSuperAdminBooking
       ) {
         throw new Error(
           "For non-cash advances (UPI/Card/Bank), save with ₹0 advance and use Add Payment to upload the screenshot.",
@@ -549,7 +551,7 @@ function NewBooking() {
                   <NumField
                     label="Accommodation Total (₹)"
                     value={totalOverride != null ? totalOverride : amount}
-                    min={0}
+                    min={isSuperAdminBooking ? 0 : 1}
                     onChange={(v) => setTotalOverride(Number(v))}
                     prefix="₹"
                   />
@@ -564,7 +566,11 @@ function NewBooking() {
                   </label>
                 </div>
                 <NumField label="Discount (₹)" value={stay.discount} min={0}
-                  onChange={(v) => setStay((s) => ({ ...s, discount: v }))} prefix="₹" />
+                  max={isSuperAdminBooking ? undefined : Math.max(0, pricing.itemsTotal - 1)}
+                  onChange={(v) => setStay((s) => ({
+                    ...s,
+                    discount: isSuperAdminBooking ? v : Math.min(v, Math.max(0, pricing.itemsTotal - 1)),
+                  }))} prefix="₹" />
                 <NumField label="Advance Paid (₹)" value={advancePaid} min={0} onChange={setAdvancePaid} prefix="₹" />
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

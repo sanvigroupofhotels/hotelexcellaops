@@ -1114,6 +1114,12 @@ export async function executeStayOp(
       notes: "Added via HEOS Copilot",
     });
   } else if (op.kind === "apply_discount") {
+    if (
+      (op.newTotal <= 0 || (op.newSubtotal > 0 && op.newDiscount >= op.newSubtotal)) &&
+      !isSuperAdminPaymentEmail(opts.userEmail)
+    ) {
+      throw new Error("Only Super Admin can approve a 100% discount or ₹0 stay.");
+    }
     await updateBooking(op.bookingId, {
       discount: op.newDiscount,
       amount: op.newTotal,

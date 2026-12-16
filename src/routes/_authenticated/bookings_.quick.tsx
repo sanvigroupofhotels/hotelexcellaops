@@ -43,7 +43,7 @@ import { resolveAverageRate } from "@/lib/rates";
 import { useRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
 import { submitNewBooking } from "@/lib/booking-create";
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
-import { updateBooking, type BookingInput } from "@/lib/bookings-api";
+import { assertZeroBookingAllowed, updateBooking, type BookingInput } from "@/lib/bookings-api";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { updateBookingStay } from "@/lib/booking-stay";
 import { replaceBookingItems } from "@/lib/booking-items-api";
@@ -343,6 +343,9 @@ function QuickBookingPage() {
       e.push("Room count exceeds available inventory");
     }
     if (effectiveAdults < 1) e.push("At least one adult required");
+    if (!isSuperAdminPaymentEmail(user?.email) && (pricing.total <= 0 || (pricing.itemsTotal > 0 && discount >= pricing.itemsTotal))) {
+      e.push("Only Super Admin (shobhan.india@gmail.com) is authorized to create a ₹0 booking or grant 100% discount.");
+    }
     if (
       advanceAmount > 0 &&
       paymentMode &&
@@ -365,6 +368,7 @@ function QuickBookingPage() {
 
   const save = useMutation({
     mutationFn: async () => {
+      assertZeroBookingAllowed(pricing.total, discount, pricing.itemsTotal, user?.email);
       if (errors.length > 0) throw new Error(errors[0]);
       const settings = await getPaymentSettings(propertyId).catch(() => DEFAULT_PAYMENT_SETTINGS);
       const totalRooms = activeCategories.reduce((s, c) => s + c.rooms, 0);
