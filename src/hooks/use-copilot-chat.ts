@@ -28,6 +28,7 @@ import { resolveConcretePropertyId, useProperty } from "@/context/property-conte
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { cleanVoiceTranscript } from "@/lib/copilot-voice-cleanup";
 import { useAuth } from "@/lib/auth";
+import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { extractPaymentDetails } from "@/lib/payment-ocr.functions";
 import {
   COPILOT_MISSING_SCREENSHOT_PROMPT,
@@ -190,6 +191,7 @@ export function useCopilotChat() {
   const parse = useServerFn(copilotParse);
   const extractOcrFn = useServerFn(extractPaymentDetails);
   const { user: authUser } = useAuth();
+  const { modes: permittedPaymentModes } = usePaymentModes({ purpose: "collection" });
   const [voiceOn, setVoiceOn] = useState(false);
   const langRef = useRef(lang); langRef.current = lang;
   const voiceRef = useRef(voiceOn); voiceRef.current = voiceOn;
@@ -517,7 +519,11 @@ export function useCopilotChat() {
   ) => {
     const msg = messages.find((m) => m.id === msgId);
     if (!msg?.stay) return;
-    const opRes = await executeStayOp(msg.stay, { ...opts, userEmail: authUser?.email ?? null }, qc);
+    const opRes = await executeStayOp(
+      msg.stay,
+      { ...opts, userEmail: authUser?.email ?? null, permittedModes: permittedPaymentModes },
+      qc,
+    );
     const foodOrderResult = (opRes as any)?.foodOrderResult as CopilotFoodOrderResult | undefined;
     setMessages((prev) =>
       prev.map((m) =>
@@ -592,6 +598,7 @@ export function useCopilotChat() {
     const b = await createCopilotBooking(effectivePreview, {
       allowZeroAdvanceFallback: opts?.allowZeroAdvanceFallback,
       userEmail: authUser?.email ?? null,
+      permittedModes: permittedPaymentModes,
       extractOcr: ({ imageData }) => extractOcrFn({ data: { imageData } }) as any,
     });
     let docAttachedNote = "";

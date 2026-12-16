@@ -55,6 +55,7 @@ import {
 } from "@/lib/food-ordering-core";
 import { listKitchens, listMenuItems } from "@/lib/food-ordering-api";
 import {
+  formatCopilotDisallowedModeMessage,
   verifyCopilotPaymentScreenshot,
   type CopilotPaymentVerificationResult,
 } from "@/lib/copilot-payment-verification";
@@ -934,6 +935,7 @@ export async function executeStayOp(
     bookingItemId?: string | null;
     roomNumber?: string | null;
     userEmail?: string | null;
+    permittedModes?: ReadonlyArray<string>;
     extractOcr?: (input: { imageData: string }) => Promise<{
       extracted: Partial<ValidatedPaymentOcrResult>;
       raw_text?: string;
@@ -952,6 +954,21 @@ export async function executeStayOp(
   } else if (op.kind === "check_out") {
     if (op.balance > 0) {
       if (!opts.settleMode) throw new Error(`Balance ₹${op.balance} is due. Pick a payment mode to settle.`);
+      const isSuperAdmin = isSuperAdminPaymentEmail(opts.userEmail);
+      const isCashSettle = opts.settleMode.trim().toLowerCase() === "cash";
+      if (!isSuperAdmin && opts.permittedModes) {
+        const allowed = opts.permittedModes.some(
+          (m) => m.trim().toLowerCase() === opts.settleMode!.trim().toLowerCase(),
+        );
+        if (!allowed) {
+          throw new Error(formatCopilotDisallowedModeMessage(opts.settleMode, opts.permittedModes));
+        }
+      }
+      if (!isCashSettle && !isSuperAdmin) {
+        throw new Error(
+          `Please attach a payment screenshot via Record Payment to settle ₹${op.balance.toLocaleString("en-IN")} via ${opts.settleMode} before checking out.`,
+        );
+      }
       const { data: bk } = await supabase.from("bookings").select("customer_id").eq("id", op.bookingId).maybeSingle();
       await createBookingPayment({
         booking_id: op.bookingId,
@@ -960,7 +977,7 @@ export async function executeStayOp(
         payment_mode: opts.settleMode,
         collected_by: opts.collectedBy,
         notes: "Settled at checkout via Copilot",
-        skip_screenshot_check: true,
+        skip_screenshot_check: isCashSettle || isSuperAdmin,
       });
     }
     for (const id of op.itemIds) await checkOutBookingItem(id);
@@ -969,9 +986,17 @@ export async function executeStayOp(
     const paymentMode = opts.mode || op.mode;
     const isCash = paymentMode.trim().toLowerCase() === "cash";
     const isSuperAdmin = isSuperAdminPaymentEmail(opts.userEmail);
+    if (!isSuperAdmin && opts.permittedModes) {
+      const allowed = opts.permittedModes.some(
+        (m) => m.trim().toLowerCase() === paymentMode.trim().toLowerCase(),
+      );
+      if (!allowed) {
+        throw new Error(formatCopilotDisallowedModeMessage(paymentMode, opts.permittedModes));
+      }
+    }
 
     let verification = op.ocrVerification ?? null;
-    if (!verification && (opts.extractOcr || (!op.imageData && !isCash && !isSuperAdmin && opts.userEmail !== undefined))) {
+    if (!verification && (opts.extractOcr || (!op.imageData && !isCash && !isSuperAdmin))) {
       verification = await verifyCopilotPaymentScreenshot({
         imageData: op.imageData ?? null,
         paymentMode,

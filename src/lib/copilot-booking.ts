@@ -25,6 +25,7 @@ import { billableStayDays, DAY_USE_DEPARTURE_TIME, isDayUse, stayTimeISO } from 
 import { supabase } from "@/integrations/supabase/client";
 import {
   COPILOT_MISSING_SCREENSHOT_PROMPT,
+  formatCopilotDisallowedModeMessage,
   verifyCopilotPaymentScreenshot,
   type CopilotPaymentVerificationResult,
 } from "@/lib/copilot-payment-verification";
@@ -629,6 +630,7 @@ export async function createCopilotBooking(
   opts?: {
     allowZeroAdvanceFallback?: boolean;
     userEmail?: string | null;
+    permittedModes?: ReadonlyArray<string>;
     extractOcr?: (input: { imageData: string }) => Promise<{
       extracted: Partial<ValidatedPaymentOcrResult>;
       raw_text?: string;
@@ -651,11 +653,23 @@ export async function createCopilotBooking(
   let verification: CopilotPaymentVerificationResult | null = pv.advanceVerification ?? null;
 
   if (effectiveAdvance > 0) {
-    const isCash = effectiveMode.trim().toLowerCase() === "cash";
     const isSuperAdmin = isSuperAdminPaymentEmail(opts?.userEmail);
+    if (!isSuperAdmin && opts?.permittedModes) {
+      const allowed = opts.permittedModes.some(
+        (m) => m.trim().toLowerCase() === effectiveMode.trim().toLowerCase(),
+      );
+      if (!allowed) {
+        if (opts?.allowZeroAdvanceFallback) {
+          effectiveAdvance = 0;
+        } else {
+          throw new Error(formatCopilotDisallowedModeMessage(effectiveMode, opts.permittedModes));
+        }
+      }
+    }
+    const isCash = effectiveMode.trim().toLowerCase() === "cash";
     const hasAttachedImg = Boolean(pv.attachedPaymentImage?.startsWith("data:image/"));
 
-    if (!verification && (!isCash && !isSuperAdmin || hasAttachedImg)) {
+    if (effectiveAdvance > 0 && !verification && (!isCash && !isSuperAdmin || hasAttachedImg)) {
       verification = await verifyCopilotPaymentScreenshot({
         imageData: pv.attachedPaymentImage ?? null,
         paymentMode: effectiveMode,

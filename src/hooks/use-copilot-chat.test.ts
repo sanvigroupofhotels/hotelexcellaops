@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, to }: any) => createElement("a", { href: to }, children),
@@ -228,14 +229,19 @@ describe("Copilot session deserialization & PreviewCard resilience", () => {
       },
     ];
 
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     for (const msg of stayCases) {
       const html = renderToStaticMarkup(
-        createElement(StayCard, {
-          m: msg,
-          onConfirm: async () => {},
-          onDismiss: () => {},
-          onOpen: () => {},
-        }),
+        createElement(
+          QueryClientProvider,
+          { client: qc },
+          createElement(StayCard, {
+            m: msg,
+            onConfirm: async () => {},
+            onDismiss: () => {},
+            onOpen: () => {},
+          }),
+        ),
       );
       expect(html).toContain(msg.stay!.guest_name);
     }

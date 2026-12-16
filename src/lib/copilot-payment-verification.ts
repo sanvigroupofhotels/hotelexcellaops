@@ -9,6 +9,27 @@ import {
 export const COPILOT_MISSING_SCREENSHOT_PROMPT =
   "Please attach the payment screenshot to record the advance. If you do not have the screenshot right now, Copilot can create the booking with ₹0 advance and full balance due.";
 
+export const COPILOT_ONLY_UPI_MESSAGE =
+  "Only UPI is accepted for your role. Please switch to UPI and attach the payment screenshot to record this payment.";
+
+/**
+ * Human-friendly message explaining which collection payment modes are allowed
+ * for the current user when they attempt an unpermitted mode in Copilot.
+ */
+export function formatCopilotDisallowedModeMessage(
+  requestedMode: string,
+  permittedModes: ReadonlyArray<string>,
+): string {
+  const onlyUpi =
+    permittedModes.length === 1 &&
+    permittedModes[0].trim().toLowerCase() === "upi";
+  if (onlyUpi) return COPILOT_ONLY_UPI_MESSAGE;
+  if (permittedModes.length === 0) {
+    return `Payment mode "${requestedMode}" is not permitted for your role.`;
+  }
+  return `Payment mode "${requestedMode}" is not permitted for your role. Allowed modes: ${permittedModes.join(", ")}.`;
+}
+
 export interface CopilotPaymentVerificationResult {
   verified: boolean;
   needsScreenshot?: boolean;

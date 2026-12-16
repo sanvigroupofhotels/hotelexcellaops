@@ -19,6 +19,8 @@ import { getPropertyDisplayName } from "@/lib/property-domain";
 import { compressUploadImage } from "@/lib/compress-upload-image";
 import { buildKitchenKotMessage, buildKitchenKotWhatsAppLink } from "@/lib/food-ordering-core";
 import { markKotSentToKitchen } from "@/lib/food-ordering-api";
+import { usePaymentModes } from "@/hooks/use-payment-modes";
+import { formatCopilotDisallowedModeMessage } from "@/lib/copilot-payment-verification";
 
 const COPILOT_MAX_IMAGE_EDGE = 1280;
 const COPILOT_JPEG_QUALITY = 0.82;
@@ -81,15 +83,29 @@ type StayOpts = {
   bookingItemId?: string | null;
   roomNumber?: string | null;
 };
-const MODES = ["Cash", "UPI", "Card"];
 const DOC_TYPES = ["Aadhaar", "Passport", "Driving License", "PAN", "Other"] as const;
 
 export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (o: StayOpts) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
   const op = m.stay!;
+  const { modes: permittedModes, isLoading: modesLoading } = usePaymentModes({ purpose: "collection" });
   const [busy, setBusy] = useState(false);
   const [rooms, setRooms] = useState<Record<string, string>>({});
   const [amount, setAmount] = useState(op.kind === "payment" ? String(op.amount || "") : "");
-  const [mode, setMode] = useState(op.kind === "payment" ? op.mode : op.kind === "security_deposit_op" ? op.mode : "Cash");
+  const initialMode =
+    op.kind === "payment"
+      ? op.mode
+      : op.kind === "security_deposit_op"
+        ? op.mode
+        : "";
+  const [mode, setMode] = useState(initialMode);
+  useEffect(() => {
+    if (permittedModes.length === 0) return;
+    if (!mode) setMode(permittedModes[0]);
+  }, [permittedModes, mode]);
+  const modeAllowed =
+    !mode ||
+    modesLoading ||
+    permittedModes.some((x) => x.trim().toLowerCase() === mode.trim().toLowerCase());
   const [utr, setUtr] = useState(op.kind === "payment" ? op.utr : "");
   const [docType, setDocType] = useState<string>(op.kind === "guest_id_doc" ? op.doc_type : "Aadhaar");
   const [docNumber, setDocNumber] = useState(op.kind === "guest_id_doc" ? op.doc_number : "");
@@ -163,14 +179,19 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
             ⚠️ {op.advisoryWarning}
           </div>
         )}
+        {!modeAllowed && (
+          <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
+            {formatCopilotDisallowedModeMessage(mode, permittedModes)}
+          </div>
+        )}
         <div className="text-xs text-muted-foreground">Balance due {inr(op.balance)}</div>
         <Input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} placeholder="Amount" />
         <div className="flex flex-wrap gap-1.5">
-          {[...MODES, "Bank Transfer"].map((x) => (
+          {permittedModes.map((x) => (
             <button key={x} onClick={() => setMode(x)} className={`px-2.5 py-1 rounded-full border text-xs ${mode === x ? "bg-primary text-primary-foreground border-primary" : "border-border"}`}>{x}</button>
           ))}
         </div>
-        {mode !== "Cash" && <Input value={utr} onChange={(e) => setUtr(e.target.value)} placeholder="UTR / reference (optional)" />}
+        {mode && mode.trim().toLowerCase() !== "cash" && <Input value={utr} onChange={(e) => setUtr(e.target.value)} placeholder="UTR / reference (optional)" />}
       </>)}
       {op.kind === "guest_id_doc" && (
         <div className="space-y-2 pt-1 text-xs">
@@ -259,7 +280,7 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
         <div className="text-xs text-muted-foreground">{op.reason}</div>
         {!done && (
           <div className="flex flex-wrap gap-1.5 pt-1">
-            {[...MODES, "Bank Transfer"].map((x) => (
+            {permittedModes.map((x) => (
               <button key={x} type="button" onClick={() => setMode(x)} className={`px-2.5 py-1 rounded-full border text-xs ${mode === x ? "bg-primary text-primary-foreground border-primary" : "border-border"}`}>{x}</button>
             ))}
           </div>
@@ -412,13 +433,13 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
               </Button>
             );
           })()}
-          {op.kind === "check_out" && !op.blocker && (op.balance > 0 ? MODES.map((x) => (
-            <Button key={x} size="sm" disabled={busy} onClick={() => run({ settleMode: x })}>Pay {inr(op.balance)} {x} & Check Out</Button>
+          {op.kind === "check_out" && !op.blocker && (op.balance > 0 ? permittedModes.map((x) => (
+            <Button key={x} size="sm" disabled={busy || modesLoading} onClick={() => run({ settleMode: x })}>Pay {inr(op.balance)} {x} & Check Out</Button>
           )) : (
             <Button size="sm" disabled={busy} onClick={() => run({})}>{busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm Check-Out</Button>
           ))}
           {op.kind === "payment" && (
-            <Button size="sm" disabled={busy || !(Number(amount) > 0) || (Boolean(op.needsScreenshot) && mode.trim().toLowerCase() !== "cash")} onClick={() => void run({ amount: Number(amount), mode, utr })}>
+            <Button size="sm" disabled={busy || modesLoading || !mode || !modeAllowed || !(Number(amount) > 0) || (Boolean(op.needsScreenshot) && mode.trim().toLowerCase() !== "cash")} onClick={() => void run({ amount: Number(amount), mode, utr })}>
               {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm {amount ? inr(Number(amount)) : ""} Payment
             </Button>
           )}
@@ -590,6 +611,18 @@ export class CopilotErrorBoundary extends Component<
   }
 }
 
+function AdvanceModeGuardNotice({ mode }: { mode: string }) {
+  const { modes: permittedModes, isLoading } = usePaymentModes({ purpose: "collection" });
+  if (isLoading || permittedModes.length === 0) return null;
+  const allowed = permittedModes.some((x) => x.trim().toLowerCase() === mode.trim().toLowerCase());
+  if (allowed) return null;
+  return (
+    <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 p-2 text-xs text-destructive">
+      {formatCopilotDisallowedModeMessage(mode, permittedModes)}
+    </div>
+  );
+}
+
 export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (opts?: { allowZeroAdvanceFallback?: boolean }) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
   const [busy, setBusy] = useState(false);
   const p = m.preview;
@@ -655,6 +688,9 @@ export function PreviewCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMes
         <div className="text-xs text-muted-foreground">
           Advance {inr(advancePaid)}{p.advanceMode ? ` (${p.advanceMode})` : ""} · <span className="text-foreground font-medium">Balance Due {inr(balanceDue)}</span>
         </div>
+      )}
+      {advancePaid > 0 && !p.advanceVerification?.exempt && p.advanceMode && m.status !== "created" && m.status !== "dismissed" && (
+        <AdvanceModeGuardNotice mode={p.advanceMode} />
       )}
       {p.advanceVerification?.advisoryWarning && (
         <div role="alert" className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-300">
