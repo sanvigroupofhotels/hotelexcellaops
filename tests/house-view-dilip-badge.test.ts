@@ -10,11 +10,12 @@ describe("House View Dilip (D) badge", () => {
     expect(isDilipBooking({ user_id: "user-other-2", lead_source: "Direct" }, dilipIds)).toBe(false);
   });
 
-  it("matches Dilip references in lead_source, notes, internal_notes, or created_by_name", () => {
+  it("matches Dileep and Dilip references in lead_source, notes, internal_notes, or created_by_name", () => {
+    expect(isDilipBooking({ lead_source: "Dileep" })).toBe(true);
     expect(isDilipBooking({ lead_source: "Dilip Kumar" })).toBe(true);
-    expect(isDilipBooking({ notes: "Dilip Booking" })).toBe(true);
-    expect(isDilipBooking({ internal_notes: "Created by Dilip (owner)" })).toBe(true);
-    expect(isDilipBooking({ created_by_name: "Dilip Kumar" })).toBe(true);
+    expect(isDilipBooking({ notes: "Dileep Booking" })).toBe(true);
+    expect(isDilipBooking({ internal_notes: "Created by Dileep (owner)" })).toBe(true);
+    expect(isDilipBooking({ created_by_name: "Dileep Kumar" })).toBe(true);
     expect(isDilipBooking({ lead_source: "FabHotels", notes: "Standard OTA" })).toBe(false);
     expect(isDilipBooking({ lead_source: "Direct", guest_name: "Arjun" })).toBe(false);
   });
@@ -24,8 +25,8 @@ describe("House View Dilip (D) badge", () => {
       path.resolve(__dirname, "../src/routes/_authenticated/house-view.tsx"),
       "utf8",
     );
-    expect(src).toContain('bg-amber-600 text-white border border-amber-800">D</span> Dilip Booking');
-    expect(src).toContain('aria-label="Dilip"');
+    expect(src).toContain('bg-amber-600 text-white border border-amber-800">D</span> Dileep Booking');
+    expect(src).toContain('aria-label="Dileep"');
     expect(src).toContain("dilip-profile-ids");
   });
 });

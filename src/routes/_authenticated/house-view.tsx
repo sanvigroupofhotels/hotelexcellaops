@@ -87,7 +87,7 @@ export function isFabHotelsBooking(b: any): boolean {
 export function isDilipBooking(b: any, dilipUserIds?: ReadonlySet<string>): boolean {
   if (dilipUserIds && b?.user_id && dilipUserIds.has(String(b.user_id))) return true;
   const hay = `${b?.lead_source ?? ""} ${b?.source_channel ?? ""} ${b?.source ?? ""} ${b?.created_by_name ?? ""} ${b?.internal_notes ?? ""} ${b?.notes ?? ""}`.toLowerCase();
-  return /\bdilip\b/.test(hay);
+  return /\b(dileep|dilip)\b/.test(hay);
 }
 
 const MOVE_ELIGIBLE_STATUSES = new Set([
@@ -212,7 +212,7 @@ function HouseView() {
         const ids = new Set<string>();
         for (const p of (data ?? []) as any[]) {
           const hay = `${p?.display_name ?? ""} ${p?.username ?? ""} ${p?.email ?? ""}`;
-          if (/\bdilip\b/i.test(hay)) ids.add(String(p.id));
+          if (/\b(dileep|dilip)\b/i.test(hay)) ids.add(String(p.id));
         }
         return ids;
       } catch {
@@ -1427,7 +1427,7 @@ function HouseViewLegendContent() {
     <div className="flex items-center gap-1.5"><span className="font-semibold text-foreground">*</span> Unassigned / Unconfirmed Booking</div>
     <div className="flex items-center gap-1.5"><span>🐾</span> Pet-Friendly Booking</div>
     <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">FH</span> FabHotels Booking</div>
-    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">D</span> Dilip Booking</div>
+    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">D</span> Dileep Booking</div>
   </div>;
 }
 
@@ -2160,8 +2160,8 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
       {isDilip && (
         <span
           className="shrink-0 rounded px-1 py-0 text-[9px] font-bold leading-tight bg-amber-600 text-white border border-amber-800 shadow-xs"
-          title="Dilip Kumar (Owner) Booking"
-          aria-label="Dilip"
+          title="Dileep (Owner) Booking"
+          aria-label="Dileep"
         >
           D
         </span>
