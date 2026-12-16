@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChefHat, CheckCircle2, MessageCircle, Receipt, Send, Loader2, Search } from "lucide-react";
+import { ChefHat, CheckCircle2, MessageCircle, Receipt, Send, Loader2, Search, ArrowRightLeft, Unlink } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth";
@@ -19,10 +19,12 @@ import {
   buildKitchenKotWhatsAppLink,
 } from "@/lib/food-ordering-core";
 import {
+  detachFoodOrderFolio,
   getFoodOrderWithKots,
   markKotGuestNotified,
   markKotSentToKitchen,
   postFoodOrderToFolio,
+  transferFoodOrderFolio,
 } from "@/lib/food-ordering-api";
 import { cn } from "@/lib/utils";
 
@@ -49,6 +51,7 @@ export function FoodOrderNotificationActions({
   const [busyKotId, setBusyKotId] = useState<string | null>(null);
   const [postingFolio, setPostingFolio] = useState(false);
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
+  const [linkDialogMode, setLinkDialogMode] = useState<"link" | "transfer">("link");
   const [bookingFilter, setBookingFilter] = useState("");
   const [selectedBookingId, setSelectedBookingId] = useState("");
 
@@ -170,6 +173,7 @@ export function FoodOrderNotificationActions({
     e.stopPropagation();
     const targetBooking = bookingIdOverride || order.booking_id;
     if (!targetBooking) {
+      setLinkDialogMode("link");
       setBookingFilter(order.room_number ?? "");
       setSelectedBookingId("");
       setLinkDialogOpen(true);
@@ -177,20 +181,53 @@ export function FoodOrderNotificationActions({
     }
     setPostingFolio(true);
     try {
-      await postFoodOrderToFolio({
-        orderId: order.id,
-        bookingId: targetBooking,
-        addedBy: actorName,
-      });
+      if (linkDialogOpen && linkDialogMode === "transfer") {
+        await transferFoodOrderFolio({
+          orderId: order.id,
+          newBookingId: targetBooking,
+          transferredBy: actorName,
+        });
+        toast.success(`Transferred #${order.order_reference} (₹${Math.round(order.total)}) to new folio`);
+      } else {
+        await postFoodOrderToFolio({
+          orderId: order.id,
+          bookingId: targetBooking,
+          addedBy: actorName,
+        });
+        toast.success(`Posted #${order.order_reference} (₹${Math.round(order.total)}) to room folio`);
+      }
       setLinkDialogOpen(false);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["food-order-detail", orderId] }),
         qc.invalidateQueries({ queryKey: ["food-orders"] }),
+        qc.invalidateQueries({ queryKey: ["booking-charges"] }),
+        qc.invalidateQueries({ queryKey: ["booking"] }),
         qc.invalidateQueries({ queryKey: ["bookings"] }),
       ]);
-      toast.success(`Posted #${order.order_reference} (₹${Math.round(order.total)}) to room folio`);
     } catch (err: any) {
       toast.error(err?.message || "Could not post order to room folio");
+    } finally {
+      setPostingFolio(false);
+    }
+  }
+
+  async function handleDetachFolio(e: React.MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    setPostingFolio(true);
+    try {
+      await detachFoodOrderFolio({ orderId: order.id, detachedBy: actorName });
+      setLinkDialogOpen(false);
+      toast.success(`Detached #${order.order_reference} from folio (marked Unbilled)`);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["food-order-detail", orderId] }),
+        qc.invalidateQueries({ queryKey: ["food-orders"] }),
+        qc.invalidateQueries({ queryKey: ["booking-charges"] }),
+        qc.invalidateQueries({ queryKey: ["booking"] }),
+        qc.invalidateQueries({ queryKey: ["bookings"] }),
+      ]);
+    } catch (err: any) {
+      toast.error(err?.message || "Could not detach from folio");
     } finally {
       setPostingFolio(false);
     }
@@ -271,9 +308,26 @@ export function FoodOrderNotificationActions({
         })}
 
         {order.folio_charge_id ? (
-          <span className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-400">
-            <CheckCircle2 className="h-3 w-3" /> Posted to Folio
-          </span>
+          <>
+            <span className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-400">
+              <CheckCircle2 className="h-3 w-3" /> Posted to Folio
+            </span>
+            <button
+              type="button"
+              disabled={postingFolio}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setLinkDialogMode("transfer");
+                setBookingFilter("");
+                setSelectedBookingId("");
+                setLinkDialogOpen(true);
+              }}
+              className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] font-medium text-foreground hover:border-gold/50 hover:text-gold disabled:opacity-50"
+            >
+              <ArrowRightLeft className="h-3 w-3 text-gold" /> Transfer / Reassign Folio
+            </button>
+          </>
         ) : (
           <button
             type="button"
@@ -329,7 +383,7 @@ export function FoodOrderNotificationActions({
         >
           <DialogHeader>
             <DialogTitle className="font-display text-base">
-              Link Food Order #{order.order_reference} (₹{Math.round(order.total)}) to Room Folio
+              {linkDialogMode === "transfer" ? `Transfer / Reassign Folio #${order.order_reference}` : `Link Food Order #${order.order_reference}`} (₹{Math.round(order.total)})
             </DialogTitle>
           </DialogHeader>
 
@@ -378,26 +432,38 @@ export function FoodOrderNotificationActions({
               )}
             </div>
 
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setLinkDialogOpen(false);
-                }}
-                className="rounded-md border border-border bg-card px-3 py-2 text-xs"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={!selectedBookingId || postingFolio}
-                onClick={(e) => handlePostFolio(e, selectedBookingId)}
-                className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-3.5 py-2 text-xs font-semibold text-charcoal disabled:opacity-50"
-              >
-                {postingFolio && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                Link & Post ₹{Math.round(order.total)} to Folio
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {(order.folio_charge_id || order.booking_id) ? (
+                <button
+                  type="button"
+                  disabled={postingFolio}
+                  onClick={handleDetachFolio}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive hover:bg-destructive/20 disabled:opacity-50"
+                >
+                  <Unlink className="h-3.5 w-3.5" /> Detach from Folio (Mark Unbilled)
+                </button>
+              ) : <span />}
+              <div className="flex items-center gap-2 ml-auto">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLinkDialogOpen(false);
+                  }}
+                  className="rounded-md border border-border bg-card px-3 py-2 text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!selectedBookingId || postingFolio}
+                  onClick={(e) => handlePostFolio(e, selectedBookingId)}
+                  className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-3.5 py-2 text-xs font-semibold text-charcoal disabled:opacity-50"
+                >
+                  {postingFolio && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                  {linkDialogMode === "transfer" ? `Transfer ₹${Math.round(order.total)} to Selected Folio` : `Link & Post ₹${Math.round(order.total)} to Folio`}
+                </button>
+              </div>
             </div>
           </div>
         </DialogContent>

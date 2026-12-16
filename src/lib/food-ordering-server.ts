@@ -159,13 +159,46 @@ function appendOrderNote(existing: string | null | undefined, addition: string):
   return `${cleanExisting} | ${cleanAddition}`;
 }
 
+export type FoodOrderMatchMethod =
+  | "booking_ref"
+  | "room_phone"
+  | "room_name_token"
+  | "phone_precheckin"
+  | "phone_checked_in"
+  | "walk_in"
+  | "unmatched";
+
 export interface FoodOrderBookingMatchResult {
   bookingId: string | null;
   bookingUserId: string | null;
   bookingStatus: string | null;
   bookingItemId: string | null;
   matchedViaMobilePreCheckin: boolean;
+  matchMethod?: FoodOrderMatchMethod;
   notes: string | null;
+}
+
+const HONORIFIC_TOKENS = new Set(["mr", "mrs", "ms", "miss", "dr", "shri", "smt", "prof", "sir", "madam"]);
+
+export function extractMeaningfulNameTokens(name: string | null | undefined): string[] {
+  return String(name ?? "")
+    .toLowerCase()
+    .replace(/[^a-z\s]/g, " ")
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3 && !HONORIFIC_TOKENS.has(t));
+}
+
+export function findOverlappingNameToken(
+  guestNameA: string | null | undefined,
+  guestNameB: string | null | undefined,
+): string | null {
+  const tokensA = new Set(extractMeaningfulNameTokens(guestNameA));
+  if (tokensA.size === 0) return null;
+  for (const token of extractMeaningfulNameTokens(guestNameB)) {
+    if (tokensA.has(token)) return token;
+  }
+  return null;
 }
 
 const NON_MATCHABLE_BOOKING_STATUSES = new Set([
@@ -214,6 +247,7 @@ export async function resolveFoodOrderBookingMatchServer(
       bookingStatus: null,
       bookingItemId: null,
       matchedViaMobilePreCheckin: false,
+      matchMethod: "walk_in",
       notes: appendOrderNote(orderNotes, "Direct Collection on Delivery (Walk-In)"),
     };
   }
@@ -224,6 +258,8 @@ export async function resolveFoodOrderBookingMatchServer(
   let matchedBookingItemId: string | null = input.bookingItemId ?? null;
   let matchedViaMobilePreCheckin = false;
   let matchedRoomRowId: string | null = null;
+  let matchMethod: FoodOrderMatchMethod = "unmatched";
+  let roomMismatchDetected = false;
 
   const isActiveTodayWindow = (ciRaw?: string | null, coRaw?: string | null) => {
     const ci = String(ciRaw ?? "").slice(0, 10);
@@ -231,13 +267,14 @@ export async function resolveFoodOrderBookingMatchServer(
     return (!ci || ci <= todayYmd) && (!co || co >= todayYmd);
   };
 
-  // Match 0: Explicit booking reference — must be Checked-In or active today (never Cancelled/Checked-Out/far future)
-  if (input.bookingReference) {
+  // Tier 1: Explicit booking reference — must be Checked-In or active today (never Cancelled/Checked-Out/far future)
+  if (input.bookingReference?.trim()) {
+    const cleanRef = input.bookingReference.trim().toUpperCase();
     const { data: bByRef } = await db
       .from("bookings")
-      .select("id,user_id,status,check_in,check_out")
+      .select("id,user_id,status,check_in,check_out,booking_reference")
       .eq("property_id", input.propertyId)
-      .eq("booking_reference", input.bookingReference)
+      .eq("booking_reference", cleanRef)
       .is("deleted_at", null)
       .maybeSingle();
     const refStatus = String(bByRef?.status ?? "");
@@ -249,10 +286,12 @@ export async function resolveFoodOrderBookingMatchServer(
       matchedBookingId = bByRef.id;
       matchedBookingUserId = bByRef.user_id ?? null;
       matchedBookingStatus = bByRef.status ?? null;
+      matchMethod = "booking_ref";
+      orderNotes = appendOrderNote(orderNotes, `[Matched: Explicit Booking Ref ${bByRef.booking_reference ?? cleanRef}]`);
     }
   }
 
-  // Match 1 & 2: Room-based lookup (Checked-In first, then Confirmed/Advance Paid/Full Paid today + mobile verification)
+  // Tier 2 & 3: Room-based lookup with strict Mobile or Name-Token verification
   if (!matchedBookingId && input.roomNumber?.trim()) {
     const cleanRoom = input.roomNumber.trim();
     const { data: roomRow } = await db
@@ -266,7 +305,7 @@ export async function resolveFoodOrderBookingMatchServer(
     if (roomRow?.id) {
       const { data: itemMatch } = await db
         .from("booking_items")
-        .select("id,booking_id, bookings!inner(id,user_id,status,phone,property_id,deleted_at)")
+        .select("id,booking_id,primary_occupant_name,primary_phone, bookings!inner(id,booking_reference,user_id,status,phone,guest_name,property_id,deleted_at)")
         .eq("assigned_room_id", roomRow.id)
         .eq("item_status", "Checked-In")
         .eq("bookings.property_id", input.propertyId)
@@ -275,19 +314,63 @@ export async function resolveFoodOrderBookingMatchServer(
         .maybeSingle();
 
       if (itemMatch?.booking_id) {
-        matchedBookingId = itemMatch.booking_id;
-        matchedBookingUserId = itemMatch.bookings?.user_id ?? null;
-        matchedBookingStatus = itemMatch.bookings?.status ?? "Checked-In";
-        matchedBookingItemId = matchedBookingItemId ?? itemMatch.id ?? null;
         const bookedLast10 = normalizeLast10Phone(itemMatch.bookings?.phone);
-        if (last10.length === 10 && bookedLast10 && bookedLast10 !== last10) {
-          orderNotes = appendOrderNote(orderNotes, `Ordered by ${input.guestName.trim()} (${input.phone})`);
+        const occupantLast10 = normalizeLast10Phone(itemMatch.primary_phone);
+        const phoneMatched =
+          last10.length === 10 &&
+          ((bookedLast10.length === 10 && bookedLast10 === last10) ||
+            (occupantLast10.length === 10 && occupantLast10 === last10));
+
+        const matchedToken =
+          findOverlappingNameToken(input.guestName, itemMatch.bookings?.guest_name) ??
+          findOverlappingNameToken(input.guestName, itemMatch.primary_occupant_name);
+
+        if (phoneMatched) {
+          matchedBookingId = itemMatch.booking_id;
+          matchedBookingUserId = itemMatch.bookings?.user_id ?? null;
+          matchedBookingStatus = itemMatch.bookings?.status ?? "Checked-In";
+          matchedBookingItemId = matchedBookingItemId ?? itemMatch.id ?? null;
+          matchMethod = "room_phone";
+          orderNotes = appendOrderNote(orderNotes, `[Matched: Room ${cleanRoom} + Verified Mobile]`);
+        } else if (matchedToken) {
+          matchedBookingId = itemMatch.booking_id;
+          matchedBookingUserId = itemMatch.bookings?.user_id ?? null;
+          matchedBookingStatus = itemMatch.bookings?.status ?? "Checked-In";
+          matchedBookingItemId = matchedBookingItemId ?? itemMatch.id ?? null;
+          matchMethod = "room_name_token";
+          const bkRef = itemMatch.bookings?.booking_reference ?? itemMatch.booking_id;
+          orderNotes = appendOrderNote(
+            orderNotes,
+            `Ordered by ${input.guestName.trim()} (${input.phone}) - Name matched booking ${bkRef} [Matched: Room ${cleanRoom} + Name Token ("${matchedToken}")]`,
+          );
+        } else {
+          // Strict safety fallback: DO NOT attach to mismatched room occupant!
+          roomMismatchDetected = true;
+          let discrepancyHint = "";
+          if (last10.length === 10) {
+            const { data: phoneMatchRows } = await db
+              .from("bookings")
+              .select("id,booking_reference")
+              .eq("property_id", input.propertyId)
+              .eq("status", "Checked-In")
+              .is("deleted_at", null)
+              .ilike("phone", `%${last10}`)
+              .limit(1);
+            const otherBk = (phoneMatchRows ?? [])[0];
+            if (otherBk?.booking_reference) {
+              discrepancyHint = ` Mobile is registered to booking ${otherBk.booking_reference}.`;
+            }
+          }
+          orderNotes = appendOrderNote(
+            orderNotes,
+            `⚠️ Unbilled / Unverified Stay (Room-Name Mismatch: Room ${cleanRoom} occupied by different guest).${discrepancyHint} Pending Front Desk verification.`,
+          );
         }
       }
     }
 
-    // Match 2: Room is not yet Checked-In — check pre-check-in statuses for today matching guest mobile
-    if (!matchedBookingId && last10.length === 10) {
+    // Pre-check-in verification for today when room is not yet Checked-In (only if no room mismatch occurred)
+    if (!matchedBookingId && !roomMismatchDetected && last10.length === 10) {
       if (roomRow?.id) {
         const { data: preItems } = await db
           .from("booking_items")
@@ -310,6 +393,7 @@ export async function resolveFoodOrderBookingMatchServer(
           matchedBookingStatus = matchedPreItem.bookings.status ?? "Confirmed";
           matchedBookingItemId = matchedBookingItemId ?? matchedPreItem.id ?? null;
           matchedViaMobilePreCheckin = true;
+          matchMethod = "phone_precheckin";
         }
       }
 
@@ -330,6 +414,7 @@ export async function resolveFoodOrderBookingMatchServer(
           matchedBookingUserId = hit.user_id ?? null;
           matchedBookingStatus = hit.status ?? "Confirmed";
           matchedViaMobilePreCheckin = true;
+          matchMethod = "phone_precheckin";
         }
       }
 
@@ -339,8 +424,8 @@ export async function resolveFoodOrderBookingMatchServer(
     }
   }
 
-  // Match 3: Fallback by Phone Only (room omitted or not matched above)
-  if (!matchedBookingId && last10.length === 10) {
+  // Match 3: Fallback by Phone Only when room was omitted (never override a room mismatch!)
+  if (!matchedBookingId && !roomMismatchDetected && !input.roomNumber?.trim() && last10.length === 10) {
     const { data: checkedInByPhone } = await db
       .from("bookings")
       .select("id,user_id,status,phone")
@@ -353,6 +438,7 @@ export async function resolveFoodOrderBookingMatchServer(
       matchedBookingId = checkedInByPhone[0].id;
       matchedBookingUserId = checkedInByPhone[0].user_id ?? null;
       matchedBookingStatus = checkedInByPhone[0].status ?? "Checked-In";
+      matchMethod = "phone_checked_in";
     } else {
       const { data: confirmedFallback } = await db
         .from("bookings")
@@ -369,6 +455,7 @@ export async function resolveFoodOrderBookingMatchServer(
         matchedBookingUserId = confirmedFallback[0].user_id ?? null;
         matchedBookingStatus = confirmedFallback[0].status ?? "Confirmed";
         matchedViaMobilePreCheckin = true;
+        matchMethod = "phone_precheckin";
         orderNotes = appendOrderNote(orderNotes, "Pre-checkin food order matched via mobile verification");
       }
     }
@@ -403,7 +490,7 @@ export async function resolveFoodOrderBookingMatchServer(
   }
 
   // Match 4: Unmatched / Walk-in
-  if (!matchedBookingId) {
+  if (!matchedBookingId && !roomMismatchDetected) {
     orderNotes = appendOrderNote(
       orderNotes,
       "Direct Collection on Delivery (Room not checked in / unverified phone)",
@@ -416,6 +503,7 @@ export async function resolveFoodOrderBookingMatchServer(
     bookingStatus: matchedBookingStatus,
     bookingItemId: matchedBookingItemId,
     matchedViaMobilePreCheckin,
+    matchMethod,
     notes: orderNotes,
   };
 }
