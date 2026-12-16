@@ -220,7 +220,46 @@ function HouseView() {
       }
     },
   });
-  const [anchor, setAnchor] = useState(() => { const t = new Date(); t.setHours(0,0,0,0); return t; });
+  const [anchorBound, setAnchorBound] = useState(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      const saved = window.sessionStorage.getItem("heos_houseview_anchor");
+      if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved)) {
+        const d = new Date(saved + "T00:00:00");
+        return !isNaN(d.getTime());
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+    return false;
+  });
+  const [anchor, setAnchor] = useState(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const saved = window.sessionStorage.getItem("heos_houseview_anchor");
+        if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved)) {
+          const d = new Date(saved + "T00:00:00");
+          if (!isNaN(d.getTime())) return d;
+        }
+      } catch {
+        /* ignore storage errors */
+      }
+    }
+    const t = new Date();
+    t.setHours(0, 0, 0, 0);
+    return t;
+  });
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const y = anchor.getFullYear();
+      const m = String(anchor.getMonth() + 1).padStart(2, "0");
+      const day = String(anchor.getDate()).padStart(2, "0");
+      window.sessionStorage.setItem("heos_houseview_anchor", `${y}-${m}-${day}`);
+    } catch {
+      /* ignore storage quota errors */
+    }
+  }, [anchor]);
   const [dayCount, setDayCount] = useState<number>(() => {
     if (typeof window === "undefined") return 7;
     try {
@@ -250,8 +289,8 @@ function HouseView() {
     return () => ro.disconnect();
   }, [gridEl]);
   const desktopCellW = computeHouseViewDesktopCellW(dayCount, gridContainerW);
-  // When business date arrives the first time, snap the grid anchor onto it.
-  const [anchorBound, setAnchorBound] = useState(false);
+  // When business date arrives the first time, snap the grid anchor onto it
+  // (unless the user already selected a date in this session).
   if (!anchorBound && businessDate) {
     setAnchorBound(true);
     // Show one day BEFORE business date so reception can still complete
