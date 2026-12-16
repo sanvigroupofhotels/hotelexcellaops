@@ -307,7 +307,12 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
         ? normalizeCopilotRoomType(inlineRoomMatch[1], opts.roomCategories)
         : defaultCategory);
 
-  const adultsLine = text.match(/(?:(?:#\s*of\s*)?(?:adults?|guests?|pax)\s*[:=-]\s*(\d+)|\b(?:for|with)\s+(\d+)\s*(?:people|persons|guests|pax|adults?)\b)/i);
+  let children = 0;
+  const childrenMatch = text.match(/(?:(?:#\s*of\s*)?(?:children|child|kids?)\s*[:=-]?\s*(\d+)|(\d+)\s*(?:children|child|kids?)\b)/i);
+  if (childrenMatch) children = Math.max(0, Number(childrenMatch[1] || childrenMatch[2]) || 0);
+
+  const explicitAdultsLine = text.match(/(?:(?:#\s*of\s*)?adults?\s*[:=-]?\s*(\d+)|(\d+)\s*adults?\b)/i);
+  const genericPartyLine = text.match(/(?:(?:#\s*of\s*)?(?:guests?|pax)\s*[:=-]\s*(\d+)|\b(?:for|with)\s+(\d+)\s*(?:people|persons|guests|pax)\b)/i);
   const check_in = legs.length
     ? legs.reduce((min, l) => (l.check_in < min ? l.check_in : min), legs[0].check_in)
     : (rangeCheckIn ?? isoCheckIn);
@@ -317,7 +322,11 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
   const rooms = legs.length ? legs.reduce((s, l) => s + l.rooms, 0) : 1;
   const adults = legs.length
     ? legs.reduce((s, l) => s + l.rooms * (l.adults_per_room ?? 2), 0)
-    : (adultsLine ? Math.max(1, Number(adultsLine[1] || adultsLine[2]) || 2) : 2);
+    : explicitAdultsLine
+      ? Math.max(1, Number(explicitAdultsLine[1] || explicitAdultsLine[2]) || 2)
+      : genericPartyLine
+        ? Math.max(1, Number(genericPartyLine[1] || genericPartyLine[2]) || 2)
+        : 2;
   if (extra_adults === 0 && legs.length === 0 && adults > rooms * 2) {
     extra_adults = adults - rooms * 2;
   }
@@ -330,7 +339,7 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
     expected_arrival_time,
     expected_departure_time,
     adults,
-    children: 0,
+    children,
     room_type,
     rooms,
     agreed_rate: agreed_rate ?? 0,
@@ -541,15 +550,41 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
     d.agreed_total != null && Number(d.agreed_total) > 0
       ? Math.round(Number(d.agreed_total))
       : legLevelAgreedTotal;
-  // When an all-inclusive total package price is provided, lock the entire gross total
-  // directly (`agreed_total`) without adding extra adults or extra beds on top.
-  // Pure room tariff overrides (`agreed_rate`) add canonical extras on top automatically.
+  // When an all-inclusive total package price is provided and there are no extra
+  // stay charges, distribute the package across room line items so unit_price
+  // reconciles 1:1 with bookings.amount without needing a conflicting total_override.
   const hasAgreedTotal = resolvedAgreedTotal != null && resolvedAgreedTotal > 0;
-  const totalOverride = hasAgreedTotal
-    ? resolvedAgreedTotal
-    : (allLegsHaveAgreedRate && explicitAgreedTotal > 0
-        ? explicitAgreedTotal + rawPricing.additionalStayCharges
-        : (hasLegs ? rawPricing.itemsTotal : null));
+  let totalOverride: number | null = null;
+  if (hasAgreedTotal && resolvedAgreedTotal != null) {
+    const totalRoomNights = items.reduce(
+      (s, it) => s + Math.max(1, it.rooms || 1) * billableStayDays(it.check_in, it.check_out),
+      0,
+    );
+    if (rawPricing.additionalStayCharges === 0 && totalRoomNights > 0) {
+      const exactNightly = resolvedAgreedTotal / totalRoomNights;
+      const cleanNightly = Number.isInteger(exactNightly)
+        ? exactNightly
+        : Math.round(exactNightly * 100) / 100;
+      const distributedItems = items.map((it) => ({ ...it, rate: cleanNightly }));
+      const checkDistributed = computePricing(distributedItems, 0, taxInfo.rate, {
+        totalOverride: null,
+        taxesIncluded,
+        securityDeposit,
+      });
+      if (checkDistributed.total === resolvedAgreedTotal) {
+        items.splice(0, items.length, ...distributedItems);
+        totalOverride = null;
+      } else {
+        totalOverride = resolvedAgreedTotal;
+      }
+    } else {
+      totalOverride = resolvedAgreedTotal;
+    }
+  } else if (allLegsHaveAgreedRate && explicitAgreedTotal > 0) {
+    totalOverride = explicitAgreedTotal + rawPricing.additionalStayCharges;
+  } else if (hasLegs) {
+    totalOverride = rawPricing.itemsTotal;
+  }
 
   const p = computePricing(items, 0, taxInfo.rate, {
     totalOverride,

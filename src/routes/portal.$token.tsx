@@ -377,7 +377,7 @@ function GuestPortal() {
                 {b.balanceDue > 0
                   ? inr(b.balanceDue)
                   : b.balanceDue < 0
-                    ? `Credit ${inr(Math.abs(b.balanceDue))}`
+                    ? `Guest Credit ${inr(Math.abs(b.balanceDue))}`
                     : "Paid in Full"}
               </div>
             </div>

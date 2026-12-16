@@ -129,13 +129,13 @@ export function InHouseChargesSection({
           <button
             type="button"
             onClick={() => setFoodModalOpen(true)}
-            className="inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-gold/50 bg-gold-soft px-3 text-xs font-medium text-gold hover:bg-gold/20"
+            className="inline-flex h-10 sm:h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-gold/50 bg-gold-soft px-3 text-xs font-medium text-gold hover:bg-gold/20"
           >
             <UtensilsCrossed className="h-3.5 w-3.5 shrink-0" /> Order Food
           </button>
           <button
             onClick={() => { setEditing(null); setDefaultItemId(null); setOpenForm(true); }}
-            className="inline-flex h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md gold-gradient px-3 text-xs font-medium text-charcoal"
+            className="inline-flex h-10 sm:h-9 w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md gold-gradient px-3 text-xs font-medium text-charcoal"
           >
             <Plus className="h-3.5 w-3.5 shrink-0" /> Add Charge
           </button>
@@ -211,16 +211,16 @@ export function InHouseChargesSection({
                     <div className="flex items-center gap-1">
                       <button
                         onClick={() => { setEditing(r); setDefaultItemId(r.item_id ?? null); setOpenForm(true); }}
-                        className="p-1.5 rounded text-muted-foreground hover:text-gold" title="Edit" aria-label="Edit charge"
+                        className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded text-muted-foreground hover:text-gold" title="Edit" aria-label="Edit charge"
                       >
-                        <Pencil className="h-3.5 w-3.5" />
+                        <Pencil className="h-4 w-4" />
                       </button>
                       {isAdmin && (
                         <button
                           onClick={() => { if (confirm("Delete this charge?")) delMut.mutate(r.id); }}
-                          className="p-1.5 rounded text-muted-foreground hover:text-destructive" title="Delete (Admin)" aria-label="Delete charge"
+                          className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center rounded text-muted-foreground hover:text-destructive" title="Delete (Admin)" aria-label="Delete charge"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          <Trash2 className="h-4 w-4" />
                         </button>
                       )}
                     </div>
