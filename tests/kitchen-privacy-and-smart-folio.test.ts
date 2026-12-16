@@ -26,13 +26,13 @@ describe("Third-Party Kitchen KOT WhatsApp Privacy", () => {
       vendorTotal: 530,
     });
 
-    expect(msg).toContain("KOT · KOT-888-K1");
-    expect(msg).toContain("Order #FO-HEX-888");
-    expect(msg).toContain("Room: 204 · Guest: Sita Devi");
-    expect(msg).toContain("• 2 × Chicken Biryani — Medium Spicy");
-    expect(msg).toContain("• 1 × Butter Naan");
-    expect(msg).toContain("Special Instructions: Less oil");
-    expect(msg).toContain("Please confirm prep start.");
+    expect(msg).toContain("Order# : FO-HEX-888");
+    expect(msg).toContain("Guest : Sita Devi");
+    expect(msg).toContain("Room # : 204");
+    expect(msg).toContain("Order:");
+    expect(msg).toContain("Chicken Biryani x 2 (Medium Spicy)");
+    expect(msg).toContain("Butter Naan x 1");
+    expect(msg).toContain("Note: Less oil");
 
     expect(msg).not.toContain("₹");
     expect(msg).not.toContain("440");

@@ -180,9 +180,11 @@ describe("Multi-Kitchen Food Ordering & Vendor Margin Engine", () => {
       items: [{ quantity: 2, item_name: "Chicken Biryani", vendor_line_total: 400 }],
       vendorTotal: 420,
     });
-    expect(msg).toContain("KOT-101-A");
-    expect(msg).toContain("Room: 204");
-    expect(msg).toContain("• 2 × Chicken Biryani");
+    expect(msg).toContain("Order# : FO-HEX-101");
+    expect(msg).toContain("Guest : Ramesh Kumar");
+    expect(msg).toContain("Room # : 204");
+    expect(msg).toContain("Chicken Biryani x 2");
+    expect(msg).toContain("Note: Less spicy");
     expect(msg).not.toContain("₹");
     expect(msg).not.toContain("400");
     expect(msg).not.toContain("420");
