@@ -2,6 +2,29 @@ import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
 import { resolveNotificationRoute } from "@/lib/notification-routing";
 import { scopedPropertyFilter } from "@/context/property-context";
+import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
+
+export function isNotificationVisibleToUser(
+  n: Pick<NotificationRow, "audience_role" | "user_id" | "metadata">,
+  userEmail?: string | null,
+  userId?: string | null,
+): boolean {
+  if (isSuperAdminPaymentEmail(userEmail)) return true;
+  if (n.metadata?.super_admin_only === true) return false;
+  if (n.audience_role === "super_admin" && n.user_id && (!userId || n.user_id !== userId)) {
+    return false;
+  }
+  return true;
+}
+
+async function resolveCurrentNotificationViewer(client: Db): Promise<{ email: string | null; id: string | null }> {
+  try {
+    const res = await (client as any)?.auth?.getUser?.();
+    return { email: res?.data?.user?.email ?? null, id: res?.data?.user?.id ?? null };
+  } catch {
+    return { email: null, id: null };
+  }
+}
 
 export type NotificationStatus = "unread" | "read" | "dismissed";
 export type NotificationPriority = "low" | "normal" | "high" | "urgent";
@@ -36,11 +59,14 @@ export async function listNotifications(
     .neq("status", "dismissed");
   const scoped = scopedPropertyFilter(propertyId);
   if (scoped) q = q.eq("property_id", scoped);
-  const { data, error } = await q
-    .order("created_at", { ascending: false })
-    .limit(limit);
+  const [{ data, error }, viewer] = await Promise.all([
+    q.order("created_at", { ascending: false }).limit(limit),
+    resolveCurrentNotificationViewer(client),
+  ]);
   if (error) throw error;
-  return (data ?? []) as any;
+  return ((data ?? []) as any[]).filter((n) =>
+    isNotificationVisibleToUser(n, viewer.email, viewer.id),
+  );
 }
 
 export async function unreadNotificationCount(
@@ -49,13 +75,18 @@ export async function unreadNotificationCount(
 ): Promise<number> {
   let q = client
     .from("notifications" as any)
-    .select("id", { count: "exact", head: true })
+    .select("id,audience_role,user_id,metadata")
     .eq("status", "unread");
   const scoped = scopedPropertyFilter(propertyId);
   if (scoped) q = q.eq("property_id", scoped);
-  const { count, error } = await q;
+  const [{ data, error }, viewer] = await Promise.all([
+    q,
+    resolveCurrentNotificationViewer(client),
+  ]);
   if (error) throw error;
-  return count ?? 0;
+  return ((data ?? []) as any[]).filter((n) =>
+    isNotificationVisibleToUser(n, viewer.email, viewer.id),
+  ).length;
 }
 
 export async function markNotificationRead(id: string): Promise<void> {

@@ -15,6 +15,7 @@
  * No new tables, routes, or triggers are required.
  */
 import { supabase } from "@/integrations/supabase/client";
+import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 
 export type NotificationEventType =
   | "lead_created"
@@ -67,6 +68,24 @@ function resolveNotificationPropertyId(
 export async function emitNotification(event: NotificationEvent): Promise<void> {
   try {
     const property_id = resolveNotificationPropertyId(event.propertyId, event.metadata);
+    let actorUser: { id?: string | null; email?: string | null } | null = null;
+    try {
+      const authRes = await supabase.auth?.getUser?.();
+      actorUser = authRes?.data?.user ?? null;
+    } catch {
+      actorUser = null;
+    }
+    const actorIsSuperAdmin = isSuperAdminPaymentEmail(actorUser?.email);
+    const audience_role = actorIsSuperAdmin
+      ? "super_admin"
+      : (event.audience_role ?? "operations");
+    const user_id = actorIsSuperAdmin
+      ? (event.user_id ?? actorUser?.id ?? null)
+      : (event.user_id ?? null);
+    const metadata = actorIsSuperAdmin
+      ? { ...(event.metadata ?? {}), super_admin_only: true, actor_email: actorUser?.email ?? null }
+      : (event.metadata ?? {});
+
     const row = {
       type: event.type,
       title: event.title,
@@ -75,11 +94,11 @@ export async function emitNotification(event: NotificationEvent): Promise<void> 
       entity_id: event.entity_id ?? null,
       entity_reference: event.entity_reference ?? null,
       priority: event.priority ?? "normal",
-      audience_role: event.audience_role ?? "operations",
-      user_id: event.user_id ?? null,
+      audience_role,
+      user_id,
       property_id,
       status: "unread",
-      metadata: event.metadata ?? {},
+      metadata,
     };
     const { error } = await supabase.from("notifications" as any).insert(row as any);
     if (error) console.warn("[notification-engine] insert failed:", error.message);
