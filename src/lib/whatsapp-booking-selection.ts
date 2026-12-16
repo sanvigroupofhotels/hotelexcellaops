@@ -21,12 +21,15 @@ export function planWhatsAppRooms(input: {
   adults: number; children: number; check_in: string; check_out: string;
   early?: EarlyCheckInSlot | null; late?: LateCheckOutSlot | null;
   security_deposit?: number;
+  allowOverbook?: boolean;
 }) {
   const selections = roomSelectionsSchema.parse(input.selections).filter((row) => row.rooms > 0);
   const hasPerRoomSpec = selections.some((row) => row.adults_per_room != null);
   const lines: LineItem[] = selections.map((selection) => {
     const category = input.categories.find((row) => row.room_type_key === selection.room_type);
-    if (!category || selection.rooms > category.available) throw new Error(`Not enough ${selection.room_type} rooms available. Please refresh your selection.`);
+    if (!category || (!input.allowOverbook && selection.rooms > category.available)) {
+      throw new Error(`Not enough ${selection.room_type} rooms available. Please refresh your selection.`);
+    }
     if (!(category.subtotal > 0)) throw new Error("Room pricing is unavailable. Please contact reception.");
     const baseLine: LineItem = {
       room_type: selection.room_type, rooms: selection.rooms, adults: 0, children: 0,

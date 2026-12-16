@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card } from "@/components/ui/card";
-import { getAvailability, createWhatsAppDraft, confirmPayAtHotel } from "@/lib/booking-engine.functions";
+import { getAvailability } from "@/lib/booking-engine.functions";
 import { planWhatsAppRooms, type EngineCategory } from "@/lib/whatsapp-booking-selection";
 import { fmtINR } from "@/lib/pricing";
 import { RECEPTION_WA, waLink } from "@/lib/whatsapp-pitch";
@@ -271,13 +271,12 @@ function WhatsAppBooking() {
   let estimate: ReturnType<typeof planWhatsAppRooms> | null = null;
   let selectionError = "";
   if (roomsReq > 0 && !loading) {
-    try { estimate = planWhatsAppRooms({ selections, categories: types, adults: effectiveAdults, children, check_in: checkIn, check_out: checkOut, early: earlySlot, late: lateSlot }); }
+    try { estimate = planWhatsAppRooms({ selections, categories: types, adults: effectiveAdults, children, check_in: checkIn, check_out: checkOut, early: earlySlot, late: lateSlot, allowOverbook: true }); }
     catch (e) { selectionError = e instanceof Error ? e.message : "Please check your room selection."; }
   }
   const [busy, setBusy] = useState(false);
-  const [pendingDraft, setPendingDraft] = useState<{ booking_id: string; total: number } | null>(null);
   const [error, setError] = useState("");
-  const [done, setDone] = useState<{ ref: string; link: string } | null>(null);
+  const [done, setDone] = useState<{ link: string } | null>(null);
   const captureQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [capturedPayload, setCapturedPayload] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState("");
@@ -309,7 +308,6 @@ function WhatsAppBooking() {
 
   useEffect(() => {
     setCounts({});
-    setPendingDraft(null);
     setDone(null);
   }, [propertyId]);
 
@@ -323,7 +321,7 @@ function WhatsAppBooking() {
   }, [hotelName, isDefaultProperty, propertyId, resolution.error]);
 
   useEffect(() => {
-    if (!leadPayload || done || busy || pendingDraft) return;
+    if (!leadPayload || done || busy) return;
     let active = true;
     setCaptureError("");
     const timer = window.setTimeout(() => {
@@ -331,11 +329,11 @@ function WhatsAppBooking() {
         await upsertLeadFromBookingEngine({ data: JSON.parse(leadPayload) });
         if (active) setCapturedPayload(leadPayload);
       });
-      // A failed background capture must not block a guest's booking submission.
+      // A failed background capture must not block a guest's enquiry submission.
       void captureQueue.current.catch(() => { if (active) setCaptureError("Your enquiry could not be saved. Please try again or send your WhatsApp request."); });
     }, 400);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [leadPayload, done, busy, pendingDraft]);
+  }, [leadPayload, done, busy]);
 
   async function submit() {
     setError("");
@@ -345,7 +343,7 @@ function WhatsAppBooking() {
     if (!canShowWhatsAppPrice(phone, roomsReq) && roomsReq > 0) return focusError("Please enter a valid mobile number.");
     if (checkOut <= checkIn) return focusError("Check-out must be after check-in.");
     if (roomsReq < 1) return focusError("Please select at least one room.");
-    if (!estimate || loading) return focusError(selectionError || "Please wait for room availability.");
+    if (!estimate || loading) return focusError(selectionError || "Please wait for room details.");
     const intl = normalizeOrThrow(phone);
     const label = estimate.summary;
     setBusy(true);
@@ -357,15 +355,26 @@ function WhatsAppBooking() {
         earlySlot === "before-6" ? exactArrival : null,
         lateSlot === "after-4pm" ? exactDeparture : null,
       );
-      const draft = pendingDraft ?? await createWhatsAppDraft({
-        data: { selections, check_in: checkIn, check_out: checkOut, adults: effectiveAdults, children, early: earlySlot, late: lateSlot, guest_name: name.trim(), phone: intl, property_id: propertyId },
+      await upsertLeadFromBookingEngine({
+        data: {
+          guest_name: name.trim(),
+          phone: intl,
+          check_in: checkIn,
+          check_out: checkOut,
+          adults: effectiveAdults,
+          children,
+          rooms: roomsReq,
+          room_type_name: label,
+          estimated_total: estimate.pricing.total,
+          source_channel: "WhatsApp",
+          property_id: propertyId,
+          notes: `[${hotelName}] WhatsApp quote enquiry. ${timing.checkIn}; ${timing.checkOut}${extrasNote}`,
+        },
       });
-      setPendingDraft(draft);
-      const conf = await confirmPayAtHotel({ data: { booking_id: draft.booking_id } });
       const extraLine = extraAdultsTotal > 0 ? `\nExtra Adults: ${extraAdultsTotal}` : "";
-      const msg = `Hi ${hotelName}, please send me your best direct quote.\nRef: ${conf.reference}\nName: ${name.trim()}\nMobile: ${digits}\nStay: ${checkIn} to ${checkOut}\nRoom: ${label}\nGuests: ${effectiveAdults} adults, ${children} children${extraLine}\nPublished rate: ${fmtINR(draft.total)} (incl. GST)\nCheck-in: ${timing.checkIn}\nCheck-out: ${timing.checkOut}\nPlease share your best discounted price.`;
+      const msg = `Hi ${hotelName}, please send me your best direct quote.\nName: ${name.trim()}\nMobile: ${digits}\nStay: ${checkIn} to ${checkOut}\nRoom: ${label}\nGuests: ${effectiveAdults} adults, ${children} children${extraLine}\nPublished rate: ${fmtINR(estimate.pricing.total)} (incl. GST)\nCheck-in: ${timing.checkIn}\nCheck-out: ${timing.checkOut}\nPlease share your best discounted price.`;
       const link = waLink(receptionWa, msg);
-      setDone({ ref: conf.reference, link });
+      setDone({ link });
       window.location.href = link;
     } catch (e: any) {
       setError(e?.message ?? "Something went wrong. Please try again.");
@@ -484,12 +493,9 @@ function WhatsAppBooking() {
             <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-[#25d366]/15 text-[#128c7e]">
               <BadgeCheck className="h-6 w-6" />
             </span>
-            <p className="font-serif text-2xl md:text-3xl font-medium">Your quote request is ready</p>
-            <p className="text-sm text-[#111111]/70">
-              Reference <span className="font-semibold text-[#111111]">{done.ref}</span>
-            </p>
+            <p className="font-serif text-2xl md:text-3xl font-medium">Your quote enquiry is ready</p>
             <p className="text-sm text-[#111111]/80">
-              Send the WhatsApp message and our Front Desk Reservation Team will reply with your best direct quote.
+              Send the WhatsApp message and our Front Desk Reservation Team will confirm availability and reply with your best direct quote.
             </p>
             <Button asChild className="w-full min-h-[48px] bg-[#25d366] hover:bg-[#128c7e] text-white font-semibold">
               <a href={done.link}><MessageCircle className="h-4 w-4 mr-1.5" /> Chat on WhatsApp</a>
@@ -502,7 +508,7 @@ function WhatsAppBooking() {
                 <h2 className="font-serif text-2xl md:text-[28px] font-medium leading-tight text-[#111111]">
                   Book Your Stay on WhatsApp
                 </h2>
-                <p className="text-xs text-[#111111]/65 mt-0.5">Live availability · Best direct quote in minutes</p>
+                <p className="text-xs text-[#111111]/65 mt-0.5">Best direct quote in minutes</p>
               </div>
               <div className="flex flex-wrap gap-1.5 text-[11px] font-medium">
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#f4efe4] px-2.5 py-1 text-[#5f4b23]">
@@ -514,7 +520,7 @@ function WhatsAppBooking() {
               </div>
             </div>
 
-            <fieldset disabled={busy || !!pendingDraft} className="space-y-5 border-0 p-0 m-0 min-w-0">
+            <fieldset disabled={busy} className="space-y-5 border-0 p-0 m-0 min-w-0">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium text-[#111111]/80">Full name</Label>
@@ -669,7 +675,7 @@ function WhatsAppBooking() {
                     {roomsReq ? `Selected: ${roomsReq} ${roomsReq === 1 ? "room" : "rooms"}` : "Select at least 1 room"}
                   </span>
                 </div>
-                {loading && <p className="text-xs text-[#111111]/60" role="status">Checking live availability{"\u2026"}</p>}
+                {loading && <p className="text-xs text-[#111111]/60" role="status">Loading room rates{"\u2026"}</p>}
                 {availabilityError && (
                   <div className="space-y-2 rounded-xl border border-rose-200 bg-rose-50 p-3">
                     <p className="text-sm text-rose-700" role="alert">{availabilityError}</p>
@@ -698,11 +704,8 @@ function WhatsAppBooking() {
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <p className="font-serif text-xl font-medium leading-tight text-[#111111]">{t.type}</p>
-                          <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
-                            <span className="inline-flex items-center rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 font-medium text-emerald-700">
-                              {t.available} available
-                            </span>
-                            {isDefaultProperty && (
+                          {isDefaultProperty && (
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
                               <a
                                 href={roomTourUrlForCategory(t.type)}
                                 target="_blank"
@@ -712,13 +715,13 @@ function WhatsAppBooking() {
                                 <PlayCircle className="h-3.5 w-3.5" />
                                 Watch Room Tour Video
                               </a>
-                            )}
-                          </div>
+                            </div>
+                          )}
                         </div>
                         <Counter
                           label={t.type}
                           value={count}
-                          max={Math.min(t.available, 20)}
+                          max={20}
                           onChange={(value) => setCounts((old) => ({ ...old, [t.room_type_key]: value }))}
                         />
                       </div>

@@ -24,14 +24,16 @@ describe("WhatsApp Booking Luxury UI & Backend Invariants", () => {
     expect(src).toContain("upsertLeadFromBookingEngine");
     expect(src).toContain("canShowWhatsAppPrice(phone, roomsReq)");
 
-    // Room planning, extra adults, exact timing inputs, tour links & draft submission
+    // Room planning, extra adults, exact timing inputs, tour links & inquiry-only submission
     expect(src).toContain("planWhatsAppRooms");
+    expect(src).toContain("allowOverbook: true");
     expect(src).toContain("bookingTimingLabels");
     expect(src).toContain('id="exact-arrival-time"');
     expect(src).toContain('id="exact-departure-time"');
     expect(src).toContain("roomTourUrlForCategory(t.type)");
-    expect(src).toContain("createWhatsAppDraft");
-    expect(src).toContain("confirmPayAtHotel");
+    expect(src).not.toContain("createWhatsAppDraft");
+    expect(src).not.toContain("confirmPayAtHotel");
+    expect(src).not.toContain("t.available} available");
     expect(src).toContain("waLink(receptionWa, msg)");
   });
 
