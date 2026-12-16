@@ -180,7 +180,7 @@ describe("Kitchen Batch 4A: Migration 0066, Atomic UPI/Bank Settlement, Walk-In 
       items: [{ quantity: 2, item_name: "Veg Biryani", vendor_line_total: 300 }],
       vendorTotal: 315,
     });
-    expect(kotMsg).toContain("Guest Mobile: +919876543210");
+    expect(kotMsg).toContain("WhatsApp : +919876543210");
     expect(kotMsg).not.toContain("₹");
 
     const kitchenSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/kitchen.tsx"), "utf8");

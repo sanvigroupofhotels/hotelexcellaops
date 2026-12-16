@@ -308,9 +308,11 @@ describe("Comprehensive Food Ordering Suite — Reception, Copilot, Templates & 
       vendorTotal: 420,
     });
 
-    expect(msg).toContain("FO-HEX-102-K1");
-    expect(msg).toContain("Time: 07:30 pm");
-    expect(msg).toContain("• 2 × Chicken Biryani");
+    expect(msg).toContain("Order# : FO-HEX-102");
+    expect(msg).toContain("Guest : Anil Kumar");
+    expect(msg).toContain("Room # : 204");
+    expect(msg).toContain("Chicken Biryani x 2");
+    expect(msg).toContain("Note: Extra spicy");
     expect(msg).not.toContain("₹");
     expect(msg).not.toContain("400");
     expect(msg).not.toContain("420");

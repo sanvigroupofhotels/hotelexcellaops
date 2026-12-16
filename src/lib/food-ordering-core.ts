@@ -534,26 +534,26 @@ export function buildKitchenKotMessage(input: {
   items: ReadonlyArray<{ quantity: number; item_name: string; vendor_line_total: number; notes?: string | null }>;
   vendorTotal: number;
 }): string {
+  void input.hotelName;
+  void input.kitchenName;
   void input.kitchenType;
+  void input.kotReference;
+  void input.orderTime;
   void input.vendorTotal;
-  const timeLabel = input.orderTime?.trim()
-    ? ` · Time: ${input.orderTime.trim()}`
-    : "";
   const lines = [
-    `*KOT · ${input.kotReference}* (Order #${input.orderReference})`,
-    `Hotel: ${input.hotelName} · Kitchen: ${input.kitchenName}`,
-    `Room: ${input.roomNumber?.trim() || "Walk-in / Table"} · Guest: ${input.guestName}${timeLabel}`,
-    ...(input.guestPhone?.trim() ? [`Guest Mobile: ${input.guestPhone.trim()}`] : []),
+    `Order# : ${input.orderReference}`,
+    `Guest : ${input.guestName}`,
+    ...(input.guestPhone?.trim() ? [`WhatsApp : ${input.guestPhone.trim()}`] : []),
+    `Room # : ${input.roomNumber?.trim() || "Walk-in / Table"}`,
     "",
-    "*Items:*",
+    "Order:",
     ...input.items.map(
-      (it) => `• ${it.quantity} × ${it.item_name}${it.notes ? ` — ${it.notes}` : ""}`,
+      (it) => `${it.item_name} x ${it.quantity}${it.notes?.trim() ? ` (${it.notes.trim()})` : ""}`,
     ),
   ];
   if (input.notes?.trim()) {
-    lines.push("", `Special Instructions: ${input.notes.trim()}`);
+    lines.push("", `Note: ${input.notes.trim()}`);
   }
-  lines.push("", "Please confirm prep start.");
   return lines.join("\n");
 }
 

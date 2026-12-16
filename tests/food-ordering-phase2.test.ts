@@ -103,7 +103,11 @@ describe("Phase 2.1 — Digital Zero-Price KOT & Staff Group Summary (Thermal Pu
       })),
       vendorTotal: kot.vendor_total,
     });
-    expect(msg).toContain("FO-HEX-1001-K1");
+    expect(msg).toContain("Order# : FO-HEX-1001");
+    expect(msg).toContain("Guest : Anil Sharma");
+    expect(msg).toContain("Room # : 204");
+    expect(msg).toContain("Chicken Biryani x 2 (Less spicy)");
+    expect(msg).toContain("Note: Extra raita");
     expect(msg).not.toContain("₹");
     expect(msg).not.toContain("420");
 
