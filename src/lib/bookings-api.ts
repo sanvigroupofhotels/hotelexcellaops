@@ -137,7 +137,27 @@ export interface BookingInput {
   part_payment_value?: number;
 }
 
-export function validateBookingInput(b: BookingInput) {
+import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
+
+export const ZERO_BOOKING_DENIED_ERROR =
+  "Only Super Admin (shobhan.india@gmail.com) is authorized to create a ₹0 booking or grant 100% discount.";
+
+export function assertZeroBookingAllowed(
+  amount: number,
+  discount: number,
+  subtotal: number,
+  userEmail?: string | null,
+) {
+  if (isSuperAdminPaymentEmail(userEmail)) return;
+  const safeAmount = Number(amount);
+  const safeDiscount = Number(discount) || 0;
+  const safeSubtotal = Number(subtotal) || 0;
+  if (!(safeAmount > 0) || (safeSubtotal > 0 && safeDiscount >= safeSubtotal)) {
+    throw new Error(ZERO_BOOKING_DENIED_ERROR);
+  }
+}
+
+export function validateBookingInput(b: BookingInput, opts?: { userEmail?: string | null }) {
   if (!b.guest_name?.trim()) throw new Error("Guest name is required");
   if (!b.phone?.trim()) throw new Error("Mobile number is required");
   const normPhone = normalizePhoneNumber(b.phone);
@@ -149,6 +169,12 @@ export function validateBookingInput(b: BookingInput) {
     throw new Error("Check-out cannot be before check-in");
   if (b.adults < 1) throw new Error("At least 1 adult is required");
   if (b.amount < 0) throw new Error("Amount cannot be negative");
+  if (opts && "userEmail" in opts) {
+    const grossBase = Math.max(Number(b.subtotal ?? 0), Number(b.amount ?? 0) + Number(b.discount ?? 0));
+    assertZeroBookingAllowed(b.amount, Number(b.discount ?? 0), grossBase, opts.userEmail);
+  } else if (!(b.amount > 0)) {
+    throw new Error(ZERO_BOOKING_DENIED_ERROR);
+  }
   if ((b.security_deposit_amount ?? 0) < 0) throw new Error("Security deposit cannot be negative");
   if ((b.advance_paid ?? 0) < 0) throw new Error("Advance paid cannot be negative");
   const maxCollectible = b.amount + Math.max(0, Number(b.security_deposit_amount ?? 0));
@@ -198,9 +224,9 @@ export async function getBooking(id: string) {
 
 export async function createBooking(input: BookingInput, opts: { skipCreatedActivity?: boolean } = {}) {
   if (isRestrictedBookingStatus(input.status)) await assertBookingCancellationAllowed();
-  validateBookingInput(input);
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
+  validateBookingInput(input, { userEmail: user.email });
   const depositAmount = Math.max(0, Number(input.security_deposit_amount ?? 0) || 0);
   const depositStatus: SecurityDepositStatus =
     input.security_deposit_status ?? (depositAmount > 0 ? "held" : "none");
@@ -269,6 +295,12 @@ export async function updateBooking(id: string, patch: Partial<BookingInput>) {
   if (isRestrictedBookingStatus(patch.status)) await assertBookingCancellationAllowed();
   if (patch.check_in && patch.check_out && new Date(patch.check_out) < new Date(patch.check_in))
     throw new Error("Check-out cannot be before check-in");
+  if (patch.amount !== undefined || patch.total_override === 0) {
+    const { data: { user } } = await supabase.auth.getUser();
+    const effectiveAmt = patch.amount ?? (patch.total_override === 0 ? 0 : 1);
+    const grossBase = Math.max(Number(patch.subtotal ?? 0), Number(effectiveAmt) + Number(patch.discount ?? 0));
+    assertZeroBookingAllowed(effectiveAmt, Number(patch.discount ?? 0), grossBase, user?.email);
+  }
   const { data, error } = await supabase
     .from("bookings" as any).update(patch as any).eq("id", id).select().single();
   if (error) throw error;

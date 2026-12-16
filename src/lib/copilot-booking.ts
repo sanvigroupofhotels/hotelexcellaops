@@ -16,6 +16,7 @@ import { getRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventor
 import { allocateGuestsToLines, applyPerRoomGuests, getOccupancyConfig } from "@/lib/guest-allocation";
 import { computeBookingDatesFromItems, computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
 import { summarizeActiveBookingRoomDetails } from "@/lib/booking-pricing-sync";
+import { assertZeroBookingAllowed } from "@/lib/bookings-api";
 import { submitNewBooking } from "@/lib/booking-create";
 import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS, getPropertyTaxRate } from "@/lib/app-settings-api";
 import { getActivePropertyIdSnapshot, resolveConcretePropertyId } from "@/context/property-context";
@@ -644,6 +645,7 @@ export async function createCopilotBooking(
       throw new Error(`Only ${firstShort.available} ${firstShort.room_type} available for ${firstShort.check_in} → ${firstShort.check_out}`);
     }
   }
+  assertZeroBookingAllowed(pv.total, pv.discount, pv.itemsTotal, opts?.userEmail);
   const propertyId = getActivePropertyIdSnapshot();
   const s = await getPaymentSettings(propertyId).catch(() => DEFAULT_PAYMENT_SETTINGS);
   const d = pv.draft;

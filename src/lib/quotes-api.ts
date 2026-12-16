@@ -1,3 +1,4 @@
+import { assertZeroBookingAllowed } from "@/lib/bookings-api";
 import { supabase } from "@/integrations/supabase/client";
 import { normalizePhoneNumber, validatePhoneNumber, phoneToWaDigits } from "@/lib/phone";
 import { getOpsTimeLabels } from "@/lib/check-times";
@@ -254,6 +255,7 @@ export async function createQuote(
     totalOverride: data.total_override ?? null,
     taxesIncluded: !!data.taxes_included,
   });
+  assertZeroBookingAllowed(total, Number(data.discount ?? 0), rawTotalBase + Number(data.discount ?? 0), user.email);
 
   const row = {
     ...data,
