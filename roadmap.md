@@ -2,7 +2,7 @@
 
 ## Current request — PR 113 publication and migration 0074
 - [x] Confirm main is merged at d5f86db7 and inspect migration 0074 against live booking HEXB-93832B.
-- [ ] Apply migration 0074: blocked because the live booking is now Dec 15–16 with amount and advance ₹3,500; the migration requires three nights, amount ₹12,000 and advance ₹3,000. Await owner's confirmation; do not overwrite newer changes.
+- [x] Owner confirmed preserving HEXB-93832B's current Dec 15–16 stay, ₹3,500 total and ₹3,500 advance. Do not apply the old migration 0074 repair or overwrite the newer booking; general PR 113 fixes remain approved for publication.
 - [x] Basic security scan passed with no findings; latest platform build check is OK.
 - [x] Regression suite: 724 tests passed, 1 skipped. Publication including PR 113 requested for ops.hotelexcella.in; deployment completion not yet confirmed.
 
