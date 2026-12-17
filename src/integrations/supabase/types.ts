@@ -5144,6 +5144,7 @@ export type Database = {
           property_id: string
           room_number: string
           room_type: string
+          service_qr_token: string
           updated_at: string
           user_id: string
         }
@@ -5161,6 +5162,7 @@ export type Database = {
           property_id?: string
           room_number: string
           room_type?: string
+          service_qr_token?: string
           updated_at?: string
           user_id: string
         }
@@ -5177,6 +5179,7 @@ export type Database = {
           property_id?: string
           room_number?: string
           room_type?: string
+          service_qr_token?: string
           updated_at?: string
           user_id?: string
         }
