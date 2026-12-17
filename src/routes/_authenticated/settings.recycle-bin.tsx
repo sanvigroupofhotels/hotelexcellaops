@@ -17,6 +17,7 @@ import {
   setAuditLogRetention,
   setRecycleBinRetention,
 } from "@/lib/app-settings-api";
+import { AdminOnly } from "@/components/admin-only";
 
 export const Route = createFileRoute("/_authenticated/settings/recycle-bin")({
   head: () => ({
@@ -25,7 +26,7 @@ export const Route = createFileRoute("/_authenticated/settings/recycle-bin")({
       { name: "description", content: "Restore soft-deleted bookings within the configured retention window." },
     ],
   }),
-  component: SettingsRecycleBinPage,
+  component: () => <AdminOnly><SettingsRecycleBinPage /></AdminOnly>,
 });
 
 function SettingsRecycleBinPage() {

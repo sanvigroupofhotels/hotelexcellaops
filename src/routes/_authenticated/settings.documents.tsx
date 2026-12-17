@@ -8,8 +8,11 @@ import {
 import { toast } from "sonner";
 import { Loader2, ShieldCheck } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { AdminOnly } from "@/components/admin-only";
 
-export const Route = createFileRoute("/_authenticated/settings/documents")({ component: DocsRetentionPage });
+export const Route = createFileRoute("/_authenticated/settings/documents")({
+  component: () => <AdminOnly><DocsRetentionPage /></AdminOnly>,
+});
 
 function DocsRetentionPage() {
   const qc = useQueryClient();

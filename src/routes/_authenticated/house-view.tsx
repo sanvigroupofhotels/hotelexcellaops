@@ -74,7 +74,34 @@ export function computeHouseViewDesktopCellW(dayCount: number, containerWidth: n
   if (dayCount !== 7 || containerWidth <= 0) return fallback;
   return Math.max(96, Math.floor((containerWidth - ROOM_COL_W - 2) / dayCount));
 }
-const DATE_HEADER_H = 42;
+const DATE_HEADER_H = 46;
+
+/** Pure helper computing day-key -> rounded occupancy % (0 when total active rooms = 0). */
+export function computeDailyOccupancyMap(
+  bookings: any[],
+  itemsByBooking: Map<string, any[]>,
+  assignmentsByBooking: Map<string, any[]>,
+  rooms: any[],
+  dayKeys: readonly string[],
+): Map<string, number> {
+  const map = new Map<string, number>();
+  const total = rooms.length;
+  for (const dk of dayKeys) {
+    if (!total) {
+      map.set(dk, 0);
+      continue;
+    }
+    const { occupied } = countOccupiedRoomsOnDate(
+      bookings,
+      itemsByBooking,
+      assignmentsByBooking,
+      rooms,
+      dk,
+    );
+    map.set(dk, Math.round((occupied.size / total) * 100));
+  }
+  return map;
+}
 const GROUP_HEADER_H = 28;
 const LONG_PRESS_DELAY_MS = 500;
 const LONG_PRESS_MOVE_TOLERANCE = 24; // px — tolerate real mobile finger jitter before treating it as scroll
@@ -408,7 +435,7 @@ function HouseView() {
   const isLoading = lr || lb;
 
   const days = useMemo(() => Array.from({ length: dayCount }, (_, i) => addDays(anchor, i)), [anchor, dayCount]);
-  const dayKeys = days.map(dateKey);
+  const dayKeys = useMemo(() => days.map(dateKey), [days]);
   const rangeStart = dayKeys[0];
   const rangeEnd = dateKey(addDays(anchor, dayCount));
 
@@ -763,6 +790,11 @@ function HouseView() {
   const vacant = totalRooms - occupiedRooms.size;
   const occPct = totalRooms ? Math.round((occupiedRooms.size / totalRooms) * 100) : 0;
 
+  const occupancyByDay = useMemo(
+    () => computeDailyOccupancyMap(bookings as any[], itemsByBooking, assignmentsByBooking, rooms as any[], dayKeys),
+    [bookings, itemsByBooking, assignmentsByBooking, rooms, dayKeys],
+  );
+
 
   const adultsInHouse = inHouseBookings.reduce((s, b: any) => s + (Number(b.adults) || 0), 0);
   const childrenInHouse = inHouseBookings.reduce((s, b: any) => s + (Number(b.children) || 0), 0);
@@ -1010,7 +1042,9 @@ function HouseView() {
                     </div>
                   </th>
                   {days.map((d, i) => {
-                    const isToday = dateKey(d) === todayKey;
+                    const dk = dayKeys[i];
+                    const isToday = dk === todayKey;
+                    const occ = occupancyByDay.get(dk) ?? 0;
                     const isLast = i === days.length - 1;
                     return (
                       <th key={d.toISOString()}
@@ -1018,8 +1052,11 @@ function HouseView() {
                           isToday ? "house-business-date-header border-gold/60" : "bg-card text-muted-foreground",
                           isLast && "border-r-0")}
                         style={{ minWidth: isMobile ? CELL_W_MOB : desktopCellW, width: isMobile ? CELL_W_MOB : desktopCellW, height: DATE_HEADER_H }}>
-                        <div className={cn("text-xs font-semibold tabular-nums", isToday ? "text-current" : "text-foreground")}>
+                        <div className={cn("text-xs font-semibold tabular-nums leading-tight", isToday ? "text-current" : "text-foreground")}>
                           {d.getDate()} {d.toLocaleDateString("en-IN", { weekday: "short" })}
+                        </div>
+                        <div className={cn("text-[10px] font-medium tabular-nums leading-none mt-0.5", isToday ? "text-current opacity-90" : "text-muted-foreground")}>
+                          ({occ}%)
                         </div>
                       </th>
                     );

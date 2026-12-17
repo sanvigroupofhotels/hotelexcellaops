@@ -60,6 +60,8 @@ export async function logBookingActivity(input: {
   to_status?: string | null;
   notes?: string | null;
   metadata?: Record<string, any> | null;
+  actor_name?: string | null;
+  actor_role?: string | null;
 }) {
   const actor = await currentActor();
   const { error } = await supabase
@@ -72,8 +74,8 @@ export async function logBookingActivity(input: {
       notes: input.notes ?? null,
       metadata: input.metadata ?? null,
       actor_id: actor.id,
-      actor_name: actor.name,
-      actor_role: actor.role,
+      actor_name: input.actor_name ?? actor.name,
+      actor_role: input.actor_role ?? actor.role,
     } as any);
   if (error) throw error;
 }

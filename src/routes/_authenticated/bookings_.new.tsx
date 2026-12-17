@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useAuth } from "@/lib/auth";
 import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 import { motion } from "framer-motion";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { getCustomer, type CustomerRow } from "@/lib/customers-api";
@@ -11,7 +11,7 @@ import { getQuote } from "@/lib/quotes-api";
 import { getLead, linkInboxBooking } from "@/lib/leads.functions";
 import { leadRoomLines, parseLeadTimingFromNotes } from "@/lib/whatsapp-inbox-tools";
 import { assertZeroBookingAllowed, type BookingInput } from "@/lib/bookings-api";
-import { submitNewBooking } from "@/lib/booking-create";
+import { defaultLeadSourceForCreator, submitNewBooking } from "@/lib/booking-create";
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
 import { applyClonedOccupants, buildBookingClonePrefill } from "@/lib/booking-clone";
 import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS, getOpsSettings } from "@/lib/app-settings-api";
@@ -83,15 +83,29 @@ function NewBooking() {
   const queryClient = useQueryClient();
   const { customerId, fromQuoteId, fromBookingId, fromLeadId, roomType: prefillRoomType, checkIn: prefillIn, checkOut: prefillOut, fromPaymentLinkId } = Route.useSearch();
 
+  const { user } = useAuth();
+  const creatorDefaultLead = defaultLeadSourceForCreator({
+    email: user?.email ?? null,
+    username: (user?.user_metadata as any)?.username ?? null,
+  });
+  const stayLeadTouchedRef = useRef(false);
   // Shared stay sections shape (same as Quote forms).
   const [stay, setStay] = useState<SharedStayValue>(() => {
     const base = emptyStayValue();
     if (prefillRoomType) base.room_type = prefillRoomType;
     if (prefillIn) base.check_in = prefillIn;
     if (prefillOut) base.check_out = prefillOut;
+    if (!fromQuoteId && !fromLeadId && !fromBookingId && creatorDefaultLead) {
+      base.lead_source = creatorDefaultLead;
+    }
     base.expected_departure_time = departureAfterDateChange(base.check_in, base.check_out, base.expected_departure_time);
     return base;
   });
+  useEffect(() => {
+    if (creatorDefaultLead && !fromQuoteId && !fromLeadId && !fromBookingId && !stayLeadTouchedRef.current && stay.lead_source === "Direct") {
+      setStay((s) => (s.lead_source === "Direct" ? { ...s, lead_source: creatorDefaultLead } : s));
+    }
+  }, [creatorDefaultLead, fromQuoteId, fromLeadId, fromBookingId, stay.lead_source]);
   const propertyRoomTypes = usePropertyRoomTypes();
   const [extras, setExtras] = useState<LineItem[]>([]);
 
@@ -390,7 +404,6 @@ function NewBooking() {
     phone: stay.phone, customerId: linkedCustomerId ?? null, checkIn: stay.check_in, checkOut: stay.check_out,
   });
 
-  const { user } = useAuth();
   const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email);
   const [advanceDialogOpen, setAdvanceDialogOpen] = useState(false);
   const save = useMutation({
@@ -425,6 +438,7 @@ function NewBooking() {
         notes: stay.special_requests, internal_notes: stay.internal_notes,
         payment_status: "None",
         lead_source: stay.lead_source || "Direct",
+        source_channel: "PMS",
         total_override: totalOverride,
         taxes_included: taxesIncluded,
         allow_full_payment: paymentFlags?.allow_full_payment ?? paymentDefaults.allow_full_payment,
@@ -437,6 +451,10 @@ function NewBooking() {
         linkedCustomerId,
         forceNew,
         fromQuoteId: fromQuoteId ?? null,
+        creator: {
+          email: user?.email ?? null,
+          username: (user?.user_metadata as any)?.username ?? null,
+        },
         booking,
         items: allLines,
         advance: effectiveAdvance > 0
@@ -531,7 +549,11 @@ function NewBooking() {
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-6">
           <div className="space-y-6">
             <StayFormSections
-              value={stay} onChange={setStay}
+              value={stay}
+              onChange={(next) => {
+                if (next.lead_source !== stay.lead_source) stayLeadTouchedRef.current = true;
+                setStay(next);
+              }}
               extras={extras} onExtrasChange={setExtras}
               customerSlot={customerSlot}
               primaryRate={resolvedRate}

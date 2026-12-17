@@ -207,6 +207,8 @@ export const LEAD_SOURCES = [
   "Travel Agent",
   "Corporate Referral",
   "Repeat Guest",
+  "Shobhan",
+  "Dilip",
   "OTA",
   "Other",
 ] as const;

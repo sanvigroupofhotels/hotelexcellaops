@@ -41,7 +41,7 @@ import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { listRoomRates, listRateOverrides } from "@/lib/rates-api";
 import { resolveAverageRate } from "@/lib/rates";
 import { useRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
-import { submitNewBooking } from "@/lib/booking-create";
+import { defaultLeadSourceForCreator, submitNewBooking } from "@/lib/booking-create";
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
 import { AdvanceAttachmentDialog, type AdvanceAttachmentPayload } from "@/components/advance-attachment-dialog";
 import { assertZeroBookingAllowed, updateBooking, type BookingInput } from "@/lib/bookings-api";
@@ -186,10 +186,28 @@ function QuickBookingPage() {
   }, [paymentDefaultsLoaded, paymentDefaults, propertyId, paymentFlags, paymentFlagsPropertyId]);
 
   // ---- More Options (lead source / requests / internal notes) ----
-  const [leadSource, setLeadSource] = useState<string>("Direct");
+  const { user } = useAuth();
+  const creatorDefaultLead = defaultLeadSourceForCreator({
+    email: user?.email ?? null,
+    username: (user?.user_metadata as any)?.username ?? null,
+  });
+  const [leadSource, setLeadSource] = useState<string>(() => creatorDefaultLead ?? "Direct");
+  const leadSourceTouchedRef = useRef(false);
+  useEffect(() => {
+    if (creatorDefaultLead && !leadSourceTouchedRef.current && leadSource === "Direct") {
+      setLeadSource(creatorDefaultLead);
+    }
+  }, [creatorDefaultLead, leadSource]);
   const [specialRequests, setSpecialRequests] = useState<string>("");
   const [internalNotes, setInternalNotes] = useState<string>("");
-  const { values: leadSources } = useMasterData("lead_source", [...LEAD_SOURCES]);
+  const { values: rawLeadSources } = useMasterData("lead_source", [...LEAD_SOURCES]);
+  const leadSources = useMemo(() => {
+    const set = new Set<string>(rawLeadSources);
+    set.add("Shobhan");
+    set.add("Dilip");
+    if (leadSource) set.add(leadSource);
+    return Array.from(set);
+  }, [rawLeadSources, leadSource]);
   const [moreOpen, setMoreOpen] = useState<boolean>(false);
 
 
@@ -320,7 +338,6 @@ function QuickBookingPage() {
   });
 
   // ---- Advance payment captured inline (stored via createBookingPayment) ----
-  const { user } = useAuth();
   const [advanceAmount, setAdvanceAmount] = useState(0);
   const { modes: paymentModes, isLoading: paymentModesLoading } = usePaymentModes({ purpose: "collection" });
   const [paymentMode, setPaymentMode] = useState("");
@@ -396,6 +413,7 @@ function QuickBookingPage() {
         internal_notes: internalNotes.trim() || null,
         payment_status: "None",
         lead_source: leadSource || "Direct",
+        source_channel: "PMS",
         total_override: overrideNum,
         taxes_included: taxesIncluded,
         allow_full_payment: paymentFlags?.allow_full_payment ?? settings.allow_full_payment,
@@ -411,6 +429,10 @@ function QuickBookingPage() {
       const { booking: created, createdCustomerId: newCustId } = await submitNewBooking({
         linkedCustomerId: linkedCustomer?.id ?? null,
         forceNew: false,
+        creator: {
+          email: user?.email ?? null,
+          username: (user?.user_metadata as any)?.username ?? null,
+        },
         booking,
         items, // rooms only — Other Charges is NOT in booking_items
         advance: effectiveAdvance > 0
@@ -509,6 +531,7 @@ function QuickBookingPage() {
         notes: specialRequests.trim() || null,
         internal_notes: internalNotes.trim() || null,
         lead_source: leadSource || "Direct",
+        source_channel: "PMS",
         total_override: overrideNum,
         taxes_included: taxesIncluded,
         allow_full_payment: paymentFlags?.allow_full_payment ?? settings.allow_full_payment,
@@ -773,7 +796,7 @@ function QuickBookingPage() {
           {moreOpen && (
             <div className="px-4 pb-4 space-y-3">
               <Field label="Lead Source">
-                <select value={leadSource} onChange={(e) => setLeadSource(e.target.value)} className="qb-input">
+                <select value={leadSource} onChange={(e) => { leadSourceTouchedRef.current = true; setLeadSource(e.target.value); }} className="qb-input">
                   {leadSources.map((s) => <option key={s} value={s}>{s}</option>)}
                 </select>
               </Field>

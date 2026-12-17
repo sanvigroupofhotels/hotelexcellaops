@@ -605,6 +605,7 @@ export function useCopilotChat() {
       allowZeroAdvanceFallback: opts?.allowZeroAdvanceFallback,
       superAdminConfirmNoScreenshot: opts?.superAdminConfirmNoScreenshot,
       userEmail: authUser?.email ?? null,
+      creatorUsername: (authUser?.user_metadata as any)?.username ?? null,
       permittedModes: permittedPaymentModes,
       extractOcr: ({ imageData }) => extractOcrFn({ data: { imageData } }) as any,
     });

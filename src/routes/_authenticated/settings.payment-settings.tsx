@@ -6,9 +6,10 @@ import { toast } from "sonner";
 import { getPaymentSettings, setPaymentSettings, DEFAULT_PAYMENT_SETTINGS, type PaymentSettings } from "@/lib/app-settings-api";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
+import { AdminOnly } from "@/components/admin-only";
 
 export const Route = createFileRoute("/_authenticated/settings/payment-settings")({
-  component: PaymentSettingsPage,
+  component: () => <AdminOnly><PaymentSettingsPage /></AdminOnly>,
 });
 
 /**

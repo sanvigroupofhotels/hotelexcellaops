@@ -1466,7 +1466,13 @@ function formatActivity(a: any): string {
     case "cancelled": return "Cancelled";
     case "no_show": return "Marked No-Show";
     case "reactivated": return `Status → ${a.to_status}`;
-    case "booking_created": return `Booking Created${a.metadata?.source === "ota_import" ? " · OTA Sync" : ""}`;
+    case "booking_created": {
+      const ch = String(a.metadata?.source_channel ?? a.metadata?.source ?? "").trim();
+      if (ch === "Copilot" || a.actor_name === "Copilot" || String(a.notes ?? "").includes("Booking created by Copilot")) {
+        return "Booking created by Copilot";
+      }
+      return `Booking Created${a.metadata?.source === "ota_import" ? " · OTA Sync" : ""}`;
+    }
     case "booking_updated": return "Booking Updated";
     case "room_assigned": return "Room Assigned";
     case "room_changed": return "Room Changed";

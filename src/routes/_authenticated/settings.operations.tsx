@@ -9,8 +9,11 @@ import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { toast } from "sonner";
 import { Loader2, MapPin } from "lucide-react";
+import { AdminOnly } from "@/components/admin-only";
 
-export const Route = createFileRoute("/_authenticated/settings/operations")({ component: OpsPage });
+export const Route = createFileRoute("/_authenticated/settings/operations")({
+  component: () => <AdminOnly><OpsPage /></AdminOnly>,
+});
 
 const inputCls = "w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40";
 const labelCls = "text-[11px] uppercase tracking-wider text-muted-foreground";
