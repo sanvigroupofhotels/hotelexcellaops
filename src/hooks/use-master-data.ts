@@ -13,8 +13,16 @@ export function useMasterData(category: MasterCategory | string, fallback: strin
   });
   const rows: MasterDataRow[] = q.data ?? [];
   const active = rows.filter((r) => r.active);
-  const values = active.length > 0 ? active.map((r) => r.value) : fallback;
+  const baseValues = active.length > 0 ? active.map((r) => r.value) : fallback;
+  const values =
+    category === "lead_source"
+      ? Array.from(new Set([...baseValues, "Shobhan", "Dilip"]))
+      : baseValues;
   const labels: Record<string, string> = {};
   for (const r of active) labels[r.value] = r.label;
+  if (category === "lead_source") {
+    labels.Shobhan ??= "Shobhan";
+    labels.Dilip ??= "Dilip";
+  }
   return { values, labels, rows, isLoading: q.isLoading };
 }

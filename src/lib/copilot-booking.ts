@@ -17,7 +17,7 @@ import { allocateGuestsToLines, applyPerRoomGuests, getOccupancyConfig } from "@
 import { computeBookingDatesFromItems, computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
 import { summarizeActiveBookingRoomDetails } from "@/lib/booking-pricing-sync";
 import { assertZeroBookingAllowed } from "@/lib/bookings-api";
-import { submitNewBooking } from "@/lib/booking-create";
+import { resolveBookingLeadSource, submitNewBooking } from "@/lib/booking-create";
 import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS, getPropertyTaxRate } from "@/lib/app-settings-api";
 import { getActivePropertyIdSnapshot, resolveConcretePropertyId } from "@/context/property-context";
 import type { LineItem } from "@/components/line-items-editor";
@@ -638,6 +638,7 @@ export async function createCopilotBooking(
     allowZeroAdvanceFallback?: boolean;
     superAdminConfirmNoScreenshot?: boolean;
     userEmail?: string | null;
+    creatorUsername?: string | null;
     permittedModes?: ReadonlyArray<string>;
     extractOcr?: (input: { imageData: string }) => Promise<{
       extracted: Partial<ValidatedPaymentOcrResult>;
@@ -716,9 +717,17 @@ export async function createCopilotBooking(
     }
   }
 
+  const copilotLeadSource = /\bfab\s*hotels?\b/i.test(`${d.guest_name ?? ""} ${pv.roomSummary ?? ""}`)
+    ? "FabHotels"
+    : resolveBookingLeadSource(
+        { source_channel: "Copilot", notes: pv.roomSummary ?? null },
+        { email: opts?.userEmail ?? null, username: opts?.creatorUsername ?? null },
+      );
+
   const { booking } = await submitNewBooking({
     linkedCustomerId: null,
     forceNew: false,
+    creator: { email: opts?.userEmail ?? null, username: opts?.creatorUsername ?? null },
     booking: {
       source_quote_id: null,
       guest_name: d.guest_name.trim(),
@@ -743,9 +752,8 @@ export async function createCopilotBooking(
       notes: null,
       internal_notes: "Created via HEOS Copilot",
       payment_status: "None",
-      lead_source: /\bfab\s*hotels?\b/i.test(`${d.guest_name ?? ""} ${pv.roomSummary ?? ""}`)
-        ? "FabHotels"
-        : "Direct",
+      source_channel: "Copilot",
+      lead_source: copilotLeadSource,
       total_override: pv.totalOverride ?? null,
       taxes_included: pv.taxesIncluded ?? true,
       allow_full_payment: s.allow_full_payment,

@@ -42,6 +42,7 @@ export interface BookingRow {
   payment_status: string;
   discount: number;
   lead_source: string | null;
+  source_channel?: string | null;
   checkout_override_at?: string | null;
   checkout_override_by?: string | null;
   checkout_override_balance?: number | null;
@@ -128,6 +129,7 @@ export interface BookingInput {
   status?: BookingStatus;
   payment_status?: string;
   lead_source?: string | null;
+  source_channel?: string | null;
   total_override?: number | null;
   taxes_included?: boolean;
   allow_full_payment?: boolean;
@@ -240,6 +242,7 @@ export async function createBooking(input: BookingInput, opts: { skipCreatedActi
     internal_notes: input.internal_notes ?? null,
     status: input.status ?? "Pending",
     payment_status: input.payment_status ?? "None",
+    source_channel: input.source_channel ?? "PMS",
     advance_paid: input.advance_paid ?? 0,
     security_deposit_amount: depositAmount,
     security_deposit_status: depositStatus,
@@ -259,13 +262,22 @@ export async function createBooking(input: BookingInput, opts: { skipCreatedActi
   if (!opts.skipCreatedActivity) {
     try {
       const { logBookingActivity } = await import("@/lib/booking-activities-api");
+      const channel = (created as any).source_channel ?? input.source_channel ?? "PMS";
+      const isCopilot = channel === "Copilot";
       await logBookingActivity({
         booking_id: created.id,
         action: "booking_created",
         from_status: null,
         to_status: (created as any).status ?? "Pending",
-        notes: `Booking Created · ${(created as any).booking_reference ?? ""}`.trim(),
-        metadata: { source: (created as any).source ?? null, booking_reference: (created as any).booking_reference ?? null },
+        actor_name: isCopilot ? "Copilot" : undefined,
+        notes: isCopilot
+          ? `Booking created by Copilot · ${(created as any).booking_reference ?? ""}`.trim()
+          : `Booking Created · ${(created as any).booking_reference ?? ""}`.trim(),
+        metadata: {
+          source: isCopilot ? "Copilot" : ((created as any).source ?? "PMS"),
+          source_channel: channel,
+          booking_reference: (created as any).booking_reference ?? null,
+        },
       });
     } catch (e) { console.warn("booking_created activity log failed", e); }
   }

@@ -14,8 +14,10 @@ import { extractPanFromGstin, extractStateCodeFromGstin } from "@/lib/finance/ta
 import type { GstFilingFrequency, GstRecognitionBasis } from "@/lib/finance/types";
 import { DEFAULT_PROPERTY_ID, getPropertyDisplayName } from "@/lib/property-domain";
 import crest from "@/assets/excella-crown-white-complete.webp.asset.json";
+import { AdminOnly } from "@/components/admin-only";
 
-export const Route = createFileRoute("/_authenticated/settings/branding")({ component: BrandingPage,
+export const Route = createFileRoute("/_authenticated/settings/branding")({
+  component: () => <AdminOnly><BrandingPage /></AdminOnly>,
   head: () => ({ meta: [
     { title: "Branding & Invoice Identity — HEOS" },
     { name: "description", content: "Property legal identity, logo, signature, UPI and invoice settings." },

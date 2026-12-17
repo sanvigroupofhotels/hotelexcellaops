@@ -20,6 +20,7 @@ import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Loader2, Plus, X, Mail } from "lucide-react";
+import { AdminOnly } from "@/components/admin-only";
 
 export const Route = createFileRoute("/_authenticated/settings/crm")({
   head: () => ({ meta: [
@@ -30,7 +31,7 @@ export const Route = createFileRoute("/_authenticated/settings/crm")({
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
   ] }),
-  component: SettingsCrm,
+  component: () => <AdminOnly><SettingsCrm /></AdminOnly>,
 });
 
 function SettingsCrm() {

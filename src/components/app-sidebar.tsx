@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
-import { useUserRole } from "@/hooks/use-role";
+import { useUserRole, type AppRole } from "@/hooks/use-role";
 import { useAuth } from "@/lib/auth";
 import { isAuditSuperAdminEmail } from "@/lib/audit-admin-policy";
 import { usePermissions } from "@/hooks/use-permissions";
@@ -109,15 +109,15 @@ const usersChildren = [
   { to: "/users/access",     label: "Access Management", icon: KeyRound, permission: "users.manage_access" },
 ] as const;
 
-const settingsChildren = [
-  { to: "/settings/general",          label: "General",             icon: Building2Alt, permission: "settings.general" },
-  { to: "/settings/operations",       label: "Operations",          icon: Cog, permission: "settings.operations" },
-  { to: "/settings/branding",         label: "Branding",            icon: Palette, permission: "settings.branding" },
-  { to: "/settings/crm",              label: "CRM & Notifications", icon: Users, permission: "settings.general" },
-  { to: "/settings/documents",        label: "Documents Retention", icon: ShieldCheck, permission: "settings.documents" },
-  { to: "/settings/payment-settings", label: "Payment Settings",    icon: CreditCard, permission: "settings.payment_settings" },
-  { to: "/settings/integrations",     label: "Integrations",        icon: Plug, permission: "settings.integrations" },
-  { to: "/settings/recycle-bin",      label: "Recycle Bin",         icon: Trash2, permission: "settings.general" },
+export const settingsChildren = [
+  { to: "/settings/general",          label: "General",             icon: Building2Alt, permission: "settings.general", allowRoles: ["admin", "owner", "fo_staff"] as const },
+  { to: "/settings/operations",       label: "Operations",          icon: Cog,          adminOnly: true, permission: "settings.operations" },
+  { to: "/settings/branding",         label: "Branding",            icon: Palette,      adminOnly: true, permission: "settings.branding" },
+  { to: "/settings/crm",              label: "CRM & Notifications", icon: Users,        adminOnly: true, permission: "settings.general" },
+  { to: "/settings/documents",        label: "Documents Retention", icon: ShieldCheck,  adminOnly: true, permission: "settings.documents" },
+  { to: "/settings/payment-settings", label: "Payment Settings",    icon: CreditCard,   adminOnly: true, permission: "settings.payment_settings" },
+  { to: "/settings/integrations",     label: "Integrations",        icon: Plug,         adminOnly: true, permission: "settings.integrations" },
+  { to: "/settings/recycle-bin",      label: "Recycle Bin",         icon: Trash2,       adminOnly: true, permission: "settings.general" },
 ] as const;
 
 function BrandHeader() {
@@ -157,6 +157,7 @@ export type SidebarGroupChild = {
   adminOnly?: boolean;
   permission?: string;
   anyOf?: readonly string[];
+  allowRoles?: readonly AppRole[];
 };
 
 export function getVisibleGroupItems<T extends SidebarGroupChild>(
@@ -166,11 +167,13 @@ export function getVisibleGroupItems<T extends SidebarGroupChild>(
     isLoading: boolean;
     has: (permission: string) => boolean;
     hasAny: (permissions: string[]) => boolean;
+    role?: AppRole;
   },
 ): T[] {
   return children.filter((c) => {
     if (ctx.isLoading) return false;
     if (c.adminOnly && !ctx.isAdmin) return false;
+    if (c.allowRoles && ctx.role && c.allowRoles.includes(ctx.role)) return true;
     if (c.permission && !ctx.has(c.permission)) return false;
     if (c.anyOf && !ctx.hasAny([...c.anyOf])) return false;
     return true;
@@ -203,13 +206,13 @@ function ExpandableGroup({
   pathname: string;
   badge?: number;
 }) {
-  const { isAdmin } = useUserRole();
+  const { isAdmin, role } = useUserRole();
   const { has, hasAny, isLoading } = usePermissions();
   const sectionActive = isGroupSectionActive(pathname, prefix, children);
   const [open, setOpen] = useState(sectionActive);
   useEffect(() => { if (sectionActive) setOpen(true); }, [sectionActive]);
 
-  const visible = getVisibleGroupItems(children, { isAdmin, isLoading, has, hasAny });
+  const visible = getVisibleGroupItems(children, { isAdmin, isLoading, has, hasAny, role });
 
   if (visible.length === 0) return null;
 

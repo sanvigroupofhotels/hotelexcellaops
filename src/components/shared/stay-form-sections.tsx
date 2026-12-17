@@ -264,7 +264,9 @@ export function StayFormSections({
 
   // Single source of truth: Master Data → lead_source. Hardcoded LEAD_SOURCES used only as fallback.
   const { values: leadSources, labels: leadLabels } = useMasterData("lead_source", [...LEAD_SOURCES]);
-  const leadOptions = leadSources.includes(value.lead_source) ? leadSources : [value.lead_source, ...leadSources].filter(Boolean);
+  const leadOptions = Array.from(
+    new Set([value.lead_source, ...leadSources, "Shobhan", "Dilip"].filter(Boolean)),
+  );
 
   const propertyRoomTypes = usePropertyRoomTypes();
   const roomTypeKey = propertyRoomTypes.map((r) => r.name).join("|");

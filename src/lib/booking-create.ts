@@ -39,6 +39,11 @@ import { aggregateGuests, computeBookingDatesFromItems } from "@/lib/pricing";
 import { summarizeActiveBookingRoomDetails } from "@/lib/booking-pricing-sync";
 import { canAccessFrontdeskData } from "@/lib/access-policy";
 
+export interface CreatorLeadContext {
+  email?: string | null;
+  username?: string | null;
+}
+
 export interface SubmitNewBookingInput {
   /** Already-linked customer (existing record). */
   linkedCustomerId?: string | null;
@@ -46,6 +51,8 @@ export interface SubmitNewBookingInput {
   forceNew?: boolean;
   /** Optional source quote — if provided, status is flipped to Confirmed on success. */
   fromQuoteId?: string | null;
+  /** Optional creator identity for lead-source auto-defaulting. */
+  creator?: CreatorLeadContext | null;
   /** Booking row payload — `customer_id` is overwritten by the resolved customer. */
   booking: Omit<BookingInput, "customer_id">;
   /** Items to attach (primary + extras / additional rooms). */
@@ -73,39 +80,73 @@ export interface SubmitNewBookingResult {
 }
 
 /**
+ * Map known executive/owner creators to their default attribution lead source:
+ *   - Shobhan (`shobhan.india@gmail.com` / `shobhan.india`) → "Shobhan"
+ *   - Dilip   (`killamsetti.kumar@gmail.com` / `dileep`)     → "Dilip"
+ */
+export function defaultLeadSourceForCreator(creator?: CreatorLeadContext | null): "Shobhan" | "Dilip" | null {
+  if (!creator) return null;
+  const email = (creator.email ?? "").trim().toLowerCase();
+  const username = (creator.username ?? "").trim().toLowerCase();
+  if (email === "shobhan.india@gmail.com" || username === "shobhan.india") {
+    return "Shobhan";
+  }
+  if (email === "killamsetti.kumar@gmail.com" || username === "dileep" || username === "dilip") {
+    return "Dilip";
+  }
+  return null;
+}
+
+/**
  * Ensure FabHotels bookings always carry lead_source = "FabHotels" when
  * created from OTA/channel/reference/notes metadata and no explicit non-Direct
- * source was chosen.
+ * source was chosen; otherwise apply creator attribution ("Shobhan" / "Dilip")
+ * before falling back to "Direct".
  */
-export function resolveBookingLeadSource(booking: {
-  lead_source?: string | null;
-  ota_provider?: string | null;
-  source?: string | null;
-  source_channel?: string | null;
-  external_ref?: string | null;
-  notes?: string | null;
-  internal_notes?: string | null;
-}): string {
+export function resolveBookingLeadSource(
+  booking: {
+    lead_source?: string | null;
+    ota_provider?: string | null;
+    source?: string | null;
+    source_channel?: string | null;
+    external_ref?: string | null;
+    notes?: string | null;
+    internal_notes?: string | null;
+  },
+  creator?: CreatorLeadContext | null,
+): string {
   const explicit = (booking.lead_source ?? "").trim();
   if (explicit && explicit.toLowerCase() !== "direct") return explicit;
   const hay = `${booking.ota_provider ?? ""} ${booking.source ?? ""} ${booking.source_channel ?? ""} ${booking.external_ref ?? ""} ${booking.notes ?? ""} ${booking.internal_notes ?? ""}`.toLowerCase();
   if (hay.includes("fabhotel") || hay.includes("fab hotel") || hay.includes("ota:fab") || /\bfab\b/.test(hay)) {
     return "FabHotels";
   }
+  const creatorDefault = defaultLeadSourceForCreator(creator);
+  if (creatorDefault) return creatorDefault;
   return explicit || "Direct";
 }
 
 export async function submitNewBooking(input: SubmitNewBookingInput): Promise<SubmitNewBookingResult> {
+  const { data: { user: authUser } } = await supabase.auth.getUser();
   if (input.booking.check_in === input.booking.check_out || input.items.some((item) => item.check_in === item.check_out)) {
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) throw new Error("Only Front Office or administrators can create day-use bookings.");
-    const { data: roles, error } = await supabase.from("user_roles").select("role").eq("user_id", user.id);
+    if (!authUser) throw new Error("Only Front Office or administrators can create day-use bookings.");
+    const { data: roles, error } = await supabase.from("user_roles").select("role").eq("user_id", authUser.id);
     if (error || !canAccessFrontdeskData((roles ?? []).map((row) => row.role))) throw new Error("Only Front Office or administrators can create day-use bookings.");
   }
   let effectiveCustomerId: string | null = input.linkedCustomerId ?? null;
   let createdCustomerId: string | null = null;
 
-  const resolvedLeadSource = resolveBookingLeadSource(input.booking as any);
+  const creatorCtx: CreatorLeadContext | null = input.creator ?? (
+    authUser
+      ? {
+          email: authUser.email ?? null,
+          username: (authUser.user_metadata as any)?.username ?? null,
+        }
+      : null
+  );
+  const resolvedLeadSource = resolveBookingLeadSource(input.booking as any, creatorCtx);
+  const sourceChannel = (input.booking as any).source_channel ?? "PMS";
+  const isCopilotSource = sourceChannel === "Copilot";
 
   if (!effectiveCustomerId && input.forceNew) {
     const created = await createCustomer({
@@ -130,6 +171,7 @@ export async function submitNewBooking(input: SubmitNewBookingInput): Promise<Su
   const payload: BookingInput = {
     ...input.booking,
     lead_source: resolvedLeadSource,
+    source_channel: sourceChannel,
     check_in: derivedDates.check_in,
     check_out: derivedDates.check_out,
     room_details: input.booking.room_details || derivedRoomDetails || null,
@@ -168,9 +210,13 @@ export async function submitNewBooking(input: SubmitNewBookingInput): Promise<Su
       action: "booking_created" as any,
       from_status: null,
       to_status: booking.status ?? "Pending",
-      notes: `Booking Created · ${booking.booking_reference}`,
+      actor_name: isCopilotSource ? "Copilot" : undefined,
+      notes: isCopilotSource
+        ? `Booking created by Copilot · ${booking.booking_reference}`
+        : `Booking Created · ${booking.booking_reference}`,
       metadata: {
-        source: (booking as any).source ?? null,
+        source: isCopilotSource ? "Copilot" : ((booking as any).source ?? "PMS"),
+        source_channel: sourceChannel,
         initial_status: booking.status ?? "Pending",
         rooms: roomLabels,
         check_in: (booking as any).check_in ?? null,
