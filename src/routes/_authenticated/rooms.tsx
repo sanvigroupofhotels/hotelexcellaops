@@ -7,9 +7,11 @@ import { listRooms, createRoom, updateRoom, deleteRoom, type RoomRow } from "@/l
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { getGuestPortalUrl, getPropertyDisplayName } from "@/lib/property-domain";
-import { Loader2, Plus, Trash2, Pencil, Save, X, QrCode, Copy, RefreshCw } from "lucide-react";
+import { Loader2, Plus, Trash2, Pencil, Save, X, QrCode, Copy, RefreshCw, Printer } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { parseRoomGuideNotes, type RoomGuideNotes } from "@/lib/guest-service-desk";
+import { RoomQrPlacardsModal } from "@/components/service-desk/room-qr-placard";
+import { getBrandingSettings } from "@/lib/app-settings-api";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -32,7 +34,13 @@ function RoomsPage() {
   });
   const [editing, setEditing] = useState<RoomRow | null>(null);
   const [guideRoom, setGuideRoom] = useState<RoomRow | null>(null);
+  const [placardsOpen, setPlacardsOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const { data: branding } = useQuery({
+    queryKey: ["branding-settings", propertyId],
+    queryFn: () => getBrandingSettings(propertyId),
+    staleTime: 60_000,
+  });
 
   const refresh = () => { qc.invalidateQueries({ queryKey: ["rooms"] }); };
 
@@ -79,7 +87,14 @@ function RoomsPage() {
           ))}
         </div>
 
-        <div className="flex justify-end">
+        <div className="flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            onClick={() => setPlacardsOpen(true)}
+            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm font-medium hover:border-gold/50"
+          >
+            <Printer className="h-4 w-4 text-gold" /> Print QR Placards
+          </button>
           <button onClick={() => setAdding(true)} className="inline-flex items-center gap-2 rounded-md gold-gradient px-3 py-2 text-sm font-medium text-charcoal">
             <Plus className="h-4 w-4" /> Add Room
           </button>
@@ -163,6 +178,14 @@ function RoomsPage() {
           }}
         />
       )}
+      <RoomQrPlacardsModal
+        open={placardsOpen}
+        onOpenChange={setPlacardsOpen}
+        rooms={rooms}
+        propertyId={propertyId}
+        propertyName={propertyName}
+        receptionPhone={branding?.phone}
+      />
     </>
   );
 }

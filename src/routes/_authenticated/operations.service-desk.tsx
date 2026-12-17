@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
+  Printer,
   RefreshCw,
   Sparkles,
   Wrench,
@@ -20,6 +21,8 @@ import { useAuth } from "@/lib/auth";
 import { listRooms } from "@/lib/rooms-api";
 import { formatSlaCountdown } from "@/lib/guest-service-desk";
 import { StaffVoiceIntakeButton } from "@/components/service-desk/staff-voice-intake";
+import { RoomQrPlacardsModal } from "@/components/service-desk/room-qr-placard";
+import { getBrandingSettings } from "@/lib/app-settings-api";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/operations/service-desk")({
@@ -64,11 +67,12 @@ function ServiceDeskBoard() {
   const qc = useQueryClient();
   const { requestId: highlightId } = Route.useSearch();
   const activePropertyId = useActivePropertyId();
-  const { isAllPropertiesMode } = useProperty();
+  const { activeProperty, isAllPropertiesMode } = useProperty();
   const { isKitchen, isHousekeeping, canManage } = useUserRole();
   const { user } = useAuth();
 
   const [tab, setTab] = useState<FilterTab>("open");
+  const [placardsOpen, setPlacardsOpen] = useState(false);
   const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
@@ -81,6 +85,11 @@ function ServiceDeskBoard() {
   const { data: rooms = [] } = useQuery({
     queryKey: ["service-desk", "rooms", propFilter ?? "all"],
     queryFn: () => listRooms(false, propFilter),
+  });
+  const { data: branding } = useQuery({
+    queryKey: ["branding-settings", activePropertyId],
+    queryFn: () => getBrandingSettings(activePropertyId),
+    staleTime: 60_000,
   });
 
   const { data: assignedRoomIds } = useQuery({
@@ -310,6 +319,15 @@ function ServiceDeskBoard() {
             ))}
           </div>
           <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setPlacardsOpen(true)}
+              className="gap-1.5"
+            >
+              <Printer className="h-3.5 w-3.5 text-gold" />
+              Print QR Placards
+            </Button>
             <StaffVoiceIntakeButton />
             <Button
               size="sm"
@@ -418,6 +436,14 @@ function ServiceDeskBoard() {
           </div>
         )}
       </div>
+      <RoomQrPlacardsModal
+        open={placardsOpen}
+        onOpenChange={setPlacardsOpen}
+        rooms={rooms}
+        propertyId={activePropertyId}
+        propertyName={activeProperty?.name}
+        receptionPhone={branding?.phone}
+      />
     </div>
   );
 }
