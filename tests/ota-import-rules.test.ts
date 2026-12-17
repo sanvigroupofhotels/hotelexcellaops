@@ -44,7 +44,7 @@ describe("OTA import rules", () => {
 });
 describe("WhatsApp unfinished request capture", () => {
   it("opens abandoned WhatsApp alerts in the WhatsApp inbox", () => {
-    expect(resolveNotificationRoute({ entity_type: "customer", entity_id: "customer", metadata: { source_channel: "WhatsApp", lead_id: "lead" } })).toBe("/whatsapp-inbox");
+    expect(resolveNotificationRoute({ entity_type: "customer", entity_id: "customer", metadata: { source_channel: "WhatsApp", lead_id: "lead" } })).toBe("/whatsapp-inbox?leadId=lead");
   });
   it("captures a contactable request as soon as one room is selected", () => {
     expect(canCaptureWhatsAppLead("Guest Test", "9985908131", 1, "2026-11-28", "2026-11-29")).toBe(true);

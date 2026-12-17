@@ -127,7 +127,7 @@ async function emitLeadInAppNotification(opts: {
         check_in: l.check_in ?? null,
         check_out: l.check_out ?? null,
         source_channel: l.source_channel ?? "BookingEngine",
-        url: "/whatsapp-inbox",
+        url: `/whatsapp-inbox?leadId=${encodeURIComponent(l.id)}`,
         whatsapp_dispatch_url: opts.whatsappDispatchUrl,
       },
     } as any);

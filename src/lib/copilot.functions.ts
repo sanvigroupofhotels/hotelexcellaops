@@ -432,7 +432,7 @@ Universal Extras, Pets, Times & Financial Separation (applies across ALL propert
   * Otherwise -> "none".
 - Early Check-In / Late Check-Out / Extra Bed / Extra Adults:
   * Set draft.early_check_in (boolean), draft.early_check_in_slot ("6am_8am" | "8am_10am" | "10am_12pm" | null), draft.late_check_out (boolean), draft.late_check_out_slot ("11am_2pm" | "2pm_5pm" | "after_5pm" | null), draft.extra_bed (integer), draft.extra_adults (integer).
-- Arrival / Departure time phrases: extract HH:MM 24h strings (e.g. "1 pm or later" -> expected_arrival_time: "13:00", "9:30 am" -> "09:30").
+- Arrival / Departure time phrases: extract HH:MM 24h strings (e.g. "1 pm or later" -> expected_arrival_time: "13:00", "9:30 am" -> "09:30"). Standard check-in is 1:00 PM (13:00); any overnight arrival before 13:00 must set early_check_in: true with the matching early_check_in_slot.
 - Room Tariff vs Security Deposit vs Advance:
   * "Room Tarriff : 2500/-" (or "Tariff 2500") -> agreed_rate: 2500 (pure room rate; extras add on top automatically).
   * "After Discount price 3000/-" (or "Total price 3000" / "Package 3000") -> agreed_total: 3000 (all-inclusive gross total; extras included).

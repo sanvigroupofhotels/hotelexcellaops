@@ -406,7 +406,14 @@ export function buildWhatsAppInboxTemplates(
     }
   }
   if (hasCanonicalRoomRates && baseRoomTotal > 0) {
-    tariffLines.push(`• ${nights} night${nights === 1 ? "" : "s"} × ${roomSummary}: ${formatInr(baseRoomTotal)}`);
+    for (const ln of lines) {
+      const rate = getRoomRate(ln.room_type, false);
+      const lnRooms = Number(ln.rooms) || 1;
+      const lineTotal = rate * lnRooms * nights;
+      tariffLines.push(
+        `${nights} night${nights === 1 ? "" : "s"} × ${lnRooms} ${ln.room_type} × ${Math.round(rate).toLocaleString("en-IN")}: ${formatInr(lineTotal)}`,
+      );
+    }
   }
   if (earlyLabel) {
     const unitRate = lines[0]?.room_type ? getRoomRate(lines[0].room_type, false) : 0;
@@ -453,16 +460,15 @@ export function buildWhatsAppInboxTemplates(
   const priceLines: string[] = [];
   let finalQuotedTotal: number | null = null;
   if (validOffer != null && originalTotal != null && validOffer < originalTotal) {
-    const savings = Math.round((originalTotal - validOffer) * 100) / 100;
-    priceLines.push(`Original Price: ~${formatInr(originalTotal)}~`);
-    priceLines.push(`*Special Offer Price: ${formatInr(validOffer)} incl. taxes*`);
-    priceLines.push(`You Save: ${formatInr(savings)}`);
+    priceLines.push(`Total Price: ${formatInr(originalTotal)} incl. taxes`);
+    priceLines.push("");
+    priceLines.push(`*Discounted Total  : ${Math.round(validOffer).toLocaleString("en-IN")}*`);
     finalQuotedTotal = validOffer;
   } else if (validOffer != null) {
-    priceLines.push(`*Total Price: ${formatInr(validOffer)} incl. taxes*`);
+    priceLines.push(`Total Price: ${formatInr(validOffer)} incl. taxes`);
     finalQuotedTotal = validOffer;
   } else if (originalTotal != null) {
-    priceLines.push(`*Total Price: ${formatInr(originalTotal)} incl. taxes*`);
+    priceLines.push(`Total Price: ${formatInr(originalTotal)} incl. taxes`);
     finalQuotedTotal = originalTotal;
   }
 

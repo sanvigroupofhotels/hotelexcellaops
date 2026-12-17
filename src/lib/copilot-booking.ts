@@ -32,6 +32,8 @@ import {
 } from "@/lib/copilot-payment-verification";
 import { isSuperAdminPaymentEmail, type ValidatedPaymentOcrResult } from "@/lib/payment-ocr-validation";
 import { compressUploadImage } from "@/lib/compress-upload-image";
+import { resolveEarlyCheckInWindow } from "@/lib/expected-times";
+import { syncExpectedTimes } from "@/lib/expected-time-charges";
 
 export type CopilotLegCheck = {
   check_in: string;
@@ -467,7 +469,9 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
 
     const legPetSize = normalizeCopilotPetSize(leg.pet_size ?? (leg === legs[0] ? d.pet_size : "none"));
     const legExtraBed = Math.max(0, Math.floor(Number(leg.extra_bed ?? (leg === legs[0] ? d.extra_bed : 0)) || 0));
-    const legEarlyCi = Boolean(leg.early_check_in ?? (leg === legs[0] ? d.early_check_in : false));
+    const isDayUseLeg = isDayUse(leg.check_in, leg.check_out);
+    const earlyWinFromTime = !isDayUseLeg && d.expected_arrival_time ? resolveEarlyCheckInWindow(d.expected_arrival_time) : null;
+    const legEarlyCi = Boolean(leg.early_check_in ?? (leg === legs[0] ? (d.early_check_in || Boolean(earlyWinFromTime)) : false));
     const rawEarlySlot = (leg.early_check_in_slot ?? (leg === legs[0] ? d.early_check_in_slot : null) ?? "").trim();
     const legEarlySlot: LineItem["early_check_in_slot"] =
       rawEarlySlot === "before-6" || rawEarlySlot === "6-8" || rawEarlySlot === "8-10" || rawEarlySlot === "10-13"
@@ -478,9 +482,11 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
             ? "8-10"
             : rawEarlySlot === "10am_12pm"
               ? "10-13"
-              : legEarlyCi
-                ? "10-13"
-                : null;
+              : earlyWinFromTime
+                ? earlyWinFromTime.slot
+                : legEarlyCi
+                  ? "10-13"
+                  : null;
     const legLateCo = Boolean(leg.late_check_out ?? (leg === legs[0] ? d.late_check_out : false));
     const rawLateSlot = (leg.late_check_out_slot ?? (leg === legs[0] ? d.late_check_out_slot : null) ?? "").trim();
     const legLateSlot: LineItem["late_check_out_slot"] =
@@ -766,6 +772,17 @@ export async function createCopilotBooking(
         }
       : undefined,
   });
+
+  if (!isDayUse(d.check_in, d.check_out) && (d.expected_arrival_time || d.expected_departure_time)) {
+    try {
+      await syncExpectedTimes(booking.id, {
+        expectedArrivalAt: d.expected_arrival_time ? stayTimeISO(d.check_in, d.expected_arrival_time) : undefined,
+        expectedDepartureAt: d.expected_departure_time ? stayTimeISO(d.check_out, d.expected_departure_time) : undefined,
+        syncEarly: Boolean(d.expected_arrival_time),
+        syncLate: Boolean(d.expected_departure_time),
+      });
+    } catch { /* never block booking creation on expected-time sync */ }
+  }
 
   return booking;
 }
