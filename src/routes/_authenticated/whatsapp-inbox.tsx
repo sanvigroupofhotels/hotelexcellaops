@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { MessageCircle, AlertTriangle, MessageSquareText, Archive, ChevronDown, Copy, Save, Link2, Plus } from "lucide-react";
 import { toast } from "sonner";
@@ -28,6 +28,9 @@ import { getGuestPortalUrl, getPropertyDisplayName } from "@/lib/property-domain
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/whatsapp-inbox")({
+  validateSearch: (search: Record<string, unknown>) => ({
+    leadId: typeof search.leadId === "string" ? search.leadId : undefined,
+  }),
   head: () => ({ meta: [
     { title: "WhatsApp Inbox — HEOS" },
     { name: "description", content: "Live guest booking enquiries with quick WhatsApp replies." },
@@ -80,8 +83,10 @@ function WhatsAppInbox() {
   const propertyId = useActivePropertyId();
   const { activeProperty } = useProperty();
   const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
+  const { leadId: urlLeadId } = Route.useSearch();
   const [tab, setTab] = useState<"live" | "history">("live");
   const [selId, setSelId] = useState<string | null>(null);
+  const handledUrlLeadRef = useRef<string | null>(null);
   const leads = useQuery({
     queryKey: ["leads", propertyId],
     queryFn: () => listLeads({ data: { property_id: propertyId } }),
@@ -105,6 +110,19 @@ function WhatsAppInbox() {
   const rows = useMemo(() => (leads.data ?? []).filter((l) => (tab === "live") === LIVE.includes(l.status)), [leads.data, tab]);
   const sel = selId === "__none__" ? null : rows.find((l) => l.id === selId) ?? rows[0] ?? null;
 
+  useEffect(() => {
+    if (!urlLeadId || !leads.data || handledUrlLeadRef.current === urlLeadId) return;
+    const target = leads.data.find((l) => l.id === urlLeadId);
+    if (!target) return;
+    handledUrlLeadRef.current = urlLeadId;
+    if (!LIVE.includes(target.status)) setTab("history");
+    setSelId(urlLeadId);
+    window.setTimeout(() => {
+      const el = document.querySelector(`[data-lead-id="${CSS.escape(urlLeadId)}"]`);
+      el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, 60);
+  }, [urlLeadId, leads.data]);
+
   return (
     <div>
       <Topbar title="WhatsApp Inbox" subtitle={`Guest booking enquiries · ${propertyName}`} />
@@ -123,7 +141,7 @@ function WhatsAppInbox() {
             {rows.map((l) => {
               const open = sel?.id === l.id;
               return (
-              <div key={l.id}>
+              <div key={l.id} data-lead-id={l.id}>
               <Button variant="ghost" aria-expanded={open} onClick={() => setSelId(open && isMobile() ? "__none__" : l.id)} className={cn("w-full h-auto block rounded-none text-left p-3 whitespace-normal hover:bg-muted/50", open && "bg-muted")}>
                 <div className="flex justify-between gap-2">
                   <span className="font-medium truncate">{l.guest_name}</span>

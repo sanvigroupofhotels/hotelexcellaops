@@ -34,7 +34,13 @@ export function resolveNotificationRoute(n: NotificationLike): string {
     return m.url;
   }
   if (m.source_channel === "WhatsApp" && NULLISH(m.lead_id) && !NULLISH(m.booking_id) && !NULLISH(m.draft_booking_id)) {
-    return "/whatsapp-inbox";
+    return `/whatsapp-inbox?leadId=${encodeURIComponent(m.lead_id)}`;
+  }
+  if (n.entity_type === "lead" && NULLISH(n.entity_id)) {
+    return `/whatsapp-inbox?leadId=${encodeURIComponent(n.entity_id)}`;
+  }
+  if (NULLISH(m.lead_id) && !NULLISH(m.booking_id) && !NULLISH(m.draft_booking_id)) {
+    return `/whatsapp-inbox?leadId=${encodeURIComponent(m.lead_id)}`;
   }
 
   // Food order / KOT notifications must route to food operations or KDS even when metadata.booking_id is set.

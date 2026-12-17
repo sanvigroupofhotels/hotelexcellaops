@@ -2,7 +2,8 @@ import { createFileRoute, Outlet, useLocation, useNavigate } from "@tanstack/rea
 import { useAuth } from "@/lib/auth";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Loader2 } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { lazyWithRetry } from "@/lib/lazy-retry";
 import { useQueryClient } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { usePushNotifications } from "@/hooks/use-push-notifications";
@@ -10,10 +11,10 @@ import { useUserRole } from "@/hooks/use-role";
 import { canAccessFrontdeskData } from "@/lib/access-policy";
 import { PropertyProvider } from "@/context/property-context";
 
-const CopilotDrawer = lazy(() =>
+const CopilotDrawer = lazyWithRetry(() =>
   import("@/components/copilot/copilot-drawer").then((m) => ({ default: m.CopilotDrawer })),
 );
-const WhatsAppPitchDialog = lazy(() =>
+const WhatsAppPitchDialog = lazyWithRetry(() =>
   import("@/components/whatsapp-pitch").then((m) => ({ default: m.WhatsAppPitchDialog })),
 );
 

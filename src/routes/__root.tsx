@@ -14,6 +14,16 @@ import { Toaster } from "@/components/ui/sonner";
 import { AuthProvider } from "@/lib/auth";
 import { StartupSplash } from "@/components/startup-splash";
 
+if (typeof window !== "undefined") {
+  window.addEventListener("vite:preloadError", () => {
+    const key = `vite_preload_${window.location.pathname}`;
+    if (!window.sessionStorage.getItem(key)) {
+      window.sessionStorage.setItem(key, "1");
+      window.location.reload();
+    }
+  });
+}
+
 function NotFoundComponent() {
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">

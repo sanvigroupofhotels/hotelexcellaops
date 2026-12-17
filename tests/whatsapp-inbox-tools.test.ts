@@ -71,7 +71,9 @@ describe("inbox booking prefill", () => {
     expect(quote).toContain("• Nights: 2");
     expect(quote).toContain("• Guests: 2 Adults");
     expect(quote).toContain("• Rooms: Oak Room × 1");
-    expect(quote).toContain("*Total Price: ₹5,250 incl. taxes*");
+    expect(quote).toContain("2 nights × 1 Oak Room × 2,500: ₹5,000");
+    expect(quote).not.toContain("• 2 nights ×");
+    expect(quote).toContain("Total Price: ₹5,250 incl. taxes");
     expect(quote).not.toContain("Early check-in");
     expect(quote).not.toContain("Late checkout");
     expect(quote).not.toContain("Extra adult");
@@ -126,14 +128,13 @@ describe("inbox booking prefill", () => {
     expect(decodeURIComponent(dispatchUrl)).toContain("Early Check-In");
   });
 
-  it("3. shows original, special offer, and positive saving when offer < original", () => {
+  it("3. shows Total Price and Discounted Total when offer < original", () => {
     const quote = buildWhatsAppInboxTemplates(
       { guest_name: "Yash", check_in: "2026-12-16", check_out: "2026-12-18", adults: 2, rooms: 1, room_type_name: "Oak Room", estimated_total: 9000 },
       8000,
     )[0].text;
-    expect(quote).toContain("Original Price: ~₹9,000~");
-    expect(quote).toContain("*Special Offer Price: ₹8,000 incl. taxes*");
-    expect(quote).toContain("You Save: ₹1,000");
+    expect(quote).toContain("Total Price: ₹9,000 incl. taxes");
+    expect(quote).toContain("*Discounted Total  : 8,000*");
   });
 
   it("4. shows only final price when offer equals original", () => {
@@ -141,10 +142,8 @@ describe("inbox booking prefill", () => {
       { guest_name: "Yash", check_in: "2026-12-16", check_out: "2026-12-18", adults: 2, rooms: 1, room_type_name: "Oak Room", estimated_total: 9000 },
       9000,
     )[0].text;
-    expect(quote).toContain("*Total Price: ₹9,000 incl. taxes*");
-    expect(quote).not.toContain("Original Price");
-    expect(quote).not.toContain("Special Offer");
-    expect(quote).not.toContain("You Save");
+    expect(quote).toContain("Total Price: ₹9,000 incl. taxes");
+    expect(quote).not.toContain("Discounted Total");
     expect(quote).not.toContain("~");
   });
 
@@ -153,10 +152,8 @@ describe("inbox booking prefill", () => {
       { guest_name: "Yash", check_in: "2026-12-16", check_out: "2026-12-18", adults: 2, rooms: 1, room_type_name: "Oak Room", estimated_total: 9000 },
       10500,
     )[0].text;
-    expect(quote).toContain("*Total Price: ₹10,500 incl. taxes*");
-    expect(quote).not.toContain("Original Price");
-    expect(quote).not.toContain("Special Offer");
-    expect(quote).not.toContain("You Save");
+    expect(quote).toContain("Total Price: ₹10,500 incl. taxes");
+    expect(quote).not.toContain("Discounted Total");
     expect(quote).not.toContain("-₹");
   });
 
