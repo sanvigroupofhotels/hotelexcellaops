@@ -1224,3 +1224,261 @@ export const updatePortalInvoiceBilling = createServerFn({ method: "POST" })
     if (error) throw new Error("Could not save company details");
     return loadInvoiceData(supabaseAdmin, booking.id);
   });
+
+// ---------------------------------------------------------------------------
+// Guest Service Desk Phase 1 — Static Room QR + Room Guide + Service Catalog
+// ---------------------------------------------------------------------------
+
+export const resolveRoomPortalSession = createServerFn({ method: "POST" })
+  .inputValidator((input) =>
+    z.object({
+      propertyId: z.string().trim().min(1).max(120).optional(),
+      roomNumber: z.string().trim().min(1).max(32),
+    }).parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { parseRoomGuideNotes } = await import("@/lib/guest-service-desk");
+    const propertyId = data.propertyId || "hotel-excella";
+    const roomNo = data.roomNumber.trim();
+
+    let roomRow: any = null;
+    const withGuide = await supabaseAdmin
+      .from("rooms" as any)
+      .select("id, property_id, room_number, floor, room_type, active, guide_notes")
+      .eq("property_id", propertyId)
+      .ilike("room_number", roomNo)
+      .maybeSingle();
+
+    if (withGuide.error && (withGuide.error as any).code === "42703") {
+      const fallback = await supabaseAdmin
+        .from("rooms" as any)
+        .select("id, property_id, room_number, floor, room_type, active")
+        .eq("property_id", propertyId)
+        .ilike("room_number", roomNo)
+        .maybeSingle();
+      if (fallback.error) throw fallback.error;
+      roomRow = fallback.data;
+    } else {
+      if (withGuide.error) throw withGuide.error;
+      roomRow = withGuide.data;
+    }
+
+    if (!roomRow) {
+      return { ok: false as const, error: `Room ${roomNo} was not found.` };
+    }
+
+    // Find active Checked-In stay for this room
+    let activeBooking: any = null;
+    const { data: assignments } = await supabaseAdmin
+      .from("booking_room_assignments" as any)
+      .select("booking_id, bookings!inner(id, booking_reference, guest_name, status, check_in, check_out)")
+      .eq("room_id", roomRow.id)
+      .is("released_at", null)
+      .limit(10);
+
+    for (const a of (assignments ?? []) as any[]) {
+      const bk = a.bookings;
+      if (bk && bk.status === "Checked-In") {
+        activeBooking = bk;
+        break;
+      }
+    }
+
+    let portalToken: string | null = null;
+    if (activeBooking?.id) {
+      const { data: tok } = await supabaseAdmin
+        .from("booking_tokens" as any)
+        .select("token")
+        .eq("booking_id", activeBooking.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      portalToken = (tok as any)?.token ?? activeBooking.booking_reference ?? null;
+    }
+
+    return {
+      ok: true as const,
+      room: {
+        id: roomRow.id as string,
+        property_id: roomRow.property_id as string,
+        room_number: roomRow.room_number as string,
+        floor: Number(roomRow.floor ?? 0),
+        room_type: String(roomRow.room_type ?? "Room"),
+        guide_notes: parseRoomGuideNotes(roomRow.guide_notes),
+      },
+      occupied: Boolean(activeBooking),
+      booking: activeBooking
+        ? {
+            id: activeBooking.id as string,
+            booking_reference: String(activeBooking.booking_reference ?? ""),
+            guest_name: String(activeBooking.guest_name ?? "Guest"),
+            portal_token: portalToken,
+          }
+        : null,
+    };
+  });
+
+export const submitRoomServiceRequest = createServerFn({ method: "POST" })
+  .inputValidator((input) =>
+    z.object({
+      propertyId: z.string().trim().min(1).max(120).optional(),
+      roomNumber: z.string().trim().min(1).max(32),
+      itemKey: z.string().trim().min(1).max(64),
+      notes: z.string().trim().max(500).optional(),
+      token: z.string().trim().max(128).optional(),
+    }).parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { computeSlaDueAt, getGuestServiceItem } = await import("@/lib/guest-service-desk");
+
+    const item = getGuestServiceItem(data.itemKey);
+    if (!item) throw new Error("Unknown service request item.");
+
+    const propertyId = data.propertyId || "hotel-excella";
+    const roomNo = data.roomNumber.trim();
+    const { data: roomRow, error: rErr } = await supabaseAdmin
+      .from("rooms" as any)
+      .select("id, property_id, room_number")
+      .eq("property_id", propertyId)
+      .ilike("room_number", roomNo)
+      .maybeSingle();
+    if (rErr) throw rErr;
+    if (!roomRow) throw new Error(`Room ${roomNo} not found.`);
+
+    let booking: any = null;
+    if (data.token) {
+      try {
+        const resolved = await resolvePortalRef(data.token);
+        booking = resolved.booking;
+      } catch { /* fallback to room occupancy lookup */ }
+    }
+    if (!booking) {
+      const { data: assignments } = await supabaseAdmin
+        .from("booking_room_assignments" as any)
+        .select("booking_id, bookings!inner(id, user_id, customer_id, booking_reference, guest_name, status)")
+        .eq("room_id", (roomRow as any).id)
+        .is("released_at", null)
+        .limit(10);
+      for (const a of (assignments ?? []) as any[]) {
+        if (a.bookings?.status === "Checked-In") {
+          booking = a.bookings;
+          break;
+        }
+      }
+    }
+
+    const guestLabel = booking?.guest_name ? `${booking.guest_name} (Room ${roomNo} QR)` : `Room ${roomNo} Guest (QR)`;
+    const noteSuffix = data.notes?.trim() ? ` — ${data.notes.trim()}` : "";
+    const slaDueAt = computeSlaDueAt(item.slaMinutes);
+    const todayYmd = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+
+    if (item.target === "hk_restock") {
+      const baseRow: Record<string, any> = {
+        property_id: propertyId,
+        room_id: (roomRow as any).id,
+        item_name: item.label,
+        quantity: 1,
+        priority: "normal",
+        status: "pending",
+        requested_by_name: guestLabel,
+        notes: `[Guest QR · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}`,
+      };
+      const res = await supabaseAdmin
+        .from("hk_restock_requests" as any)
+        .insert({ ...baseRow, sla_minutes: item.slaMinutes, sla_due_at: slaDueAt, request_source: "guest_qr" } as any);
+      if (res.error && (res.error as any).code === "42703") {
+        const retry = await supabaseAdmin.from("hk_restock_requests" as any).insert(baseRow as any);
+        if (retry.error) throw retry.error;
+      } else if (res.error) {
+        throw res.error;
+      }
+    } else if (item.target === "hk_cleaning") {
+      const baseRow: Record<string, any> = {
+        room_id: (roomRow as any).id,
+        booking_id: booking?.id ?? null,
+        business_date: todayYmd,
+        type: "continue_service",
+        state: "open",
+        remarks: `[Guest QR · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}`,
+      };
+      const res = await supabaseAdmin
+        .from("housekeeping_tasks" as any)
+        .insert({ ...baseRow, sla_minutes: item.slaMinutes, sla_due_at: slaDueAt, request_source: "guest_qr" } as any);
+      if (res.error && (res.error as any).code === "42703") {
+        const retry = await supabaseAdmin.from("housekeeping_tasks" as any).insert(baseRow as any);
+        if (retry.error) throw retry.error;
+      } else if (res.error) {
+        throw res.error;
+      }
+    } else {
+      let ownerUserId: string | null = booking?.user_id ?? null;
+      if (!ownerUserId) {
+        const { data: adminRole } = await supabaseAdmin
+          .from("user_roles")
+          .select("user_id")
+          .in("role", ["admin", "owner", "fo_staff"])
+          .limit(1)
+          .maybeSingle();
+        ownerUserId = (adminRole as any)?.user_id ?? null;
+      }
+      if (!ownerUserId) throw new Error("Unable to route service request — please contact reception.");
+
+      const baseRow: Record<string, any> = {
+        user_id: ownerUserId,
+        property_id: propertyId,
+        complaint_type: "General",
+        booking_id: booking?.id ?? null,
+        customer_id: booking?.customer_id ?? null,
+        category: item.category,
+        priority: "Medium",
+        status: "Open",
+        entered_by_name: guestLabel,
+        description: `[Room ${roomNo} QR · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}`,
+        issue_type: "Guest Complaint",
+        guest_impacted: true,
+      };
+      const res = await supabaseAdmin
+        .from("complaints" as any)
+        .insert({ ...baseRow, sla_minutes: item.slaMinutes, sla_due_at: slaDueAt, request_source: "guest_qr" } as any);
+      if (res.error && (res.error as any).code === "42703") {
+        const retry = await supabaseAdmin.from("complaints" as any).insert(baseRow as any);
+        if (retry.error) throw retry.error;
+      } else if (res.error) {
+        throw res.error;
+      }
+    }
+
+    try {
+      await supabaseAdmin.from("notifications" as any).insert({
+        type: item.target === "complaint" ? "complaint_created" : "housekeeping_request",
+        title: `Room ${roomNo} · ${item.label}`,
+        body: `${guestLabel} requested ${item.label}${noteSuffix} (Target SLA: ${item.slaMinutes} min)`,
+        entity_type: item.target === "complaint" ? "complaint" : "housekeeping",
+        entity_id: booking?.id ?? null,
+        entity_reference: `Room ${roomNo}`,
+        priority: "high",
+        audience_role: item.target === "complaint" ? "operations" : "housekeeping",
+        user_id: null,
+        property_id: propertyId,
+        status: "unread",
+        metadata: {
+          property_id: propertyId,
+          room_number: roomNo,
+          booking_id: booking?.id ?? null,
+          sla_minutes: item.slaMinutes,
+          sla_due_at: slaDueAt,
+          request_source: "guest_qr",
+        },
+      });
+    } catch { /* non-blocking notification */ }
+
+    return {
+      ok: true,
+      label: item.label,
+      department: item.department,
+      slaMinutes: item.slaMinutes,
+      slaDueAt,
+    };
+  });

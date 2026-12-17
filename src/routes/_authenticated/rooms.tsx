@@ -6,8 +6,10 @@ import { AdminOnly } from "@/components/admin-only";
 import { listRooms, createRoom, updateRoom, deleteRoom, type RoomRow } from "@/lib/rooms-api";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
-import { getPropertyDisplayName } from "@/lib/property-domain";
-import { Loader2, Plus, Trash2, Pencil, Save, X } from "lucide-react";
+import { getGuestPortalUrl, getPropertyDisplayName } from "@/lib/property-domain";
+import { Loader2, Plus, Trash2, Pencil, Save, X, QrCode, Copy } from "lucide-react";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { parseRoomGuideNotes, type RoomGuideNotes } from "@/lib/guest-service-desk";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 
@@ -29,6 +31,7 @@ function RoomsPage() {
     queryFn: () => listRooms(false, propertyId),
   });
   const [editing, setEditing] = useState<RoomRow | null>(null);
+  const [guideRoom, setGuideRoom] = useState<RoomRow | null>(null);
   const [adding, setAdding] = useState(false);
 
   const refresh = () => { qc.invalidateQueries({ queryKey: ["rooms"] }); };
@@ -115,7 +118,18 @@ function RoomsPage() {
                       <div className="text-sm font-medium">Room {r.room_number}</div>
                       <div className="text-[10px] text-muted-foreground">{r.room_type}{r.active ? "" : " · Inactive"}</div>
                     </div>
-                    <button onClick={() => setEditing(r)} className="p-1.5 text-muted-foreground hover:text-foreground"><Pencil className="h-3.5 w-3.5" /></button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setGuideRoom(r)}
+                        className="p-1.5 text-muted-foreground hover:text-gold"
+                        title="Room QR & Guide"
+                        aria-label={`Room ${r.room_number} QR & Guide`}
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                      </button>
+                      <button onClick={() => setEditing(r)} className="p-1.5 text-muted-foreground hover:text-foreground"><Pencil className="h-3.5 w-3.5" /></button>
+                    </div>
                   </div>
                 ))}
               </div>
@@ -123,6 +137,20 @@ function RoomsPage() {
           ))
         )}
       </div>
+      {guideRoom && (
+        <RoomQrGuideDialog
+          room={guideRoom}
+          propertyId={propertyId}
+          pending={update.isPending}
+          onClose={() => setGuideRoom(null)}
+          onSave={(guide_notes) => {
+            update.mutate(
+              { id: guideRoom.id, patch: { guide_notes } },
+              { onSuccess: () => setGuideRoom(null) },
+            );
+          }}
+        />
+      )}
     </>
   );
 }
@@ -226,5 +254,93 @@ function RoomForm({ initial, roomTypeOptions, onCancel, onSave, onDelete, pendin
         )}
       </div>
     </div>
+  );
+}
+
+function RoomQrGuideDialog({
+  room,
+  propertyId,
+  pending,
+  onClose,
+  onSave,
+}: {
+  room: RoomRow;
+  propertyId: string;
+  pending: boolean;
+  onClose: () => void;
+  onSave: (notes: RoomGuideNotes) => void;
+}) {
+  const [notes, setNotes] = useState<RoomGuideNotes>(() => parseRoomGuideNotes((room as any).guide_notes));
+  const portalBase = getGuestPortalUrl(propertyId, "").replace(/\/portal\/?$/, "");
+  const qrUrl = `${portalBase}/portal?room=${encodeURIComponent(room.room_number)}`;
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && !pending && onClose()}>
+      <DialogContent className="max-w-lg max-h-[88vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Room {room.room_number} · QR Link &amp; Guide</DialogTitle>
+          <DialogDescription>
+            Guests scanning this static QR link can request amenities/maintenance and view room instructions.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-3 py-1">
+          <div className="rounded-md border border-border bg-secondary/40 p-2.5 flex items-center justify-between gap-2">
+            <span className="text-xs font-mono truncate">{qrUrl}</span>
+            <button
+              type="button"
+              onClick={() => {
+                void navigator.clipboard?.writeText(qrUrl);
+                toast.success("Room QR URL copied");
+              }}
+              className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-xs hover:border-gold shrink-0"
+            >
+              <Copy className="h-3 w-3" /> Copy
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="block space-y-1">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Wi-Fi Network</span>
+              <input className={inputCls} value={notes.wifi_ssid} onChange={(e) => setNotes({ ...notes, wifi_ssid: e.target.value })} placeholder="e.g. Excella_Guest" />
+            </label>
+            <label className="block space-y-1">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Wi-Fi Password</span>
+              <input className={inputCls} value={notes.wifi_password} onChange={(e) => setNotes({ ...notes, wifi_password: e.target.value })} placeholder="e.g. welcome123" />
+            </label>
+          </div>
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">TV / Remote Instructions</span>
+            <input className={inputCls} value={notes.tv_instructions} onChange={(e) => setNotes({ ...notes, tv_instructions: e.target.value })} placeholder="e.g. Press Source twice for HDMI 2" />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">AC / Climate Notes</span>
+            <input className={inputCls} value={notes.ac_notes} onChange={(e) => setNotes({ ...notes, ac_notes: e.target.value })} placeholder="e.g. Cool mode 22°C recommended" />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Hot Water / Geyser</span>
+            <input className={inputCls} value={notes.hot_water} onChange={(e) => setNotes({ ...notes, hot_water: e.target.value })} placeholder="e.g. Switch on geyser 10 mins before shower" />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Check-out / Other Notes</span>
+            <input className={inputCls} value={notes.checkout_note} onChange={(e) => setNotes({ ...notes, checkout_note: e.target.value })} placeholder="e.g. Standard check-out 11:00 AM" />
+          </label>
+        </div>
+
+        <DialogFooter className="gap-2">
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() => onSave(notes)}
+            className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-4 py-2 text-xs font-medium text-charcoal disabled:opacity-60"
+          >
+            {pending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save Guide
+          </button>
+          <button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-2 text-xs">
+            Cancel
+          </button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

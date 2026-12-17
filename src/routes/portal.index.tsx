@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { getEngineConfig } from "@/lib/booking-engine.functions";
-import { lookupPortalToken } from "@/lib/portal.functions";
+import { lookupPortalToken, resolveRoomPortalSession } from "@/lib/portal.functions";
+import { InRoomServiceDesk } from "@/components/portal/in-room-service-desk";
 import {
   DEFAULT_PROPERTY_ID,
   DEFAULT_RECEPTION_PHONE,
@@ -35,6 +36,10 @@ type PortalLookupMatch = {
 };
 
 export const Route = createFileRoute("/portal/")({
+  validateSearch: (search: Record<string, unknown>) => ({
+    room: typeof search.room === "string" ? search.room : undefined,
+    property: typeof search.property === "string" ? search.property : undefined,
+  }),
   component: PortalLanding,
   head: () => ({
     meta: [
@@ -46,8 +51,10 @@ export const Route = createFileRoute("/portal/")({
 
 function PortalLanding() {
   const navigate = useNavigate();
+  const { room: qrRoomNumber } = Route.useSearch();
   const fn = useServerFn(getEngineConfig);
   const lookup = useServerFn(lookupPortalToken);
+  const resolveRoom = useServerFn(resolveRoomPortalSession);
   const resolution = resolvePropertyRequest(
     typeof window !== "undefined" ? window.location.hostname : "",
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("property") : null,
@@ -58,6 +65,12 @@ function PortalLanding() {
     queryFn: () => fn({ data: { property_id: propertyId } }),
     enabled: !resolution.error,
     staleTime: 5 * 60_000,
+  });
+  const roomSessionQuery = useQuery({
+    queryKey: ["portal-room-session", propertyId, qrRoomNumber],
+    queryFn: () => resolveRoom({ data: { propertyId, roomNumber: qrRoomNumber! } }),
+    enabled: Boolean(qrRoomNumber && !resolution.error),
+    staleTime: 30_000,
   });
   useEffect(() => {
     if (typeof document === "undefined" || resolution.error) return;
@@ -130,13 +143,59 @@ function PortalLanding() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-2xl px-4 py-10">
-        <h1 className="font-display text-3xl">Welcome to {name}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Access your booking, upload your ID, pay any balance, and reach out to reception — all in one place.
-        </p>
+      <main className="mx-auto max-w-2xl px-4 py-10 space-y-6">
+        {qrRoomNumber && (
+          <div className="space-y-4">
+            {roomSessionQuery.isLoading ? (
+              <Card className="p-6 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin text-gold" /> Loading Room {qrRoomNumber} service desk…
+              </Card>
+            ) : roomSessionQuery.data?.ok ? (
+              <>
+                {roomSessionQuery.data.occupied && roomSessionQuery.data.booking && (
+                  <Card className="p-4 border-gold/40 bg-gold-soft/20 flex flex-wrap items-center justify-between gap-3">
+                    <div className="text-xs">
+                      <div className="font-medium text-foreground">
+                        Welcome, {roomSessionQuery.data.booking.guest_name} · Room {roomSessionQuery.data.room.room_number}
+                      </div>
+                      <div className="text-muted-foreground">
+                        Stay Ref: {roomSessionQuery.data.booking.booking_reference}
+                      </div>
+                    </div>
+                    {roomSessionQuery.data.booking.portal_token && (
+                      <Button
+                        size="sm"
+                        className="gold-gradient text-charcoal"
+                        onClick={() => openToken(roomSessionQuery.data.booking!.portal_token!)}
+                      >
+                        Open Full Stay Portal
+                      </Button>
+                    )}
+                  </Card>
+                )}
+                <InRoomServiceDesk
+                  propertyId={roomSessionQuery.data.room.property_id}
+                  roomNumber={roomSessionQuery.data.room.room_number}
+                  roomType={roomSessionQuery.data.room.room_type}
+                  guideNotes={roomSessionQuery.data.room.guide_notes}
+                  token={roomSessionQuery.data.booking?.portal_token ?? undefined}
+                />
+              </>
+            ) : (
+              <Card className="p-4 text-sm text-destructive">
+                {(roomSessionQuery.data as any)?.error ?? `Room ${qrRoomNumber} not found.`}
+              </Card>
+            )}
+          </div>
+        )}
+        <div>
+          <h1 className="font-display text-3xl">Welcome to {name}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Access your booking, upload your ID, pay any balance, and reach out to reception — all in one place.
+          </p>
+        </div>
 
-        <Card className="mt-6 p-5">
+        <Card className="p-5">
           <p className="font-display text-lg flex items-center gap-2">
             <Search className="h-5 w-5 text-gold" /> Find my booking
           </p>
