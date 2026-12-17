@@ -117,6 +117,15 @@ export const GUEST_SERVICE_CATALOG: readonly GuestServiceCatalogItem[] = [
     slaMinutes: 45,
     department: "Maintenance",
   },
+  {
+    key: "service_recovery",
+    label: "In-Room Service Recovery",
+    description: "Urgent front-desk follow-up",
+    target: "complaint",
+    category: "Service Recovery",
+    slaMinutes: 15,
+    department: "Maintenance",
+  },
 ];
 
 export function getGuestServiceItem(key: string): GuestServiceCatalogItem | null {

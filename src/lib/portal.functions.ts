@@ -1288,6 +1288,7 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
       quantity: z.number().int().min(1).max(10).optional().default(1),
       notes: z.string().trim().max(500).optional(),
       requestSource: z.enum(["guest_qr", "guest_chat", "guest_voice"]).optional().default("guest_qr"),
+      priority: z.enum(["normal", "high", "urgent"]).optional().default("normal"),
     }).parse(input),
   )
   .handler(async ({ data }) => {
@@ -1403,6 +1404,8 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
       }
       if (!ownerUserId) throw new Error("Unable to route service request — please contact reception.");
 
+      const complaintPriority =
+        data.priority === "urgent" ? "Urgent" : data.priority === "high" ? "High" : "Medium";
       const baseRow: Record<string, any> = {
         user_id: ownerUserId,
         property_id: propertyId,
@@ -1410,7 +1413,7 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
         booking_id: booking?.id ?? null,
         customer_id: booking?.customer_id ?? null,
         category: item.category,
-        priority: "Medium",
+        priority: complaintPriority,
         status: "Open",
         entered_by_name: guestLabel,
         description: `[Room ${roomNo} · ${sourceTag} · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}`,
@@ -1453,7 +1456,7 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
         entity_type: evt.entity_type,
         entity_id: evt.entity_id,
         entity_reference: evt.entity_reference,
-        priority: evt.priority,
+        priority: data.priority === "urgent" ? "urgent" : evt.priority,
         audience_role: evt.audience_role,
         user_id: null,
         property_id: propertyId,

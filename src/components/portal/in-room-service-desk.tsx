@@ -29,6 +29,7 @@ import {
 } from "@/lib/guest-service-desk";
 import { submitRoomServiceRequest } from "@/lib/portal.functions";
 import { guestConciergeTurn } from "@/lib/guest-concierge.functions";
+import { GuestStayFeedback } from "@/components/portal/guest-stay-feedback";
 import {
   CONCIERGE_LANGS,
   speakConciergeReply,
@@ -517,6 +518,9 @@ export function InRoomServiceDesk({
           </div>
         </div>
       </Card>
+
+      {/* 4. In-Room Google Review Booster & Private Feedback Interceptor */}
+      <GuestStayFeedback roomToken={roomToken} roomNumber={roomNumber} />
     </div>
   );
 }
