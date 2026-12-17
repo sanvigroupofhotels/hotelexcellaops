@@ -1,5 +1,10 @@
 # Roadmap
 
+## Current request — Guest Service Desk Phase 1 activation and Phase 2 handoff
+- [x] Applied pending Guest Service Desk Phase 1 schema through activation migration 0075; verified room guide notes plus SLA/source fields on housekeeping, restocking and complaints.
+- [x] Twelve focused regression tests pass; corrected the merged Quick Booking mutation argument compile error without changing booking behavior.
+- [x] Prepare the AntiGravity Phase 2 multilingual voice/chat concierge prompt, preserving canonical operations tables, property isolation and caller-scoped access.
+
 ## Current request — PR 113 publication and migration 0074
 - [x] Confirm main is merged at d5f86db7 and inspect migration 0074 against live booking HEXB-93832B.
 - [x] Owner confirmed preserving HEXB-93832B's current Dec 15–16 stay, ₹3,500 total and ₹3,500 advance. Do not apply the old migration 0074 repair or overwrite the newer booking; general PR 113 fixes remain approved for publication.

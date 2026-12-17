@@ -1433,11 +1433,14 @@ export type Database = {
           photo_paths: string[]
           priority: Database["public"]["Enums"]["complaint_priority"]
           property_id: string
+          request_source: string
           resolution_notes: string | null
           resolved_at: string | null
           resolved_by_name: string | null
           resolved_by_staff_id: string | null
           room_number: string | null
+          sla_due_at: string | null
+          sla_minutes: number | null
           status: Database["public"]["Enums"]["complaint_status"]
           updated_at: string
           user_id: string
@@ -1463,11 +1466,14 @@ export type Database = {
           photo_paths?: string[]
           priority?: Database["public"]["Enums"]["complaint_priority"]
           property_id?: string
+          request_source?: string
           resolution_notes?: string | null
           resolved_at?: string | null
           resolved_by_name?: string | null
           resolved_by_staff_id?: string | null
           room_number?: string | null
+          sla_due_at?: string | null
+          sla_minutes?: number | null
           status?: Database["public"]["Enums"]["complaint_status"]
           updated_at?: string
           user_id: string
@@ -1492,11 +1498,14 @@ export type Database = {
           photo_paths?: string[]
           priority?: Database["public"]["Enums"]["complaint_priority"]
           property_id?: string
+          request_source?: string
           resolution_notes?: string | null
           resolved_at?: string | null
           resolved_by_name?: string | null
           resolved_by_staff_id?: string | null
           room_number?: string | null
+          sla_due_at?: string | null
+          sla_minutes?: number | null
           status?: Database["public"]["Enums"]["complaint_status"]
           updated_at?: string
           user_id?: string
@@ -2577,9 +2586,12 @@ export type Database = {
           priority: string
           property_id: string
           quantity: number
+          request_source: string
           requested_by_name: string | null
           requested_by_user_id: string | null
           room_id: string | null
+          sla_due_at: string | null
+          sla_minutes: number | null
           status: string
           updated_at: string
         }
@@ -2594,9 +2606,12 @@ export type Database = {
           priority?: string
           property_id: string
           quantity?: number
+          request_source?: string
           requested_by_name?: string | null
           requested_by_user_id?: string | null
           room_id?: string | null
+          sla_due_at?: string | null
+          sla_minutes?: number | null
           status?: string
           updated_at?: string
         }
@@ -2610,9 +2625,12 @@ export type Database = {
           priority?: string
           property_id?: string
           quantity?: number
+          request_source?: string
           requested_by_name?: string | null
           requested_by_user_id?: string | null
           room_id?: string | null
+          sla_due_at?: string | null
+          sla_minutes?: number | null
           status?: string
           updated_at?: string
         }
@@ -2738,8 +2756,11 @@ export type Database = {
           recorded_by_name: string | null
           recorded_by_user_id: string | null
           remarks: string | null
+          request_source: string
           room_id: string
           skipped_reason: string | null
+          sla_due_at: string | null
+          sla_minutes: number | null
           started_at: string | null
           state: Database["public"]["Enums"]["housekeeping_task_state"]
           type: Database["public"]["Enums"]["housekeeping_task_type"]
@@ -2768,8 +2789,11 @@ export type Database = {
           recorded_by_name?: string | null
           recorded_by_user_id?: string | null
           remarks?: string | null
+          request_source?: string
           room_id: string
           skipped_reason?: string | null
+          sla_due_at?: string | null
+          sla_minutes?: number | null
           started_at?: string | null
           state?: Database["public"]["Enums"]["housekeeping_task_state"]
           type: Database["public"]["Enums"]["housekeeping_task_type"]
@@ -2797,8 +2821,11 @@ export type Database = {
           recorded_by_name?: string | null
           recorded_by_user_id?: string | null
           remarks?: string | null
+          request_source?: string
           room_id?: string
           skipped_reason?: string | null
+          sla_due_at?: string | null
+          sla_minutes?: number | null
           started_at?: string | null
           state?: Database["public"]["Enums"]["housekeeping_task_state"]
           type?: Database["public"]["Enums"]["housekeeping_task_type"]
@@ -5108,6 +5135,7 @@ export type Database = {
           active: boolean
           created_at: string
           floor: number
+          guide_notes: NonNullable<Json>
           hk_status_changed_at: string | null
           hk_status_changed_by: string | null
           housekeeping_status: Database["public"]["Enums"]["housekeeping_status"]
@@ -5124,6 +5152,7 @@ export type Database = {
           active?: boolean
           created_at?: string
           floor: number
+          guide_notes?: NonNullable<Json>
           hk_status_changed_at?: string | null
           hk_status_changed_by?: string | null
           housekeeping_status?: Database["public"]["Enums"]["housekeeping_status"]
@@ -5139,6 +5168,7 @@ export type Database = {
           active?: boolean
           created_at?: string
           floor?: number
+          guide_notes?: NonNullable<Json>
           hk_status_changed_at?: string | null
           hk_status_changed_by?: string | null
           housekeeping_status?: Database["public"]["Enums"]["housekeeping_status"]

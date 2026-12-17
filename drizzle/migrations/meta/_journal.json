@@ -526,6 +526,13 @@
       "when": 1797500000000,
       "tag": "0074_guest_service_desk_phase1",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1797524641861,
+      "tag": "0075_activate_guest_service_desk_phase1",
+      "breakpoints": true
     }
   ]
 }

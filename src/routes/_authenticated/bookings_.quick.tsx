@@ -601,7 +601,7 @@ function QuickBookingPage() {
     }
     if (errors.length > 0) { toast.error(errors[0]); return; }
     if (!(await confirmNotDuplicate())) return;
-    const b = await save.mutateAsync().catch(() => null);
+    const b = await save.mutateAsync({}).catch(() => null);
     if (b?.id) open(b.id);
   }
 
