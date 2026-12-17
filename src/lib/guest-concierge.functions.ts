@@ -597,7 +597,9 @@ export const submitStaffVoiceTickets = createServerFn({ method: "POST" })
       const noteText = entry.notes?.trim() ? ` — ${entry.notes.trim()}` : "";
       let insertedId: string | null = null;
 
+      let serviceTable: "hk_restock_requests" | "housekeeping_tasks" | "complaints" = "hk_restock_requests";
       if (item.target === "hk_restock") {
+        serviceTable = "hk_restock_requests";
         const baseRow: Record<string, any> = {
           property_id: data.propertyId,
           room_id: entry.roomId,
@@ -623,6 +625,7 @@ export const submitStaffVoiceTickets = createServerFn({ method: "POST" })
           insertedId = (res.data as any)?.id ?? null;
         }
       } else if (item.target === "hk_cleaning") {
+        serviceTable = "housekeeping_tasks";
         const baseRow: Record<string, any> = {
           room_id: entry.roomId,
           booking_id: null,
@@ -645,6 +648,7 @@ export const submitStaffVoiceTickets = createServerFn({ method: "POST" })
           insertedId = (res.data as any)?.id ?? null;
         }
       } else {
+        serviceTable = "complaints";
         let ownerId = data.userId ?? null;
         if (!ownerId) {
           const { data: adminRole } = await supabaseAdmin
@@ -683,6 +687,36 @@ export const submitStaffVoiceTickets = createServerFn({ method: "POST" })
           insertedId = (res.data as any)?.id ?? null;
         }
       }
+
+      try {
+        const { buildServiceRequestNotificationPayload } = await import("@/lib/notification-engine");
+        const evt = buildServiceRequestNotificationPayload({
+          id: insertedId,
+          roomNumber: roomNo,
+          label: item.label,
+          quantity: entry.quantity,
+          department: item.department,
+          slaMinutes: item.slaMinutes,
+          slaDueAt,
+          requestSource: "staff_voice",
+          serviceTable,
+          propertyId: data.propertyId,
+        });
+        await supabaseAdmin.from("notifications" as any).insert({
+          type: evt.type,
+          title: evt.title,
+          body: evt.body,
+          entity_type: evt.entity_type,
+          entity_id: evt.entity_id,
+          entity_reference: evt.entity_reference,
+          priority: evt.priority,
+          audience_role: evt.audience_role,
+          user_id: null,
+          property_id: data.propertyId,
+          status: "unread",
+          metadata: evt.metadata,
+        });
+      } catch { /* non-blocking notification */ }
 
       created.push({ id: insertedId, roomNumber: roomNo, label: item.label });
     }

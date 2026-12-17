@@ -1433,31 +1433,32 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
     }
 
     try {
-      const deepUrl = insertedId
-        ? `/operations/service-desk?requestId=${encodeURIComponent(insertedId)}`
-        : "/operations/service-desk";
+      const { buildServiceRequestNotificationPayload } = await import("@/lib/notification-engine");
+      const evt = buildServiceRequestNotificationPayload({
+        id: insertedId,
+        roomNumber: roomNo,
+        label: item.label,
+        quantity: qty,
+        department: item.department,
+        slaMinutes: item.slaMinutes,
+        slaDueAt,
+        requestSource: data.requestSource,
+        serviceTable,
+        propertyId,
+      });
       await supabaseAdmin.from("notifications" as any).insert({
-        type: item.target === "complaint" ? "complaint_created" : "housekeeping_request",
-        title: `Room ${roomNo} · ${qtyPrefix}${item.label}`,
-        body: `${guestLabel} requested ${qtyPrefix}${item.label}${noteSuffix} (Target SLA: ${item.slaMinutes} min)`,
-        entity_type: "service_desk",
-        entity_id: insertedId,
-        entity_reference: `Room ${roomNo}`,
-        priority: "high",
-        audience_role: item.target === "complaint" ? "operations" : "housekeeping",
+        type: evt.type,
+        title: evt.title,
+        body: evt.body,
+        entity_type: evt.entity_type,
+        entity_id: evt.entity_id,
+        entity_reference: evt.entity_reference,
+        priority: evt.priority,
+        audience_role: evt.audience_role,
         user_id: null,
         property_id: propertyId,
         status: "unread",
-        metadata: {
-          property_id: propertyId,
-          room_number: roomNo,
-          service_request_id: insertedId,
-          service_table: serviceTable,
-          url: deepUrl,
-          sla_minutes: item.slaMinutes,
-          sla_due_at: slaDueAt,
-          request_source: data.requestSource,
-        },
+        metadata: evt.metadata,
       });
     } catch { /* non-blocking notification */ }
 
