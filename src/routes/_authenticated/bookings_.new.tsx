@@ -11,7 +11,7 @@ import { getQuote } from "@/lib/quotes-api";
 import { getLead, linkInboxBooking } from "@/lib/leads.functions";
 import { leadRoomLines, parseLeadTimingFromNotes } from "@/lib/whatsapp-inbox-tools";
 import { assertZeroBookingAllowed, type BookingInput } from "@/lib/bookings-api";
-import { submitNewBooking } from "@/lib/booking-create";
+import { defaultLeadSourceForActor, submitNewBooking } from "@/lib/booking-create";
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
 import { applyClonedOccupants, buildBookingClonePrefill } from "@/lib/booking-clone";
 import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS, getOpsSettings } from "@/lib/app-settings-api";
@@ -393,6 +393,16 @@ function NewBooking() {
   const { user } = useAuth();
   const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email);
   const [advanceDialogOpen, setAdvanceDialogOpen] = useState(false);
+  useEffect(() => {
+    if (!user || fromLeadId || fromQuoteId) return;
+    const def = defaultLeadSourceForActor({
+      email: user.email,
+      username: (user.user_metadata as any)?.username ?? null,
+    });
+    if (def !== "Direct") {
+      setStay((s) => (s.lead_source === "Direct" ? { ...s, lead_source: def } : s));
+    }
+  }, [user, fromLeadId, fromQuoteId]);
   const save = useMutation({
     mutationFn: async (opts?: { skipAdvance?: boolean; attachment?: AdvanceAttachmentPayload }) => {
       assertZeroBookingAllowed(pricing.total, Number(stay.discount) || 0, pricing.itemsTotal, user?.email);

@@ -46,6 +46,8 @@ export interface SubmitNewBookingInput {
   forceNew?: boolean;
   /** Optional source quote — if provided, status is flipped to Confirmed on success. */
   fromQuoteId?: string | null;
+  /** Optional origination channel (e.g. "Copilot") for booking_created audit attribution. */
+  source_channel?: string | null;
   /** Booking row payload — `customer_id` is overwritten by the resolved customer. */
   booking: Omit<BookingInput, "customer_id">;
   /** Items to attach (primary + extras / additional rooms). */
@@ -72,25 +74,46 @@ export interface SubmitNewBookingResult {
   carriedForward?: number;
 }
 
+export function defaultLeadSourceForActor(actor?: {
+  email?: string | null;
+  username?: string | null;
+} | null): string {
+  const email = (actor?.email ?? "").trim().toLowerCase();
+  const username = (actor?.username ?? "").trim().toLowerCase();
+  if (email === "shobhan.india@gmail.com" || username === "shobhan.india" || username === "shobhan") {
+    return "Shobhan";
+  }
+  if (email === "killamsetti.kumar@gmail.com" || username === "dileep" || username === "dilip") {
+    return "Dilip";
+  }
+  return "Direct";
+}
+
 /**
  * Ensure FabHotels bookings always carry lead_source = "FabHotels" when
- * created from OTA/channel/reference/notes metadata and no explicit non-Direct
- * source was chosen.
+ * created from OTA/channel/reference/notes metadata, and default creator
+ * lead_source ("Shobhan" / "Dilip") when no explicit non-Direct source was chosen.
  */
-export function resolveBookingLeadSource(booking: {
-  lead_source?: string | null;
-  ota_provider?: string | null;
-  source?: string | null;
-  source_channel?: string | null;
-  external_ref?: string | null;
-  notes?: string | null;
-  internal_notes?: string | null;
-}): string {
+export function resolveBookingLeadSource(
+  booking: {
+    lead_source?: string | null;
+    ota_provider?: string | null;
+    source?: string | null;
+    source_channel?: string | null;
+    external_ref?: string | null;
+    notes?: string | null;
+    internal_notes?: string | null;
+  },
+  actor?: { email?: string | null; username?: string | null } | null,
+): string {
   const explicit = (booking.lead_source ?? "").trim();
   if (explicit && explicit.toLowerCase() !== "direct") return explicit;
   const hay = `${booking.ota_provider ?? ""} ${booking.source ?? ""} ${booking.source_channel ?? ""} ${booking.external_ref ?? ""} ${booking.notes ?? ""} ${booking.internal_notes ?? ""}`.toLowerCase();
   if (hay.includes("fabhotel") || hay.includes("fab hotel") || hay.includes("ota:fab") || /\bfab\b/.test(hay)) {
     return "FabHotels";
+  }
+  if (actor) {
+    return defaultLeadSourceForActor(actor);
   }
   return explicit || "Direct";
 }
@@ -105,7 +128,14 @@ export async function submitNewBooking(input: SubmitNewBookingInput): Promise<Su
   let effectiveCustomerId: string | null = input.linkedCustomerId ?? null;
   let createdCustomerId: string | null = null;
 
-  const resolvedLeadSource = resolveBookingLeadSource(input.booking as any);
+  let actorUser: { email?: string | null; username?: string | null } | null = null;
+  try {
+    const authRes = await supabase.auth?.getUser?.();
+    const u = authRes?.data?.user;
+    if (u) actorUser = { email: u.email, username: (u.user_metadata as any)?.username ?? null };
+  } catch { /* non-fatal */ }
+
+  const resolvedLeadSource = resolveBookingLeadSource(input.booking as any, actorUser);
 
   if (!effectiveCustomerId && input.forceNew) {
     const created = await createCustomer({
@@ -163,14 +193,21 @@ export async function submitNewBooking(input: SubmitNewBookingInput): Promise<Su
         .map((r) => r?.rooms?.room_number)
         .filter(Boolean);
     } catch { /* non-fatal */ }
+    const isCopilot =
+      String(input.source_channel ?? (booking as any).source_channel ?? (input.booking as any).source_channel ?? "")
+        .trim()
+        .toLowerCase() === "copilot";
     await logBookingActivity({
       booking_id: booking.id,
       action: "booking_created" as any,
       from_status: null,
       to_status: booking.status ?? "Pending",
-      notes: `Booking Created · ${booking.booking_reference}`,
+      notes: isCopilot
+        ? `Booking created by Copilot · ${booking.booking_reference}`
+        : `Booking Created · ${booking.booking_reference}`,
       metadata: {
-        source: (booking as any).source ?? null,
+        source: isCopilot ? "copilot" : ((booking as any).source ?? null),
+        source_channel: input.source_channel ?? (booking as any).source_channel ?? (input.booking as any).source_channel ?? null,
         initial_status: booking.status ?? "Pending",
         rooms: roomLabels,
         check_in: (booking as any).check_in ?? null,

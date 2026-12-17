@@ -74,7 +74,7 @@ export function computeHouseViewDesktopCellW(dayCount: number, containerWidth: n
   if (dayCount !== 7 || containerWidth <= 0) return fallback;
   return Math.max(96, Math.floor((containerWidth - ROOM_COL_W - 2) / dayCount));
 }
-const DATE_HEADER_H = 42;
+const DATE_HEADER_H = 50;
 const GROUP_HEADER_H = 28;
 const LONG_PRESS_DELAY_MS = 500;
 const LONG_PRESS_MOVE_TOLERANCE = 24; // px — tolerate real mobile finger jitter before treating it as scroll
@@ -1010,16 +1010,28 @@ function HouseView() {
                     </div>
                   </th>
                   {days.map((d, i) => {
-                    const isToday = dateKey(d) === todayKey;
+                    const dKey = dateKey(d);
+                    const isToday = dKey === todayKey;
                     const isLast = i === days.length - 1;
+                    const { occupied: dayOcc } = countOccupiedRoomsOnDate(
+                      bookings as any[],
+                      itemsByBooking,
+                      assignmentsByBooking,
+                      rooms as any[],
+                      dKey,
+                    );
+                    const dayOccPct = totalRooms > 0 ? Math.round((dayOcc.size / totalRooms) * 100) : 0;
                     return (
                       <th key={d.toISOString()}
                         className={cn("sticky top-0 z-[32] border-b-2 border-r-2 border-border px-1.5 py-1 text-[10px] uppercase tracking-wider text-center",
                           isToday ? "house-business-date-header border-gold/60" : "bg-card text-muted-foreground",
                           isLast && "border-r-0")}
                         style={{ minWidth: isMobile ? CELL_W_MOB : desktopCellW, width: isMobile ? CELL_W_MOB : desktopCellW, height: DATE_HEADER_H }}>
-                        <div className={cn("text-xs font-semibold tabular-nums", isToday ? "text-current" : "text-foreground")}>
+                        <div className={cn("text-xs font-semibold tabular-nums leading-tight", isToday ? "text-current" : "text-foreground")}>
                           {d.getDate()} {d.toLocaleDateString("en-IN", { weekday: "short" })}
+                        </div>
+                        <div className={cn("text-[10px] tabular-nums font-medium leading-tight mt-0.5", isToday ? "text-gold" : "text-muted-foreground")}>
+                          {dayOccPct}%
                         </div>
                       </th>
                     );

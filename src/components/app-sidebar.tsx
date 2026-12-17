@@ -110,14 +110,14 @@ const usersChildren = [
 ] as const;
 
 const settingsChildren = [
-  { to: "/settings/general",          label: "General",             icon: Building2Alt, permission: "settings.general" },
+  { to: "/settings/general",          label: "General",             icon: Building2Alt, anyOf: ["settings.general", "bookings.view"] },
   { to: "/settings/operations",       label: "Operations",          icon: Cog, permission: "settings.operations" },
   { to: "/settings/branding",         label: "Branding",            icon: Palette, permission: "settings.branding" },
-  { to: "/settings/crm",              label: "CRM & Notifications", icon: Users, permission: "settings.general" },
+  { to: "/settings/crm",              label: "CRM & Notifications", icon: Users, adminOnly: true, permission: "settings.general" },
   { to: "/settings/documents",        label: "Documents Retention", icon: ShieldCheck, permission: "settings.documents" },
   { to: "/settings/payment-settings", label: "Payment Settings",    icon: CreditCard, permission: "settings.payment_settings" },
   { to: "/settings/integrations",     label: "Integrations",        icon: Plug, permission: "settings.integrations" },
-  { to: "/settings/recycle-bin",      label: "Recycle Bin",         icon: Trash2, permission: "settings.general" },
+  { to: "/settings/recycle-bin",      label: "Recycle Bin",         icon: Trash2, adminOnly: true, permission: "settings.general" },
 ] as const;
 
 function BrandHeader() {

@@ -196,6 +196,8 @@ export const DEFAULT_TAGS = [
 
 export const LEAD_SOURCES = [
   "Direct",
+  "Shobhan",
+  "Dilip",
   "Walk-in",
   "Phone Call",
   "WhatsApp",
