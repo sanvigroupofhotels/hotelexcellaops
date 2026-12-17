@@ -41,6 +41,15 @@ export const Route = createFileRoute("/portal/")({
     room: typeof search.room === "string" ? search.room : undefined,
     property: typeof search.property === "string" ? search.property : undefined,
   }),
+  loaderDeps: ({ search }) => ({ roomToken: search.roomToken }),
+  loader: async ({ deps }) => {
+    if (!deps.roomToken) return null;
+    try {
+      return await resolveRoomPortalSession({ data: { roomToken: deps.roomToken } });
+    } catch {
+      return null;
+    }
+  },
   component: PortalLanding,
   head: () => ({
     meta: [
@@ -53,6 +62,7 @@ export const Route = createFileRoute("/portal/")({
 function PortalLanding() {
   const navigate = useNavigate();
   const { roomToken, room: legacyRoomParam } = Route.useSearch();
+  const preloadedRoomSession = Route.useLoaderData();
   const fn = useServerFn(getEngineConfig);
   const lookup = useServerFn(lookupPortalToken);
   const resolveRoom = useServerFn(resolveRoomPortalSession);
@@ -71,7 +81,8 @@ function PortalLanding() {
     queryKey: ["portal-room-session", roomToken],
     queryFn: () => resolveRoom({ data: { roomToken: roomToken! } }),
     enabled: Boolean(roomToken && !resolution.error),
-    staleTime: 30_000,
+    initialData: preloadedRoomSession ?? undefined,
+    staleTime: 60_000,
   });
   useEffect(() => {
     if (typeof document === "undefined" || resolution.error) return;
@@ -134,7 +145,7 @@ function PortalLanding() {
   const bookingUrl = getPublicBookingUrl(propertyId);
 
   return (
-    <div className="min-h-screen bg-background text-foreground animate-in fade-in slide-in-from-bottom-2 duration-500 motion-reduce:animate-none">
+    <div className={roomToken ? "min-h-screen bg-background text-foreground" : "min-h-screen bg-background text-foreground animate-in fade-in slide-in-from-bottom-2 duration-500 motion-reduce:animate-none"}>
       <header className="border-b border-border">
         <div className="mx-auto max-w-3xl px-4 py-3 flex items-center gap-2">
           {cfg?.hotel.logo_url
