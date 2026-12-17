@@ -1250,22 +1250,6 @@ export const resolveRoomPortalSession = createServerFn({ method: "POST" })
       return { ok: false as const, error: "This room QR code is no longer valid. Please ask Reception for the current room QR." };
     }
 
-    // Check occupancy strictly to show active-stay badge; NEVER return booking/guest/token PII.
-    let occupied = false;
-    const { data: assignments } = await supabaseAdmin
-      .from("booking_room_assignments" as any)
-      .select("booking_id, bookings!inner(status)")
-      .eq("room_id", (roomRow as any).id)
-      .is("released_at", null)
-      .limit(10);
-
-    for (const a of (assignments ?? []) as any[]) {
-      if (a.bookings?.status === "Checked-In") {
-        occupied = true;
-        break;
-      }
-    }
-
     return {
       ok: true as const,
       room: {
@@ -1276,7 +1260,7 @@ export const resolveRoomPortalSession = createServerFn({ method: "POST" })
         room_type: String((roomRow as any).room_type ?? "Room"),
         guide_notes: parseRoomGuideNotes((roomRow as any).guide_notes),
       },
-      occupied,
+      occupied: false,
     };
   });
 
