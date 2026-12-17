@@ -85,6 +85,7 @@ import { Route as AuthenticatedNightAuditHistoryRouteImport } from './routes/_au
 import { Route as AuthenticatedOperationsIndexRouteImport } from './routes/_authenticated/operations.index'
 import { Route as AuthenticatedOperationsChargeCatalogRouteImport } from './routes/_authenticated/operations.charge-catalog'
 import { Route as AuthenticatedOperationsFoodOrdersRouteImport } from './routes/_authenticated/operations.food-orders'
+import { Route as AuthenticatedOperationsServiceDeskRouteImport } from './routes/_authenticated/operations.service-desk'
 import { Route as AuthenticatedOperationsHkIssueTypesRouteImport } from './routes/_authenticated/operations.hk-issue-types'
 import { Route as AuthenticatedOperationsInventoryRouteImport } from './routes/_authenticated/operations.inventory'
 import { Route as AuthenticatedOperationsLinenTypesRouteImport } from './routes/_authenticated/operations.linen-types'
@@ -545,6 +546,12 @@ const AuthenticatedOperationsFoodOrdersRoute =
     path: '/food-orders',
     getParentRoute: () => AuthenticatedOperationsRoute,
   } as any)
+const AuthenticatedOperationsServiceDeskRoute =
+  AuthenticatedOperationsServiceDeskRouteImport.update({
+    id: '/service-desk',
+    path: '/service-desk',
+    getParentRoute: () => AuthenticatedOperationsRoute,
+  } as any)
 const AuthenticatedOperationsHkIssueTypesRoute =
   AuthenticatedOperationsHkIssueTypesRouteImport.update({
     id: '/hk-issue-types',
@@ -938,6 +945,7 @@ export interface FileRoutesByFullPath {
   '/night-audit/history': typeof AuthenticatedNightAuditHistoryRoute
   '/operations/charge-catalog': typeof AuthenticatedOperationsChargeCatalogRoute
   '/operations/food-orders': typeof AuthenticatedOperationsFoodOrdersRoute
+  '/operations/service-desk': typeof AuthenticatedOperationsServiceDeskRoute
   '/operations/hk-issue-types': typeof AuthenticatedOperationsHkIssueTypesRoute
   '/operations/inventory': typeof AuthenticatedOperationsInventoryRoute
   '/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
@@ -1064,6 +1072,7 @@ export interface FileRoutesByTo {
   '/night-audit/history': typeof AuthenticatedNightAuditHistoryRoute
   '/operations/charge-catalog': typeof AuthenticatedOperationsChargeCatalogRoute
   '/operations/food-orders': typeof AuthenticatedOperationsFoodOrdersRoute
+  '/operations/service-desk': typeof AuthenticatedOperationsServiceDeskRoute
   '/operations/hk-issue-types': typeof AuthenticatedOperationsHkIssueTypesRoute
   '/operations/inventory': typeof AuthenticatedOperationsInventoryRoute
   '/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
@@ -1197,6 +1206,7 @@ export interface FileRoutesById {
   '/_authenticated/night-audit/history': typeof AuthenticatedNightAuditHistoryRoute
   '/_authenticated/operations/charge-catalog': typeof AuthenticatedOperationsChargeCatalogRoute
   '/_authenticated/operations/food-orders': typeof AuthenticatedOperationsFoodOrdersRoute
+  '/_authenticated/operations/service-desk': typeof AuthenticatedOperationsServiceDeskRoute
   '/_authenticated/operations/hk-issue-types': typeof AuthenticatedOperationsHkIssueTypesRoute
   '/_authenticated/operations/inventory': typeof AuthenticatedOperationsInventoryRoute
   '/_authenticated/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
@@ -2211,6 +2221,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedOperationsFoodOrdersRouteImport
       parentRoute: typeof AuthenticatedOperationsRoute
     }
+    '/_authenticated/operations/service-desk': {
+      id: '/_authenticated/operations/service-desk'
+      path: '/service-desk'
+      fullPath: '/operations/service-desk'
+      preLoaderRoute: typeof AuthenticatedOperationsServiceDeskRouteImport
+      parentRoute: typeof AuthenticatedOperationsRoute
+    }
     '/_authenticated/operations/hk-issue-types': {
       id: '/_authenticated/operations/hk-issue-types'
       path: '/hk-issue-types'
@@ -2632,6 +2649,7 @@ const AuthenticatedNightAuditRouteWithChildren =
 interface AuthenticatedOperationsRouteChildren {
   AuthenticatedOperationsChargeCatalogRoute: typeof AuthenticatedOperationsChargeCatalogRoute
   AuthenticatedOperationsFoodOrdersRoute: typeof AuthenticatedOperationsFoodOrdersRoute
+  AuthenticatedOperationsServiceDeskRoute: typeof AuthenticatedOperationsServiceDeskRoute
   AuthenticatedOperationsHkIssueTypesRoute: typeof AuthenticatedOperationsHkIssueTypesRoute
   AuthenticatedOperationsInventoryRoute: typeof AuthenticatedOperationsInventoryRoute
   AuthenticatedOperationsLinenTypesRoute: typeof AuthenticatedOperationsLinenTypesRoute
@@ -2645,6 +2663,8 @@ const AuthenticatedOperationsRouteChildren: AuthenticatedOperationsRouteChildren
       AuthenticatedOperationsChargeCatalogRoute,
     AuthenticatedOperationsFoodOrdersRoute:
       AuthenticatedOperationsFoodOrdersRoute,
+    AuthenticatedOperationsServiceDeskRoute:
+      AuthenticatedOperationsServiceDeskRoute,
     AuthenticatedOperationsHkIssueTypesRoute:
       AuthenticatedOperationsHkIssueTypesRoute,
     AuthenticatedOperationsInventoryRoute:

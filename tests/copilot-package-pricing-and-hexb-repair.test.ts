@@ -121,8 +121,9 @@ describe("Copilot package pricing, children safeguard & HEXB-93832B repair", () 
     const journal = JSON.parse(
       fs.readFileSync(path.join(repoRoot, "drizzle/migrations/meta/_journal.json"), "utf8"),
     );
-    expect(journal.entries.find((e: { idx: number }) => e.idx === 74)).toBeUndefined();
-    expect(journal.entries[journal.entries.length - 1]?.tag).toBe("0073_booking_date_range_indexes");
+    expect(
+      journal.entries.find((e: { tag: string }) => e.tag === "0074_repair_hexb_93832b_package_alignment"),
+    ).toBeUndefined();
   });
 
   it("verifies Part 3 UX guardrails (Guest Portal, House View persistence, In-House Charges touch targets)", () => {

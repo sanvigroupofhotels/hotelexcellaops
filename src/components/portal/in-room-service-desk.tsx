@@ -1,7 +1,25 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
-import { CheckCircle2, Clock, Loader2, Sparkles, Wifi, Tv, Thermometer, Droplets, Info, Wrench } from "lucide-react";
+import {
+  CheckCircle2,
+  Clock,
+  Droplets,
+  Info,
+  Loader2,
+  MessageSquare,
+  Mic,
+  MicOff,
+  Phone,
+  Send,
+  Sparkles,
+  Thermometer,
+  Tv,
+  Volume2,
+  VolumeX,
+  Wifi,
+  Wrench,
+} from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -10,41 +28,92 @@ import {
   type RoomGuideNotes,
 } from "@/lib/guest-service-desk";
 import { submitRoomServiceRequest } from "@/lib/portal.functions";
+import { guestConciergeTurn } from "@/lib/guest-concierge.functions";
+import {
+  CONCIERGE_LANGS,
+  speakConciergeReply,
+  stopConciergeSpeech,
+  useConciergeVoice,
+  type ConciergeLang,
+} from "@/lib/voice-speech";
 
 interface Props {
   propertyId: string;
+  roomToken: string;
   roomNumber: string;
   roomType?: string;
   guideNotes?: RoomGuideNotes | null;
-  token?: string;
+  receptionPhone?: string | null;
+}
+
+interface ChatEntry {
+  id: string;
+  role: "guest" | "assistant";
+  text: string;
+  statuses?: { label: string; status: string; slaLabel: string | null }[];
+  pendingConfirmation?: {
+    itemKey: string;
+    label: string;
+    quantity: number;
+    department: string;
+    slaMinutes: number;
+    note: string | null;
+  } | null;
 }
 
 export function InRoomServiceDesk({
   propertyId,
+  roomToken,
   roomNumber,
   roomType,
   guideNotes,
-  token,
+  receptionPhone,
 }: Props) {
+  void propertyId; // roomToken resolves property strictly server-side
   const submitFn = useServerFn(submitRoomServiceRequest);
+  const conciergeFn = useServerFn(guestConciergeTurn);
+
   const [note, setNote] = useState("");
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
+  const confirmingRef = useRef(false);
   const [lastSubmitted, setLastSubmitted] = useState<{
     label: string;
     department: string;
     slaMinutes: number;
   } | null>(null);
 
-  const handleRequest = async (key: string) => {
+  // Multilingual Voice & Chat Concierge (session/component state only)
+  const [lang, setLang] = useState<ConciergeLang>("en-IN");
+  const [voiceReplyOn, setVoiceReplyOn] = useState(false);
+  const [chatInput, setChatInput] = useState("");
+  const [chatBusy, setChatBusy] = useState(false);
+  const [messages, setMessages] = useState<ChatEntry[]>([
+    {
+      id: "welcome",
+      role: "assistant",
+      text: `Hello! Ask me about Room ${roomNumber} (Wi-Fi, AC, hot water), request amenities, or check your request status.`,
+    },
+  ]);
+
+  const voice = useConciergeVoice(lang);
+
+  const handleRequest = async (
+    key: string,
+    quantity = 1,
+    customNote?: string | null,
+    requestSource: "guest_qr" | "guest_chat" | "guest_voice" = "guest_qr",
+  ) => {
+    if (confirmingRef.current) return;
+    confirmingRef.current = true;
     setSubmittingKey(key);
     try {
       const res = (await submitFn({
         data: {
-          propertyId,
-          roomNumber,
+          roomToken,
           itemKey: key,
-          notes: note.trim() || undefined,
-          token,
+          quantity,
+          notes: (customNote ?? note).trim() || undefined,
+          requestSource,
         },
       })) as { ok: boolean; label: string; department: string; slaMinutes: number };
       setLastSubmitted({
@@ -52,12 +121,53 @@ export function InRoomServiceDesk({
         department: res.department,
         slaMinutes: res.slaMinutes,
       });
-      setNote("");
+      if (!customNote) setNote("");
       toast.success(`${res.label} sent to ${res.department} (ETA ~${res.slaMinutes} min)`);
+      return res;
     } catch (e: any) {
       toast.error(e?.message ?? "Could not submit service request");
+      return null;
     } finally {
       setSubmittingKey(null);
+      confirmingRef.current = false;
+    }
+  };
+
+  const sendConciergeMessage = async (rawText: string, viaVoice = false) => {
+    const clean = rawText.trim();
+    if (!clean || chatBusy) return;
+    const guestMsg: ChatEntry = { id: `g-${Date.now()}`, role: "guest", text: clean };
+    setMessages((prev) => [...prev, guestMsg]);
+    setChatInput("");
+    setChatBusy(true);
+    try {
+      const res = (await conciergeFn({
+        data: { roomToken, message: clean, lang },
+      })) as {
+        reply: string;
+        statuses?: { label: string; status: string; slaLabel: string | null }[];
+        pendingConfirmation?: ChatEntry["pendingConfirmation"];
+      };
+      const assistantMsg: ChatEntry = {
+        id: `a-${Date.now()}`,
+        role: "assistant",
+        text: res.reply,
+        statuses: res.statuses,
+        pendingConfirmation: res.pendingConfirmation
+          ? { ...res.pendingConfirmation, note: viaVoice ? clean : res.pendingConfirmation.note }
+          : null,
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
+      if (voiceReplyOn) speakConciergeReply(res.reply, lang);
+    } catch (e: any) {
+      const fallbackText =
+        e?.message || "I couldn't reach the assistant right now. You can use the 1-tap options below.";
+      setMessages((prev) => [
+        ...prev,
+        { id: `a-err-${Date.now()}`, role: "assistant", text: fallbackText },
+      ]);
+    } finally {
+      setChatBusy(false);
     }
   };
 
@@ -77,6 +187,189 @@ export function InRoomServiceDesk({
 
   return (
     <div className="space-y-4">
+      {/* 1. Multilingual Guest Voice & Chat Concierge */}
+      <Card className="p-5 space-y-3 border-gold/40">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-base flex items-center gap-2">
+              <MessageSquare className="h-4 w-4 text-gold" /> Room {roomNumber} AI Concierge
+            </h3>
+            <p className="text-[11px] text-muted-foreground">
+              Speak or type in English, తెలుగు, or हिन्दी.
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {CONCIERGE_LANGS.map((l) => (
+              <button
+                key={l.value}
+                type="button"
+                onClick={() => setLang(l.value)}
+                className={`px-2 py-1 rounded text-[11px] font-medium border transition-colors ${
+                  lang === l.value
+                    ? "bg-gold text-charcoal border-gold"
+                    : "border-border text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {l.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              aria-label={voiceReplyOn ? "Mute spoken replies" : "Speak replies aloud"}
+              onClick={() => {
+                const next = !voiceReplyOn;
+                setVoiceReplyOn(next);
+                if (!next) stopConciergeSpeech();
+              }}
+              className={`p-1.5 rounded border text-xs ${
+                voiceReplyOn ? "border-gold text-gold" : "border-border text-muted-foreground"
+              }`}
+              title={voiceReplyOn ? "Spoken replies on" : "Spoken replies off"}
+            >
+              {voiceReplyOn ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+        </div>
+
+        <div className="max-h-64 overflow-y-auto space-y-2 rounded-md border border-border/60 bg-secondary/20 p-3">
+          {messages.map((m) => (
+            <div key={m.id} className={m.role === "guest" ? "flex justify-end" : "flex justify-start"}>
+              <div
+                className={`max-w-[88%] rounded-xl px-3 py-2 text-xs space-y-2 ${
+                  m.role === "guest"
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-card border border-border text-foreground"
+                }`}
+              >
+                <div className="whitespace-pre-line">{m.text}</div>
+
+                {m.statuses && m.statuses.length > 0 && (
+                  <div className="space-y-1 pt-1 border-t border-border/50">
+                    {m.statuses.map((s, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-medium">{s.label}</span>
+                        <span className="text-muted-foreground">
+                          {s.status}{s.slaLabel ? ` · ${s.slaLabel}` : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {m.pendingConfirmation && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={submittingKey !== null}
+                      onClick={async () => {
+                        const pc = m.pendingConfirmation!;
+                        const ok = await handleRequest(
+                          pc.itemKey,
+                          pc.quantity,
+                          pc.note,
+                          voiceReplyOn ? "guest_voice" : "guest_chat",
+                        );
+                        if (ok) {
+                          setMessages((prev) =>
+                            prev.map((x) =>
+                              x.id === m.id
+                                ? {
+                                    ...x,
+                                    pendingConfirmation: null,
+                                    text: `Confirmed! ${ok.label} sent to ${ok.department} (Target: ${ok.slaMinutes} min).`,
+                                  }
+                                : x,
+                            ),
+                          );
+                        }
+                      }}
+                      className="h-7 px-2.5 text-[11px] gold-gradient text-charcoal"
+                    >
+                      {submittingKey ? <Loader2 className="h-3 w-3 mr-1 animate-spin" /> : null}
+                      Confirm &amp; Send
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-[11px]"
+                      onClick={() =>
+                        setMessages((prev) =>
+                          prev.map((x) => (x.id === m.id ? { ...x, pendingConfirmation: null } : x)),
+                        )
+                      }
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+          {chatBusy && (
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-gold" /> Thinking…
+            </div>
+          )}
+        </div>
+
+        {voice.listening && (
+          <div className="text-[11px] text-gold flex items-center gap-1.5">
+            <Loader2 className="h-3 w-3 animate-spin" /> Listening ({lang})… {voice.interim}
+          </div>
+        )}
+        {voice.micError && (
+          <div className="text-[11px] text-amber-500">{voice.micError}</div>
+        )}
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void sendConciergeMessage(chatInput, false);
+          }}
+          className="flex items-center gap-2"
+        >
+          <Input
+            value={chatInput}
+            onChange={(e) => setChatInput(e.target.value)}
+            placeholder="Ask about Wi-Fi, request towels, or check status…"
+            className="text-xs flex-1"
+            disabled={chatBusy}
+          />
+          {voice.supported && (
+            <Button
+              type="button"
+              size="icon"
+              variant={voice.listening ? "destructive" : "outline"}
+              onClick={() => {
+                if (voice.listening) {
+                  voice.stopListening();
+                } else {
+                  voice.startListening((transcript) => {
+                    void sendConciergeMessage(transcript, true);
+                  });
+                }
+              }}
+              aria-label={voice.listening ? "Stop voice input" : "Start voice input"}
+              title={voice.listening ? "Stop listening" : "Speak request"}
+            >
+              {voice.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+            </Button>
+          )}
+          <Button type="submit" size="icon" disabled={chatBusy || !chatInput.trim()} className="gold-gradient text-charcoal">
+            <Send className="h-4 w-4" />
+          </Button>
+        </form>
+        {receptionPhone && (
+          <div className="text-[11px] text-muted-foreground flex items-center gap-1.5">
+            <Phone className="h-3 w-3 text-gold" /> Need Reception?{" "}
+            <a href={`tel:${receptionPhone}`} className="underline text-gold">{receptionPhone}</a>
+          </div>
+        )}
+      </Card>
+
+      {/* 2. Room Guide */}
       {hasGuide && guideNotes && (
         <Card className="p-5 space-y-3 border-gold/30">
           <div className="flex items-center justify-between gap-2">
@@ -133,6 +426,7 @@ export function InRoomServiceDesk({
         </Card>
       )}
 
+      {/* 3. One-Tap Quick Room Service Catalog (Zero-AI Reliable Fallback) */}
       <Card className="p-5 space-y-4">
         <div>
           <h3 className="font-display text-base flex items-center gap-2">
@@ -175,7 +469,7 @@ export function InRoomServiceDesk({
                     type="button"
                     variant="outline"
                     disabled={submittingKey !== null}
-                    onClick={() => void handleRequest(item.key)}
+                    onClick={() => void handleRequest(item.key, 1, null, "guest_qr")}
                     className="h-auto py-2.5 px-3 flex items-center justify-between gap-2 text-left hover:border-gold/60"
                   >
                     <div className="min-w-0">
@@ -205,7 +499,7 @@ export function InRoomServiceDesk({
                     type="button"
                     variant="outline"
                     disabled={submittingKey !== null}
-                    onClick={() => void handleRequest(item.key)}
+                    onClick={() => void handleRequest(item.key, 1, null, "guest_qr")}
                     className="h-auto py-2.5 px-3 flex items-center justify-between gap-2 text-left hover:border-gold/60"
                   >
                     <div className="min-w-0">

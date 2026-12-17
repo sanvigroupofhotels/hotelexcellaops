@@ -46,9 +46,10 @@ describe("Guest Service Desk Phase 1 (Room QR, Room Guide & Service Catalog)", (
     });
   });
 
-  it("wires ?room= QR session resolution and service routing into portal.index.tsx and portal.functions.ts", () => {
+  it("wires ?roomToken= QR session resolution and service routing into portal.index.tsx and portal.functions.ts", () => {
     const portalIdx = readFileSync(resolve(process.cwd(), "src/routes/portal.index.tsx"), "utf8");
     expect(portalIdx).toContain("validateSearch");
+    expect(portalIdx).toContain("roomToken");
     expect(portalIdx).toContain("resolveRoomPortalSession");
     expect(portalIdx).toContain("InRoomServiceDesk");
 

@@ -7,7 +7,7 @@ import { listRooms, createRoom, updateRoom, deleteRoom, type RoomRow } from "@/l
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { getGuestPortalUrl, getPropertyDisplayName } from "@/lib/property-domain";
-import { Loader2, Plus, Trash2, Pencil, Save, X, QrCode, Copy } from "lucide-react";
+import { Loader2, Plus, Trash2, Pencil, Save, X, QrCode, Copy, RefreshCw } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { parseRoomGuideNotes, type RoomGuideNotes } from "@/lib/guest-service-desk";
 import { toast } from "sonner";
@@ -143,6 +143,18 @@ function RoomsPage() {
           propertyId={propertyId}
           pending={update.isPending}
           onClose={() => setGuideRoom(null)}
+          onRegenerateQr={() => {
+            const nextToken = crypto.randomUUID();
+            update.mutate(
+              { id: guideRoom.id, patch: { service_qr_token: nextToken } },
+              {
+                onSuccess: () => {
+                  setGuideRoom({ ...guideRoom, service_qr_token: nextToken } as any);
+                  toast.success("Room QR regenerated — previous printed QR is now invalid");
+                },
+              },
+            );
+          }}
           onSave={(guide_notes) => {
             update.mutate(
               { id: guideRoom.id, patch: { guide_notes } },
@@ -262,17 +274,22 @@ function RoomQrGuideDialog({
   propertyId,
   pending,
   onClose,
+  onRegenerateQr,
   onSave,
 }: {
   room: RoomRow;
   propertyId: string;
   pending: boolean;
   onClose: () => void;
+  onRegenerateQr: () => void;
   onSave: (notes: RoomGuideNotes) => void;
 }) {
   const [notes, setNotes] = useState<RoomGuideNotes>(() => parseRoomGuideNotes((room as any).guide_notes));
   const portalBase = getGuestPortalUrl(propertyId, "").replace(/\/portal\/?$/, "");
-  const qrUrl = `${portalBase}/portal?room=${encodeURIComponent(room.room_number)}`;
+  const qrToken = (room as any).service_qr_token as string | undefined;
+  const qrUrl = qrToken
+    ? `${portalBase}/portal?roomToken=${encodeURIComponent(qrToken)}`
+    : `${portalBase}/portal?roomToken=<apply-migration-0076>`;
 
   return (
     <Dialog open onOpenChange={(o) => !o && !pending && onClose()}>
@@ -280,23 +297,39 @@ function RoomQrGuideDialog({
         <DialogHeader>
           <DialogTitle>Room {room.room_number} · QR Link &amp; Guide</DialogTitle>
           <DialogDescription>
-            Guests scanning this static QR link can request amenities/maintenance and view room instructions.
+            Guests scanning this secure QR link can request amenities/maintenance and view room instructions without exposing stay PII.
           </DialogDescription>
         </DialogHeader>
 
         <div className="space-y-3 py-1">
           <div className="rounded-md border border-border bg-secondary/40 p-2.5 flex items-center justify-between gap-2">
             <span className="text-xs font-mono truncate">{qrUrl}</span>
-            <button
-              type="button"
-              onClick={() => {
-                void navigator.clipboard?.writeText(qrUrl);
-                toast.success("Room QR URL copied");
-              }}
-              className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-xs hover:border-gold shrink-0"
-            >
-              <Copy className="h-3 w-3" /> Copy
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                disabled={!qrToken || pending}
+                onClick={() => {
+                  void navigator.clipboard?.writeText(qrUrl);
+                  toast.success("Room QR URL copied");
+                }}
+                className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-xs hover:border-gold disabled:opacity-50"
+              >
+                <Copy className="h-3 w-3" /> Copy
+              </button>
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => {
+                  if (confirm(`Regenerate QR token for Room ${room.room_number}? The old printed QR will stop working.`)) {
+                    onRegenerateQr();
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-xs hover:border-amber-500 text-amber-400 disabled:opacity-50"
+                title="Regenerate QR (Admin/Owner)"
+              >
+                <RefreshCw className="h-3 w-3" /> Regenerate QR
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
