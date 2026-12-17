@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -10,6 +10,8 @@ import {
   Printer,
   RefreshCw,
   Sparkles,
+  Volume2,
+  VolumeX,
   Wrench,
 } from "lucide-react";
 import { Topbar } from "@/components/topbar";
@@ -23,6 +25,11 @@ import { formatSlaCountdown } from "@/lib/guest-service-desk";
 import { StaffVoiceIntakeButton } from "@/components/service-desk/staff-voice-intake";
 import { RoomQrPlacardsModal } from "@/components/service-desk/room-qr-placard";
 import { getBrandingSettings } from "@/lib/app-settings-api";
+import {
+  getServiceDeskSoundEnabled,
+  playServiceDeskChime,
+  setServiceDeskSoundEnabled,
+} from "@/lib/service-desk-audio";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/operations/service-desk")({
@@ -73,7 +80,11 @@ function ServiceDeskBoard() {
 
   const [tab, setTab] = useState<FilterTab>("open");
   const [placardsOpen, setPlacardsOpen] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getServiceDeskSoundEnabled());
   const [now, setNow] = useState(() => new Date());
+  const initializedRef = useRef(false);
+  const seenIdsRef = useRef<Set<string>>(new Set());
+  const seenBreachedRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(new Date()), 15_000);
@@ -286,6 +297,50 @@ function ServiceDeskBoard() {
     return rows.filter((r) => !r.roomId || assignedRoomIds.has(r.roomId));
   }, [rows, isHousekeeping, canManage, assignedRoomIds]);
 
+  const breachedCount = useMemo(
+    () =>
+      scopedRows.filter(
+        (r) => r.bucket !== "completed" && formatSlaCountdown(r.slaDueAt, now)?.tone === "breached",
+      ).length,
+    [scopedRows, now],
+  );
+
+  useEffect(() => {
+    if (isLoading) return;
+    const currentIds = new Set(scopedRows.map((r) => r.id));
+    const currentBreached = new Set(
+      scopedRows
+        .filter((r) => r.bucket !== "completed" && formatSlaCountdown(r.slaDueAt, now)?.tone === "breached")
+        .map((r) => r.id),
+    );
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      seenIdsRef.current = currentIds;
+      seenBreachedRef.current = currentBreached;
+      return;
+    }
+    let hasNewTicket = false;
+    for (const r of scopedRows) {
+      if (r.bucket !== "completed" && !seenIdsRef.current.has(r.id)) {
+        hasNewTicket = true;
+        break;
+      }
+    }
+    let hasNewBreach = false;
+    for (const bid of currentBreached) {
+      if (!seenBreachedRef.current.has(bid)) {
+        hasNewBreach = true;
+        break;
+      }
+    }
+    seenIdsRef.current = currentIds;
+    seenBreachedRef.current = currentBreached;
+    if (soundEnabled) {
+      if (hasNewTicket) playServiceDeskChime("new_ticket");
+      else if (hasNewBreach) playServiceDeskChime("sla_breach");
+    }
+  }, [scopedRows, isLoading, now, soundEnabled]);
+
   const filtered = useMemo(() => {
     return scopedRows.filter((r) => {
       const sla = r.bucket !== "completed" ? formatSlaCountdown(r.slaDueAt, now) : null;
@@ -308,17 +363,42 @@ function ServiceDeskBoard() {
                 ["completed", "Completed"],
               ] as const
             ).map(([k, label]) => (
-              <Button
+                <Button
                 key={k}
                 size="sm"
                 variant={tab === k ? "default" : "outline"}
                 onClick={() => setTab(k)}
+                className="gap-1.5"
               >
                 {label}
+                {k === "breached" && breachedCount > 0 && (
+                  <span className="inline-flex items-center justify-center rounded-full bg-destructive text-destructive-foreground px-1.5 py-0 text-[10px] font-semibold animate-pulse">
+                    {breachedCount}
+                  </span>
+                )}
               </Button>
             ))}
           </div>
           <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                const next = !soundEnabled;
+                setSoundEnabled(next);
+                setServiceDeskSoundEnabled(next);
+                if (next) playServiceDeskChime("new_ticket");
+              }}
+              className="gap-1.5"
+              aria-label={soundEnabled ? "Mute Service Desk chimes" : "Enable Service Desk chimes"}
+            >
+              {soundEnabled ? (
+                <Volume2 className="h-3.5 w-3.5 text-gold" />
+              ) : (
+                <VolumeX className="h-3.5 w-3.5 text-muted-foreground" />
+              )}
+              Sound: {soundEnabled ? "ON" : "OFF"}
+            </Button>
             <Button
               size="sm"
               variant="outline"
@@ -385,7 +465,7 @@ function ServiceDeskBoard() {
                           className={cn(
                             "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
                             sla.tone === "breached"
-                              ? "bg-destructive/15 text-destructive"
+                              ? "bg-destructive/15 text-destructive animate-pulse"
                               : sla.tone === "warn"
                                 ? "bg-amber-500/15 text-amber-400"
                                 : "bg-emerald-500/15 text-emerald-400",

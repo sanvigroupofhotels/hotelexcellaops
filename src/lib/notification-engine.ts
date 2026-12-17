@@ -29,6 +29,7 @@ export type NotificationEventType =
   | "food_order_ready"
   | "food_order_cancelled"
   | "menu_price_changed"
+  | "service_request_created"
   | "test";
 
 export type NotificationPriority = "low" | "normal" | "high" | "urgent";
@@ -108,6 +109,55 @@ export async function emitNotification(event: NotificationEvent): Promise<void> 
 }
 
 // ─── Convenience builders (one per event type) ────────────────────────────
+
+export function buildServiceRequestNotificationPayload(opts: {
+  id: string | null;
+  roomNumber: string;
+  label: string;
+  quantity?: number;
+  department: "Housekeeping" | "Maintenance";
+  slaMinutes: number;
+  slaDueAt?: string | null;
+  requestSource: string;
+  serviceTable: "hk_restock_requests" | "housekeeping_tasks" | "complaints";
+  propertyId: string;
+}): NotificationEvent {
+  const qty = Math.max(1, Math.round(opts.quantity ?? 1));
+  const qtyPrefix = qty > 1 ? `${qty} × ` : "";
+  const deepLink = opts.id
+    ? `/operations/service-desk?requestId=${encodeURIComponent(opts.id)}`
+    : "/operations/service-desk";
+
+  return {
+    type: opts.serviceTable === "complaints" ? "complaint_created" : "service_request_created",
+    title: `Room ${opts.roomNumber}: ${qtyPrefix}${opts.label}`,
+    body: `New ${opts.department} request · ${opts.slaMinutes}m SLA (${opts.requestSource})`,
+    entity_type: "service_request",
+    entity_id: opts.id,
+    entity_reference: `Room ${opts.roomNumber}`,
+    priority: "high",
+    audience_role: opts.department === "Housekeeping" ? "housekeeping" : "operations",
+    user_id: null,
+    propertyId: opts.propertyId,
+    metadata: {
+      property_id: opts.propertyId,
+      room_number: opts.roomNumber,
+      service_request_id: opts.id,
+      table: opts.serviceTable,
+      deep_link: deepLink,
+      url: deepLink,
+      sla_minutes: opts.slaMinutes,
+      sla_due_at: opts.slaDueAt ?? null,
+      request_source: opts.requestSource,
+    },
+  };
+}
+
+export function emitServiceRequestCreated(
+  opts: Parameters<typeof buildServiceRequestNotificationPayload>[0],
+) {
+  return emitNotification(buildServiceRequestNotificationPayload(opts));
+}
 
 export function emitBookingCreated(b: {
   id: string;

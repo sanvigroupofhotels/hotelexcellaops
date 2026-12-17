@@ -54,10 +54,12 @@ export function resolveNotificationRoute(n: NotificationLike): string {
     return "/kitchen";
   }
   if (
+    n.entity_type === "service_request" ||
     n.entity_type === "service_desk" ||
     n.entity_type === "housekeeping_request" ||
     NULLISH(m.service_request_id)
   ) {
+    if (NULLISH(m.deep_link) && m.deep_link.startsWith("/")) return m.deep_link;
     const reqId = m.service_request_id || n.entity_id;
     return NULLISH(reqId)
       ? `/operations/service-desk?requestId=${encodeURIComponent(reqId)}`
