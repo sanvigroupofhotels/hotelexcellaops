@@ -37,6 +37,7 @@ type PortalLookupMatch = {
 
 export const Route = createFileRoute("/portal/")({
   validateSearch: (search: Record<string, unknown>) => ({
+    roomToken: typeof search.roomToken === "string" ? search.roomToken : undefined,
     room: typeof search.room === "string" ? search.room : undefined,
     property: typeof search.property === "string" ? search.property : undefined,
   }),
@@ -51,7 +52,7 @@ export const Route = createFileRoute("/portal/")({
 
 function PortalLanding() {
   const navigate = useNavigate();
-  const { room: qrRoomNumber } = Route.useSearch();
+  const { roomToken, room: legacyRoomParam } = Route.useSearch();
   const fn = useServerFn(getEngineConfig);
   const lookup = useServerFn(lookupPortalToken);
   const resolveRoom = useServerFn(resolveRoomPortalSession);
@@ -67,9 +68,9 @@ function PortalLanding() {
     staleTime: 5 * 60_000,
   });
   const roomSessionQuery = useQuery({
-    queryKey: ["portal-room-session", propertyId, qrRoomNumber],
-    queryFn: () => resolveRoom({ data: { propertyId, roomNumber: qrRoomNumber! } }),
-    enabled: Boolean(qrRoomNumber && !resolution.error),
+    queryKey: ["portal-room-session", roomToken],
+    queryFn: () => resolveRoom({ data: { roomToken: roomToken! } }),
+    enabled: Boolean(roomToken && !resolution.error),
     staleTime: 30_000,
   });
   useEffect(() => {
@@ -144,50 +145,61 @@ function PortalLanding() {
       </header>
 
       <main className="mx-auto max-w-2xl px-4 py-10 space-y-6">
-        {qrRoomNumber && (
+        {roomToken ? (
           <div className="space-y-4">
             {roomSessionQuery.isLoading ? (
               <Card className="p-6 flex items-center justify-center gap-2 text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin text-gold" /> Loading Room {qrRoomNumber} service desk…
+                <Loader2 className="h-4 w-4 animate-spin text-gold" /> Loading room service desk…
               </Card>
             ) : roomSessionQuery.data?.ok ? (
-              <>
-                {roomSessionQuery.data.occupied && roomSessionQuery.data.booking && (
-                  <Card className="p-4 border-gold/40 bg-gold-soft/20 flex flex-wrap items-center justify-between gap-3">
-                    <div className="text-xs">
-                      <div className="font-medium text-foreground">
-                        Welcome, {roomSessionQuery.data.booking.guest_name} · Room {roomSessionQuery.data.room.room_number}
-                      </div>
-                      <div className="text-muted-foreground">
-                        Stay Ref: {roomSessionQuery.data.booking.booking_reference}
-                      </div>
-                    </div>
-                    {roomSessionQuery.data.booking.portal_token && (
-                      <Button
-                        size="sm"
-                        className="gold-gradient text-charcoal"
-                        onClick={() => openToken(roomSessionQuery.data.booking!.portal_token!)}
-                      >
-                        Open Full Stay Portal
-                      </Button>
-                    )}
-                  </Card>
-                )}
-                <InRoomServiceDesk
-                  propertyId={roomSessionQuery.data.room.property_id}
-                  roomNumber={roomSessionQuery.data.room.room_number}
-                  roomType={roomSessionQuery.data.room.room_type}
-                  guideNotes={roomSessionQuery.data.room.guide_notes}
-                  token={roomSessionQuery.data.booking?.portal_token ?? undefined}
-                />
-              </>
+              <InRoomServiceDesk
+                propertyId={roomSessionQuery.data.room.property_id}
+                roomToken={roomToken}
+                roomNumber={roomSessionQuery.data.room.room_number}
+                roomType={roomSessionQuery.data.room.room_type}
+                guideNotes={roomSessionQuery.data.room.guide_notes}
+                receptionPhone={receptionPhone}
+              />
             ) : (
-              <Card className="p-4 text-sm text-destructive">
-                {(roomSessionQuery.data as any)?.error ?? `Room ${qrRoomNumber} not found.`}
+              <Card className="p-4 text-sm text-destructive space-y-2">
+                <div>{(roomSessionQuery.data as any)?.error ?? "Please ask Reception for the current room QR."}</div>
+                {receptionPhone && (
+                  <div className="text-xs text-muted-foreground">
+                    Reception:{" "}
+                    {receptionTel ? (
+                      <a href={receptionTel} className="underline text-gold">{receptionPhone}</a>
+                    ) : (
+                      receptionPhone
+                    )}
+                  </div>
+                )}
               </Card>
             )}
           </div>
-        )}
+        ) : legacyRoomParam ? (
+          <Card className="p-5 space-y-2 border-amber-500/40 bg-amber-500/10">
+            <div className="text-sm font-medium text-foreground">
+              Please ask Reception for the current room QR
+            </div>
+            <p className="text-xs text-muted-foreground">
+              For your privacy and security, room-number-only links are disabled. Please scan the latest QR code in your room or contact Reception.
+            </p>
+            {receptionPhone && (
+              <div className="flex flex-wrap gap-3 pt-1 text-xs">
+                {receptionTel && (
+                  <a href={receptionTel} className="inline-flex items-center gap-1 text-gold underline">
+                    <Phone className="h-3.5 w-3.5" /> Call Reception ({receptionPhone})
+                  </a>
+                )}
+                {receptionWa && (
+                  <a href={receptionWa} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-gold underline">
+                    <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Reception
+                  </a>
+                )}
+              </div>
+            )}
+          </Card>
+        ) : null}
         <div>
           <h1 className="font-display text-3xl">Welcome to {name}</h1>
           <p className="mt-2 text-sm text-muted-foreground">

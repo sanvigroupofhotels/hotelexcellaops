@@ -64,6 +64,7 @@ const inventoryChildren = [
 ] as const;
 
 const housekeepingChildren = [
+  { to: "/operations/service-desk",      label: "Service Desk",          icon: ListChecks },
   { to: "/housekeeping",                 label: "Today's Tasks",         icon: ListChecks },
   { to: "/housekeeping/assignments",    label: "Room Assignments",     icon: UsersRound, adminOnly: true },
   // v1.1 UAT-006 — direct entry to HK work history from the operational menu.

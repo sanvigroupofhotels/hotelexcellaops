@@ -1,0 +1,423 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  RefreshCw,
+  Sparkles,
+  Wrench,
+} from "lucide-react";
+import { Topbar } from "@/components/topbar";
+import { Button } from "@/components/ui/button";
+import { supabase } from "@/integrations/supabase/client";
+import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { useUserRole } from "@/hooks/use-role";
+import { useAuth } from "@/lib/auth";
+import { listRooms } from "@/lib/rooms-api";
+import { formatSlaCountdown } from "@/lib/guest-service-desk";
+import { StaffVoiceIntakeButton } from "@/components/service-desk/staff-voice-intake";
+import { cn } from "@/lib/utils";
+
+export const Route = createFileRoute("/_authenticated/operations/service-desk")({
+  validateSearch: (search: Record<string, unknown>) => ({
+    requestId: typeof search.requestId === "string" ? search.requestId : undefined,
+  }),
+  component: ServiceDeskBoard,
+  head: () => ({
+    meta: [{ title: "Service Desk — Hotel Excella Operations" }],
+  }),
+});
+
+type FilterTab = "open" | "in_progress" | "breached" | "completed";
+
+interface ServiceBoardRow {
+  id: string;
+  table: "hk_restock_requests" | "housekeeping_tasks" | "complaints";
+  roomId: string | null;
+  roomNumber: string;
+  title: string;
+  department: "Housekeeping" | "Maintenance";
+  sourceLabel: string;
+  rawStatus: string;
+  bucket: "open" | "in_progress" | "completed";
+  createdAt: string;
+  slaDueAt: string | null;
+  assignee: string | null;
+}
+
+function sourceDisplay(rawSource?: string | null, textHint?: string | null): string {
+  const s = (rawSource ?? "").toLowerCase();
+  const h = (textHint ?? "").toLowerCase();
+  if (s === "guest_voice" || h.includes("guest voice")) return "Guest Voice";
+  if (s === "guest_chat" || h.includes("guest chat")) return "Guest Chat";
+  if (s === "guest_qr" || h.includes("guest qr") || h.includes("room ") && h.includes("qr")) return "Guest QR";
+  if (s === "staff_voice" || h.includes("staff voice")) return "Staff Voice";
+  if (s === "portal") return "Portal";
+  return "Staff";
+}
+
+function ServiceDeskBoard() {
+  const qc = useQueryClient();
+  const { requestId: highlightId } = Route.useSearch();
+  const activePropertyId = useActivePropertyId();
+  const { isAllPropertiesMode } = useProperty();
+  const { isKitchen, isHousekeeping, canManage } = useUserRole();
+  const { user } = useAuth();
+
+  const [tab, setTab] = useState<FilterTab>("open");
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(new Date()), 15_000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const propFilter = isAllPropertiesMode ? undefined : activePropertyId;
+
+  const { data: rooms = [] } = useQuery({
+    queryKey: ["service-desk", "rooms", propFilter ?? "all"],
+    queryFn: () => listRooms(false, propFilter),
+  });
+
+  const { data: assignedRoomIds } = useQuery({
+    queryKey: ["service-desk", "hk-assignments", user?.id, activePropertyId],
+    enabled: isHousekeeping && !canManage && Boolean(user?.id),
+    queryFn: async () => {
+      const todayYmd = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
+      const { data } = await supabase
+        .from("hk_room_assignments" as any)
+        .select("room_id")
+        .eq("staff_user_id", user!.id)
+        .eq("business_date", todayYmd);
+      return new Set(((data ?? []) as any[]).map((r) => String(r.room_id)));
+    },
+  });
+
+  const { data: rows = [], isLoading, refetch, isFetching } = useQuery({
+    queryKey: ["service-desk", "board", propFilter ?? "all"],
+    refetchInterval: 20_000,
+    queryFn: async (): Promise<ServiceBoardRow[]> => {
+      const roomById = new Map(rooms.map((r) => [r.id, r]));
+
+      let qRestock = supabase
+        .from("hk_restock_requests" as any)
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (propFilter) qRestock = qRestock.eq("property_id", propFilter);
+
+      let qTasks = supabase
+        .from("housekeeping_tasks" as any)
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(100);
+
+      let qComplaints = supabase
+        .from("complaints" as any)
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(100);
+      if (propFilter) qComplaints = qComplaints.eq("property_id", propFilter);
+
+      const [r1, r2, r3] = await Promise.all([qRestock, qTasks, qComplaints]);
+      const out: ServiceBoardRow[] = [];
+
+      for (const x of (r1.data ?? []) as any[]) {
+        const rm = x.room_id ? roomById.get(x.room_id) : null;
+        if (propFilter && x.property_id !== propFilter) continue;
+        const st = String(x.status ?? "pending");
+        const bucket: ServiceBoardRow["bucket"] =
+          st === "fulfilled" || st === "cancelled" ? "completed" : "open";
+        out.push({
+          id: x.id,
+          table: "hk_restock_requests",
+          roomId: x.room_id ?? null,
+          roomNumber: rm?.room_number ?? "—",
+          title: `${Number(x.quantity) > 1 ? `${x.quantity} × ` : ""}${x.item_name}`,
+          department: "Housekeeping",
+          sourceLabel: sourceDisplay(x.request_source, x.notes),
+          rawStatus: st,
+          bucket,
+          createdAt: x.created_at,
+          slaDueAt: x.sla_due_at ?? null,
+          assignee: x.fulfilled_by_name ?? null,
+        });
+      }
+
+      for (const x of (r2.data ?? []) as any[]) {
+        const rm = x.room_id ? roomById.get(x.room_id) : null;
+        if (propFilter && !rm) continue;
+        const src = sourceDisplay(x.request_source, x.remarks);
+        if (src === "Staff" && !x.sla_due_at) continue; // Keep Service Desk focused on service requests/tasks with SLA/guest/voice origin
+        const st = String(x.state ?? "open");
+        const bucket: ServiceBoardRow["bucket"] =
+          st === "done" || st === "skipped"
+            ? "completed"
+            : st === "in_progress"
+              ? "in_progress"
+              : "open";
+        out.push({
+          id: x.id,
+          table: "housekeeping_tasks",
+          roomId: x.room_id ?? null,
+          roomNumber: rm?.room_number ?? "—",
+          title: x.remarks || "Room Cleaning",
+          department: "Housekeeping",
+          sourceLabel: src,
+          rawStatus: st,
+          bucket,
+          createdAt: x.created_at,
+          slaDueAt: x.sla_due_at ?? null,
+          assignee: x.performed_by_name ?? null,
+        });
+      }
+
+      for (const x of (r3.data ?? []) as any[]) {
+        const st = String(x.status ?? "Open");
+        const low = st.toLowerCase();
+        const bucket: ServiceBoardRow["bucket"] =
+          low === "resolved" || low === "closed"
+            ? "completed"
+            : low === "in progress"
+              ? "in_progress"
+              : "open";
+        const desc = String(x.description ?? "");
+        const rmMatch = desc.match(/Room\s+([A-Za-z0-9-]+)/i);
+        out.push({
+          id: x.id,
+          table: "complaints",
+          roomId: null,
+          roomNumber: rmMatch?.[1] ?? "—",
+          title: `${x.category ?? "Issue"}: ${desc.slice(0, 80)}`,
+          department: "Maintenance",
+          sourceLabel: sourceDisplay(x.request_source, desc),
+          rawStatus: st,
+          bucket,
+          createdAt: x.created_at,
+          slaDueAt: x.sla_due_at ?? null,
+          assignee: x.assigned_to_name ?? null,
+        });
+      }
+
+      out.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+      return out;
+    },
+  });
+
+  useEffect(() => {
+    if (!highlightId || rows.length === 0) return;
+    const match = rows.find((r) => r.id === highlightId);
+    if (!match) return;
+    if (match.bucket === "completed") setTab("completed");
+    else if (match.bucket === "in_progress") setTab("in_progress");
+    else setTab("open");
+    window.setTimeout(() => {
+      document.querySelector(`[data-sd-id="${CSS.escape(highlightId)}"]`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }, 60);
+  }, [highlightId, rows]);
+
+  const updateMut = useMutation({
+    mutationFn: async (opts: { row: ServiceBoardRow; action: "start" | "complete" }) => {
+      const actor = (user?.user_metadata as any)?.display_name || user?.email || "Staff";
+      const nowIso = new Date().toISOString();
+      if (opts.row.table === "hk_restock_requests") {
+        const { error } = await supabase
+          .from("hk_restock_requests" as any)
+          .update({
+            status: opts.action === "complete" ? "fulfilled" : "pending",
+            fulfilled_by_name: opts.action === "complete" ? actor : null,
+            fulfilled_at: opts.action === "complete" ? nowIso : null,
+          } as any)
+          .eq("id", opts.row.id);
+        if (error) throw error;
+      } else if (opts.row.table === "housekeeping_tasks") {
+        const { error } = await supabase
+          .from("housekeeping_tasks" as any)
+          .update({
+            state: opts.action === "complete" ? "done" : "in_progress",
+            ...(opts.action === "start" ? { started_at: nowIso } : { finished_at: nowIso }),
+            performed_by_name: actor,
+          } as any)
+          .eq("id", opts.row.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase
+          .from("complaints" as any)
+          .update({
+            status: opts.action === "complete" ? "Resolved" : "In Progress",
+          } as any)
+          .eq("id", opts.row.id);
+        if (error) throw error;
+      }
+    },
+    onSuccess: () => {
+      toast.success("Service ticket updated");
+      qc.invalidateQueries({ queryKey: ["service-desk"] });
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not update ticket"),
+  });
+
+  if (isKitchen) {
+    return (
+      <div className="p-8 text-sm text-muted-foreground">
+        Service Desk is not available for third-party kitchen accounts.
+      </div>
+    );
+  }
+
+  const scopedRows = useMemo(() => {
+    if (!isHousekeeping || canManage || !assignedRoomIds || assignedRoomIds.size === 0) return rows;
+    return rows.filter((r) => !r.roomId || assignedRoomIds.has(r.roomId));
+  }, [rows, isHousekeeping, canManage, assignedRoomIds]);
+
+  const filtered = useMemo(() => {
+    return scopedRows.filter((r) => {
+      const sla = r.bucket !== "completed" ? formatSlaCountdown(r.slaDueAt, now) : null;
+      if (tab === "breached") return r.bucket !== "completed" && sla?.tone === "breached";
+      return r.bucket === tab;
+    });
+  }, [scopedRows, tab, now]);
+
+  return (
+    <div>
+      <Topbar title="Service Desk" subtitle="Live SLA queue across Housekeeping, Amenities & Maintenance" />
+      <div className="px-4 md:px-8 py-6 max-w-[1200px] space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                ["open", "Open"],
+                ["in_progress", "In Progress"],
+                ["breached", "Breached"],
+                ["completed", "Completed"],
+              ] as const
+            ).map(([k, label]) => (
+              <Button
+                key={k}
+                size="sm"
+                variant={tab === k ? "default" : "outline"}
+                onClick={() => setTab(k)}
+              >
+                {label}
+              </Button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <StaffVoiceIntakeButton />
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void refetch()}
+              disabled={isFetching}
+              className="gap-1.5"
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", isFetching && "animate-spin")} />
+              Refresh
+            </Button>
+          </div>
+        </div>
+
+        {isLoading ? (
+          <div className="p-12 flex justify-center">
+            <Loader2 className="h-6 w-6 animate-spin text-gold" />
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="luxe-card rounded-xl p-8 text-center text-sm text-muted-foreground">
+            No service requests in this view.
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {filtered.map((r) => {
+              const sla = r.bucket !== "completed" ? formatSlaCountdown(r.slaDueAt, now) : null;
+              const isHighlighted = highlightId === r.id;
+              return (
+                <div
+                  key={`${r.table}-${r.id}`}
+                  data-sd-id={r.id}
+                  className={cn(
+                    "luxe-card rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3",
+                    isHighlighted && "ring-2 ring-gold",
+                  )}
+                >
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-sm text-foreground">
+                        Room {r.roomNumber}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[10.5px] text-muted-foreground">
+                        {r.department === "Housekeeping" ? (
+                          <Sparkles className="h-3 w-3 text-gold" />
+                        ) : (
+                          <Wrench className="h-3 w-3 text-gold" />
+                        )}
+                        {r.department}
+                      </span>
+                      <span className="rounded-full bg-secondary px-2 py-0.5 text-[10.5px] text-muted-foreground">
+                        {r.sourceLabel}
+                      </span>
+                      {sla && (
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
+                            sla.tone === "breached"
+                              ? "bg-destructive/15 text-destructive"
+                              : sla.tone === "warn"
+                                ? "bg-amber-500/15 text-amber-400"
+                                : "bg-emerald-500/15 text-emerald-400",
+                          )}
+                        >
+                          {sla.tone === "breached" ? (
+                            <AlertTriangle className="h-3 w-3" />
+                          ) : (
+                            <Clock className="h-3 w-3" />
+                          )}
+                          {sla.label}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-sm text-foreground break-words">{r.title}</div>
+                    <div className="text-[11px] text-muted-foreground">
+                      Status: {r.rawStatus} · Created {new Date(r.createdAt).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
+                      {r.assignee ? ` · ${r.assignee}` : ""}
+                    </div>
+                  </div>
+
+                  {r.bucket !== "completed" && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {r.bucket === "open" && r.table !== "hk_restock_requests" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={updateMut.isPending}
+                          onClick={() => updateMut.mutate({ row: r, action: "start" })}
+                        >
+                          Start
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        disabled={updateMut.isPending}
+                        onClick={() => updateMut.mutate({ row: r, action: "complete" })}
+                        className="gold-gradient text-charcoal gap-1"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Complete
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

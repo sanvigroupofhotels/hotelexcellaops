@@ -53,6 +53,16 @@ export function resolveNotificationRoute(n: NotificationLike): string {
   if (n.entity_type === "food_kot") {
     return "/kitchen";
   }
+  if (
+    n.entity_type === "service_desk" ||
+    n.entity_type === "housekeeping_request" ||
+    NULLISH(m.service_request_id)
+  ) {
+    const reqId = m.service_request_id || n.entity_id;
+    return NULLISH(reqId)
+      ? `/operations/service-desk?requestId=${encodeURIComponent(reqId)}`
+      : "/operations/service-desk";
+  }
 
   // 1. Booking — direct entity OR metadata reference
   if (n.entity_type === "booking" && NULLISH(n.entity_id)) {

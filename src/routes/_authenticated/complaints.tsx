@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useState, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
+import { StaffVoiceIntakeButton } from "@/components/service-desk/staff-voice-intake";
 import {
   listComplaints, createComplaint, listComplaintCategories,
   createComplaintCategory, updateComplaintCategory,
@@ -108,6 +109,7 @@ function ComplaintsPage() {
               className="bg-transparent text-sm outline-none flex-1 placeholder:text-muted-foreground/60"
             />
           </div>
+          <StaffVoiceIntakeButton />
           <button onClick={() => setReportsOpen(true)} className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2.5 text-sm hover:border-gold/40">
             <BarChart3 className="h-4 w-4 text-gold" /> View Reports
           </button>

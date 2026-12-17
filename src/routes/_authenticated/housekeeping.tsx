@@ -28,6 +28,7 @@ import { cn } from "@/lib/utils";
 import { FloatingFaceKioskButton } from "@/components/floating-face-kiosk-button";
 import { LostAndFoundPanel, RestockRequestsPanel } from "@/components/housekeeping/hk-ops-panels";
 import { inspectHousekeepingTask, uploadHkPhoto } from "@/lib/hk-ops-api";
+import { StaffVoiceIntakeButton } from "@/components/service-desk/staff-voice-intake";
 import {
   enqueueOfflineTaskCompletion,
   flushOfflineTaskQueue,
@@ -249,26 +250,29 @@ function HousekeepingPage() {
             selectedId={workingAs?.id ?? null}
             onSelect={setSelectedId}
           />
-          <div className="mt-3 flex gap-1.5">
-            {([
-              { id: "tasks", label: "Tasks" },
-              { id: "lost-found", label: "Lost & Found" },
-              { id: "restock", label: "Restock" },
-            ] as const).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={cn(
-                  "px-3 py-1.5 rounded-full text-xs font-medium border transition",
-                  activeTab === tab.id
-                    ? "border-gold bg-gold-soft text-gold"
-                    : "border-border text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {tab.label}
-              </button>
-            ))}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex gap-1.5">
+              {([
+                { id: "tasks", label: "Tasks" },
+                { id: "lost-found", label: "Lost & Found" },
+                { id: "restock", label: "Restock" },
+              ] as const).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={cn(
+                    "px-3 py-1.5 rounded-full text-xs font-medium border transition",
+                    activeTab === tab.id
+                      ? "border-gold bg-gold-soft text-gold"
+                      : "border-border text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <StaffVoiceIntakeButton />
           </div>
           {activeTab === "tasks" && openAll.length > 4 && (
             <div className="mt-2 relative">
