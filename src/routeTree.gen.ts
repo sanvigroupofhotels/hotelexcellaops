@@ -84,11 +84,11 @@ import { Route as AuthenticatedNightAuditEodReportRouteImport } from './routes/_
 import { Route as AuthenticatedNightAuditHistoryRouteImport } from './routes/_authenticated/night-audit.history'
 import { Route as AuthenticatedOperationsIndexRouteImport } from './routes/_authenticated/operations.index'
 import { Route as AuthenticatedOperationsChargeCatalogRouteImport } from './routes/_authenticated/operations.charge-catalog'
+import { Route as AuthenticatedOperationsCopilotLogRouteImport } from './routes/_authenticated/operations.copilot-log'
 import { Route as AuthenticatedOperationsFoodOrdersRouteImport } from './routes/_authenticated/operations.food-orders'
 import { Route as AuthenticatedOperationsHkIssueTypesRouteImport } from './routes/_authenticated/operations.hk-issue-types'
 import { Route as AuthenticatedOperationsInventoryRouteImport } from './routes/_authenticated/operations.inventory'
 import { Route as AuthenticatedOperationsLinenTypesRouteImport } from './routes/_authenticated/operations.linen-types'
-import { Route as AuthenticatedOperationsCopilotLogRouteImport } from './routes/_authenticated/operations.copilot-log'
 import { Route as AuthenticatedOperationsServiceDeskRouteImport } from './routes/_authenticated/operations.service-desk'
 import { Route as AuthenticatedOperationsVendorsRouteImport } from './routes/_authenticated/operations.vendors'
 import { Route as AuthenticatedQuoteIdRouteImport } from './routes/_authenticated/quote.$id'
@@ -541,6 +541,12 @@ const AuthenticatedOperationsChargeCatalogRoute =
     path: '/charge-catalog',
     getParentRoute: () => AuthenticatedOperationsRoute,
   } as any)
+const AuthenticatedOperationsCopilotLogRoute =
+  AuthenticatedOperationsCopilotLogRouteImport.update({
+    id: '/copilot-log',
+    path: '/copilot-log',
+    getParentRoute: () => AuthenticatedOperationsRoute,
+  } as any)
 const AuthenticatedOperationsFoodOrdersRoute =
   AuthenticatedOperationsFoodOrdersRouteImport.update({
     id: '/food-orders',
@@ -563,12 +569,6 @@ const AuthenticatedOperationsLinenTypesRoute =
   AuthenticatedOperationsLinenTypesRouteImport.update({
     id: '/linen-types',
     path: '/linen-types',
-    getParentRoute: () => AuthenticatedOperationsRoute,
-  } as any)
-const AuthenticatedOperationsCopilotLogRoute =
-  AuthenticatedOperationsCopilotLogRouteImport.update({
-    id: '/copilot-log',
-    path: '/copilot-log',
     getParentRoute: () => AuthenticatedOperationsRoute,
   } as any)
 const AuthenticatedOperationsServiceDeskRoute =
@@ -951,11 +951,11 @@ export interface FileRoutesByFullPath {
   '/night-audit/eod-report': typeof AuthenticatedNightAuditEodReportRoute
   '/night-audit/history': typeof AuthenticatedNightAuditHistoryRoute
   '/operations/charge-catalog': typeof AuthenticatedOperationsChargeCatalogRoute
+  '/operations/copilot-log': typeof AuthenticatedOperationsCopilotLogRoute
   '/operations/food-orders': typeof AuthenticatedOperationsFoodOrdersRoute
   '/operations/hk-issue-types': typeof AuthenticatedOperationsHkIssueTypesRoute
   '/operations/inventory': typeof AuthenticatedOperationsInventoryRoute
   '/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
-  '/operations/copilot-log': typeof AuthenticatedOperationsCopilotLogRoute
   '/operations/service-desk': typeof AuthenticatedOperationsServiceDeskRoute
   '/operations/vendors': typeof AuthenticatedOperationsVendorsRoute
   '/quote/$id': typeof AuthenticatedQuoteIdRoute
@@ -1079,11 +1079,11 @@ export interface FileRoutesByTo {
   '/night-audit/eod-report': typeof AuthenticatedNightAuditEodReportRoute
   '/night-audit/history': typeof AuthenticatedNightAuditHistoryRoute
   '/operations/charge-catalog': typeof AuthenticatedOperationsChargeCatalogRoute
+  '/operations/copilot-log': typeof AuthenticatedOperationsCopilotLogRoute
   '/operations/food-orders': typeof AuthenticatedOperationsFoodOrdersRoute
   '/operations/hk-issue-types': typeof AuthenticatedOperationsHkIssueTypesRoute
   '/operations/inventory': typeof AuthenticatedOperationsInventoryRoute
   '/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
-  '/operations/copilot-log': typeof AuthenticatedOperationsCopilotLogRoute
   '/operations/service-desk': typeof AuthenticatedOperationsServiceDeskRoute
   '/operations/vendors': typeof AuthenticatedOperationsVendorsRoute
   '/quote/$id': typeof AuthenticatedQuoteIdRoute
@@ -1214,11 +1214,11 @@ export interface FileRoutesById {
   '/_authenticated/night-audit/eod-report': typeof AuthenticatedNightAuditEodReportRoute
   '/_authenticated/night-audit/history': typeof AuthenticatedNightAuditHistoryRoute
   '/_authenticated/operations/charge-catalog': typeof AuthenticatedOperationsChargeCatalogRoute
+  '/_authenticated/operations/copilot-log': typeof AuthenticatedOperationsCopilotLogRoute
   '/_authenticated/operations/food-orders': typeof AuthenticatedOperationsFoodOrdersRoute
   '/_authenticated/operations/hk-issue-types': typeof AuthenticatedOperationsHkIssueTypesRoute
   '/_authenticated/operations/inventory': typeof AuthenticatedOperationsInventoryRoute
   '/_authenticated/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
-  '/_authenticated/operations/copilot-log': typeof AuthenticatedOperationsCopilotLogRoute
   '/_authenticated/operations/service-desk': typeof AuthenticatedOperationsServiceDeskRoute
   '/_authenticated/operations/vendors': typeof AuthenticatedOperationsVendorsRoute
   '/_authenticated/quote/$id': typeof AuthenticatedQuoteIdRoute
@@ -1349,11 +1349,11 @@ export interface FileRouteTypes {
     | '/night-audit/eod-report'
     | '/night-audit/history'
     | '/operations/charge-catalog'
+    | '/operations/copilot-log'
     | '/operations/food-orders'
     | '/operations/hk-issue-types'
     | '/operations/inventory'
     | '/operations/linen-types'
-    | '/operations/copilot-log'
     | '/operations/service-desk'
     | '/operations/vendors'
     | '/quote/$id'
@@ -1477,11 +1477,11 @@ export interface FileRouteTypes {
     | '/night-audit/eod-report'
     | '/night-audit/history'
     | '/operations/charge-catalog'
+    | '/operations/copilot-log'
     | '/operations/food-orders'
     | '/operations/hk-issue-types'
     | '/operations/inventory'
     | '/operations/linen-types'
-    | '/operations/copilot-log'
     | '/operations/service-desk'
     | '/operations/vendors'
     | '/quote/$id'
@@ -1611,6 +1611,7 @@ export interface FileRouteTypes {
     | '/_authenticated/night-audit/eod-report'
     | '/_authenticated/night-audit/history'
     | '/_authenticated/operations/charge-catalog'
+    | '/_authenticated/operations/copilot-log'
     | '/_authenticated/operations/food-orders'
     | '/_authenticated/operations/hk-issue-types'
     | '/_authenticated/operations/inventory'
@@ -2229,6 +2230,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedOperationsChargeCatalogRouteImport
       parentRoute: typeof AuthenticatedOperationsRoute
     }
+    '/_authenticated/operations/copilot-log': {
+      id: '/_authenticated/operations/copilot-log'
+      path: '/copilot-log'
+      fullPath: '/operations/copilot-log'
+      preLoaderRoute: typeof AuthenticatedOperationsCopilotLogRouteImport
+      parentRoute: typeof AuthenticatedOperationsRoute
+    }
     '/_authenticated/operations/food-orders': {
       id: '/_authenticated/operations/food-orders'
       path: '/food-orders'
@@ -2255,13 +2263,6 @@ declare module '@tanstack/react-router' {
       path: '/linen-types'
       fullPath: '/operations/linen-types'
       preLoaderRoute: typeof AuthenticatedOperationsLinenTypesRouteImport
-      parentRoute: typeof AuthenticatedOperationsRoute
-    }
-    '/_authenticated/operations/copilot-log': {
-      id: '/_authenticated/operations/copilot-log'
-      path: '/copilot-log'
-      fullPath: '/operations/copilot-log'
-      preLoaderRoute: typeof AuthenticatedOperationsCopilotLogRouteImport
       parentRoute: typeof AuthenticatedOperationsRoute
     }
     '/_authenticated/operations/service-desk': {
@@ -2670,11 +2671,11 @@ const AuthenticatedNightAuditRouteWithChildren =
 
 interface AuthenticatedOperationsRouteChildren {
   AuthenticatedOperationsChargeCatalogRoute: typeof AuthenticatedOperationsChargeCatalogRoute
+  AuthenticatedOperationsCopilotLogRoute: typeof AuthenticatedOperationsCopilotLogRoute
   AuthenticatedOperationsFoodOrdersRoute: typeof AuthenticatedOperationsFoodOrdersRoute
   AuthenticatedOperationsHkIssueTypesRoute: typeof AuthenticatedOperationsHkIssueTypesRoute
   AuthenticatedOperationsInventoryRoute: typeof AuthenticatedOperationsInventoryRoute
   AuthenticatedOperationsLinenTypesRoute: typeof AuthenticatedOperationsLinenTypesRoute
-  AuthenticatedOperationsCopilotLogRoute: typeof AuthenticatedOperationsCopilotLogRoute
   AuthenticatedOperationsServiceDeskRoute: typeof AuthenticatedOperationsServiceDeskRoute
   AuthenticatedOperationsVendorsRoute: typeof AuthenticatedOperationsVendorsRoute
   AuthenticatedOperationsIndexRoute: typeof AuthenticatedOperationsIndexRoute
@@ -2684,6 +2685,8 @@ const AuthenticatedOperationsRouteChildren: AuthenticatedOperationsRouteChildren
   {
     AuthenticatedOperationsChargeCatalogRoute:
       AuthenticatedOperationsChargeCatalogRoute,
+    AuthenticatedOperationsCopilotLogRoute:
+      AuthenticatedOperationsCopilotLogRoute,
     AuthenticatedOperationsFoodOrdersRoute:
       AuthenticatedOperationsFoodOrdersRoute,
     AuthenticatedOperationsHkIssueTypesRoute:
@@ -2692,8 +2695,6 @@ const AuthenticatedOperationsRouteChildren: AuthenticatedOperationsRouteChildren
       AuthenticatedOperationsInventoryRoute,
     AuthenticatedOperationsLinenTypesRoute:
       AuthenticatedOperationsLinenTypesRoute,
-    AuthenticatedOperationsCopilotLogRoute:
-      AuthenticatedOperationsCopilotLogRoute,
     AuthenticatedOperationsServiceDeskRoute:
       AuthenticatedOperationsServiceDeskRoute,
     AuthenticatedOperationsVendorsRoute: AuthenticatedOperationsVendorsRoute,
