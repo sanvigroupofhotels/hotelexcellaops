@@ -223,13 +223,13 @@ function PortalLanding() {
             <Search className="h-5 w-5 text-gold" /> Find my booking
           </p>
           <p className="text-xs text-muted-foreground mt-1">
-            Use your portal link, token, booking reference, or mobile number.
+            Enter your 10-digit mobile number, guest name, or booking reference to access your stay.
           </p>
           <form onSubmit={findBooking} className="mt-3 grid grid-cols-1 gap-2">
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Portal link, token, booking ref, or mobile"
+              placeholder="Mobile number, guest name, or booking reference"
               autoComplete="off"
             />
             <Button

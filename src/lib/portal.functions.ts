@@ -202,6 +202,36 @@ export const lookupPortalToken = createServerFn({ method: "POST" })
       return { token: null, matches: withTokens };
     }
 
+    // 2. Case-insensitive guest name against active stays
+    const nameQuery = raw.replace(/[%_]/g, "").trim();
+    if (nameQuery.length >= 2) {
+      const { data: nameRows, error: nameErr } = await supabaseAdmin
+        .from("bookings")
+        .select("id, booking_reference, guest_name, phone, check_in, check_out, room_details, guests, amount, status, created_at")
+        .in("status", activeStatuses)
+        .ilike("guest_name", `%${nameQuery}%`)
+        .order("check_in", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(10);
+      if (nameErr) throw nameErr;
+      if (nameRows && nameRows.length > 0) {
+        const withTokens = await Promise.all(nameRows.map(async (b: any) => ({
+          token: await ensurePortalToken(supabaseAdmin, b.id),
+          reference: b.booking_reference,
+          guestName: b.guest_name,
+          checkIn: b.check_in,
+          checkOut: b.check_out,
+          roomType: b.room_details ?? "",
+          guests: Number(b.guests ?? 0),
+          amount: Number(b.amount ?? 0),
+          status: b.status,
+        })));
+        if (withTokens.length === 1) return { token: withTokens[0].token, matches: [] };
+        return { token: null, matches: withTokens };
+      }
+    }
+
+    // 3. Exact booking reference (case-insensitive) against active stays
     const refTrim = raw.toUpperCase();
     const { data: b, error } = await supabaseAdmin
       .from("bookings")

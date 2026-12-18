@@ -41,7 +41,7 @@ export interface GuestServiceCatalogItem {
   target: GuestServiceTarget;
   category: string;
   slaMinutes: number;
-  department: "Housekeeping" | "Maintenance";
+  department: "Housekeeping" | "Maintenance" | "Front Desk";
 }
 
 export const GUEST_SERVICE_CATALOG: readonly GuestServiceCatalogItem[] = [
@@ -78,6 +78,24 @@ export const GUEST_SERVICE_CATALOG: readonly GuestServiceCatalogItem[] = [
     description: "Refresh room & linen service",
     target: "hk_cleaning",
     category: "Cleaning",
+    slaMinutes: 30,
+    department: "Housekeeping",
+  },
+  {
+    key: "bellboy_luggage",
+    label: "Bellboy / Luggage Assistance",
+    description: "Help carrying bags to or from your room",
+    target: "hk_restock",
+    category: "Bellboy",
+    slaMinutes: 15,
+    department: "Housekeeping",
+  },
+  {
+    key: "laundry_collection",
+    label: "Laundry / Ironing Collection",
+    description: "Pick up clothes for washing or pressing",
+    target: "hk_restock",
+    category: "Laundry",
     slaMinutes: 30,
     department: "Housekeeping",
   },
@@ -124,7 +142,25 @@ export const GUEST_SERVICE_CATALOG: readonly GuestServiceCatalogItem[] = [
     target: "complaint",
     category: "Service Recovery",
     slaMinutes: 15,
-    department: "Maintenance",
+    department: "Front Desk",
+  },
+  {
+    key: "ready_to_checkout",
+    label: "Ready to Check Out",
+    description: "Notify front desk & housekeeping for room inspection and folio",
+    target: "complaint",
+    category: "Checkout",
+    slaMinutes: 15,
+    department: "Front Desk",
+  },
+  {
+    key: "late_checkout_request",
+    label: "Late Check-out Request",
+    description: "Request extended stay past standard checkout time",
+    target: "complaint",
+    category: "Late Check-out",
+    slaMinutes: 15,
+    department: "Front Desk",
   },
 ];
 

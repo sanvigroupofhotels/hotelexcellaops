@@ -13,6 +13,7 @@ export type ConciergeIntent =
   | "service_request"
   | "room_guide_question"
   | "status_query"
+  | "food_menu"
   | "human_handoff"
   | "unknown";
 
@@ -100,6 +101,18 @@ export function fallbackParseGuestIntent(
     };
   }
 
+  if (/\b(food|menu|eat|order food|breakfast|lunch|dinner|tea|coffee|snacks|biryani|tiffin|bhojanam|khana|chai|nashta)\b|కాఫీ|టీ|టిఫిన్|భోజనం|खाना|चाय|कॉफी|नाश्ता|मेन्यू/i.test(text)) {
+    return {
+      intent: "food_menu",
+      itemKey: null,
+      quantity: 1,
+      note: null,
+      detectedLang,
+      confidence: 0.92,
+      reply: "You can browse our live kitchen menu and order directly to your room using the menu button below.",
+    };
+  }
+
   if (/\b(reception|front desk|human|manager|call me|callback|talk to someone)\b|రిసెప్షన్|रिसेप्शन/.test(q)) {
     return {
       intent: "human_handoff",
@@ -125,7 +138,8 @@ export function fallbackParseGuestIntent(
   }
 
   if (
-    /\b(password|how to|instructions|timing|check\s*-?out|wifi password)\b|పాస్.?వర్డ్|पासवर्ड/.test(q) ||
+    (/\b(password|how to|instructions|timing|check\s*-?out|wifi password)\b|పాస్.?వర్డ్|पासवर्ड/.test(q) &&
+      !/\b(late\s*check\s*-?out|ready\s*to\s*check\s*-?out|checking\s*out|vacating|extend\s*stay|extra\s*hours)\b/.test(q)) ||
     (/\b(wifi|wi-fi)\b/.test(q) && !/\b(not working|issue|slow|broken|problem|help|down)\b/.test(q))
   ) {
     return {
@@ -157,6 +171,10 @@ export function fallbackParseGuestIntent(
     [/\b(towel|towels|tauliya|napkin)\b|టవల్|तौलिया/i, "extra_towels"],
     [/\b(dental|toothbrush|toothpaste|soap|shampoo|toiletries|kit)\b/i, "dental_kit"],
     [/\b(clean|cleaning|housekeeping|sweep|mop|safai)\b|सफाई|శుభ్రం/i, "room_cleaning"],
+    [/\b(luggage|bag|bags|bellboy|porter|saman|saaman)\b|లగేజ్|సామాను|सामान/i, "bellboy_luggage"],
+    [/\b(laundry|iron|ironing|press|wash|clothes|kapde)\b|బట్టలు|లాండ్రీ|कपड़े|इस्त्री/i, "laundry_collection"],
+    [/\b(late\s*check\s*-?out|extend\s*stay|extra\s*hours|stay\s*longer)\b/i, "late_checkout_request"],
+    [/\b(ready\s*to\s*check\s*-?out|checking\s*out|vacating)\b/i, "ready_to_checkout"],
     [/\b(ac|a\/c|air\s*cond|cooling|thanda)\b|ఏసీ|एसी/i, "ac_issue"],
     [/\b(tv|remote|hdmi|wifi|wi-fi|internet|network)\b|టీవీ|टीवी/i, "tv_wifi"],
     [/\b(geyser|hot water|plumbing|tap|leak|flush|drain|garam pani)\b|గీజర్|गीजर/i, "plumbing_geyser"],
@@ -201,6 +219,7 @@ export function parseConciergeAiJson(
     "service_request",
     "room_guide_question",
     "status_query",
+    "food_menu",
     "human_handoff",
     "unknown",
   ];
@@ -306,10 +325,10 @@ export const guestConciergeTurn = createServerFn({ method: "POST" })
         const sysPrompt = [
           `You are the polite Hotel Excella in-room concierge for Room ${roomNumber}.`,
           `Understand English, Telugu, Hindi, Hinglish, and Tenglish.`,
-          `Allowed intents: service_request | room_guide_question | status_query | human_handoff | unknown.`,
+          `Allowed intents: service_request | room_guide_question | status_query | food_menu | human_handoff | unknown.`,
           `Valid itemKey values ONLY: ${catalogDesc}.`,
           `Room guide JSON (ONLY source of truth for room info; never invent details): ${JSON.stringify(guide)}.`,
-          `Never promise booking changes, folio charges, payments, or food orders.`,
+          `Use food_menu when the guest asks for food, menu, drinks, tea, coffee, breakfast, lunch, or dinner. Never promise booking changes, folio charges, or payments.`,
           `Return ONLY JSON: {"intent": string, "itemKey": string|null, "quantity": number, "note": string|null, "detectedLang": "en-IN"|"te-IN"|"hi-IN", "confidence": number, "reply": string}.`,
         ].join("\n");
 
@@ -445,7 +464,19 @@ export const guestConciergeTurn = createServerFn({ method: "POST" })
       }
     }
 
-    return { ...parsed, statuses: [], pendingConfirmation: null };
+    if (parsed.intent === "food_menu") {
+      return {
+        ...parsed,
+        reply:
+          parsed.reply ||
+          `You can browse our live kitchen menu and order directly to Room ${roomNumber} using the menu button below.`,
+        statuses: [],
+        pendingConfirmation: null,
+        foodMenuUrl: `/order-food?property=${encodeURIComponent(propertyId)}&room=${encodeURIComponent(roomNumber)}&source=room_qr`,
+      };
+    }
+
+    return { ...parsed, statuses: [], pendingConfirmation: null, foodMenuUrl: null };
   });
 
 // ---------------------------------------------------------------------------
@@ -458,7 +489,7 @@ export interface StaffVoicePreviewItem {
   itemKey: string;
   label: string;
   quantity: number;
-  department: "Housekeeping" | "Maintenance";
+  department: "Housekeeping" | "Maintenance" | "Front Desk";
   target: "hk_restock" | "hk_cleaning" | "complaint";
   slaMinutes: number;
   notes: string;
