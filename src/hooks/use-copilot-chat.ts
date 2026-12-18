@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { copilotParse, type CopilotDraft, type CopilotActive, type CopilotUpdate, type CopilotOp } from "@/lib/copilot.functions";
+import { copilotParse, markCopilotInteractionBookingRef, type CopilotDraft, type CopilotActive, type CopilotUpdate, type CopilotOp } from "@/lib/copilot.functions";
 import {
   buildCancelPreview,
   buildCheckInPreview,
@@ -189,6 +189,8 @@ export function useCopilotChat() {
   const recRef = useRef<any>(null);
   const loaded = useRef(false);
   const parse = useServerFn(copilotParse);
+  const markBookingRef = useServerFn(markCopilotInteractionBookingRef);
+  const lastInteractionIdRef = useRef<string | null>(null);
   const extractOcrFn = useServerFn(extractPaymentDetails);
   const { user: authUser } = useAuth();
   const { modes: permittedPaymentModes } = usePaymentModes({ purpose: "collection" });
@@ -262,6 +264,7 @@ export function useCopilotChat() {
           room_categories: roomCategoryNames,
         },
       });
+      if (r?.interactionId) lastInteractionIdRef.current = String(r.interactionId);
       if (r.query) {
         const { answerCopilotQuery } = await import("@/lib/copilot-queries");
         const a = await answerCopilotQuery(r.query, concretePropertyId);
@@ -609,6 +612,11 @@ export function useCopilotChat() {
       permittedModes: permittedPaymentModes,
       extractOcr: ({ imageData }) => extractOcrFn({ data: { imageData } }) as any,
     });
+    if (b?.booking_reference && lastInteractionIdRef.current) {
+      const iid = lastInteractionIdRef.current;
+      lastInteractionIdRef.current = null;
+      void markBookingRef({ data: { interaction_id: iid, booking_reference: b.booking_reference } }).catch(() => {});
+    }
     let docAttachedNote = "";
     const idDoc = msg.preview.attachedIdDoc;
     if (idDoc?.imageData && b?.id) {

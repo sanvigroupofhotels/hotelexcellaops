@@ -487,6 +487,7 @@ export const copilotParse = createServerFn({ method: "POST" })
     property_name?: string;
     booking_prefix?: string;
     room_categories?: string[];
+    input_mode?: "voice" | "text";
   }) => {
     if (!Array.isArray(d?.turns)) throw new Error("turns required");
     const a = d.active && typeof d.active.id === "string" ? { id: d.active.id, label: String(d.active.label).slice(0, 200) } : null;
@@ -502,9 +503,10 @@ export const copilotParse = createServerFn({ method: "POST" })
       property_name: String(d.property_name || "Hotel Excella").slice(0, 120),
       booking_prefix: String(d.booking_prefix || "HEXB-").slice(0, 20),
       room_categories: roomCategories,
+      input_mode: (d.input_mode === "voice" ? "voice" : "text") as "voice" | "text",
     };
   })
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const key = process.env.LOVABLE_API_KEY;
     if (!key) throw new Error("AI not configured");
     const system = buildCopilotSystemPrompt(data);
@@ -582,11 +584,46 @@ export const copilotParse = createServerFn({ method: "POST" })
       if (d.doc_side) d.doc_side = String(d.doc_side).toLowerCase() === "back" ? "back" : "front";
       const str = (v: any, max = 80) => (v ? String(v).trim().slice(0, max) : null);
       const ymd = (v: any) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
-      const lastUserImage = [...data.turns].reverse().find((t) => t.role === "user" && t.image)?.image ?? null;
+      const lastUserTurn = [...data.turns].reverse().find((t) => t.role === "user");
+      const lastUserImage = lastUserTurn?.image ?? null;
+      const rawPrompt = (lastUserTurn?.text ?? "").trim() || (lastUserImage ? "[image]" : "");
+
+      const recordInteraction = async (extractedIntent: Record<string, unknown>): Promise<string | null> => {
+        try {
+          if (!rawPrompt) return null;
+          const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+          const [{ data: prof }, { data: roleRow }] = await Promise.all([
+            supabaseAdmin.from("profiles" as any).select("display_name, username").eq("user_id", context.userId).maybeSingle(),
+            supabaseAdmin.from("user_roles").select("role").eq("user_id", context.userId).limit(1).maybeSingle(),
+          ]);
+          const email = typeof (context.claims as any)?.email === "string" ? (context.claims as any).email : "";
+          const staffName = String((prof as any)?.display_name || (prof as any)?.username || email || "Staff");
+          const staffRole = String((roleRow as any)?.role || "staff");
+          const { data: ins, error: insErr } = await supabaseAdmin
+            .from("copilot_interactions" as any)
+            .insert({
+              property_id: data.property_id,
+              user_id: context.userId,
+              staff_name: staffName,
+              staff_role: staffRole,
+              input_mode: data.input_mode,
+              raw_prompt: rawPrompt.slice(0, 2000),
+              extracted_intent: extractedIntent,
+            } as any)
+            .select("id")
+            .single();
+          if (insErr) return null;
+          return (ins as any)?.id ?? null;
+        } catch {
+          return null;
+        }
+      };
 
       if (p.intent === "query" && p.query && ["vacancy", "occupant", "balance"].includes(p.query.kind)) {
         const q = p.query;
-        return { intent: "query" as const, reply: String(p.reply ?? ""), draft: data.draft, ready: false, update: null, query: { kind: q.kind as "vacancy" | "occupant" | "balance", room_type: str(q.room_type), room: str(q.room), target: str(q.target), date: ymd(q.date) } };
+        const queryObj = { kind: q.kind as "vacancy" | "occupant" | "balance", room_type: str(q.room_type), room: str(q.room), target: str(q.target), date: ymd(q.date) };
+        const interactionId = await recordInteraction({ intent: "query", query: queryObj });
+        return { intent: "query" as const, reply: String(p.reply ?? ""), draft: data.draft, ready: false, update: null, query: queryObj, interactionId };
       }
       const opKinds = [
         "check_in",
@@ -606,7 +643,8 @@ export const copilotParse = createServerFn({ method: "POST" })
       if (opKinds.includes(p.intent)) {
         const o = p.op ?? p[p.intent] ?? {};
         const op = parseCopilotOpFromModel(p.intent, o, lastUserImage);
-        return { intent: p.intent as CopilotOp["kind"], reply: String(p.reply ?? ""), draft: data.draft, ready: false, update: null, op };
+        const interactionId = await recordInteraction({ intent: p.intent, op });
+        return { intent: p.intent as CopilotOp["kind"], reply: String(p.reply ?? ""), draft: data.draft, ready: false, update: null, op, interactionId };
       }
       const intent: "create" | "update" | "chat" = p.intent === "update" ? "update" : p.intent === "chat" ? "chat" : "create";
       if (intent === "update") {
@@ -619,7 +657,8 @@ export const copilotParse = createServerFn({ method: "POST" })
           early_time: hm(u.early_time), late_time: hm(u.late_time),
           check_in: ymd(u.check_in), check_out: ymd(u.check_out),
         };
-        return { intent, reply: String(p.reply ?? ""), draft: data.draft, ready: false, update };
+        const interactionId = await recordInteraction({ intent, update });
+        return { intent, reply: String(p.reply ?? ""), draft: data.draft, ready: false, update, interactionId };
       }
       if (d.agreed_rate != null) d.agreed_rate = Number(d.agreed_rate) >= 0 ? Math.round(Number(d.agreed_rate)) : null;
       if (d.agreed_total != null) d.agreed_total = Number(d.agreed_total) >= 0 ? Math.round(Number(d.agreed_total)) : null;
@@ -632,8 +671,66 @@ export const copilotParse = createServerFn({ method: "POST" })
       const ready = intent === "create"
         && !!(d.guest_name && d.phone?.length === 10 && d.check_in && d.check_out && d.check_out >= d.check_in)
         && (hasValidLegs || d.agreed_total != null || d.agreed_rate != null);
-      return { intent, reply: String(p.reply ?? ""), draft: intent === "create" ? d : data.draft, ready, update: null as CopilotUpdate | null };
+      const interactionId = await recordInteraction({ intent, draft: intent === "create" ? d : data.draft, ready });
+      return { intent, reply: String(p.reply ?? ""), draft: intent === "create" ? d : data.draft, ready, update: null as CopilotUpdate | null, interactionId };
     } catch {
       return { reply: text || "Could you repeat that?", draft: data.draft, ready: false };
     }
+  });
+
+export const markCopilotInteractionBookingRef = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: { interaction_id: string; booking_reference: string }) => {
+    if (!d?.interaction_id || !d?.booking_reference) throw new Error("interaction_id and booking_reference required");
+    return {
+      interaction_id: String(d.interaction_id).trim(),
+      booking_reference: String(d.booking_reference).trim().slice(0, 80),
+    };
+  })
+  .handler(async ({ data, context }) => {
+    try {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      await supabaseAdmin
+        .from("copilot_interactions" as any)
+        .update({ resulting_booking_reference: data.booking_reference } as any)
+        .eq("id", data.interaction_id)
+        .eq("user_id", context.userId);
+    } catch {
+      // Non-blocking audit update
+    }
+    return { ok: true };
+  });
+
+export const listCopilotInteractions = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d?: { property_id?: string; limit?: number }) => ({
+    property_id: d?.property_id ? String(d.property_id).trim() : undefined,
+    limit: Math.min(500, Math.max(10, Number(d?.limit) || 200)),
+  }))
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const email = typeof (context.claims as any)?.email === "string" ? (context.claims as any).email.toLowerCase() : "";
+    const isSuper = email === "shobhan.india@gmail.com";
+    if (!isSuper) {
+      const { data: roleRows } = await supabaseAdmin
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", context.userId);
+      const roles = new Set(((roleRows ?? []) as any[]).map((r) => String(r.role)));
+      if (!roles.has("admin") && !roles.has("owner") && !roles.has("super_admin")) {
+        throw new Error("Forbidden: Admin or Super Admin access required");
+      }
+    }
+    let q = supabaseAdmin
+      .from("copilot_interactions" as any)
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(data.limit);
+    if (data.property_id) q = q.eq("property_id", data.property_id);
+    const { data: rows, error } = await q;
+    if (error) {
+      if ((error as any).code === "42P01") return [];
+      throw error;
+    }
+    return (rows ?? []) as any[];
   });

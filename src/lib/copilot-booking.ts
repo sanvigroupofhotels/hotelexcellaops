@@ -387,7 +387,7 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
     : [{
         check_in: baseCheckIn,
         check_out: baseCheckOut,
-        room_type: normalizeCopilotRoomType(d.room_type ?? cats?.[0] ?? "Oak Room", cats),
+        room_type: normalizeCopilotRoomType(d.room_type, cats),
         rooms: Math.max(1, d.rooms ?? 1),
         adults_per_room: null,
         extra_adults_per_room: d.extra_adults ?? null,

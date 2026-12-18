@@ -48,6 +48,9 @@ import { useUserRole } from "@/hooks/use-role";
 import { useAuth } from "@/lib/auth";
 import { isAuditSuperAdminEmail } from "@/lib/audit-admin-policy";
 import { softDeleteAuditEntryFn } from "@/lib/audit-admin.functions";
+import { isPaymentAuditFlagged } from "@/lib/payment-ocr-validation";
+import { clearPaymentAuditFlag } from "@/lib/payment-audit.functions";
+import { AlertTriangle as AuditAlertIcon, ShieldCheck as AuditShieldCheck, X as AuditModalClose } from "lucide-react";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyBranding } from "@/hooks/use-property-branding";
 import { BookingPropertyGuard, resolveBookingPropertyAccess } from "@/components/booking-property-guard";
@@ -2594,7 +2597,32 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
   const { user: payAuthUser } = useAuth();
   const isPayAuditSuperAdmin = isAuditSuperAdminEmail(payAuthUser?.email);
   const hidePaymentActivity = useServerFn(softDeleteAuditEntryFn);
+  const clearFlagFn = useServerFn(clearPaymentAuditFlag);
   const [hidingPayActId, setHidingPayActId] = useState<string | null>(null);
+  const [reviewPayment, setReviewPayment] = useState<any | null>(null);
+  const [reviewSignedUrl, setReviewSignedUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setReviewSignedUrl(null);
+    if (reviewPayment?.ocr_image_path) {
+      void signedAttachmentUrl(reviewPayment.ocr_image_path, 300).then((url) => {
+        if (!cancelled) setReviewSignedUrl(url);
+      });
+    }
+    return () => { cancelled = true; };
+  }, [reviewPayment]);
+
+  const clearAuditFlag = useMutation({
+    mutationFn: (paymentId: string) => clearFlagFn({ data: { paymentId } }),
+    onSuccess: () => {
+      toast.success("Audit flag approved and cleared");
+      setReviewPayment(null);
+      qc.invalidateQueries({ queryKey: ["booking-payments", bookingId] });
+      qc.invalidateQueries({ queryKey: ["unverified-payments-count"] });
+      qc.invalidateQueries({ queryKey: ["all-booking-payments"] });
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Failed to clear flag"),
+  });
   const { data: payments = [] } = useQuery({
     queryKey: ["booking-payments", bookingId],
     queryFn: () => listBookingPayments(bookingId),
@@ -2671,10 +2699,15 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
             <div key={p.id} className={cn("text-xs rounded-md border px-3 py-2 flex items-start justify-between gap-2",
               isRefund ? "border-destructive/40 bg-destructive/5" : "border-border bg-secondary/40")}>
               <div className="min-w-0">
-                <div className="font-medium tabular">
+                <div className="font-medium tabular flex flex-wrap items-center gap-1.5">
                   {isRefund && <span className="text-destructive mr-1">REFUND</span>}
                   <span className={isRefund ? "text-destructive" : ""}>{isRefund ? "−" : ""}₹{Number(p.amount).toLocaleString("en-IN")}</span>
                   <span className="text-muted-foreground"> · {p.payment_mode}</span>
+                  {isPaymentAuditFlagged(p as any) && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">
+                      <AuditAlertIcon className="h-2.5 w-2.5" /> Audit Flagged
+                    </span>
+                  )}
                 </div>
                 <div className="text-[10px] text-muted-foreground">{isRefund ? "Refunded By" : "Collected By"}: {p.collected_by} · {new Date(p.occurred_at).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}</div>
                 {(p.utr || p.paid_to) && (
@@ -2687,6 +2720,15 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
                 {p.notes && <div className="text-[10px] text-muted-foreground mt-0.5 truncate">{p.notes}</div>}
               </div>
               <div className="flex items-center gap-0.5 shrink-0">
+                {(isAdmin || isPayAuditSuperAdmin) && isPaymentAuditFlagged(p as any) && (
+                  <button
+                    type="button"
+                    onClick={() => setReviewPayment(p)}
+                    className="rounded border border-amber-500/40 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300 hover:bg-amber-500/25 mr-1"
+                  >
+                    Review
+                  </button>
+                )}
                 {attachment && (
                   <button onClick={openAttachment}
                     className="p-1 text-muted-foreground hover:text-gold" title="View attachment">
@@ -2787,6 +2829,65 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
           payment={editPayment}
           onClose={() => setEditPayment(null)}
         />
+      )}
+
+      {reviewPayment && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={() => setReviewPayment(null)}>
+          <div
+            className="luxe-card rounded-xl w-full max-w-lg p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="font-display text-lg">Audit Unverified Payment</h3>
+                <p className="text-xs text-muted-foreground">
+                  ₹{Number(reviewPayment.amount).toLocaleString("en-IN")} · {reviewPayment.payment_mode} · Recorded by {reviewPayment.collected_by}
+                </p>
+              </div>
+              <button type="button" onClick={() => setReviewPayment(null)} className="p-1 rounded hover:bg-accent">
+                <AuditModalClose className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300 space-y-1">
+              {reviewPayment.ocr_amount_unverified && (
+                <div>• <AuditAlertIcon className="inline h-3.5 w-3.5 mr-1" />Unverified Amount: AI could not confirm amount with high confidence.</div>
+              )}
+              {reviewPayment.ocr_payee_unverified && (
+                <div>• <AuditAlertIcon className="inline h-3.5 w-3.5 mr-1" />Mismatched Payee: Extracted payee &ldquo;{reviewPayment.ocr_extracted_payee || "Unknown"}&rdquo; does not match hotel account.</div>
+              )}
+            </div>
+
+            {reviewSignedUrl ? (
+              <div className="rounded-lg border border-border overflow-hidden bg-black/40 flex justify-center">
+                <img src={reviewSignedUrl} alt="Payment receipt" className="max-h-72 object-contain" />
+              </div>
+            ) : reviewPayment.ocr_image_path ? (
+              <div className="text-xs text-muted-foreground italic">Loading receipt preview…</div>
+            ) : (
+              <div className="text-xs text-muted-foreground italic">No screenshot uploaded.</div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setReviewPayment(null)}
+                className="rounded-md border border-border bg-card px-3 py-2 text-xs"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={clearAuditFlag.isPending}
+                onClick={() => clearAuditFlag.mutate(reviewPayment.id)}
+                className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-4 py-2 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                {clearAuditFlag.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <AuditShieldCheck className="h-3.5 w-3.5" />}
+                Approve &amp; Clear Flag
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <AlertDialog open={!!deleteId} onOpenChange={(o) => { if (!o) setDeleteId(null); }}>

@@ -22,6 +22,13 @@ import { useUserRole } from "@/hooks/use-role";
 import { useAuth } from "@/lib/auth";
 import { listRooms } from "@/lib/rooms-api";
 import { formatSlaCountdown } from "@/lib/guest-service-desk";
+import {
+  applyEarlyLateCheckDecision,
+  parseEarlyLateApprovalTicket,
+  type EarlyLateApprovalMeta,
+  type EarlyLateDecision,
+} from "@/lib/early-late-approval";
+import { Input } from "@/components/ui/input";
 import { StaffVoiceIntakeButton } from "@/components/service-desk/staff-voice-intake";
 import { RoomQrPlacardsModal } from "@/components/service-desk/room-qr-placard";
 import { getBrandingSettings } from "@/lib/app-settings-api";
@@ -50,18 +57,20 @@ interface ServiceBoardRow {
   roomId: string | null;
   roomNumber: string;
   title: string;
-  department: "Housekeeping" | "Maintenance";
+  department: "Housekeeping" | "Maintenance" | "Front Office";
   sourceLabel: string;
   rawStatus: string;
   bucket: "open" | "in_progress" | "completed";
   createdAt: string;
   slaDueAt: string | null;
   assignee: string | null;
+  earlyLateMeta?: EarlyLateApprovalMeta | null;
 }
 
 function sourceDisplay(rawSource?: string | null, textHint?: string | null): string {
   const s = (rawSource ?? "").toLowerCase();
   const h = (textHint ?? "").toLowerCase();
+  if (s === "guest_portal" || h.includes("guest portal")) return "Guest Portal";
   if (s === "guest_voice" || h.includes("guest voice")) return "Guest Voice";
   if (s === "guest_chat" || h.includes("guest chat")) return "Guest Chat";
   if (s === "guest_qr" || h.includes("guest qr") || h.includes("room ") && h.includes("qr")) return "Guest QR";
@@ -81,6 +90,10 @@ function ServiceDeskBoard() {
   const [tab, setTab] = useState<FilterTab>("open");
   const [placardsOpen, setPlacardsOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getServiceDeskSoundEnabled());
+  const [customFeeTargetId, setCustomFeeTargetId] = useState<string | null>(null);
+  const [customFeeValue, setCustomFeeValue] = useState("");
+  const [declineTargetId, setDeclineTargetId] = useState<string | null>(null);
+  const [declineReason, setDeclineReason] = useState("");
   const [now, setNow] = useState(() => new Date());
   const initializedRef = useRef(false);
   const seenIdsRef = useRef<Set<string>>(new Set());
@@ -206,20 +219,24 @@ function ServiceDeskBoard() {
               ? "in_progress"
               : "open";
         const desc = String(x.description ?? "");
+        const earlyLateMeta = parseEarlyLateApprovalTicket(desc);
         const rmMatch = desc.match(/Room\s+([A-Za-z0-9-]+)/i);
         out.push({
           id: x.id,
           table: "complaints",
           roomId: null,
-          roomNumber: rmMatch?.[1] ?? "—",
-          title: `${x.category ?? "Issue"}: ${desc.slice(0, 80)}`,
-          department: "Maintenance",
+          roomNumber: earlyLateMeta?.roomNumber || rmMatch?.[1] || "—",
+          title: earlyLateMeta
+            ? `${earlyLateMeta.kind === "early_check_in" ? "Early Check-in" : "Late Check-out"} at ${earlyLateMeta.expected12h} · ${earlyLateMeta.guestName} (${earlyLateMeta.bookingReference})`
+            : `${x.category ?? "Issue"}: ${desc.slice(0, 80)}`,
+          department: earlyLateMeta ? "Front Office" : "Maintenance",
           sourceLabel: sourceDisplay(x.request_source, desc),
           rawStatus: st,
           bucket,
           createdAt: x.created_at,
           slaDueAt: x.sla_due_at ?? null,
           assignee: x.assigned_to_name ?? null,
+          earlyLateMeta,
         });
       }
 
@@ -282,6 +299,35 @@ function ServiceDeskBoard() {
       qc.invalidateQueries({ queryKey: ["service-desk"] });
     },
     onError: (e: any) => toast.error(e?.message ?? "Could not update ticket"),
+  });
+
+  const earlyLateMut = useMutation({
+    mutationFn: async (opts: {
+      row: ServiceBoardRow;
+      decision: EarlyLateDecision;
+      customFee?: number;
+      declineReason?: string;
+    }) => {
+      if (!opts.row.earlyLateMeta) throw new Error("Missing approval metadata");
+      const actor = (user?.user_metadata as any)?.display_name || user?.email || "Front Office";
+      await applyEarlyLateCheckDecision({
+        ticketId: opts.row.id,
+        meta: opts.row.earlyLateMeta,
+        decision: opts.decision,
+        customFee: opts.customFee,
+        declineReason: opts.declineReason,
+        actorName: actor,
+      });
+    },
+    onSuccess: () => {
+      setCustomFeeTargetId(null);
+      setCustomFeeValue("");
+      setDeclineTargetId(null);
+      setDeclineReason("");
+      toast.success("Early/Late check request updated");
+      void qc.invalidateQueries({ queryKey: ["service-desk", "board"] });
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Failed to process approval"),
   });
 
   if (isKitchen) {
@@ -487,7 +533,108 @@ function ServiceDeskBoard() {
                     </div>
                   </div>
 
-                  {r.bucket !== "completed" && (
+                  {r.bucket !== "completed" && r.earlyLateMeta ? (
+                    <div className="flex flex-col gap-2 shrink-0 sm:items-end">
+                      <div className="text-xs font-medium text-gold">
+                        Standard Fee: ₹{Math.round(r.earlyLateMeta.standardFee).toLocaleString("en-IN")}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          size="sm"
+                          disabled={earlyLateMut.isPending}
+                          onClick={() => earlyLateMut.mutate({ row: r, decision: "approve_standard" })}
+                          className="gold-gradient text-charcoal text-xs h-8"
+                        >
+                          Approve (₹{Math.round(r.earlyLateMeta.standardFee).toLocaleString("en-IN")})
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={earlyLateMut.isPending}
+                          onClick={() => {
+                            setCustomFeeTargetId(customFeeTargetId === r.id ? null : r.id);
+                            setDeclineTargetId(null);
+                            setCustomFeeValue(String(Math.round(r.earlyLateMeta!.standardFee)));
+                          }}
+                          className="text-xs h-8"
+                        >
+                          Custom Fee
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={earlyLateMut.isPending}
+                          onClick={() => earlyLateMut.mutate({ row: r, decision: "approve_waived" })}
+                          className="text-xs h-8"
+                        >
+                          Waived (₹0)
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={earlyLateMut.isPending}
+                          onClick={() => {
+                            setDeclineTargetId(declineTargetId === r.id ? null : r.id);
+                            setCustomFeeTargetId(null);
+                          }}
+                          className="text-xs h-8 text-destructive hover:text-destructive"
+                        >
+                          Decline
+                        </Button>
+                      </div>
+                      {customFeeTargetId === r.id && (
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            type="number"
+                            min="0"
+                            value={customFeeValue}
+                            onChange={(e) => setCustomFeeValue(e.target.value)}
+                            placeholder="Custom ₹"
+                            className="h-8 w-28 text-xs"
+                          />
+                          <Button
+                            size="sm"
+                            disabled={earlyLateMut.isPending}
+                            onClick={() =>
+                              earlyLateMut.mutate({
+                                row: r,
+                                decision: "approve_custom",
+                                customFee: Math.max(0, Number(customFeeValue) || 0),
+                              })
+                            }
+                            className="h-8 text-xs gold-gradient text-charcoal"
+                          >
+                            Apply
+                          </Button>
+                        </div>
+                      )}
+                      {declineTargetId === r.id && (
+                        <div className="flex items-center gap-1.5">
+                          <Input
+                            value={declineReason}
+                            onChange={(e) => setDeclineReason(e.target.value)}
+                            placeholder="Reason (optional)"
+                            className="h-8 w-44 text-xs"
+                          />
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            disabled={earlyLateMut.isPending}
+                            onClick={() =>
+                              earlyLateMut.mutate({
+                                row: r,
+                                decision: "decline",
+                                declineReason,
+                              })
+                            }
+                            className="h-8 text-xs"
+                          >
+                            Confirm Decline
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  ) : r.bucket !== "completed" && (
                     <div className="flex items-center gap-2 shrink-0">
                       {r.bucket === "open" && r.table !== "hk_restock_requests" && (
                         <Button

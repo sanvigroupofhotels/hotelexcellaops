@@ -540,6 +540,13 @@
       "when": 1797525873408,
       "tag": "0076_activate_guest_service_desk_phase2_qr_token",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1797550000000,
+      "tag": "0077_copilot_interactions",
+      "breakpoints": true
     }
   ]
 }

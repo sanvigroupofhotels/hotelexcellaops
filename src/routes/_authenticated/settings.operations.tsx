@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  DEFAULT_OPS,
   getOpsSettings, setOpsSettings, type OpsSettings,
   getHrSettings, setHrSettings, DEFAULT_HR_SETTINGS, type HrSettings,
 } from "@/lib/app-settings-api";
@@ -59,6 +60,115 @@ function OpsPage() {
           <Field label="Timezone"><input className={inputCls} value={draft.timezone} onChange={(e) => setDraft({ ...draft, timezone: e.target.value })} /></Field>
           <Field label="Default GST / Tax Rate (%)"><input type="number" step="0.5" min="0" max="100" className={inputCls} value={draft.tax_rate_percent ?? 5} onChange={(e) => setDraft({ ...draft, tax_rate_percent: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} placeholder="5" /></Field>
           <Field label="Food GST Rate (%) · SAC 996331"><input type="number" step="0.5" min="0" max="100" className={inputCls} value={draft.food_tax_rate_percent ?? 5} onChange={(e) => setDraft({ ...draft, food_tax_rate_percent: Math.max(0, Math.min(100, Number(e.target.value) || 0)) })} placeholder="5" /></Field>
+        </div>
+
+        <div className="border-t border-border pt-4 space-y-3">
+          <div>
+            <h4 className="font-display text-base">Early Check-In &amp; Late Check-Out Standard Rates (₹)</h4>
+            <p className="text-xs text-muted-foreground">
+              Default slot fees used by the Guest Portal approval workflow and PMS booking charges for {propertyName}.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <Field label="Early: 10 AM – 1 PM (₹)">
+              <input
+                type="number"
+                min="0"
+                step="50"
+                className={inputCls}
+                value={draft.early_check_in_rates?.["10-13"] ?? DEFAULT_OPS.early_check_in_rates!["10-13"]}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    early_check_in_rates: {
+                      ...DEFAULT_OPS.early_check_in_rates!,
+                      ...draft.early_check_in_rates,
+                      "10-13": Math.max(0, Number(e.target.value) || 0),
+                    },
+                  })
+                }
+              />
+            </Field>
+            <Field label="Early: 8 AM – 10 AM (₹)">
+              <input
+                type="number"
+                min="0"
+                step="50"
+                className={inputCls}
+                value={draft.early_check_in_rates?.["8-10"] ?? DEFAULT_OPS.early_check_in_rates!["8-10"]}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    early_check_in_rates: {
+                      ...DEFAULT_OPS.early_check_in_rates!,
+                      ...draft.early_check_in_rates,
+                      "8-10": Math.max(0, Number(e.target.value) || 0),
+                    },
+                  })
+                }
+              />
+            </Field>
+            <Field label="Early: 6 AM – 8 AM (₹)">
+              <input
+                type="number"
+                min="0"
+                step="50"
+                className={inputCls}
+                value={draft.early_check_in_rates?.["6-8"] ?? DEFAULT_OPS.early_check_in_rates!["6-8"]}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    early_check_in_rates: {
+                      ...DEFAULT_OPS.early_check_in_rates!,
+                      ...draft.early_check_in_rates,
+                      "6-8": Math.max(0, Number(e.target.value) || 0),
+                    },
+                  })
+                }
+              />
+            </Field>
+            <Field label="Late: Up to 2 PM (₹)">
+              <input
+                type="number"
+                min="0"
+                step="50"
+                className={inputCls}
+                value={draft.late_check_out_rates?.["upto-2pm"] ?? DEFAULT_OPS.late_check_out_rates!["upto-2pm"]}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    late_check_out_rates: {
+                      ...DEFAULT_OPS.late_check_out_rates!,
+                      ...draft.late_check_out_rates,
+                      "upto-2pm": Math.max(0, Number(e.target.value) || 0),
+                    },
+                  })
+                }
+              />
+            </Field>
+            <Field label="Late: 2 PM – 4 PM (₹)">
+              <input
+                type="number"
+                min="0"
+                step="50"
+                className={inputCls}
+                value={draft.late_check_out_rates?.["2-4pm"] ?? DEFAULT_OPS.late_check_out_rates!["2-4pm"]}
+                onChange={(e) =>
+                  setDraft({
+                    ...draft,
+                    late_check_out_rates: {
+                      ...DEFAULT_OPS.late_check_out_rates!,
+                      ...draft.late_check_out_rates,
+                      "2-4pm": Math.max(0, Number(e.target.value) || 0),
+                    },
+                  })
+                }
+              />
+            </Field>
+            <Field label="Before 6 AM / After 4 PM">
+              <input className={inputCls} value="Full Day Room Rate" disabled />
+            </Field>
+          </div>
         </div>
         <div className="flex justify-end pt-2">
           <button onClick={() => save.mutate()} disabled={save.isPending}
