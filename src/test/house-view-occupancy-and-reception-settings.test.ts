@@ -85,6 +85,23 @@ describe("House View daily occupancy percentage header", () => {
     expect(occ.get("2026-12-17")).toBe(50); // 12 / 24 = 50%
     expect(occ.get("2026-12-19")).toBe(0);  // checkout date exclusive
     expect(occ.get("2026-12-20")).toBe(0);
+
+    // Unassigned Confirmed / Advance Paid future bookings also contribute to committed daily %
+    const futureBookings = [
+      {
+        id: "b-unassigned",
+        status: "Confirmed",
+        check_in: "2026-12-23",
+        check_out: "2026-12-25",
+        room_id: null,
+        deleted_at: null,
+      },
+    ];
+    const futureItems = new Map([
+      ["b-unassigned", [{ id: "it-u", booking_id: "b-unassigned", room_type: "Deluxe", rooms: 6, check_in: "2026-12-23", check_out: "2026-12-25" }]],
+    ]);
+    const futureRes = computeDailyOccupancyMap(futureBookings, futureItems, new Map(), rooms, ["2026-12-23"]);
+    expect(futureRes.get("2026-12-23")).toBe(25);
   });
 
   it("returns 0% for every day when total active rooms is 0", () => {

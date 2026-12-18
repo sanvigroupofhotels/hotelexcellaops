@@ -115,7 +115,7 @@ export function buildServiceRequestNotificationPayload(opts: {
   roomNumber: string;
   label: string;
   quantity?: number;
-  department: "Housekeeping" | "Maintenance";
+  department: "Housekeeping" | "Maintenance" | "Front Desk";
   slaMinutes: number;
   slaDueAt?: string | null;
   requestSource: string;

@@ -42,7 +42,7 @@ import {
   groupStayAssignments, groupStayItems, pairStaySlotsToRooms,
   segmentCoversDate, segmentOverlapsRange, segmentsOverlap, stayRoomTypesMatch, slotEndExclusive,
 } from "@/lib/stay-segments";
-import { countOccupiedRoomsOnDate } from "@/lib/room-counts";
+import { countOccupiedRoomsOnDate, sumCommittedRoomsOnDate } from "@/lib/room-counts";
 import { placeHouseViewChips } from "@/lib/house-view-placement";
 import { houseViewGroupLayout } from "@/lib/house-view-group-layout";
 import { BOOKING_CANCELLATION_DENIED } from "@/lib/booking-cancellation-access";
@@ -80,7 +80,7 @@ const DATE_HEADER_H = 46;
 export function computeDailyOccupancyMap(
   bookings: any[],
   itemsByBooking: Map<string, any[]>,
-  assignmentsByBooking: Map<string, any[]>,
+  _assignmentsByBooking: Map<string, any[]>,
   rooms: any[],
   dayKeys: readonly string[],
 ): Map<string, number> {
@@ -91,14 +91,8 @@ export function computeDailyOccupancyMap(
       map.set(dk, 0);
       continue;
     }
-    const { occupied } = countOccupiedRoomsOnDate(
-      bookings,
-      itemsByBooking,
-      assignmentsByBooking,
-      rooms,
-      dk,
-    );
-    map.set(dk, Math.round((occupied.size / total) * 100));
+    const committed = sumCommittedRoomsOnDate(bookings, itemsByBooking, dk);
+    map.set(dk, Math.round((committed / total) * 100));
   }
   return map;
 }
@@ -667,6 +661,23 @@ function HouseView() {
     },
   });
 
+  const [pendingDrop, setPendingDrop] = useState<{
+    bookingId: string;
+    guestName: string;
+    bookingReference: string;
+    status: string;
+    roomCategory: string;
+    oldRoomId: string | null;
+    oldRoomLabel: string;
+    newRoomId: string | null;
+    newRoomLabel: string;
+    oldCheckIn: string;
+    oldCheckOut: string;
+    newCheckIn: string;
+    newCheckOut: string;
+    virtual: boolean;
+  } | null>(null);
+
   /** Snap a dragged pill back to its origin when the drop is rejected or invalid. */
   function snapBack(bookingId: string) {
     const el = document.querySelector(`[data-booking-pill="${bookingId}"]`) as HTMLElement | null;
@@ -705,14 +716,24 @@ function HouseView() {
         snapBack(parsed.bookingId);
         return;
       }
-      moveMutation.mutate({
+      const bk = (bookings as any[]).find((x) => x.id === parsed.bookingId);
+      const oldRoomObj = parsed.oldRoomId ? (rooms as any[]).find((r) => r.id === parsed.oldRoomId) : null;
+      const newRoomObj = effectiveTargetRoom ? (rooms as any[]).find((r) => r.id === effectiveTargetRoom) : null;
+      setPendingDrop({
         bookingId: parsed.bookingId,
+        guestName: String(bk?.guest_name ?? "Guest"),
+        bookingReference: String(bk?.booking_reference ?? ""),
+        status: String(bk?.status ?? parsed.status ?? ""),
+        roomCategory: String(bk?.room_details ?? oldRoomObj?.room_type ?? newRoomObj?.room_type ?? "Room"),
         oldRoomId: parsed.virtual ? null : parsed.oldRoomId,
+        oldRoomLabel: parsed.virtual || !oldRoomObj ? "Unassigned" : `Room ${oldRoomObj.room_number}`,
         newRoomId: parsed.virtual ? null : effectiveTargetRoom,
+        newRoomLabel: parsed.virtual || !newRoomObj ? "Unassigned" : `Room ${newRoomObj.room_number}`,
+        oldCheckIn: parsed.checkIn,
+        oldCheckOut: parsed.checkOut,
         newCheckIn,
         newCheckOut,
-      }, {
-        onError: () => snapBack(parsed.bookingId),
+        virtual: Boolean(parsed.virtual),
       });
     } catch {
       toast.error("Invalid drag payload");
@@ -1384,6 +1405,35 @@ function HouseView() {
             setVacantAction(null);
           }}
           onClose={() => setVacantAction(null)} />
+      )}
+      {pendingDrop && (
+        <MoveBookingConfirmDialog
+          pending={pendingDrop}
+          submitting={moveMutation.isPending}
+          onCancel={() => {
+            snapBack(pendingDrop.bookingId);
+            setPendingDrop(null);
+          }}
+          onConfirm={() => {
+            const d = pendingDrop;
+            moveMutation.mutate(
+              {
+                bookingId: d.bookingId,
+                oldRoomId: d.oldRoomId,
+                newRoomId: d.newRoomId,
+                newCheckIn: d.newCheckIn,
+                newCheckOut: d.newCheckOut,
+              },
+              {
+                onSuccess: () => setPendingDrop(null),
+                onError: () => {
+                  snapBack(d.bookingId);
+                  setPendingDrop(null);
+                },
+              },
+            );
+          }}
+        />
       )}
       {moveDialog && (
         <MoveBookingDialog
@@ -2255,6 +2305,102 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
     </button>
   );
 });
+
+function formatMoveDateDisplay(ymd: string): string {
+  const d = new Date(`${ymd}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return ymd;
+  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function MoveBookingConfirmDialog({
+  pending,
+  submitting,
+  onCancel,
+  onConfirm,
+}: {
+  pending: {
+    guestName: string;
+    bookingReference: string;
+    status: string;
+    roomCategory: string;
+    oldRoomLabel: string;
+    newRoomLabel: string;
+    oldCheckIn: string;
+    oldCheckOut: string;
+    newCheckIn: string;
+    newCheckOut: string;
+  };
+  submitting: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const oldNights = Math.max(1, ymdDiffDays(pending.oldCheckOut, pending.oldCheckIn));
+  const newNights = Math.max(1, ymdDiffDays(pending.newCheckOut, pending.newCheckIn));
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      onClick={() => !submitting && onCancel()}
+    >
+      <div
+        className="luxe-card rounded-xl w-full max-w-md p-5 space-y-4 border border-gold/40"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div>
+          <h3 className="font-display text-lg text-foreground">Confirm Booking Move</h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {pending.guestName}
+            {pending.bookingReference ? ` · ${pending.bookingReference}` : ""}
+          </p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
+            {pending.status && (
+              <span className="rounded-full border border-border px-2 py-0.5 text-muted-foreground">
+                {pending.status}
+              </span>
+            )}
+            <span className="rounded-full border border-border px-2 py-0.5 text-muted-foreground">
+              {pending.roomCategory}
+            </span>
+          </div>
+        </div>
+
+        <div className="space-y-2.5 text-xs">
+          <div className="rounded-lg border border-border bg-secondary/30 p-3 space-y-1">
+            <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Current Stay</div>
+            <div className="font-medium text-foreground">{pending.oldRoomLabel}</div>
+            <div className="text-muted-foreground">
+              {formatMoveDateDisplay(pending.oldCheckIn)} → {formatMoveDateDisplay(pending.oldCheckOut)} ({oldNights} night{oldNights === 1 ? "" : "s"})
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-gold/50 bg-gold-soft/15 p-3 space-y-1">
+            <div className="text-[10px] uppercase tracking-wider text-gold">New Stay</div>
+            <div className="font-medium text-foreground">{pending.newRoomLabel}</div>
+            <div className="text-foreground">
+              {formatMoveDateDisplay(pending.newCheckIn)} → {formatMoveDateDisplay(pending.newCheckOut)} ({newNights} night{newNights === 1 ? "" : "s"})
+            </div>
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={submitting}
+            onClick={onConfirm}
+            className="gold-gradient text-charcoal font-medium"
+          >
+            {submitting && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+            Confirm Move
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 
 

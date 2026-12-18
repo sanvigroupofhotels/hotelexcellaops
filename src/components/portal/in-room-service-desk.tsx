@@ -7,6 +7,7 @@ import {
   Droplets,
   Info,
   Loader2,
+  LogOut,
   MessageSquare,
   Mic,
   MicOff,
@@ -15,11 +16,20 @@ import {
   Sparkles,
   Thermometer,
   Tv,
+  UtensilsCrossed,
   Volume2,
   VolumeX,
   Wifi,
   Wrench,
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,6 +62,7 @@ interface ChatEntry {
   role: "guest" | "assistant";
   text: string;
   statuses?: { label: string; status: string; slaLabel: string | null }[];
+  foodMenuUrl?: string | null;
   pendingConfirmation?: {
     itemKey: string;
     label: string;
@@ -70,13 +81,18 @@ export function InRoomServiceDesk({
   guideNotes,
   receptionPhone,
 }: Props) {
-  void propertyId; // roomToken resolves property strictly server-side
   const submitFn = useServerFn(submitRoomServiceRequest);
   const conciergeFn = useServerFn(guestConciergeTurn);
 
   const [note, setNote] = useState("");
   const [submittingKey, setSubmittingKey] = useState<string | null>(null);
+  const [checkoutConfirmOpen, setCheckoutConfirmOpen] = useState(false);
+  const [lateCheckoutOpen, setLateCheckoutOpen] = useState(false);
+  const [lateCheckoutTime, setLateCheckoutTime] = useState("1:00 PM");
+  const [lateCheckoutCustomTime, setLateCheckoutCustomTime] = useState("");
+  const [lateCheckoutNote, setLateCheckoutNote] = useState("");
   const confirmingRef = useRef(false);
+  const foodMenuHref = `/order-food?property=${encodeURIComponent(propertyId)}&room=${encodeURIComponent(roomNumber)}&source=room_qr`;
   const [lastSubmitted, setLastSubmitted] = useState<{
     label: string;
     department: string;
@@ -103,6 +119,7 @@ export function InRoomServiceDesk({
     quantity = 1,
     customNote?: string | null,
     requestSource: "guest_qr" | "guest_chat" | "guest_voice" = "guest_qr",
+    priority: "normal" | "high" | "urgent" = "normal",
   ) => {
     if (confirmingRef.current) return;
     confirmingRef.current = true;
@@ -115,6 +132,7 @@ export function InRoomServiceDesk({
           quantity,
           notes: (customNote ?? note).trim() || undefined,
           requestSource,
+          priority,
         },
       })) as { ok: boolean; label: string; department: string; slaMinutes: number };
       setLastSubmitted({
@@ -147,6 +165,7 @@ export function InRoomServiceDesk({
       })) as {
         reply: string;
         statuses?: { label: string; status: string; slaLabel: string | null }[];
+        foodMenuUrl?: string | null;
         pendingConfirmation?: ChatEntry["pendingConfirmation"];
       };
       const assistantMsg: ChatEntry = {
@@ -154,6 +173,7 @@ export function InRoomServiceDesk({
         role: "assistant",
         text: res.reply,
         statuses: res.statuses,
+        foodMenuUrl: res.foodMenuUrl ?? null,
         pendingConfirmation: res.pendingConfirmation
           ? { ...res.pendingConfirmation, note: viaVoice ? clean : res.pendingConfirmation.note }
           : null,
@@ -254,6 +274,17 @@ export function InRoomServiceDesk({
                         </span>
                       </div>
                     ))}
+                  </div>
+                )}
+
+                {m.foodMenuUrl && (
+                  <div className="pt-1">
+                    <a
+                      href={m.foodMenuUrl}
+                      className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[11px] font-medium gold-gradient text-charcoal hover:opacity-90"
+                    >
+                      <UtensilsCrossed className="h-3 w-3" /> Open Food Menu (Room {roomNumber})
+                    </a>
                   </div>
                 )}
 
@@ -489,6 +520,68 @@ export function InRoomServiceDesk({
 
           <div>
             <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1.5">
+              <UtensilsCrossed className="h-3 w-3 text-gold" /> In-Room Dining
+            </div>
+            <a
+              href={foodMenuHref}
+              className="flex items-center justify-between gap-3 rounded-md border border-gold/40 bg-gold-soft/15 px-3 py-2.5 text-left hover:border-gold hover:bg-gold-soft/25 transition-colors"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-medium text-foreground">Order Food &amp; Beverages</div>
+                <div className="text-[10.5px] text-muted-foreground">
+                  Browse live kitchen menu · Room {roomNumber} pre-selected
+                </div>
+              </div>
+              <span className="shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-medium gold-gradient text-charcoal">
+                Open Menu
+              </span>
+            </a>
+          </div>
+
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1.5">
+              <LogOut className="h-3 w-3 text-gold" /> Stay &amp; Check-out Actions
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={submittingKey !== null}
+                onClick={() => setCheckoutConfirmOpen(true)}
+                className="h-auto py-2.5 px-3 flex items-center justify-between gap-2 text-left hover:border-gold/60"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Ready to Check Out</div>
+                  <div className="text-[10.5px] text-muted-foreground truncate">
+                    Notify Front Desk &amp; Housekeeping
+                  </div>
+                </div>
+                <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">
+                  <Clock className="h-3 w-3 text-gold" /> 15m
+                </span>
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={submittingKey !== null}
+                onClick={() => setLateCheckoutOpen(true)}
+                className="h-auto py-2.5 px-3 flex items-center justify-between gap-2 text-left hover:border-gold/60"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">Inform Late Check-out</div>
+                  <div className="text-[10.5px] text-muted-foreground truncate">
+                    Request extended checkout time
+                  </div>
+                </div>
+                <span className="shrink-0 inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-[10px] text-muted-foreground">
+                  <Clock className="h-3 w-3 text-gold" /> 15m
+                </span>
+              </Button>
+            </div>
+          </div>
+
+          <div>
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1.5">
               <Wrench className="h-3 w-3" /> Maintenance &amp; Tech Support
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -521,6 +614,100 @@ export function InRoomServiceDesk({
 
       {/* 4. In-Room Google Review Booster & Private Feedback Interceptor */}
       <GuestStayFeedback roomToken={roomToken} roomNumber={roomNumber} />
+
+      <Dialog open={checkoutConfirmOpen} onOpenChange={setCheckoutConfirmOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display">Ready to Check Out</DialogTitle>
+            <DialogDescription>
+              Checking out of Room {roomNumber}? We will notify Front Desk and Housekeeping to inspect the room and prepare your folio.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button type="button" variant="outline" onClick={() => setCheckoutConfirmOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={submittingKey !== null}
+              className="gold-gradient text-charcoal"
+              onClick={async () => {
+                const res = await handleRequest("ready_to_checkout", 1, `Guest ready to check out from Room ${roomNumber}`, "guest_qr", "urgent");
+                if (res) setCheckoutConfirmOpen(false);
+              }}
+            >
+              {submittingKey === "ready_to_checkout" ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : null}
+              Confirm Check-out Notice
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={lateCheckoutOpen} onOpenChange={setLateCheckoutOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display">Inform Late Check-out</DialogTitle>
+            <DialogDescription>
+              Select your requested checkout time for Room {roomNumber}. Front Desk will confirm availability and any applicable extension charges.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 py-1">
+            <div className="flex flex-wrap gap-2">
+              {["12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM", "Custom"].map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => setLateCheckoutTime(opt)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+                    lateCheckoutTime === opt
+                      ? "bg-gold text-charcoal border-gold"
+                      : "border-border text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {opt}
+                </button>
+              ))}
+            </div>
+            {lateCheckoutTime === "Custom" && (
+              <Input
+                value={lateCheckoutCustomTime}
+                onChange={(e) => setLateCheckoutCustomTime(e.target.value)}
+                placeholder="Enter requested checkout time (e.g. 4:30 PM)"
+                className="text-xs"
+              />
+            )}
+            <Input
+              value={lateCheckoutNote}
+              onChange={(e) => setLateCheckoutNote(e.target.value)}
+              placeholder="Optional note (e.g. flight at 7 PM)"
+              className="text-xs"
+            />
+          </div>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button type="button" variant="outline" onClick={() => setLateCheckoutOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={submittingKey !== null || (lateCheckoutTime === "Custom" && !lateCheckoutCustomTime.trim())}
+              className="gold-gradient text-charcoal"
+              onClick={async () => {
+                const chosen = lateCheckoutTime === "Custom" ? lateCheckoutCustomTime.trim() : lateCheckoutTime;
+                const fullNote = `Requested late checkout: ${chosen}${lateCheckoutNote.trim() ? ` — ${lateCheckoutNote.trim()}` : ""}`;
+                const res = await handleRequest("late_checkout_request", 1, fullNote, "guest_qr", "urgent");
+                if (res) {
+                  setLateCheckoutOpen(false);
+                  setLateCheckoutNote("");
+                  setLateCheckoutCustomTime("");
+                }
+              }}
+            >
+              {submittingKey === "late_checkout_request" ? <Loader2 className="h-4 w-4 mr-1.5 animate-spin" /> : null}
+              Send Request
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
