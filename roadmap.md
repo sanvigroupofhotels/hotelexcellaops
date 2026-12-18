@@ -1,5 +1,11 @@
 # Roadmap
 
+## Current request — PR 143 activation
+- [x] Verify merged code and activate the Copilot audit table with protected-role reads and server-only writes; replace the unapplied invalid 0077 policy.
+- [x] Verified live table/grants, protected-role safeguards, signed-out browser guard and clean build; 811 tests pass, one existing test skipped. Own-account log view and real guest approval actions remain unverified because automatic own-account sign-in found no matching account.
+- [ ] Email sending-domain setup — deferred at the owner's request.
+- [ ] Consolidate historical pending features and bugs — deferred to a separate backlog audit requested by the owner.
+
 ## Current request — Guest Service Desk Phase 1 activation and Phase 2 handoff
 - [x] Applied pending Guest Service Desk Phase 1 schema through activation migration 0075; verified room guide notes plus SLA/source fields on housekeeping, restocking and complaints.
 - [x] Twelve focused regression tests pass; corrected the merged Quick Booking mutation argument compile error without changing booking behavior.

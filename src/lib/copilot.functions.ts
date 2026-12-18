@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { assertCopilotAuditAdmin } from "@/lib/copilot-audit-access";
 
 export type CopilotPetSize = "none" | "medium" | "large";
 
@@ -592,12 +593,15 @@ export const copilotParse = createServerFn({ method: "POST" })
         try {
           if (!rawPrompt) return null;
           const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-          const [{ data: prof }, { data: roleRow }] = await Promise.all([
-            supabaseAdmin.from("profiles" as any).select("display_name, username").eq("user_id", context.userId).maybeSingle(),
-            supabaseAdmin.from("user_roles").select("role").eq("user_id", context.userId).limit(1).maybeSingle(),
+          const [{ data: prof }, { data: roleRow }, { data: admin }, { data: assigned }] = await Promise.all([
+            context.supabase.from("profiles").select("display_name").eq("id", context.userId).maybeSingle(),
+            context.supabase.from("user_roles").select("role").eq("user_id", context.userId).limit(1).maybeSingle(),
+            context.supabase.rpc("is_admin"),
+            context.supabase.rpc("current_assigned_property_id"),
           ]);
+          if (!admin && assigned !== data.property_id) return null;
           const email = typeof (context.claims as any)?.email === "string" ? (context.claims as any).email : "";
-          const staffName = String((prof as any)?.display_name || (prof as any)?.username || email || "Staff");
+          const staffName = String(prof?.display_name || email || "Staff");
           const staffRole = String((roleRow as any)?.role || "staff");
           const { data: ins, error: insErr } = await supabaseAdmin
             .from("copilot_interactions" as any)
@@ -708,23 +712,12 @@ export const listCopilotInteractions = createServerFn({ method: "GET" })
     limit: Math.min(500, Math.max(10, Number(d?.limit) || 200)),
   }))
   .handler(async ({ data, context }) => {
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const email = typeof (context.claims as any)?.email === "string" ? (context.claims as any).email.toLowerCase() : "";
-    const isSuper = email === "shobhan.india@gmail.com";
-    if (!isSuper) {
-      const { data: roleRows } = await supabaseAdmin
-        .from("user_roles")
-        .select("role")
-        .eq("user_id", context.userId);
-      const roles = new Set(((roleRows ?? []) as any[]).map((r) => String(r.role)));
-      if (!roles.has("admin") && !roles.has("owner") && !roles.has("super_admin")) {
-        throw new Error("Forbidden: Admin or Super Admin access required");
-      }
-    }
-    let q = supabaseAdmin
+    await assertCopilotAuditAdmin(context.supabase);
+    let q = context.supabase
       .from("copilot_interactions" as any)
       .select("*")
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .limit(data.limit);
     if (data.property_id) q = q.eq("property_id", data.property_id);
     const { data: rows, error } = await q;

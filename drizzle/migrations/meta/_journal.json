@@ -547,6 +547,20 @@
       "when": 1797550000000,
       "tag": "0077_copilot_interactions",
       "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1797615823517,
+      "tag": "0078_activate_copilot_audit_secure_access",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1797615930131,
+      "tag": "0079_restrict_copilot_audit_default_grants",
+      "breakpoints": true
     }
   ]
 }

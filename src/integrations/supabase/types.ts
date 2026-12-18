@@ -1527,6 +1527,54 @@ export type Database = {
           },
         ]
       }
+      copilot_interactions: {
+        Row: {
+          created_at: string
+          extracted_intent: Json | null
+          id: string
+          input_mode: string
+          property_id: string
+          raw_prompt: string
+          resulting_booking_reference: string | null
+          staff_name: string
+          staff_role: string
+          user_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          extracted_intent?: Json | null
+          id?: string
+          input_mode: string
+          property_id?: string
+          raw_prompt: string
+          resulting_booking_reference?: string | null
+          staff_name: string
+          staff_role: string
+          user_id?: string | null
+        }
+        Update: {
+          created_at?: string
+          extracted_intent?: Json | null
+          id?: string
+          input_mode?: string
+          property_id?: string
+          raw_prompt?: string
+          resulting_booking_reference?: string | null
+          staff_name?: string
+          staff_role?: string
+          user_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "copilot_interactions_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       crm_outbound_emails: {
         Row: {
           body_html: string | null
