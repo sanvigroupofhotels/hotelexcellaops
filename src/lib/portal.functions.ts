@@ -524,15 +524,177 @@ export const updateGuestPortalDetails = createServerFn({ method: "POST" })
       if (upErr) throw upErr;
     }
 
-    // Expected Arrival / Departure → Early Check-In / Late Check-Out services.
-    // Shared engine; idempotent (never duplicates an existing charge).
+    // Expected Arrival / Departure from Guest Portal:
+    // Decoupled from automatic folio charges — save requested time and route to
+    // Front Office Service Desk for 1-click staff approval (Standard / Custom / Waived).
     if (data.expected_arrival_at !== undefined || data.expected_departure_at !== undefined) {
-      const { syncExpectedTimesAdmin } = await import("@/lib/expected-time-charges.server");
-      await syncExpectedTimesAdmin(supabaseAdmin, bookingId, {
-        syncEarly: data.expected_arrival_at !== undefined,
-        syncLate: data.expected_departure_at !== undefined,
-        addedBy: "Guest Portal",
-      });
+      const { data: bookingMeta } = await supabaseAdmin
+        .from("bookings")
+        .select("id, property_id, user_id, customer_id, booking_reference, guest_name")
+        .eq("id", bookingId)
+        .maybeSingle();
+
+      if (bookingMeta) {
+        const propertyId = String((bookingMeta as any).property_id || DEFAULT_PROPERTY_ID);
+        const [{ DEFAULT_OPS }, { scopedSettingKey }, expectedTimes, { buildEarlyLateApprovalTicketDescription }, { computeSlaDueAt }, { buildServiceRequestNotificationPayload }] =
+          await Promise.all([
+            import("@/lib/app-settings-api"),
+            import("@/lib/property-domain"),
+            import("@/lib/expected-times"),
+            import("@/lib/early-late-approval"),
+            import("@/lib/guest-service-desk"),
+            import("@/lib/notification-engine"),
+          ]);
+
+        const [{ data: opsRow }, { data: roomAssign }, { data: itemRows }] = await Promise.all([
+          supabaseAdmin
+            .from("app_settings" as any)
+            .select("value")
+            .eq("key", scopedSettingKey("ops", propertyId))
+            .maybeSingle(),
+          supabaseAdmin
+            .from("booking_room_assignments" as any)
+            .select("rooms(room_number)")
+            .eq("booking_id", bookingId)
+            .is("released_at", null)
+            .limit(1)
+            .maybeSingle(),
+          supabaseAdmin
+            .from("booking_items" as any)
+            .select("rate")
+            .eq("booking_id", bookingId)
+            .neq("item_status", "Removed")
+            .limit(1),
+        ]);
+
+        const ops = { ...DEFAULT_OPS, ...((opsRow as any)?.value ?? {}) };
+        const fallbackRate = Number((itemRows as any)?.[0]?.rate ?? 0) || 0;
+        const roomNumber = String((roomAssign as any)?.rooms?.room_number ?? "");
+        const guestName = String((bookingMeta as any).guest_name ?? "Guest");
+        const bookingReference = String((bookingMeta as any).booking_reference ?? "");
+
+        let ownerUserId: string | null = (bookingMeta as any).user_id ?? null;
+        if (!ownerUserId) {
+          const { data: adminRole } = await supabaseAdmin
+            .from("user_roles")
+            .select("user_id")
+            .in("role", ["admin", "owner", "fo_staff"])
+            .limit(1)
+            .maybeSingle();
+          ownerUserId = (adminRole as any)?.user_id ?? null;
+        }
+
+        const pendingWindows: Array<{
+          kind: "early_check_in" | "late_checkout";
+          expectedIso: string;
+          standardFee: number;
+          label: string;
+        }> = [];
+
+        if (data.expected_arrival_at) {
+          const hhmm = expectedTimes.hhmmFromISO(data.expected_arrival_at);
+          const win = expectedTimes.resolveEarlyCheckInWindow(
+            hhmm,
+            ops.check_in_time || DEFAULT_OPS.check_in_time,
+            ops.early_check_in_rates ?? DEFAULT_OPS.early_check_in_rates,
+          );
+          if (win) {
+            pendingWindows.push({
+              kind: "early_check_in",
+              expectedIso: data.expected_arrival_at,
+              standardFee: expectedTimes.windowFee(win, fallbackRate),
+              label: `Early Check-in (${expectedTimes.to12h(hhmm)})`,
+            });
+          }
+        }
+
+        if (data.expected_departure_at) {
+          const hhmm = expectedTimes.hhmmFromISO(data.expected_departure_at);
+          const win = expectedTimes.resolveLateCheckOutWindow(
+            hhmm,
+            ops.check_out_time || DEFAULT_OPS.check_out_time,
+            ops.late_check_out_rates ?? DEFAULT_OPS.late_check_out_rates,
+          );
+          if (win) {
+            pendingWindows.push({
+              kind: "late_checkout",
+              expectedIso: data.expected_departure_at,
+              standardFee: expectedTimes.windowFee(win, fallbackRate),
+              label: `Late Check-out (${expectedTimes.to12h(hhmm)})`,
+            });
+          }
+        }
+
+        for (const pw of pendingWindows) {
+          if (!ownerUserId) break;
+          const ticket = buildEarlyLateApprovalTicketDescription({
+            kind: pw.kind,
+            bookingId,
+            bookingReference,
+            guestName,
+            roomNumber,
+            expectedIso: pw.expectedIso,
+            standardFee: pw.standardFee,
+          });
+          const slaDueAt = computeSlaDueAt(15);
+          const baseRow: Record<string, any> = {
+            user_id: ownerUserId,
+            property_id: propertyId,
+            complaint_type: "General",
+            booking_id: bookingId,
+            customer_id: (bookingMeta as any).customer_id ?? null,
+            category: ticket.category,
+            priority: "High",
+            status: "Open",
+            entered_by_name: `${guestName} (Guest Portal)`,
+            description: ticket.description,
+            issue_type: "Guest Complaint",
+            guest_impacted: true,
+          };
+          let insertedId: string | null = null;
+          const insRes = await supabaseAdmin
+            .from("complaints" as any)
+            .insert({ ...baseRow, sla_minutes: 15, sla_due_at: slaDueAt, request_source: "guest_portal" } as any)
+            .select("id")
+            .single();
+          if (insRes.error && (insRes.error as any).code === "42703") {
+            const retry = await supabaseAdmin.from("complaints" as any).insert(baseRow as any).select("id").single();
+            if (!retry.error) insertedId = (retry.data as any)?.id ?? null;
+          } else if (!insRes.error) {
+            insertedId = (insRes.data as any)?.id ?? null;
+          }
+
+          try {
+            const evt = buildServiceRequestNotificationPayload({
+              id: insertedId,
+              roomNumber: roomNumber || bookingReference || "Booking",
+              label: `${pw.label} Approval`,
+              quantity: 1,
+              department: "Front Desk",
+              slaMinutes: 15,
+              slaDueAt,
+              requestSource: "guest_portal",
+              serviceTable: "complaints",
+              propertyId,
+            });
+            await supabaseAdmin.from("notifications" as any).insert({
+              type: evt.type,
+              title: evt.title,
+              body: evt.body,
+              entity_type: evt.entity_type,
+              entity_id: evt.entity_id,
+              entity_reference: evt.entity_reference,
+              priority: evt.priority,
+              audience_role: evt.audience_role,
+              user_id: evt.user_id,
+              property_id: evt.propertyId ?? propertyId,
+              metadata: evt.metadata,
+            } as any);
+          } catch {
+            // Non-blocking notification failure
+          }
+        }
+      }
     }
 
 

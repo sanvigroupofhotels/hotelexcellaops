@@ -30,6 +30,10 @@
  * This holds identically for booking creation, booking edit, Add Charge, and
  * Guest Portal updates, and fans out per Booking Item for multi-room bookings.
  */
+import type {
+  EarlyCheckInRatesConfig,
+  LateCheckOutRatesConfig,
+} from "@/lib/app-settings-api";
 import {
   EARLY_CHECK_IN_SLOTS,
   LATE_CHECK_OUT_SLOTS,
@@ -94,6 +98,7 @@ export interface ResolvedWindow<S> {
 export function resolveEarlyCheckInWindow(
   expectedArrival: string | null | undefined,
   standardCheckIn: string = STANDARD_CHECK_IN,
+  earlyRates?: Partial<EarlyCheckInRatesConfig> | null,
 ): ResolvedWindow<EarlyCheckInSlot> | null {
   const t = minutesOf(expectedArrival);
   if (t == null) return null;
@@ -104,7 +109,7 @@ export function resolveEarlyCheckInWindow(
     : t < minutesOf("08:00")! ? "6-8"
     : t < minutesOf("10:00")! ? "8-10"
     : "10-13";
-  return describeEarlySlot(slot);
+  return describeEarlySlot(slot, earlyRates);
 }
 
 /**
@@ -114,6 +119,7 @@ export function resolveEarlyCheckInWindow(
 export function resolveLateCheckOutWindow(
   expectedDeparture: string | null | undefined,
   standardCheckOut: string = STANDARD_CHECK_OUT,
+  lateRates?: Partial<LateCheckOutRatesConfig> | null,
 ): ResolvedWindow<LateCheckOutSlot> | null {
   const t = minutesOf(expectedDeparture);
   if (t == null) return null;
@@ -123,17 +129,27 @@ export function resolveLateCheckOutWindow(
     t <= minutesOf("14:00")! ? "upto-2pm"
     : t <= minutesOf("16:00")! ? "2-4pm"
     : "after-4pm";
-  return describeLateSlot(slot);
+  return describeLateSlot(slot, lateRates);
 }
 
-export function describeEarlySlot(slot: EarlyCheckInSlot): ResolvedWindow<EarlyCheckInSlot> {
+export function describeEarlySlot(
+  slot: EarlyCheckInSlot,
+  earlyRates?: Partial<EarlyCheckInRatesConfig> | null,
+): ResolvedWindow<EarlyCheckInSlot> {
   const s = EARLY_CHECK_IN_SLOTS.find((x) => x.value === slot)!;
-  return { slot, label: s.label, fee: s.fee, fullDay: s.fee == null };
+  const configured = earlyRates && slot in earlyRates ? earlyRates[slot] : undefined;
+  const fee = configured === undefined ? s.fee : configured;
+  return { slot, label: s.label, fee, fullDay: fee == null };
 }
 
-export function describeLateSlot(slot: LateCheckOutSlot): ResolvedWindow<LateCheckOutSlot> {
+export function describeLateSlot(
+  slot: LateCheckOutSlot,
+  lateRates?: Partial<LateCheckOutRatesConfig> | null,
+): ResolvedWindow<LateCheckOutSlot> {
   const s = LATE_CHECK_OUT_SLOTS.find((x) => x.value === slot)!;
-  return { slot, label: s.label, fee: s.fee, fullDay: s.fee == null };
+  const configured = lateRates && slot in lateRates ? lateRates[slot] : undefined;
+  const fee = configured === undefined ? s.fee : configured;
+  return { slot, label: s.label, fee, fullDay: fee == null };
 }
 
 /** Fee for a resolved window; full-day windows fall back to the room rate. */
@@ -195,6 +211,8 @@ export interface ExpectedTimeSyncInput {
   applyItemIds?: string[] | null;
   standardCheckIn?: string;
   standardCheckOut?: string;
+  earlyRates?: Partial<EarlyCheckInRatesConfig> | null;
+  lateRates?: Partial<LateCheckOutRatesConfig> | null;
   /** Skip the arrival/departure half of the plan (e.g. Add Charge → one service). */
   syncEarly?: boolean;
   syncLate?: boolean;
@@ -275,10 +293,10 @@ export function planExpectedTimeSync(input: ExpectedTimeSyncInput): ExpectedTime
   const syncEarly = input.syncEarly !== false;
   const syncLate = input.syncLate !== false;
   const early = syncEarly
-    ? resolveEarlyCheckInWindow(input.expectedArrival, input.standardCheckIn)
+    ? resolveEarlyCheckInWindow(input.expectedArrival, input.standardCheckIn, input.earlyRates)
     : null;
   const late = syncLate
-    ? resolveLateCheckOutWindow(input.expectedDeparture, input.standardCheckOut)
+    ? resolveLateCheckOutWindow(input.expectedDeparture, input.standardCheckOut, input.lateRates)
     : null;
 
   const activeItems = input.items.filter((i) => (i.item_status ?? "") !== "Removed");

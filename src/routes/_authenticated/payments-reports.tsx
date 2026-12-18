@@ -137,8 +137,10 @@ export function PaymentsReportsPage() {
 
   const filtered = useMemo(() => enriched.filter((p) => {
     const day = p.occurred_at.slice(0, 10);
-    if (from && day < from) return false;
-    if (to && day > to) return false;
+    if (!flaggedOnly) {
+      if (from && day < from) return false;
+      if (to && day > to) return false;
+    }
     if (guest.trim() && !p._guestName.toLowerCase().includes(guest.trim().toLowerCase())) return false;
     if (bookingRef.trim() && !p._bookingRef.toLowerCase().includes(bookingRef.trim().toLowerCase())) return false;
     if (mode !== "All" && p.payment_mode !== mode) return false;

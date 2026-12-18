@@ -9,6 +9,7 @@
  * pure planner, so there is exactly one set of rules.
  */
 import { supabase } from "@/integrations/supabase/client";
+import { DEFAULT_OPS, getOpsSettings } from "@/lib/app-settings-api";
 import { listBookingItems } from "@/lib/booking-items-api";
 import {
   listBookingCharges,
@@ -58,15 +59,16 @@ export async function syncExpectedTimes(
 
   const { data: b, error: bErr } = await supabase
     .from("bookings" as any)
-    .select("expected_arrival_at, expected_departure_at")
+    .select("property_id, expected_arrival_at, expected_departure_at")
     .eq("id", bookingId)
     .maybeSingle();
   if (bErr) throw bErr;
 
   const { hhmmFromISO } = await import("@/lib/expected-times");
-  const [items, charges] = await Promise.all([
+  const [items, charges, ops] = await Promise.all([
     listBookingItems(bookingId),
     listBookingCharges(bookingId),
+    getOpsSettings((b as any)?.property_id).catch(() => DEFAULT_OPS),
   ]);
 
   const plan = planExpectedTimeSync({
@@ -75,6 +77,10 @@ export async function syncExpectedTimes(
     expectedArrival: hhmmFromISO((b as any)?.expected_arrival_at),
     expectedDeparture: hhmmFromISO((b as any)?.expected_departure_at),
     applyItemIds: opts.applyItemIds ?? null,
+    standardCheckIn: ops.check_in_time || DEFAULT_OPS.check_in_time,
+    standardCheckOut: ops.check_out_time || DEFAULT_OPS.check_out_time,
+    earlyRates: ops.early_check_in_rates ?? DEFAULT_OPS.early_check_in_rates,
+    lateRates: ops.late_check_out_rates ?? DEFAULT_OPS.late_check_out_rates,
     syncEarly: opts.syncEarly,
     syncLate: opts.syncLate,
     overrides: opts.overrides ?? [],

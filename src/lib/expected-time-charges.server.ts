@@ -12,6 +12,8 @@ import {
   type ExpectedTimeOverride,
 } from "@/lib/expected-times";
 import { buildBookingChargeRow } from "@/lib/booking-charge-row";
+import { DEFAULT_OPS, type OpsSettings } from "@/lib/app-settings-api";
+import { DEFAULT_PROPERTY_ID, scopedSettingKey } from "@/lib/property-domain";
 
 export async function syncExpectedTimesAdmin(
   db: any,
@@ -37,7 +39,7 @@ export async function syncExpectedTimesAdmin(
 
   const { data: booking } = await db
     .from("bookings")
-    .select("id, user_id, expected_arrival_at, expected_departure_at")
+    .select("id, property_id, user_id, expected_arrival_at, expected_departure_at")
     .eq("id", bookingId)
     .maybeSingle();
   if (!booking) return {
@@ -45,10 +47,13 @@ export async function syncExpectedTimesAdmin(
     overrideWarnings: [],
   };
 
-  const [{ data: items }, { data: charges }] = await Promise.all([
+  const propertyId = booking.property_id || DEFAULT_PROPERTY_ID;
+  const [{ data: items }, { data: charges }, { data: opsRow }] = await Promise.all([
     db.from("booking_items").select("*").eq("booking_id", bookingId),
     db.from("booking_charges").select("*").eq("booking_id", bookingId),
+    db.from("app_settings").select("value").eq("key", scopedSettingKey("ops", propertyId)).maybeSingle(),
   ]);
+  const ops: OpsSettings = { ...DEFAULT_OPS, ...((opsRow as any)?.value ?? {}) };
 
   const plan = planExpectedTimeSync({
     items: (items ?? []) as any,
@@ -56,6 +61,10 @@ export async function syncExpectedTimesAdmin(
     expectedArrival: hhmmFromISO(booking.expected_arrival_at),
     expectedDeparture: hhmmFromISO(booking.expected_departure_at),
     applyItemIds: opts.applyItemIds ?? null,
+    standardCheckIn: ops.check_in_time || DEFAULT_OPS.check_in_time,
+    standardCheckOut: ops.check_out_time || DEFAULT_OPS.check_out_time,
+    earlyRates: ops.early_check_in_rates ?? DEFAULT_OPS.early_check_in_rates,
+    lateRates: ops.late_check_out_rates ?? DEFAULT_OPS.late_check_out_rates,
     syncEarly: opts.syncEarly,
     syncLate: opts.syncLate,
     overrides: opts.overrides ?? [],

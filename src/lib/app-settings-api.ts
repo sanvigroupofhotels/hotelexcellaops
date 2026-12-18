@@ -56,6 +56,19 @@ export async function setPaymentSettings(value: PaymentSettings, propertyId?: st
 
 // ===== Generic app settings (hotel info, ops, branding, documents retention) =====
 
+export interface EarlyCheckInRatesConfig {
+  "10-13": number;
+  "8-10": number;
+  "6-8": number;
+  "before-6": null;
+}
+
+export interface LateCheckOutRatesConfig {
+  "upto-2pm": number;
+  "2-4pm": number;
+  "after-4pm": null;
+}
+
 export type HotelSettings = HotelIdentity;
 export interface OpsSettings {
   check_in_time: string;
@@ -64,6 +77,8 @@ export interface OpsSettings {
   timezone: string;
   tax_rate_percent: number;
   food_tax_rate_percent?: number;
+  early_check_in_rates?: EarlyCheckInRatesConfig;
+  late_check_out_rates?: LateCheckOutRatesConfig;
 }
 /**
  * Documents Retention setting.
@@ -80,6 +95,17 @@ export const DEFAULT_OPS: OpsSettings = {
   timezone: "Asia/Kolkata",
   tax_rate_percent: 5,
   food_tax_rate_percent: 5,
+  early_check_in_rates: {
+    "10-13": 500,
+    "8-10": 750,
+    "6-8": 1000,
+    "before-6": null,
+  },
+  late_check_out_rates: {
+    "upto-2pm": 500,
+    "2-4pm": 1000,
+    "after-4pm": null,
+  },
 };
 export const DEFAULT_DOCUMENTS_RETENTION: DocumentsRetentionSettings = {
   retention_days: 60,
@@ -119,8 +145,21 @@ export const setHotelSettings = async (v: HotelSettings, propertyId?: string) =>
   return setBrandingSettings({ ...await getBrandingSettings(pid), ...v }, pid);
 };
 
-export const getOpsSettings = (propertyIdOrCtx?: unknown) =>
-  readSetting(scopedSettingKey("ops", resolvePropertyArg(propertyIdOrCtx)), DEFAULT_OPS);
+export const getOpsSettings = async (propertyIdOrCtx?: unknown): Promise<OpsSettings> => {
+  const raw = await readSetting(scopedSettingKey("ops", resolvePropertyArg(propertyIdOrCtx)), DEFAULT_OPS);
+  return {
+    ...DEFAULT_OPS,
+    ...raw,
+    early_check_in_rates: {
+      ...DEFAULT_OPS.early_check_in_rates!,
+      ...(raw.early_check_in_rates ?? {}),
+    },
+    late_check_out_rates: {
+      ...DEFAULT_OPS.late_check_out_rates!,
+      ...(raw.late_check_out_rates ?? {}),
+    },
+  };
+};
 export const setOpsSettings = (v: OpsSettings, propertyId?: string) =>
   writeSetting(scopedSettingKey("ops", resolvePropertyArg(propertyId)), v);
 
