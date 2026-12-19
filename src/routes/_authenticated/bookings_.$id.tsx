@@ -1067,6 +1067,7 @@ function BookingDetail() {
                         <button
                           type="button"
                           disabled={balance > 0 && !canManage}
+                          title={balance > 0 && !canManage ? "Balance due must be settled prior to check-out. Manager override required." : undefined}
                           onClick={handleCheckOutClick}
                           className={cn(
                             "w-full inline-flex items-center justify-center gap-2 rounded-md border border-border bg-card px-3 py-2.5 text-xs hover:border-gold/40",

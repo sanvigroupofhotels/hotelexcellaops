@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Topbar } from "@/components/topbar";
 import { useUserRole, ROLE_LABEL, ACTIVE_ROLES, type AppRole } from "@/hooks/use-role";
+import { isSuperAdminCaller } from "@/lib/access-policy";
 import { setUserRole } from "@/lib/users-admin-api";
 import {
   listUsersFn, createUserFn, updateUserFn, setUserActiveFn,
@@ -46,8 +47,9 @@ function roleColor(r: AppRole) {
 }
 
 function UsersPage() {
-  const { isAdmin, isLoading: roleLoading } = useUserRole();
+  const { isAdmin, role: myRole, isLoading: roleLoading } = useUserRole();
   const { user: me } = useAuth();
+  const canManageAdmins = isSuperAdminCaller(myRole ? [myRole] : [], me?.email);
   const { properties } = useProperty();
   const qc = useQueryClient();
   const list = useServerFn(listUsersFn);
@@ -142,16 +144,24 @@ function UsersPage() {
                     u.active ? "border-success/40 bg-success/10 text-success" : "border-destructive/40 bg-destructive/10 text-destructive",
                   )}>{u.active ? "Active" : "Deactivated"}</span>
                 </div>
-                <div className="md:col-span-2 flex justify-end gap-1.5 flex-wrap">
-                  <button title="Edit user (role · status · delete)"
-                    onClick={() => setEditing(u)}
-                    className="inline-flex items-center gap-1 text-xs rounded-md border border-border bg-card px-2.5 py-1.5 text-muted-foreground hover:text-foreground">
-                    <Pencil className="h-3 w-3" /> Edit
-                  </button>
-                  <button title="Reset password" onClick={() => setResetting(u)}
-                    className="inline-flex items-center gap-1 text-xs rounded-md border border-border bg-card px-2.5 py-1.5 text-muted-foreground hover:text-foreground">
-                    <KeyRound className="h-3 w-3" /> Password
-                  </button>
+                <div className="md:col-span-2 flex justify-end gap-1.5 flex-wrap items-center">
+                  {u.role === "admin" && !canManageAdmins ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-gold/30 bg-gold-soft/50 px-2.5 py-1 text-[11px] font-medium text-gold">
+                      <ShieldCheck className="h-3 w-3" /> Super Admin (Protected)
+                    </span>
+                  ) : (
+                    <>
+                      <button title="Edit user (role · status · delete)"
+                        onClick={() => setEditing(u)}
+                        className="inline-flex items-center gap-1 text-xs rounded-md border border-border bg-card px-2.5 py-1.5 text-muted-foreground hover:text-foreground">
+                        <Pencil className="h-3 w-3" /> Edit
+                      </button>
+                      <button title="Reset password" onClick={() => setResetting(u)}
+                        className="inline-flex items-center gap-1 text-xs rounded-md border border-border bg-card px-2.5 py-1.5 text-muted-foreground hover:text-foreground">
+                        <KeyRound className="h-3 w-3" /> Password
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
             );
@@ -162,6 +172,7 @@ function UsersPage() {
       {showCreate && (
         <CreateUserModal
           properties={properties}
+          canManageAdmins={canManageAdmins}
           onClose={() => setShowCreate(false)}
           onSubmit={async (vals) => {
             if (!/^[a-z0-9._-]{3,32}$/.test(vals.username)) {
@@ -178,6 +189,7 @@ function UsersPage() {
           user={editing}
           properties={properties}
           isSelf={editing.id === me?.id}
+          canManageAdmins={canManageAdmins}
           onClose={() => setEditing(null)}
           onSaveFields={async (vals) => {
             if (vals.username && !/^[a-z0-9._-]{3,32}$/.test(vals.username)) {
@@ -238,11 +250,13 @@ function Field({ label, hint, ...props }: any) {
   );
 }
 
-function CreateUserModal({ properties, onClose, onSubmit }: {
+function CreateUserModal({ properties, canManageAdmins, onClose, onSubmit }: {
   properties: { id: string; name: string }[];
+  canManageAdmins: boolean;
   onClose: () => void;
   onSubmit: (v: { username: string; email: string; password: string; display_name: string; role: AppRole; assigned_property_id: string | null; assigned_kitchen_id?: string | null }) => void;
 }) {
+  const selectableRoles = canManageAdmins ? ACTIVE_ROLES : ACTIVE_ROLES.filter((r) => r !== "admin");
   const [v, setV] = useState({
     username: "",
     email: "",
@@ -288,7 +302,7 @@ function CreateUserModal({ properties, onClose, onSubmit }: {
           });
         }}
           className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm">
-          {ACTIVE_ROLES.map((r) => (
+          {selectableRoles.map((r) => (
             <option key={r} value={r}>{ROLE_LABEL[r]}</option>
           ))}
         </select>
@@ -339,11 +353,12 @@ function CreateUserModal({ properties, onClose, onSubmit }: {
  * Password is intentionally kept as a separate action outside Edit.
  */
 function EditUserModal({
-  user, properties, isSelf, onClose, onSaveFields, onChangeRole, onToggleActive, onDelete,
+  user, properties, isSelf, canManageAdmins, onClose, onSaveFields, onChangeRole, onToggleActive, onDelete,
 }: {
   user: Row;
   properties: { id: string; name: string }[];
   isSelf: boolean;
+  canManageAdmins: boolean;
   onClose: () => void;
   onSaveFields: (v: { display_name: string; email: string; username: string; assigned_property_id: string | null; assigned_kitchen_id?: string | null }) => Promise<boolean>;
   onChangeRole: (r: AppRole) => Promise<void>;
@@ -362,6 +377,10 @@ function EditUserModal({
   const [savingRole, setSavingRole] = useState(false);
   const [savingActive, setSavingActive] = useState(false);
   const isGlobalRole = role === "admin" || role === "owner";
+  const protectedAdmin = user.role === "admin" && !canManageAdmins;
+  const selectableRoles = canManageAdmins
+    ? ACTIVE_ROLES
+    : ACTIVE_ROLES.filter((r) => r !== "admin" || r === user.role);
   const kitchensQ = useQuery({
     queryKey: ["kitchens-for-user", v.assigned_property_id],
     queryFn: () => listKitchens(v.assigned_property_id || "hotel-excella"),
@@ -448,17 +467,17 @@ function EditUserModal({
         <div className="flex items-center gap-2">
           <select
             value={role}
-            disabled={isSelf || savingRole}
+            disabled={isSelf || savingRole || protectedAdmin}
             onChange={(e) => setRole(e.target.value as AppRole)}
             className="flex-1 bg-input/60 border border-border rounded-md px-3 py-2 text-sm disabled:opacity-50"
           >
-            {ACTIVE_ROLES.map((r) => (
+            {selectableRoles.map((r) => (
               <option key={r} value={r}>{ROLE_LABEL[r]}</option>
             ))}
           </select>
           <button
             onClick={commitRole}
-            disabled={isSelf || savingRole || role === user.role}
+            disabled={isSelf || savingRole || protectedAdmin || role === user.role}
             className="text-xs rounded-md border border-gold/40 bg-gold-soft text-gold px-3 py-1.5 disabled:opacity-40"
           >
             {savingRole ? "…" : "Apply"}
@@ -474,7 +493,7 @@ function EditUserModal({
         <div className="text-[10px] uppercase tracking-wider text-destructive/80">Danger Zone</div>
         <div className="flex items-center gap-2">
           <button
-            disabled={isSelf || savingActive}
+            disabled={isSelf || savingActive || protectedAdmin}
             onClick={async () => { setSavingActive(true); await onToggleActive(!user.active); setSavingActive(false); }}
             className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs rounded-md border border-border bg-card px-3 py-2 hover:bg-muted/60 disabled:opacity-40"
           >
@@ -482,7 +501,7 @@ function EditUserModal({
             {user.active ? "Deactivate" : "Activate"} user
           </button>
           <button
-            disabled={isSelf}
+            disabled={isSelf || protectedAdmin}
             onClick={onDelete}
             className="flex-1 inline-flex items-center justify-center gap-1.5 text-xs rounded-md border border-destructive/40 bg-destructive/10 text-destructive px-3 py-2 hover:bg-destructive/20 disabled:opacity-40"
           >
