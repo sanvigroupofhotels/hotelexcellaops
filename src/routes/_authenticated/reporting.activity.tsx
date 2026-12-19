@@ -54,6 +54,15 @@ type Row = {
   metadata: any;
 };
 
+const EVENT_FAMILY_CHIPS = [
+  { label: "All Events", prefix: "" },
+  { label: "Housekeeping (hk_*)", prefix: "hk_" },
+  { label: "Laundry (laundry_*)", prefix: "laundry_" },
+  { label: "Finance (finance_*)", prefix: "finance_" },
+  { label: "Bookings (booking_*)", prefix: "booking_" },
+  { label: "Payments (payment_*)", prefix: "payment_" },
+] as const;
+
 const SOURCES = ["all", "manual", "house_view", "guest_portal", "ota", "night_audit", "system", "api"];
 const ACTION_OPTIONS = [
   "",
@@ -194,6 +203,25 @@ function ActivityTracking() {
               Hidden / Recycle Bin
             </Button>
           )}
+          <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+            {EVENT_FAMILY_CHIPS.map((chip) => {
+              const active = action === chip.prefix;
+              return (
+                <button
+                  key={chip.label}
+                  type="button"
+                  onClick={() => setAction(active && chip.prefix ? "" : chip.prefix)}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] transition ${
+                    active
+                      ? "border-gold/60 bg-gold-soft text-gold font-medium"
+                      : "border-border bg-secondary/40 text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
         <div className="luxe-card p-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">

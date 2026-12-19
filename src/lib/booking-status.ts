@@ -19,6 +19,16 @@ import { logBookingActivity } from "@/lib/booking-activities-api";
 import type { BookingStatus } from "@/lib/mock-data";
 import { logActivity, type ActivityAction, type ActivitySource } from "@/lib/activity-log";
 
+export const TERMINAL_INACTIVE_BOOKING_STATUSES = new Set(["Cancelled", "No-Show"]);
+
+export function isOperationalActiveBookingStatus(status?: string | null): boolean {
+  return !TERMINAL_INACTIVE_BOOKING_STATUSES.has(String(status ?? "").trim());
+}
+
+export function filterActiveOperationalBookings<T extends { status?: string | null }>(rows: readonly T[]): T[] {
+  return rows.filter((row) => isOperationalActiveBookingStatus(row.status));
+}
+
 export type TransitionKind =
   | "check_in"
   | "check_out"
