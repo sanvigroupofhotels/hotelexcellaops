@@ -253,9 +253,9 @@ async function processIntegration(
   const cfg = (intg.config ?? {}) as any;
   const sender: string | undefined = cfg.sender_email?.trim() || undefined;
   const subjectFilters: string[] =
-    provider === "hotelzify" && cfg.strict_subject_filters !== true
-      ? []
-      : (Array.isArray(cfg.subject_filters) ? cfg.subject_filters : []);
+    cfg.strict_subject_filters === true && Array.isArray(cfg.subject_filters)
+      ? cfg.subject_filters
+      : [];
   const days = cfg.lookback_days ?? 14;
   const customQuery: string | undefined = cfg.search_query;
   const rawLeadSource = typeof cfg.lead_source === "string" ? cfg.lead_source.trim() : "";

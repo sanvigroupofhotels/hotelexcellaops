@@ -133,13 +133,13 @@ describe("Hotelzify Smart Sync & Parser", () => {
     );
   });
 
-  it("enables smart updates by default and processes all sender emails for Hotelzify", () => {
+  it("enables smart updates by default and processes all sender emails across all OTA providers", () => {
     const src = fs.readFileSync(
       path.resolve(process.cwd(), "src/routes/api/public/hotelzify-poll.ts"),
       "utf8",
     );
     expect(src).toContain("const allowUpdates: boolean = cfg.allow_updates !== false;");
-    expect(src).toContain('provider === "hotelzify" && cfg.strict_subject_filters !== true');
+    expect(src).toContain("cfg.strict_subject_filters === true && Array.isArray(cfg.subject_filters)");
     expect(src).toContain("!staffEdited");
   });
 });
