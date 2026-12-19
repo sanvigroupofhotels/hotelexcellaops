@@ -252,7 +252,10 @@ async function processIntegration(
 
   const cfg = (intg.config ?? {}) as any;
   const sender: string | undefined = cfg.sender_email?.trim() || undefined;
-  const subjectFilters: string[] = Array.isArray(cfg.subject_filters) ? cfg.subject_filters : [];
+  const subjectFilters: string[] =
+    provider === "hotelzify" && cfg.strict_subject_filters !== true
+      ? []
+      : (Array.isArray(cfg.subject_filters) ? cfg.subject_filters : []);
   const days = cfg.lookback_days ?? 14;
   const customQuery: string | undefined = cfg.search_query;
   const rawLeadSource = typeof cfg.lead_source === "string" ? cfg.lead_source.trim() : "";
@@ -266,9 +269,9 @@ async function processIntegration(
   const targetBookingId = opts.targetBookingId?.trim() || undefined;
   const overridePhone = opts.overridePhone?.trim() || undefined;
   const forceResync = opts.forceResync === true;
-  // When false (default), bookings that already exist (by external_ref) are skipped — never patched.
-  // When true (or force_resync=1 on a manual lookup), only safe fields are patched; guest identity is protected.
-  const allowUpdates: boolean = cfg.allow_updates === true;
+  // Default to smart updates enabled unless explicitly set to false in integration config.
+  // Staff-owned fields (assigned rooms, check-in/out status, custom line items) remain protected.
+  const allowUpdates: boolean = cfg.allow_updates !== false;
   const effectiveAllowUpdates = allowUpdates || forceResync;
   // Configurable tax rate (decimal, e.g. 0.05 for 5%). Default 5% — Hotelzify
   // line items historically show "Tax (5%)" but the value itself is often
@@ -720,6 +723,15 @@ async function processIntegration(
                   ? (existing as any).status
                   : bookingPayload.status,
                 special_requests: bookingPayload.special_requests,
+                ...(!staffEdited
+                  ? {
+                      check_in: bookingPayload.check_in,
+                      check_out: bookingPayload.check_out,
+                      adults: bookingPayload.adults,
+                      guests: bookingPayload.guests,
+                      room_details: bookingPayload.room_details,
+                    }
+                  : {}),
                 ...buildOtaSmartLinkPatch(existing, {
                   externalRef: parsed.external_ref,
                   integrationId: intg.id,
