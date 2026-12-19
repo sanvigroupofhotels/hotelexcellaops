@@ -185,11 +185,14 @@ export const getOwnerDashboardKpis = createServerFn({ method: "POST" })
 
 
     // ---- Outstanding dues (current snapshot — not range-bound) ----
-    const { data: openBookings } = await supabase
+    let openBookingsQ = supabase
       .from("bookings" as any)
       .select("amount,advance_paid,status")
-      .eq("property_id", propertyId)
       .not("status", "in", "(Cancelled,No-Show,Draft)");
+    if (propertyId) {
+      openBookingsQ = openBookingsQ.eq("property_id", propertyId);
+    }
+    const { data: openBookings } = await openBookingsQ;
     let outstandingDues = 0;
     for (const b of (openBookings ?? []) as any[]) {
       const amt = Number(b.amount ?? 0);
