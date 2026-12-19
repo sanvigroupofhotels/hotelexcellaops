@@ -1064,8 +1064,15 @@ function BookingDetail() {
                     )}
                     {canCheckOut && (
                       <>
-                        <button onClick={handleCheckOutClick}
-                          className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-border bg-card px-3 py-2.5 text-xs hover:border-gold/40">
+                        <button
+                          type="button"
+                          disabled={balance > 0 && !canManage}
+                          onClick={handleCheckOutClick}
+                          className={cn(
+                            "w-full inline-flex items-center justify-center gap-2 rounded-md border border-border bg-card px-3 py-2.5 text-xs hover:border-gold/40",
+                            balance > 0 && !canManage && "opacity-60 cursor-not-allowed",
+                          )}
+                        >
                           <LogOut className="h-3.5 w-3.5" /> Check-Out
                         </button>
                         {balance > 0 && !canManage && (

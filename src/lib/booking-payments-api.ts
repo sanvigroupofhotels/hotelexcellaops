@@ -2,7 +2,6 @@ import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
 import { logActivity } from "@/lib/activity-log";
 import { compressUploadImage } from "@/lib/compress-upload-image";
-import { isAuditSuperAdminEmail } from "@/lib/audit-admin-policy";
 import { isPaymentModePermittedForUser } from "@/lib/payment-mode-policy";
 import {
   assertSubmittedAmountMatchesVerifiedOcr,
@@ -133,7 +132,10 @@ export async function createBookingPayment(input: BookingPaymentInput) {
     isRefund: input.is_refund,
     ocrData: (input.ocr_data as Partial<ValidatedPaymentOcrResult> | null | undefined) ?? null,
   });
-  if (!input.is_refund && !isAuditSuperAdminEmail(user.email)) {
+  const isSuperAdminCaller =
+    resolvedUserRoles.some((r) => r.trim().toLowerCase() === "super_admin") ||
+    isSuperAdminPaymentEmail(user.email, null);
+  if (!input.is_refund && !isSuperAdminCaller) {
     const { data: modeRows } = await supabase
       .from("master_data" as any)
       .select("label,value,active,allowed_roles,allowed_user_emails")

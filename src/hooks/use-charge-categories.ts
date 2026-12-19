@@ -30,6 +30,20 @@ const PER_BOOKING_HEURISTIC = new Set(
  *  • `modeFor`  — lookup that returns the configured application_mode for a
  *                 given label; falls back to a heuristic then `per_booking`.
  */
+export function deduplicateChargeCategories(labels: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of labels) {
+    const clean = String(raw ?? "").trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
 export function useChargeCategories(fallback: string[] = FALLBACK) {
   const q = useQuery({
     queryKey: ["charge-catalog", "active"],
@@ -38,7 +52,7 @@ export function useChargeCategories(fallback: string[] = FALLBACK) {
   });
   const rows: ChargeCatalogRow[] = q.data ?? [];
   const labels = rows.map((r) => r.label);
-  let values = labels.length > 0 ? labels : fallback;
+  let values = deduplicateChargeCategories(labels.length > 0 ? labels : fallback);
   if (!values.some((v) => v.toLowerCase() === "other")) {
     values = [...values, "Other"];
   }

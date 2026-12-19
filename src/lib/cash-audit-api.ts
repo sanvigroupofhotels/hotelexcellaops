@@ -65,6 +65,9 @@ export async function createCashAuditClose(closedThroughDate: string, propertyId
     const { getActivePropertyIdSnapshot } = await import("@/context/property-context");
     effectivePropertyId = getActivePropertyIdSnapshot();
   }
+  if (!effectivePropertyId || effectivePropertyId === "all") {
+    throw new Error("Please select a specific property to record cash transactions or close cash audit.");
+  }
   // Deactivate any prior active close for this property first
   let deactivate = supabase.from("cash_audit_closes" as any).update({ active: false } as any).eq("active", true);
   if (effectivePropertyId) deactivate = deactivate.eq("property_id", effectivePropertyId);

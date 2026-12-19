@@ -15,7 +15,7 @@ import { defaultLeadSourceForCreator, submitNewBooking } from "@/lib/booking-cre
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
 import { applyClonedOccupants, buildBookingClonePrefill } from "@/lib/booking-clone";
 import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS, getOpsSettings } from "@/lib/app-settings-api";
-import { useActivePropertyId } from "@/context/property-context";
+import { useProperty, resolveConcretePropertyId } from "@/context/property-context";
 import { listQuoteItems, rowToLineItem } from "@/lib/quote-items-api";
 import { CustomerAutocomplete, ExistingCustomerBanner } from "@/components/customer-lookup";
 import {
@@ -107,7 +107,10 @@ function NewBooking() {
       setStay((s) => (s.lead_source === "Direct" ? { ...s, lead_source: creatorDefaultLead } : s));
     }
   }, [creatorDefaultLead, fromQuoteId, fromLeadId, fromBookingId, stay.lead_source]);
-  const propertyRoomTypes = usePropertyRoomTypes();
+  const { activePropertyId, isAllPropertiesMode, properties } = useProperty();
+  const [selectedPropId, setSelectedPropId] = useState<string>("hotel-excella");
+  const propertyId = isAllPropertiesMode ? selectedPropId : resolveConcretePropertyId(activePropertyId);
+  const propertyRoomTypes = usePropertyRoomTypes(propertyId);
   const [extras, setExtras] = useState<LineItem[]>([]);
 
   // Booking-only fields. Payment status (Pending/Advance Paid/Full Paid) is auto-derived server-side.
@@ -115,10 +118,10 @@ function NewBooking() {
   const { modes: paymentModes, isLoading: paymentModesLoading } = usePaymentModes({ purpose: "collection" });
   const [paymentMethod, setPaymentMethod] = useState<string>("");
   useEffect(() => {
-    if (paymentModes.length > 0 && !paymentModes.includes(paymentMethod)) {
+    if (!paymentModesLoading && paymentModes.length > 0 && !paymentModes.includes(paymentMethod)) {
       setPaymentMethod(paymentModes[0]);
     }
-  }, [paymentModes, paymentMethod]);
+  }, [paymentModesLoading, paymentModes, paymentMethod]);
   const [linkedCustomerId, setLinkedCustomerId] = useState<string | null>(customerId ?? null);
   const [matchedCustomer, setMatchedCustomer] = useState<CustomerRow | null>(null);
   const [forceNew, setForceNew] = useState(false);
@@ -127,7 +130,6 @@ function NewBooking() {
   const [securityDepositAmount, setSecurityDepositAmount] = useState<number>(0);
   const [securityDepositNotes, setSecurityDepositNotes] = useState<string>("");
   const { canManage } = useUserRole();
-  const propertyId = useActivePropertyId();
   const { data: paymentDefaults = DEFAULT_PAYMENT_SETTINGS } = useQuery({
     queryKey: ["app-settings", "payment_settings", propertyId],
     queryFn: () => getPaymentSettings(propertyId),
@@ -376,6 +378,9 @@ function NewBooking() {
   }, [stay, extras, resolvedRate, totalOverride, taxesIncluded, propertyTaxRate, securityDepositAmount]);
   const amount = pricing.total;
   const balance = Math.max(0, pricing.grandTotal - Number(advancePaid || 0));
+  const isZeroRestricted =
+    !isSuperAdminPaymentEmail(user?.email, role) &&
+    (pricing.total <= 0 || (pricing.itemsTotal > 0 && Number(stay.discount) >= pricing.itemsTotal));
 
 
   // Reset the customer link entirely (P3 — Change button reopens search fresh)
@@ -420,7 +425,7 @@ function NewBooking() {
       const roomDetails = summarizeActiveBookingRoomDetails(allLines as any[]) ?? `${stay.room_type} × ${stay.rooms}`;
       const depositAmt = Math.max(0, Number(securityDepositAmount) || 0);
       const booking: Omit<BookingInput, "customer_id"> = {
-        property_id: clonePrefill?.propertyId ?? (quote as any)?.property_id ?? undefined,
+        property_id: clonePrefill?.propertyId ?? (quote as any)?.property_id ?? propertyId,
         source_quote_id: fromQuoteId ?? null,
         guest_name: stay.guest_name, phone: stay.phone, email: stay.email,
         check_in: masterDates.check_in, check_out: masterDates.check_out,
@@ -543,6 +548,24 @@ function NewBooking() {
     <>
       {dupGuard.dialog}
       <Topbar title={fromBookingId ? "Clone Booking" : "New Booking"} subtitle={fromQuoteId ? "Converting quote to booking" : fromBookingId ? `Cloned from ${clonePrefill?.sourceReference ?? "booking"} — nothing is copied except commercial details` : "Create a direct booking"} />
+      {isAllPropertiesMode && (
+        <div className="mx-4 md:mx-8 mt-4 rounded-xl border border-gold/40 bg-gold-soft/15 px-4 py-3 flex flex-wrap items-center justify-between gap-3 max-w-[1400px]">
+          <div className="text-xs">
+            <span className="font-medium text-foreground">All Properties Mode:</span>{" "}
+            <span className="text-muted-foreground">Select the target hotel for this booking.</span>
+          </div>
+          <select
+            aria-label="Target Hotel"
+            value={propertyId}
+            onChange={(e) => setSelectedPropId(e.target.value)}
+            className="h-8 rounded-md border border-input bg-background px-3 text-xs font-medium"
+          >
+            {properties.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="px-4 md:px-8 py-6 md:py-8 max-w-[1400px] pb-56 lg:pb-8">
         <Link to="/bookings" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-foreground mb-4">
           <ArrowLeft className="h-4 w-4" /> All bookings
@@ -620,8 +643,11 @@ function NewBooking() {
               <label className="block">
                 <span className="block text-[11px] uppercase tracking-wider text-muted-foreground mb-1.5">Advance Payment Method</span>
                 <select className={inputCls} value={paymentMethod} disabled={paymentModesLoading} onChange={(e) => setPaymentMethod(e.target.value)}>
-                  {paymentModesLoading && <option value="">Loading…</option>}
-                  {paymentModes.map((m) => <option key={m} value={m}>{m}</option>)}
+                  {paymentModesLoading ? (
+                    <option value="">Loading…</option>
+                  ) : (
+                    paymentModes.map((m) => <option key={m} value={m}>{m}</option>)
+                  )}
                 </select>
               </label>
               {advancePaid > 0 && paymentMethod && paymentMethod.trim().toLowerCase() !== "cash" && (
@@ -711,6 +737,11 @@ function NewBooking() {
                 </div>
               </div>
             )}
+            {isZeroRestricted && (
+              <div className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                Only Super Admin is authorized to create a ₹0 booking or grant 100% discount.
+              </div>
+            )}
             <button onClick={async () => {
               if (!(await confirmNotDuplicate())) return;
               if (advancePaid > 0 && paymentMethod.trim().toLowerCase() !== "cash") {
@@ -718,7 +749,7 @@ function NewBooking() {
                 return;
               }
               save.mutate({});
-            }} disabled={save.isPending || !stay.guest_name.trim() || !stay.phone.trim()}
+            }} disabled={save.isPending || !stay.guest_name.trim() || !stay.phone.trim() || isZeroRestricted}
               className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-3 text-sm font-medium text-charcoal hover:shadow-[0_0_24px_oklch(0.82_0.13_82/0.35)] disabled:opacity-60">
               {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
               <BedDouble className="h-4 w-4" /> Create Booking
@@ -742,7 +773,7 @@ function NewBooking() {
                 return;
               }
               save.mutate({});
-            }} disabled={save.isPending || !stay.guest_name.trim() || !stay.phone.trim()}
+            }} disabled={save.isPending || !stay.guest_name.trim() || !stay.phone.trim() || isZeroRestricted}
               className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal disabled:opacity-60">
               {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
               Create Booking

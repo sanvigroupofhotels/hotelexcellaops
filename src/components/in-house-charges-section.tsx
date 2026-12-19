@@ -303,11 +303,15 @@ export function ChargeFormDialog(props: {
       </Dialog>
     );
   }
+  const activeItems = useMemo(
+    () => items.filter((it: any) => it.item_status !== "Removed"),
+    [items],
+  );
   return (
     <ChargeFormBody
-      key={`${props.editing?.id ?? "new"}-${props.defaultItemId ?? "any"}-${items.length}`}
+      key={`${props.editing?.id ?? "new"}-${props.defaultItemId ?? "any"}-${activeItems.length}`}
       {...props}
-      items={items}
+      items={activeItems}
       rooms={rooms}
     />
   );

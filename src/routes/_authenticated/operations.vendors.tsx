@@ -1,10 +1,11 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Plus, Phone, MapPin, MessageCircle, X, Loader2, Trash2, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUserRole } from "@/hooks/use-role";
+import { usePermissions } from "@/hooks/use-permissions";
 import {
   listVendors,
   createVendor,
@@ -24,10 +25,34 @@ const inputCls = "w-full bg-input/60 border border-border rounded-md px-3 py-2 t
 const labelCls = "text-[11px] uppercase tracking-wider text-muted-foreground";
 
 function VendorsPage() {
+  const navigate = useNavigate();
+  const { isAdmin, isOwner, canManage, isLoading: roleLoading } = useUserRole();
+  const { has, isLoading: permLoading } = usePermissions();
+  const isAuthorized = isAdmin || isOwner || canManage || has("operations.vendors");
+
+  useEffect(() => {
+    if (!roleLoading && !permLoading && !isAuthorized) {
+      toast.error("You do not have permission to access the Vendor directory.");
+      void navigate({ to: "/house-view", replace: true });
+    }
+  }, [roleLoading, permLoading, isAuthorized, navigate]);
+
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<VendorRow | null>(null);
   const [creating, setCreating] = useState(false);
-  const { data: rows = [], isLoading } = useQuery({ queryKey: ["vendors"], queryFn: () => listVendors() });
+  const { data: rows = [], isLoading } = useQuery({
+    queryKey: ["vendors"],
+    queryFn: () => listVendors(),
+    enabled: isAuthorized,
+  });
+
+  if (roleLoading || permLoading || !isAuthorized) {
+    return (
+      <div className="luxe-card rounded-xl p-8 flex justify-center">
+        <Loader2 className="h-5 w-5 animate-spin text-gold" />
+      </div>
+    );
+  }
 
   const filtered = rows.filter((v) => {
     if (!search) return true;
