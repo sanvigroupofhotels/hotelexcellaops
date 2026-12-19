@@ -14,6 +14,7 @@ import { listAllChargeTotals } from "@/lib/booking-charges-api";
 import { listCustomers } from "@/lib/customers-api";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { useUserRole } from "@/hooks/use-role";
+import { usePermissions } from "@/hooks/use-permissions";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { BOOKING_STATUSES, bookingStatusStyles } from "@/lib/mock-data";
 import { downloadCSV } from "@/lib/csv";
@@ -45,17 +46,21 @@ export const Route = createFileRoute("/_authenticated/bookings")({
 });
 
 /**
- * Route gate: only Owner / Admin can view the bookings list. Reception &
- * Staff are redirected to House View when they hit /bookings directly. The
- * sidebar already hides the link for them — this catches deep-link / typed
- * URL access. RLS on bookings is the real backend guard.
+ * Route gate: Owner / Admin can always view the bookings list; other roles
+ * (e.g. Reception) can access it if granted `bookings.view` in Access Management,
+ * falling back to House View when ungranted. RLS on bookings is the real backend guard.
  */
+export function canAccessBookingsList(canManage: boolean, hasBookingsView: boolean): boolean {
+  return canManage || hasBookingsView;
+}
+
 function GatedBookingsPage() {
   const { canManage, isLoading: roleLoading } = useUserRole();
-  if (roleLoading) {
+  const { has, isLoading: permLoading } = usePermissions();
+  if (roleLoading || permLoading) {
     return <div className="p-20 flex justify-center"><Loader2 className="h-6 w-6 animate-spin text-gold" /></div>;
   }
-  if (!canManage) return <Navigate to="/house-view" />;
+  if (!canAccessBookingsList(canManage, has("bookings.view"))) return <Navigate to="/house-view" />;
   return <BookingsPage />;
 }
 

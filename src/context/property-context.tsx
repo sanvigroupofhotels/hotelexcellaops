@@ -89,7 +89,7 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const { isAdmin, isOwner, isLoading: roleLoading } = useUserRole();
   const [activePropertyId, setActivePropertyIdState] = useState(DEFAULT_PROPERTY_ID);
-  useEffect(() => { setActivePropertyIdState(readStoredPropertyId()); }, []);
+  const [hydratedStorage, setHydratedStorage] = useState(false);
   const propertiesQuery = useQuery({
     queryKey: ["properties", "active", user?.id],
     queryFn: listActiveProperties,
@@ -119,7 +119,11 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (roleLoading || propertiesQuery.isLoading || assignedPropertyQuery.isLoading || properties.length === 0) return;
     const validIds = new Set(visibleProperties.map((property) => property.id));
-    const preferredId = lockedPropertyId ?? activePropertyId;
+    let preferredId = lockedPropertyId ?? activePropertyId;
+    if (canSwitchProperty && !hydratedStorage) {
+      preferredId = readStoredPropertyId();
+      setHydratedStorage(true);
+    }
     const allowAll = canSwitchProperty && preferredId === ALL_PROPERTIES_ID;
     const nextId = allowAll
       ? ALL_PROPERTIES_ID
@@ -127,8 +131,10 @@ export function PropertyProvider({ children }: { children: ReactNode }) {
         ? preferredId
         : (validIds.has(DEFAULT_PROPERTY_ID) ? DEFAULT_PROPERTY_ID : visibleProperties[0]?.id ?? DEFAULT_PROPERTY_ID);
     if (nextId !== activePropertyId) setActivePropertyIdState(nextId);
-    try { window.localStorage.setItem(STORAGE_KEY, nextId); } catch { /* storage is optional */ }
-  }, [activePropertyId, assignedPropertyQuery.isLoading, canSwitchProperty, lockedPropertyId, properties.length, propertiesQuery.isLoading, roleLoading, visibleProperties]);
+    if (canSwitchProperty) {
+      try { window.localStorage.setItem(STORAGE_KEY, nextId); } catch { /* storage is optional */ }
+    }
+  }, [activePropertyId, assignedPropertyQuery.isLoading, canSwitchProperty, hydratedStorage, lockedPropertyId, properties.length, propertiesQuery.isLoading, roleLoading, visibleProperties]);
 
   const setActivePropertyId = useCallback((propertyId: ActivePropertySelection) => {
     if (!canSwitchProperty) return;

@@ -12,8 +12,8 @@ export const PAYMENT_MODE_ROLE_OPTIONS = [
 export const DEFAULT_COLLECTION_MODES_BY_ROLE: Record<string, readonly string[]> = {
   fo_staff: ["Cash", "UPI"],
   reception: ["Cash", "UPI"],
-  admin: ["UPI"],
-  owner: ["UPI"],
+  admin: ["Cash", "UPI"],
+  owner: ["Cash", "UPI"],
 };
 
 function normalizeRole(role: string): string {

@@ -6,6 +6,7 @@ import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { lazyWithRetry } from "@/lib/lazy-retry";
 import { usePushNotifications } from "@/hooks/use-push-notifications";
 import { useUserRole } from "@/hooks/use-role";
+import { isHousekeepingAllowedPath } from "@/lib/access-policy";
 import { PropertyProvider } from "@/context/property-context";
 
 const CopilotDrawer = lazyWithRetry(() =>
@@ -35,7 +36,7 @@ function PushAutoRegistrar() {
   return null;
 }
 
-function RedirectOnce({ to, replace = true }: { to: "/login" | "/kitchen"; replace?: boolean }) {
+function RedirectOnce({ to, replace = true }: { to: "/login" | "/kitchen" | "/housekeeping"; replace?: boolean }) {
   const navigate = useNavigate();
   const firedRef = useRef<string | null>(null);
   useEffect(() => {
@@ -59,6 +60,14 @@ function KitchenRouteGuard({ children }: { children: ReactNode }) {
   );
   if (!onAllowedPath) {
     return <RedirectOnce to="/kitchen" replace />;
+  }
+  return <>{children}</>;
+}
+
+function HousekeepingRouteGuard({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  if (!isHousekeepingAllowedPath(location.pathname)) {
+    return <RedirectOnce to="/housekeeping" replace />;
   }
   return <>{children}</>;
 }
@@ -100,6 +109,9 @@ function AuthenticatedLayout() {
 
   if (!roleLoading && role === "kitchen") {
     return <KitchenRouteGuard>{layout}</KitchenRouteGuard>;
+  }
+  if (!roleLoading && role === "housekeeping") {
+    return <HousekeepingRouteGuard>{layout}</HousekeepingRouteGuard>;
   }
 
   return layout;

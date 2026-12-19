@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Topbar } from "@/components/topbar";
 import { useUserRole, type AppRole } from "@/hooks/use-role";
+import { useAuth } from "@/lib/auth";
 import { listUsersFn } from "@/lib/users-admin.functions";
 import {
   listPermissions, listRolePermissions, listAllUserOverrides,
@@ -12,7 +13,7 @@ import {
 import { Loader2, KeyRound, ShieldCheck, Check, X, RotateCcw, Search, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
-import { inheritedRolePermissions } from "@/lib/access-policy";
+import { inheritedRolePermissions, isSuperAdminCaller, SUPER_ADMIN_ONLY_ERROR } from "@/lib/access-policy";
 
 /**
  * Access Management — per-user permission overrides.
@@ -43,7 +44,9 @@ export const Route = createFileRoute("/_authenticated/users/access")({
 interface UserRow { id: string; email: string | null; display_name: string | null; role: AppRole; active: boolean }
 
 function AccessOverridesPage() {
-  const { isAdmin, isLoading: roleLoading } = useUserRole();
+  const { role, isAdmin, isLoading: roleLoading } = useUserRole();
+  const { user } = useAuth();
+  const isSuperAdmin = isSuperAdminCaller([role], user?.email);
   const qc = useQueryClient();
   const listUsers = useServerFn(listUsersFn);
 
@@ -74,14 +77,21 @@ function AccessOverridesPage() {
     return m;
   }, [overrides]);
 
+  const selectedUserLocked = selectedUser?.role === "admin" && !isSuperAdmin;
+
   const setMut = useMutation({
-    mutationFn: setUserOverride,
+    mutationFn: (input: Parameters<typeof setUserOverride>[0]) => {
+      if (selectedUserLocked) throw new Error(SUPER_ADMIN_ONLY_ERROR);
+      return setUserOverride(input);
+    },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["access-overrides"] }); qc.invalidateQueries({ queryKey: ["my-permissions"] }); },
     onError: (e: any) => toast.error(e.message ?? "Failed to update override"),
   });
   const clearMut = useMutation({
-    mutationFn: ({ user_id, permission_key }: { user_id: string; permission_key: string }) =>
-      clearUserOverride(user_id, permission_key),
+    mutationFn: ({ user_id, permission_key }: { user_id: string; permission_key: string }) => {
+      if (selectedUserLocked) throw new Error(SUPER_ADMIN_ONLY_ERROR);
+      return clearUserOverride(user_id, permission_key);
+    },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ["access-overrides"] }); qc.invalidateQueries({ queryKey: ["my-permissions"] }); },
     onError: (e: any) => toast.error(e.message ?? "Failed to clear override"),
   });
@@ -172,6 +182,7 @@ function AccessOverridesPage() {
                       {modules.map(([mod, modPerms]) => (
                         <ModuleRows key={mod} mod={mod} perms={modPerms}
                           roleGrants={roleGrants}
+                          disabled={selectedUserLocked}
                           overrideForKey={(k) => userOverrideMap.get(selectedUser.id)?.get(k)}
                           onAllow={(k) => setMut.mutate({ user_id: selectedUser.id, permission_key: k, granted: true })}
                           onDeny={(k) => setMut.mutate({ user_id: selectedUser.id, permission_key: k, granted: false })}
@@ -191,11 +202,12 @@ function AccessOverridesPage() {
 }
 
 function ModuleRows({
-  mod, perms, roleGrants, overrideForKey, onAllow, onDeny, onReset,
+  mod, perms, roleGrants, disabled, overrideForKey, onAllow, onDeny, onReset,
 }: {
   mod: string;
   perms: Permission[];
   roleGrants: Set<string>;
+  disabled?: boolean;
   overrideForKey: (k: string) => UserPermissionOverride | undefined;
   onAllow: (k: string) => void;
   onDeny: (k: string) => void;
@@ -232,25 +244,25 @@ function ModuleRows({
             </td>
             <td className="px-3 py-2">
               <div className="flex items-center justify-end gap-1">
-                <button onClick={() => onAllow(p.key)}
+                <button disabled={disabled} onClick={() => onAllow(p.key)}
                   className={cn(
-                    "inline-flex items-center gap-1 text-[11px] rounded-md px-2 py-1 border transition",
+                    "inline-flex items-center gap-1 text-[11px] rounded-md px-2 py-1 border transition disabled:opacity-40 disabled:pointer-events-none",
                     ov?.granted === true && !expired
                       ? "border-success/60 bg-success/15 text-success"
                       : "border-border bg-card text-muted-foreground hover:text-foreground",
                   )}>
                   <Check className="h-3 w-3" /> Allow
                 </button>
-                <button onClick={() => onDeny(p.key)}
+                <button disabled={disabled} onClick={() => onDeny(p.key)}
                   className={cn(
-                    "inline-flex items-center gap-1 text-[11px] rounded-md px-2 py-1 border transition",
+                    "inline-flex items-center gap-1 text-[11px] rounded-md px-2 py-1 border transition disabled:opacity-40 disabled:pointer-events-none",
                     ov?.granted === false && !expired
                       ? "border-destructive/60 bg-destructive/15 text-destructive"
                       : "border-border bg-card text-muted-foreground hover:text-foreground",
                   )}>
                   <X className="h-3 w-3" /> Deny
                 </button>
-                <button onClick={() => onReset(p.key)} disabled={!ov} title="Back to role default"
+                <button onClick={() => onReset(p.key)} disabled={disabled || !ov} title="Back to role default"
                   className="inline-flex items-center gap-1 text-[11px] rounded-md px-2 py-1 border border-border bg-card text-muted-foreground hover:text-foreground disabled:opacity-30">
                   <RotateCcw className="h-3 w-3" /> Reset
                 </button>

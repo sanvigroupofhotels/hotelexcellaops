@@ -3,6 +3,7 @@ import { useState, useMemo } from "react";
 import { motion } from "framer-motion";
 import { useQuery } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
+import { AdminOnly } from "@/components/admin-only";
 import { listQuotes } from "@/lib/quotes-api";
 import { listBookings } from "@/lib/bookings-api";
 import { useActivePropertyId } from "@/context/property-context";
@@ -11,7 +12,7 @@ import { ChevronLeft, ChevronRight, Loader2, FileText, BedDouble } from "lucide-
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/calendar")({
-  component: CalendarView,
+  component: () => <AdminOnly><CalendarView /></AdminOnly>,
 });
 
 /** Local YYYY-MM-DD (no UTC shift). */

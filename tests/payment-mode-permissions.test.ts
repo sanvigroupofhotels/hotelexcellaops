@@ -40,8 +40,8 @@ describe("payment-mode-policy (default & Master Data configurable rules)", () =>
       "kitchen",
     ]);
     expect(DEFAULT_COLLECTION_MODES_BY_ROLE.fo_staff).toEqual(["Cash", "UPI"]);
-    expect(DEFAULT_COLLECTION_MODES_BY_ROLE.admin).toEqual(["UPI"]);
-    expect(DEFAULT_COLLECTION_MODES_BY_ROLE.owner).toEqual(["UPI"]);
+    expect(DEFAULT_COLLECTION_MODES_BY_ROLE.admin).toEqual(["Cash", "UPI"]);
+    expect(DEFAULT_COLLECTION_MODES_BY_ROLE.owner).toEqual(["Cash", "UPI"]);
   });
 
   it("allows Cash and UPI only for Reception (fo_staff / reception) during collection", () => {
@@ -64,7 +64,7 @@ describe("payment-mode-policy (default & Master Data configurable rules)", () =>
     expect(receptionAlias).toEqual(["Cash", "UPI"]);
   });
 
-  it("allows UPI only for Owner and Admin during collection", () => {
+  it("allows Cash and UPI for Owner and Admin during collection", () => {
     const adminModes = resolvePermittedPaymentModes({
       rows: [],
       fallbackModes: DEFAULT_FALLBACK_MODES,
@@ -72,7 +72,7 @@ describe("payment-mode-policy (default & Master Data configurable rules)", () =>
       userEmail: "manager@hotelexcella.in",
       userRoles: ["admin"],
     });
-    expect(adminModes).toEqual(["UPI"]);
+    expect(adminModes).toEqual(["Cash", "UPI"]);
 
     const ownerModes = resolvePermittedPaymentModes({
       rows: [],
@@ -81,7 +81,7 @@ describe("payment-mode-policy (default & Master Data configurable rules)", () =>
       userEmail: "partner@hotelexcella.in",
       userRoles: ["owner"],
     });
-    expect(ownerModes).toEqual(["UPI"]);
+    expect(ownerModes).toEqual(["Cash", "UPI"]);
   });
 
   it("gives Super Admin (shobhan.india@gmail.com) unrestricted access to all active modes", () => {
@@ -248,16 +248,16 @@ describe("createBookingPayment server-side role & mode guard", () => {
     mockState.masterRows = [];
   });
 
-  it("rejects Cash when submitted by Admin with default permissions", async () => {
+  it("rejects Card when submitted by Admin with default permissions", async () => {
     await expect(
       createBookingPayment({
         booking_id: "b-1",
         amount: 2000,
-        payment_mode: "Cash",
+        payment_mode: "Card",
         collected_by: "Manager",
-        ocr_image_path: "receipts/cash.png",
+        ocr_image_path: "receipts/card.png",
       }),
-    ).rejects.toThrow('Payment mode "Cash" is not permitted for your role.');
+    ).rejects.toThrow('Payment mode "Card" is not permitted for your role.');
     expect(insertedPayloads).toHaveLength(0);
   });
 

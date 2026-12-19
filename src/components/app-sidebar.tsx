@@ -6,7 +6,7 @@ import {
   Home, FileBarChart, UserCog, Settings as SettingsIcon, ChevronDown,
   Cog, Palette, ShieldCheck, Plug, Building2 as Building2Alt,
   BarChart3, IndianRupee, Receipt, UsersRound, CreditCard, KeyRound, Moon, AlertTriangle, TrendingUp, CalendarDays,
-  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat, FileSpreadsheet, Landmark,
+  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat, FileSpreadsheet, Landmark, Bot,
 } from "lucide-react";
 import { useNightAuditStatus } from "@/hooks/use-night-audit-status";
 
@@ -15,8 +15,6 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { useUserRole, type AppRole } from "@/hooks/use-role";
-import { useAuth } from "@/lib/auth";
-import { isAuditSuperAdminEmail } from "@/lib/audit-admin-policy";
 import { usePermissions } from "@/hooks/use-permissions";
 import { UserMenu } from "@/components/user-menu";
 import { NotificationBell as MobileNotificationBell } from "@/components/notification-bell";
@@ -101,7 +99,8 @@ const reportingChildren = [
   { to: "/reporting/housekeeping",    label: "Housekeeping",        icon: ListChecks, permission: "reporting.housekeeping.view" },
   { to: "/reporting/laundry",         label: "Laundry",             icon: Truck, permission: "reporting.laundry.view" },
   { to: "/reporting/staff",           label: "Staff Reporting",     icon: FileBarChart, permission: "reporting.staff.view" },
-  { to: "/reporting/activity",        label: "Activity Tracking",   icon: ShieldCheck },
+  { to: "/reporting/activity",        label: "Activity Tracking",   icon: ShieldCheck, permission: "reporting.activity.view", adminOnly: true },
+  { to: "/operations/copilot-log",    label: "Copilot Audit Log",   icon: Bot, adminOnly: true },
 ] as const;
 
 const usersChildren = [
@@ -271,9 +270,7 @@ function ExpandableGroup({
 
 function NavItems({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { user } = useAuth();
-  const isSuperAdminAudit = isAuditSuperAdminEmail(user?.email);
-  const { isAdmin, canManage, isHousekeeping, isKitchen } = useUserRole();
+  const { isAdmin, isOwner, canManage, isHousekeeping, isKitchen } = useUserRole();
   const { has, hasAny, isLoading } = usePermissions();
   const naStatus = useNightAuditStatus();
   const liveLeadsQ = useQuery({
@@ -446,7 +443,7 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
         children={housekeepingChildren} onNavigate={onNavigate} pathname={pathname}
       />
       {/* Laundry — sits next to Housekeeping in the sidebar. */}
-      {(() => {
+      {(isAdmin || isOwner || has("laundry.view") || has("laundry.manage")) && (() => {
         const active = pathname === "/laundry" || pathname.startsWith("/laundry/");
         return (
           <Link
@@ -469,7 +466,7 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
       {/* Inventory (promoted from Operations menu). Charge Catalog moved to
           Master Data → Finance; Linen / HK Issues moved into Housekeeping. */}
       <ExpandableGroup
-        label="Inventory" icon={Boxes} prefix="/operations"
+        label="Inventory" icon={Boxes} prefix="/operations/inventory"
         children={inventoryChildren} onNavigate={onNavigate} pathname={pathname}
       />
       <ExpandableGroup
@@ -488,26 +485,6 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
         label="Finance" icon={Landmark} prefix="/finance"
         children={financeChildren} onNavigate={onNavigate} pathname={pathname}
       />
-      {isSuperAdminAudit && (() => {
-        const active = pathname === "/reporting/activity" || pathname.startsWith("/reporting/activity/");
-        return (
-          <Link
-            to="/reporting/activity"
-            onClick={onNavigate}
-            className={cn(
-              "relative flex items-center gap-3 rounded-md px-3 py-2.5 text-sm transition-all duration-200",
-              active ? "text-foreground" : "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent/60",
-            )}
-          >
-            {active && (
-              <motion.div layoutId="sidebar-active" className="absolute inset-0 rounded-md bg-gold-soft border border-gold/30"
-                transition={{ type: "spring", stiffness: 380, damping: 30 }} />
-            )}
-            <ShieldCheck className={cn("relative h-4 w-4 shrink-0", active && "text-gold")} />
-            <span className="relative flex-1">Audit Log</span>
-          </Link>
-        );
-      })()}
       <ExpandableGroup
         label="Users" icon={UsersRound} prefix="/users"
         children={usersChildren} onNavigate={onNavigate} pathname={pathname}

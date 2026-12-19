@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Topbar } from "@/components/topbar";
+import { AdminOnly } from "@/components/admin-only";
 import { supabase } from "@/integrations/supabase/client";
 import { useUserRole } from "@/hooks/use-role";
 import { useAuth } from "@/lib/auth";
@@ -28,7 +29,7 @@ export const Route = createFileRoute("/_authenticated/reporting/activity")({
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
   ] }),
-  component: ActivityTracking,
+  component: () => <AdminOnly><ActivityTracking /></AdminOnly>,
 });
 
 type Row = {
