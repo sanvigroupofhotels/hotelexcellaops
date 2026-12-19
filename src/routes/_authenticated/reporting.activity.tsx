@@ -196,7 +196,7 @@ function ActivityTracking() {
           )}
         </div>
         <div className="luxe-card p-4">
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
             <div><label className="text-xs text-muted-foreground">From</label>
               <Input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></div>
             <div><label className="text-xs text-muted-foreground">To</label>
@@ -206,10 +206,10 @@ function ActivityTracking() {
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>{SOURCES.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}</SelectContent>
               </Select></div>
-            <div><label className="text-xs text-muted-foreground">Action</label>
-              <div className="flex gap-2">
+            <div className="sm:col-span-2 lg:col-span-1"><label className="text-xs text-muted-foreground">Action</label>
+              <div className="flex flex-wrap gap-2">
                 <Select value={action || "__any__"} onValueChange={(v) => setAction(v === "__any__" ? "" : v)}>
-                  <SelectTrigger className="w-[160px]"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="w-full sm:w-[150px]"><SelectValue /></SelectTrigger>
                   <SelectContent className="max-h-72">
                     <SelectItem value="__any__">Any</SelectItem>
                     {ACTION_OPTIONS.filter(Boolean).map((a) => (
@@ -217,7 +217,7 @@ function ActivityTracking() {
                     ))}
                   </SelectContent>
                 </Select>
-                <Input placeholder="or contains…" value={action} onChange={(e) => setAction(e.target.value)} />
+                <Input className="min-w-[120px] flex-1" placeholder="or contains…" value={action} onChange={(e) => setAction(e.target.value)} />
               </div></div>
             <div><label className="text-xs text-muted-foreground">Page</label>
               <Input placeholder="e.g. House View" value={page} onChange={(e) => setPage(e.target.value)} /></div>

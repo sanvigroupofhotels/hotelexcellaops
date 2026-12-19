@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { AdminOnly } from "@/components/admin-only";
 import { listRoomRates, upsertRoomRate, listRateOverrides, upsertRateOverride, deleteRateOverride, bulkApplyOverrides } from "@/lib/rates-api";
-import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { resolveConcretePropertyId, useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { resolveRate, isWeekend } from "@/lib/rates";
@@ -25,21 +25,44 @@ function dateKey(d: Date) {
 }
 
 function RatesPage() {
-  const propertyId = useActivePropertyId();
-  const { activeProperty } = useProperty();
-  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
+  const activePropertyId = useActivePropertyId();
+  const { properties, activeProperty } = useProperty();
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>(() => resolveConcretePropertyId(activePropertyId));
+  const propertyId = activePropertyId === "all" ? selectedPropertyId : activePropertyId;
+  const effectiveProp = properties.find((p) => p.id === propertyId) ?? activeProperty;
+  const propertyName = effectiveProp?.name ?? getPropertyDisplayName(propertyId);
   return (
     <AdminOnly>
       <Topbar title="Rates & Inventory" subtitle={`Manage room rates and date-specific overrides · ${propertyName}`} />
-      <RatesContent />
+      {activePropertyId === "all" && properties.length > 1 && (
+        <div className="px-4 md:px-8 pt-4 max-w-[1600px]">
+          <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-card/60 p-1">
+            {properties.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setSelectedPropertyId(p.id)}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-xs font-medium transition",
+                  propertyId === p.id
+                    ? "gold-gradient text-charcoal"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <RatesContent propertyId={propertyId} />
     </AdminOnly>
   );
 }
 
-function RatesContent() {
+function RatesContent({ propertyId }: { propertyId: string }) {
   const qc = useQueryClient();
-  const propertyId = useActivePropertyId();
-  const activeRoomTypes = usePropertyRoomTypes();
+  const activeRoomTypes = usePropertyRoomTypes(propertyId);
   const [cursor, setCursor] = useState(() => { const d = new Date(); d.setDate(1); return d; });
   const [defaultsFor, setDefaultsFor] = useState<string | null>(null);
   const [addCatOpen, setAddCatOpen] = useState(false);
