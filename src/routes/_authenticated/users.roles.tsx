@@ -3,6 +3,8 @@ import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { useUserRole } from "@/hooks/use-role";
+import { useAuth } from "@/lib/auth";
+import { isSuperAdminCaller, SUPER_ADMIN_ONLY_ERROR } from "@/lib/access-policy";
 import {
   listRoles, listPermissions, listRolePermissions, togglePermission,
   createRole, updateRole, deleteRole, type Role, type Permission,
@@ -24,7 +26,9 @@ export const Route = createFileRoute("/_authenticated/users/roles")({
 });
 
 function AccessSettingsPage() {
-  const { isAdmin, isLoading: roleLoading } = useUserRole();
+  const { role, isAdmin, isLoading: roleLoading } = useUserRole();
+  const { user } = useAuth();
+  const isSuperAdmin = isSuperAdminCaller([role], user?.email);
   const qc = useQueryClient();
 
   const rolesQ = useQuery({ queryKey: ["access-roles"], queryFn: listRoles, enabled: isAdmin });
@@ -38,8 +42,12 @@ function AccessSettingsPage() {
   }, [matrixQ.data]);
 
   const toggleMut = useMutation({
-    mutationFn: ({ role_key, permission_key, granted }: { role_key: string; permission_key: string; granted: boolean }) =>
-      togglePermission(role_key, permission_key, granted),
+    mutationFn: ({ role_key, permission_key, granted }: { role_key: string; permission_key: string; granted: boolean }) => {
+      if (!isSuperAdmin && role_key === "admin") {
+        throw new Error(SUPER_ADMIN_ONLY_ERROR);
+      }
+      return togglePermission(role_key, permission_key, granted);
+    },
     onMutate: async (vars) => {
       await qc.cancelQueries({ queryKey: ["access-matrix"] });
       const prev = qc.getQueryData<any[]>(["access-matrix"]) ?? [];
@@ -156,6 +164,7 @@ function AccessSettingsPage() {
                 <tbody>
                   {modules.map(([mod, modPerms]) => (
                     <Group key={mod} mod={mod} perms={modPerms} roles={roles} grantedSet={grantedSet}
+                      isSuperAdmin={isSuperAdmin}
                       onToggle={(role_key, permission_key, granted) => toggleMut.mutate({ role_key, permission_key, granted })}
                     />
                   ))}
@@ -179,12 +188,13 @@ function AccessSettingsPage() {
 }
 
 function Group({
-  mod, perms, roles, grantedSet, onToggle,
+  mod, perms, roles, grantedSet, isSuperAdmin, onToggle,
 }: {
   mod: string;
   perms: Permission[];
   roles: Role[];
   grantedSet: Set<string>;
+  isSuperAdmin: boolean;
   onToggle: (role_key: string, permission_key: string, granted: boolean) => void;
 }) {
   return (
@@ -203,13 +213,14 @@ function Group({
           </td>
           {roles.map((r) => {
             const inherited = r.key === "owner" && grantedSet.has(`admin::${p.key}`);
+            const adminLocked = !isSuperAdmin && r.key === "admin";
             const granted = inherited || grantedSet.has(`${r.key}::${p.key}`);
             return (
               <td key={r.key} className="px-4 py-2.5 text-center">
                 <Checkbox
                   checked={granted}
-                  disabled={inherited}
-                  aria-label={`${r.label}: ${p.label}${inherited ? " (inherited from Super Admin)" : ""}`}
+                  disabled={inherited || adminLocked}
+                  aria-label={`${r.label}: ${p.label}${inherited ? " (inherited from Super Admin)" : adminLocked ? " (Super Admin only)" : ""}`}
                   onCheckedChange={(v) => onToggle(r.key, p.key, !!v)}
                 />
               </td>

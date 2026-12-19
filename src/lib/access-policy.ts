@@ -16,6 +16,39 @@ export function canAccessFrontdeskData(roles: readonly string[]) {
 
 export const DEFAULT_ABANDON_MINUTES = 5;
 
+export const SUPER_ADMIN_ONLY_ERROR =
+  "Forbidden: Only Super Admin can manage Administrator accounts.";
+
+export function isSuperAdminCaller(roles: readonly string[], email?: string | null): boolean {
+  const hasAdminRole = roles.some((role) => (role ?? "").trim().toLowerCase() === "admin");
+  if (hasAdminRole) return true;
+  return (email ?? "").trim().toLowerCase() === "shobhan.india@gmail.com";
+}
+
+export function assertCanManageRoleTarget(opts: {
+  callerRoles: readonly string[];
+  callerEmail?: string | null;
+  targetRoles?: readonly string[];
+  nextRole?: string | null;
+}) {
+  if (isSuperAdminCaller(opts.callerRoles, opts.callerEmail)) return;
+  const targetIsAdmin = (opts.targetRoles ?? []).some(
+    (role) => (role ?? "").trim().toLowerCase() === "admin",
+  );
+  const assigningAdmin = (opts.nextRole ?? "").trim().toLowerCase() === "admin";
+  if (targetIsAdmin || assigningAdmin) {
+    throw new Error(SUPER_ADMIN_ONLY_ERROR);
+  }
+}
+
+export const ALLOWED_HOUSEKEEPING_PATHS = ["/housekeeping", "/laundry", "/my-hr"] as const;
+
+export function isHousekeepingAllowedPath(pathname: string): boolean {
+  return ALLOWED_HOUSEKEEPING_PATHS.some(
+    (p) => pathname === p || pathname.startsWith(`${p}/`),
+  );
+}
+
 export function inheritedRolePermissions(role: string, matrix: readonly { role_key: string; permission_key: string }[]) {
   return new Set(matrix.filter((row) => row.role_key === role || (role === "owner" && row.role_key === "admin")).map((row) => row.permission_key));
 }

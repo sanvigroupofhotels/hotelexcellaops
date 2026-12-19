@@ -1,5 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { AppRole } from "@/hooks/use-role";
+import { assertCanManageRoleTarget } from "@/lib/access-policy";
 
 export interface UserRow {
   id: string;
@@ -32,6 +33,20 @@ export async function listUsers(): Promise<UserRow[]> {
 
 /** Replace a user's role with a single new one. Admin-only via RLS. */
 export async function setUserRole(userId: string, role: AppRole) {
+  const { data: authRes } = await supabase.auth.getUser();
+  const caller = authRes?.user;
+  if (caller?.id) {
+    const [{ data: callerRoleRows }, { data: targetRoleRows }] = await Promise.all([
+      supabase.from("user_roles").select("role").eq("user_id", caller.id),
+      supabase.from("user_roles").select("role").eq("user_id", userId),
+    ]);
+    assertCanManageRoleTarget({
+      callerRoles: (callerRoleRows ?? []).map((r: any) => String(r.role ?? "")),
+      callerEmail: caller.email ?? null,
+      targetRoles: (targetRoleRows ?? []).map((r: any) => String(r.role ?? "")),
+      nextRole: role,
+    });
+  }
   const { error: delErr } = await supabase.from("user_roles").delete().eq("user_id", userId);
   if (delErr) throw delErr;
   const { error: insErr } = await supabase

@@ -134,8 +134,8 @@ describe("Super Admin Audit Log Soft-Delete & Recycle Bin Controls", () => {
     expect(sql).toContain("idx_booking_activities_active");
     expect(journal).toContain('"0055_audit_log_soft_delete"');
 
-    expect(sidebarSrc).toContain("isSuperAdminAudit");
-    expect(sidebarSrc).toContain("Audit Log");
+    expect(sidebarSrc).toContain('to: "/reporting/activity"');
+    expect(sidebarSrc).toContain('permission: "reporting.activity.view", adminOnly: true');
     expect(activityApiSrc).toContain('.is("deleted_at", null)');
     expect(bookingsSrc).toContain("Hide this activity entry?");
     expect(reportingSrc).toContain("Hidden / Recycle Bin");

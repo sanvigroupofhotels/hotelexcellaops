@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AlertTriangle, Building2, Download, Layers, Loader2 } from "lucide-react";
 import { Topbar } from "@/components/topbar";
+import { AdminOnly } from "@/components/admin-only";
 import { MetricCard } from "@/components/money";
 import { Button } from "@/components/ui/button";
 import { ALL_PROPERTIES_ID, resolveConcretePropertyId, useProperty } from "@/context/property-context";
@@ -17,7 +18,7 @@ import {
 } from "@/lib/finance";
 
 export const Route = createFileRoute("/_authenticated/finance/pnl")({
-  component: FinancePnlPage,
+  component: () => <AdminOnly><FinancePnlPage /></AdminOnly>,
 });
 
 const inr = (n: number) =>

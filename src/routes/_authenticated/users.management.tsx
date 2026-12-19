@@ -1,4 +1,4 @@
-import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -81,9 +81,9 @@ function UsersPage() {
         <div className="flex items-center justify-between flex-wrap gap-2">
           <p className="text-sm text-muted-foreground">
             Manage user accounts here. Roles and the permission matrix are configured in{" "}
-            <a className="text-gold underline-offset-2 hover:underline" href="/users/roles">Role Management</a>;
+            <Link className="text-gold underline-offset-2 hover:underline" to="/users/roles">Role Management</Link>;
             per-user overrides live in{" "}
-            <a className="text-gold underline-offset-2 hover:underline" href="/users/access">Access Management</a>.
+            <Link className="text-gold underline-offset-2 hover:underline" to="/users/access">Access Management</Link>.
           </p>
           <button
             onClick={() => setShowCreate(true)}

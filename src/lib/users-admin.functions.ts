@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { hasAdministratorAccess } from "@/lib/access-policy";
+import { assertCanManageRoleTarget, hasAdministratorAccess } from "@/lib/access-policy";
 
 // Username: any non-empty trimmed string. No character/length restrictions per admin policy.
 const USERNAME_Z = z.string().trim().min(1).max(255);
@@ -12,17 +12,44 @@ const SYNTH_EMAIL_DOMAIN = "hotelexcella.in";
 const synthEmail = (username: string) => `${username}@${SYNTH_EMAIL_DOMAIN}`;
 
 /** Throws if the calling user is not an admin (Super Admin shobhan.india@gmail.com always allowed). */
-async function assertAdmin(ctx: { supabase: any; userId: string; userEmail?: string | null }) {
-  if (String(ctx.userEmail ?? "").trim().toLowerCase() === "shobhan.india@gmail.com") return;
+async function assertAdmin(ctx: { supabase: any; userId: string; userEmail?: string | null }): Promise<string[]> {
   const { data, error } = await ctx.supabase
     .from("user_roles")
     .select("role")
-    .eq("user_id", ctx.userId)
-    .in("role", ["admin", "owner"]);
+    .eq("user_id", ctx.userId);
   if (error) throw new Error(error.message);
-  if (!hasAdministratorAccess((data ?? []).map((row: { role: string }) => row.role))) {
+  const callerRoles = (data ?? []).map((row: { role: string }) => String(row.role ?? ""));
+  if (String(ctx.userEmail ?? "").trim().toLowerCase() === "shobhan.india@gmail.com") {
+    return callerRoles;
+  }
+  if (!hasAdministratorAccess(callerRoles)) {
     throw new Error("Forbidden: owner/admin only");
   }
+  return callerRoles;
+}
+
+async function assertCallerCanManageTarget(
+  ctx: { supabase: any; userId: string; userEmail?: string | null },
+  opts: { targetUserId?: string; nextRole?: string | null },
+) {
+  const callerRoles = await assertAdmin(ctx);
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  let targetRoles: string[] = [];
+  if (opts.targetUserId) {
+    const { data, error } = await supabaseAdmin
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", opts.targetUserId);
+    if (error) throw new Error(error.message);
+    targetRoles = (data ?? []).map((row: { role: string }) => String(row.role ?? ""));
+  }
+  assertCanManageRoleTarget({
+    callerRoles,
+    callerEmail: ctx.userEmail,
+    targetRoles,
+    nextRole: opts.nextRole,
+  });
+  return supabaseAdmin;
 }
 
 export const createUserFn = createServerFn({ method: "POST" })
@@ -41,8 +68,7 @@ export const createUserFn = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const supabaseAdmin = await assertCallerCanManageTarget(context, { nextRole: data.role });
 
     // Username must be unique (case-insensitive).
     const { data: taken } = await supabaseAdmin
@@ -101,8 +127,7 @@ export const updateUserFn = createServerFn({ method: "POST" })
       .parse(d),
   )
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const supabaseAdmin = await assertCallerCanManageTarget(context, { targetUserId: data.id });
 
     if (data.username) {
       const { data: taken } = await supabaseAdmin
@@ -136,9 +161,8 @@ export const setUserActiveFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ id: z.string().uuid(), active: z.boolean() }).parse(d))
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
+    const supabaseAdmin = await assertCallerCanManageTarget(context, { targetUserId: data.id });
     if (data.id === context.userId && !data.active) throw new Error("You can't deactivate yourself");
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { error } = await supabaseAdmin.auth.admin.updateUserById(data.id, {
       ban_duration: data.active ? "none" : "876000h", // ~100 years
     } as any);
@@ -152,8 +176,7 @@ export const resetUserPasswordFn = createServerFn({ method: "POST" })
     z.object({ id: z.string().uuid(), new_password: z.string().min(1).max(1024) }).parse(d),
   )
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const supabaseAdmin = await assertCallerCanManageTarget(context, { targetUserId: data.id });
     const { error } = await supabaseAdmin.auth.admin.updateUserById(data.id, {
       password: data.new_password,
     });
@@ -165,9 +188,8 @@ export const deleteUserFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d) => z.object({ id: z.string().uuid() }).parse(d))
   .handler(async ({ data, context }) => {
-    await assertAdmin(context);
+    const supabaseAdmin = await assertCallerCanManageTarget(context, { targetUserId: data.id });
     if (data.id === context.userId) throw new Error("You can't delete yourself");
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { error } = await supabaseAdmin.auth.admin.deleteUser(data.id);
     if (error) throw new Error(error.message);
     return { ok: true };
