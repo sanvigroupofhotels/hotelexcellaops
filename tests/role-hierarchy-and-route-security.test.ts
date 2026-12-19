@@ -123,7 +123,11 @@ describe("Role Hierarchy & Route Security", () => {
       "utf8",
     );
     expect(sidebarSrc).toContain('prefix="/operations/inventory"');
+    expect(sidebarSrc).toContain('label="Logs History"');
+    expect(sidebarSrc).toContain('to: "/reporting/activity"');
+    expect(sidebarSrc).toContain('label: "Audit Log"');
     expect(sidebarSrc).toContain('to: "/operations/copilot-log"');
+    expect(sidebarSrc).toContain('label: "Copilot Audit Log"');
     expect(sidebarSrc).not.toContain(">Audit Log<");
     expect(sidebarSrc).toContain('permission: "reporting.activity.view", adminOnly: true');
     expect(sidebarSrc).toContain('permission: "operations.inventory"');

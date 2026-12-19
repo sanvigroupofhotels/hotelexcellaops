@@ -99,8 +99,11 @@ const reportingChildren = [
   { to: "/reporting/housekeeping",    label: "Housekeeping",        icon: ListChecks, permission: "reporting.housekeeping.view" },
   { to: "/reporting/laundry",         label: "Laundry",             icon: Truck, permission: "reporting.laundry.view" },
   { to: "/reporting/staff",           label: "Staff Reporting",     icon: FileBarChart, permission: "reporting.staff.view" },
-  { to: "/reporting/activity",        label: "Activity Tracking",   icon: ShieldCheck, permission: "reporting.activity.view", adminOnly: true },
-  { to: "/operations/copilot-log",    label: "Copilot Audit Log",   icon: Bot, adminOnly: true },
+] as const;
+
+const logsHistoryChildren = [
+  { to: "/reporting/activity",        label: "Audit Log",           icon: ShieldCheck, permission: "reporting.activity.view", adminOnly: true },
+  { to: "/operations/copilot-log",    label: "Copilot Audit Log",   icon: Bot,         adminOnly: true },
 ] as const;
 
 const usersChildren = [
@@ -478,8 +481,12 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
         children={utilitiesChildren} onNavigate={onNavigate} pathname={pathname}
       />
       <ExpandableGroup
-        label="Reporting" icon={FileBarChart} prefix="/reporting"
+        label="Reporting" icon={FileBarChart} prefix=""
         children={reportingChildren} onNavigate={onNavigate} pathname={pathname}
+      />
+      <ExpandableGroup
+        label="Logs History" icon={ShieldCheck} prefix=""
+        children={logsHistoryChildren} onNavigate={onNavigate} pathname={pathname}
       />
       <ExpandableGroup
         label="Finance" icon={Landmark} prefix="/finance"
