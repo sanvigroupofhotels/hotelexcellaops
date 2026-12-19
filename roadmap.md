@@ -1,5 +1,11 @@
 # Roadmap
 
+## Current request — Unified OTA email sync live cutover
+- [x] Verified merged PR 159 and regression results: 898 passed, one database test skipped; platform build OK.
+- [x] Consolidated both monitored senders into OTA Email Sync with updates enabled and a 14-day lookback; preserved historical integration runs and re-linked existing Hotelzify booking/external references without changing monetary or stay fields.
+- [x] Requested publication; live endpoint rejects unauthenticated requests with 401. Updated managed job 8 to the new endpoint, retaining its active five-minute schedule.
+- [x] Verified the 15:00 UTC scheduled run uses both senders and the 14-day query; old integration is disabled, 68 booking links and 71 external references are retained on the unified integration. Run completed successfully but its only newly matched email was an OTP, so no guest booking import was exercised. Legacy alias remains available for AntiGravity cleanup.
+
 ## Current request — PR 144 database closure
 - [x] Verified PR 144 is not yet present in this workspace; its 0080 instructions contain incorrect live IDs and column names.
 - [x] Retired the live stay sweep and removed the login/reload caller; guarded room splits against cross-property rooms, ended assignments and zero-night overnight moves.
