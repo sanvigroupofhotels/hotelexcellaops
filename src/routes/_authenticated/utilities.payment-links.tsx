@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, MessageCircle, Plus, Ban, Link2 } from "lucide-react";
 import { toast } from "sonner";
 import { Topbar } from "@/components/topbar";
+import { PermissionGate } from "@/components/permission-gate";
 import { PaymentLinkDialog } from "@/components/payment-link-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,7 +24,11 @@ export const Route = createFileRoute("/_authenticated/utilities/payment-links")(
     { property: "og:description", content: "Create, track and attach Razorpay payment links to bookings." },
     { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
   ] }),
-  component: PaymentLinksPage,
+  component: () => (
+    <PermissionGate anyOf={["dues.receive_payment", "house_view.add_payments", "cash.view", "finance.view"]} redirectTo="/house-view">
+      <PaymentLinksPage />
+    </PermissionGate>
+  ),
 });
 
 const inr = (n: number) => `₹${Number(n).toLocaleString("en-IN")}`;

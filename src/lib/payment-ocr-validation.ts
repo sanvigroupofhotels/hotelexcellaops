@@ -22,7 +22,8 @@ export interface ValidatedPaymentOcrResult {
   ocr_payee_unverified?: boolean;
 }
 
-export function isSuperAdminPaymentEmail(email?: string | null): boolean {
+export function isSuperAdminPaymentEmail(email?: string | null, role?: string | null): boolean {
+  if ((role ?? "").trim().toLowerCase() === "admin") return true;
   const normalized = (email ?? "").trim().toLowerCase();
   if (!normalized) return false;
   return normalized === "shobhan.india@gmail.com";

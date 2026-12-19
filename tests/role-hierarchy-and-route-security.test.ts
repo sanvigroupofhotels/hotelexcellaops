@@ -6,7 +6,10 @@ import {
   SUPER_ADMIN_ONLY_ERROR,
   assertCanManageRoleTarget,
   isHousekeepingAllowedPath,
+  isSuperAdminCaller,
 } from "@/lib/access-policy";
+import { isAuditSuperAdminEmail } from "@/lib/audit-admin-policy";
+import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 import { DEFAULT_COLLECTION_MODES_BY_ROLE } from "@/lib/payment-mode-policy";
 
 describe("Role Hierarchy & Route Security", () => {
@@ -123,5 +126,53 @@ describe("Role Hierarchy & Route Security", () => {
     expect(sidebarSrc).toContain('to: "/operations/copilot-log"');
     expect(sidebarSrc).not.toContain(">Audit Log<");
     expect(sidebarSrc).toContain('permission: "reporting.activity.view", adminOnly: true');
+    expect(sidebarSrc).toContain('permission: "operations.inventory"');
+    expect(sidebarSrc).toContain('permission: "operations.vendors", adminOnly: true');
+    expect(sidebarSrc).toContain('permission: "housekeeping.view"');
+    expect(sidebarSrc).toContain('permission: "operations.linen_types"');
+    expect(sidebarSrc).toContain('permission: "operations.hk_issue_types"');
+  });
+
+  it("guards P2 dues, inbox, customer detail, utilities, and legacy quote routes", () => {
+    const p2Routes = [
+      ["src/routes/_authenticated/dues.tsx", 'permission="dues.view"'],
+      ["src/routes/_authenticated/whatsapp-inbox.tsx", 'permission="customers.view"'],
+      ["src/routes/_authenticated/customers_.$id.tsx", 'permission="customers.view"'],
+      ["src/routes/_authenticated/utilities.payment-links.tsx", 'redirectTo="/house-view"'],
+      ["src/routes/_authenticated/utilities.counter-upi.tsx", 'redirectTo="/house-view"'],
+      ["src/routes/_authenticated/utilities.gst-calculator.tsx", 'redirectTo="/house-view"'],
+      ["src/routes/_authenticated/utilities.quote-estimator.tsx", 'redirectTo="/house-view"'],
+      ["src/routes/_authenticated/generate.tsx", 'redirectTo="/house-view"'],
+      ["src/routes/_authenticated/quote.$id.tsx", 'redirectTo="/house-view"'],
+      ["src/routes/_authenticated/quote.$id_.edit.tsx", 'redirectTo="/house-view"'],
+    ] as const;
+
+    for (const [relPath, marker] of p2Routes) {
+      const src = fs.readFileSync(path.resolve(process.cwd(), relPath), "utf8");
+      expect(src).toContain("<PermissionGate");
+      expect(src).toContain(marker);
+    }
+  });
+
+  it("recognizes verified admin role as well as super-admin fallback email", () => {
+    expect(isSuperAdminCaller({ role: "admin", email: "other@hotelexcella.in" })).toBe(true);
+    expect(isSuperAdminCaller({ roles: ["owner", "admin"], email: "other@hotelexcella.in" })).toBe(true);
+    expect(isSuperAdminCaller({ role: "owner", email: "other@hotelexcella.in" })).toBe(false);
+    expect(isSuperAdminCaller({ role: "owner", email: "shobhan.india@gmail.com" })).toBe(true);
+
+    expect(isAuditSuperAdminEmail("other@hotelexcella.in", "admin")).toBe(true);
+    expect(isAuditSuperAdminEmail("other@hotelexcella.in", "owner")).toBe(false);
+    expect(isSuperAdminPaymentEmail("other@hotelexcella.in", "admin")).toBe(true);
+    expect(isSuperAdminPaymentEmail("other@hotelexcella.in", "owner")).toBe(false);
+  });
+
+  it("includes staff reassignment dropdown in Service Desk", () => {
+    const sdSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/routes/_authenticated/operations.service-desk.tsx"),
+      "utf8",
+    );
+    expect(sdSrc).toContain("reassignMut");
+    expect(sdSrc).toContain("staffOptions");
+    expect(sdSrc).toContain("Reassigned ticket to");
   });
 });

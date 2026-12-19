@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Copy, Calculator } from "lucide-react";
 import { toast } from "sonner";
 import { Topbar } from "@/components/topbar";
+import { PermissionGate } from "@/components/permission-gate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -12,7 +13,13 @@ import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { buildGstBreakdownText } from "@/lib/utilities-helpers";
 
-export const Route = createFileRoute("/_authenticated/utilities/gst-calculator")({ component: GstCalculatorPage });
+export const Route = createFileRoute("/_authenticated/utilities/gst-calculator")({
+  component: () => (
+    <PermissionGate anyOf={["bookings.create", "quotes.create", "finance.view"]} redirectTo="/house-view">
+      <GstCalculatorPage />
+    </PermissionGate>
+  ),
+});
 
 type Mode = "forward" | "reverse";
 type Supply = "intra" | "inter";

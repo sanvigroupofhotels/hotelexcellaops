@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { listLeadActivitiesByCustomer } from "@/lib/leads.functions";
 import { Topbar } from "@/components/topbar";
+import { PermissionGate } from "@/components/permission-gate";
 import { getCustomer, listCustomerQuotes, updateCustomer } from "@/lib/customers-api";
 import { listCustomerBookings } from "@/lib/bookings-api";
 import { DEFAULT_TAGS, LEAD_SOURCES, bookingStatusStyles } from "@/lib/mock-data";
@@ -22,7 +23,11 @@ import { toast } from "sonner";
 import { phoneToWaDigits } from "@/lib/phone";
 
 export const Route = createFileRoute("/_authenticated/customers_/$id")({
-  component: CustomerDetail,
+  component: () => (
+    <PermissionGate permission="customers.view" redirectTo="/house-view">
+      <CustomerDetail />
+    </PermissionGate>
+  ),
 });
 
 function CustomerDetail() {

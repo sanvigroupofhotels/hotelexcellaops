@@ -1,13 +1,21 @@
 export type AuditSoftDeleteTarget = "activity_log" | "booking_activities" | "booking_payment_activities";
 
-export function isAuditSuperAdminEmail(email?: string | null): boolean {
+export function isAuditSuperAdminEmail(email?: string | null, role?: string | null): boolean {
+  if ((role ?? "").trim().toLowerCase() === "admin") return true;
   const normalized = (email ?? "").trim().toLowerCase();
   if (!normalized) return false;
   return normalized === "shobhan.india@gmail.com";
 }
 
-export function assertSuperAdmin(user: { id?: string | null; email?: string | null } | null | undefined): asserts user is { id: string; email: string } {
-  if (!user?.id || !isAuditSuperAdminEmail(user.email)) {
+export const isAuditSuperAdmin = isAuditSuperAdminEmail;
+
+export function assertSuperAdmin(
+  user: { id?: string | null; email?: string | null; role?: string | null; roles?: readonly string[] | null } | null | undefined,
+): asserts user is { id: string; email: string } {
+  const hasAdminRole =
+    (user?.role ?? "").trim().toLowerCase() === "admin" ||
+    (user?.roles ?? []).some((r) => (r ?? "").trim().toLowerCase() === "admin");
+  if (!user?.id || (!hasAdminRole && !isAuditSuperAdminEmail(user.email, user.role))) {
     throw new Error("Forbidden: Super Admin access required");
   }
 }

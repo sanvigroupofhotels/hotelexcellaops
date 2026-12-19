@@ -1,4 +1,5 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router";
+import { PermissionGate } from "@/components/permission-gate";
 
 /**
  * Quotes were removed from the operator UI in HEOS v1.0 Shipment 3B.
@@ -6,5 +7,9 @@ import { createFileRoute, Navigate } from "@tanstack/react-router";
  * to the Bookings list — the correct entry point for all guest-facing pricing.
  */
 export const Route = createFileRoute("/_authenticated/quote/$id")({
-  component: () => <Navigate to="/bookings" replace />,
+  component: () => (
+    <PermissionGate anyOf={["quotes.view", "bookings.view"]} redirectTo="/house-view">
+      <Navigate to="/bookings" replace />
+    </PermissionGate>
+  ),
 });

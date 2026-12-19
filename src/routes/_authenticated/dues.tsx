@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { motion } from "framer-motion";
 import { Topbar } from "@/components/topbar";
+import { PermissionGate } from "@/components/permission-gate";
 import { listBookings, type BookingRow } from "@/lib/bookings-api";
 import { listAllChargeTotals } from "@/lib/booking-charges-api";
 import { listRooms } from "@/lib/rooms-api";
@@ -25,7 +26,11 @@ export const Route = createFileRoute("/_authenticated/dues")({
   validateSearch: (search: Record<string, unknown>) => ({
     filter: typeof search.filter === "string" ? search.filter : undefined,
   }),
-  component: DuesPage,
+  component: () => (
+    <PermissionGate permission="dues.view" redirectTo="/house-view">
+      <DuesPage />
+    </PermissionGate>
+  ),
 });
 
 const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;

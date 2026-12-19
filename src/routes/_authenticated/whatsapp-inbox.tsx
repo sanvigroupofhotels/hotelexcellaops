@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { MessageCircle, AlertTriangle, MessageSquareText, Archive, ChevronDown, Copy, Save, Link2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Topbar } from "@/components/topbar";
+import { PermissionGate } from "@/components/permission-gate";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { listLeads, markLeadLost, listLeadActivities, addInboxActivity } from "@/lib/leads.functions";
@@ -39,7 +40,11 @@ export const Route = createFileRoute("/_authenticated/whatsapp-inbox")({
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
   ] }),
-  component: WhatsAppInbox,
+  component: () => (
+    <PermissionGate permission="customers.view" redirectTo="/house-view">
+      <WhatsAppInbox />
+    </PermissionGate>
+  ),
 });
 
 type Lead = Awaited<ReturnType<typeof listLeads>>[number];

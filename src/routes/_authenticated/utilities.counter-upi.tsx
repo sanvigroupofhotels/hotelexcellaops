@@ -5,6 +5,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { Copy, Printer, QrCode, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Topbar } from "@/components/topbar";
+import { PermissionGate } from "@/components/permission-gate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
@@ -12,7 +13,13 @@ import { getBrandingSettings } from "@/lib/app-settings-api";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { resolveCounterUpiConfig } from "@/lib/utilities-helpers";
 
-export const Route = createFileRoute("/_authenticated/utilities/counter-upi")({ component: CounterUpiPage });
+export const Route = createFileRoute("/_authenticated/utilities/counter-upi")({
+  component: () => (
+    <PermissionGate anyOf={["dues.receive_payment", "house_view.add_payments", "cash.view", "finance.view"]} redirectTo="/house-view">
+      <CounterUpiPage />
+    </PermissionGate>
+  ),
+});
 
 const presets = [500, 1000, 2000, 5000] as const;
 const formatINR = (amount: number) => "₹" + amount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
