@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
 import { PARSERS } from "@/lib/ota-email-parser";
 import { buildOtaGmailQuery, buildOtaImport, DEFAULT_OTA_CATEGORY_MAP } from "@/lib/ota-import-rules";
 import { buildOtaSmartLinkPatch, findExistingBookingForOtaSync, phoneKey } from "@/lib/ota-smart-sync";
@@ -129,5 +131,15 @@ describe("Hotelzify Smart Sync & Parser", () => {
     expect(buildOtaGmailQuery({ sender: "bookings@hotelzify.com" })).toBe(
       "from:bookings@hotelzify.com newer_than:14d",
     );
+  });
+
+  it("enables smart updates by default and processes all sender emails for Hotelzify", () => {
+    const src = fs.readFileSync(
+      path.resolve(process.cwd(), "src/routes/api/public/hotelzify-poll.ts"),
+      "utf8",
+    );
+    expect(src).toContain("const allowUpdates: boolean = cfg.allow_updates !== false;");
+    expect(src).toContain('provider === "hotelzify" && cfg.strict_subject_filters !== true');
+    expect(src).toContain("!staffEdited");
   });
 });
