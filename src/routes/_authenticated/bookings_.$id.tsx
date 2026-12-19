@@ -2,6 +2,7 @@ import { openCopilot } from "@/components/copilot/copilot-drawer";
 import { bookingLabel } from "@/lib/copilot-update";
 import { BotMessageSquare, Building2 } from "lucide-react";
 import { confirmEarlyCheckout, nightsRemaining } from "@/lib/early-checkout";
+import { reactivateCancelledBooking } from "@/lib/booking-status";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -138,6 +139,23 @@ function BookingDetail() {
   } | null>(null);
   const [emailPromptOpen, setEmailPromptOpen] = useState(false);
   const [emailInput, setEmailInput] = useState("");
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreReason, setRestoreReason] = useState("");
+  const reactivateMutation = useMutation({
+    mutationFn: (reason: string) =>
+      reactivateCancelledBooking({
+        bookingId: id,
+        reason,
+        staffName: (authUser?.user_metadata as any)?.display_name || authUser?.email || "Staff",
+      }),
+    onSuccess: async (res) => {
+      await invalidateAll();
+      setRestoreOpen(false);
+      setRestoreReason("");
+      toast.success(`Booking restored to ${res.targetStatus} (Unassigned)`);
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not restore booking"),
+  });
   const sendConfirmEmail = useServerFn(sendBookingConfirmationEmailFn);
   const emailConfirmMut = useMutation({
     mutationFn: (toEmail?: string) => sendConfirmEmail({ data: { booking_id: id, ...(toEmail ? { to_email: toEmail } : {}) } }),
@@ -765,6 +783,47 @@ function BookingDetail() {
           </form>
         </DialogContent>
       </Dialog>
+      <Dialog open={restoreOpen} onOpenChange={setRestoreOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="font-display">
+              {b.status === "Cancelled" ? "Revert Cancellation?" : "Revert No-Show?"}
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 text-xs">
+            <div className="rounded-md border border-border bg-secondary/30 px-3 py-2">
+              <div className="font-medium text-foreground">{b.guest_name} · {b.booking_reference}</div>
+              <div className="text-muted-foreground mt-0.5">Current status: {b.status}</div>
+            </div>
+            <p className="text-muted-foreground leading-relaxed">
+              The booking will be reactivated as <strong className="text-foreground">Unassigned</strong> to prevent room clashes. You will be able to assign an available room from the Room Management section.
+            </p>
+            <div className="space-y-1">
+              <label className="text-[11px] uppercase tracking-wider text-muted-foreground">Restoration Reason *</label>
+              <textarea
+                rows={3}
+                value={restoreReason}
+                onChange={(e) => setRestoreReason(e.target.value)}
+                placeholder="e.g. Guest re-confirmed arrival, cancelled in error"
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <button type="button" onClick={() => setRestoreOpen(false)} className="rounded-md border border-border px-3 py-1.5 text-xs">
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={!restoreReason.trim() || reactivateMutation.isPending}
+              onClick={() => reactivateMutation.mutate(restoreReason.trim())}
+              className="gold-gradient text-charcoal rounded-md px-4 py-1.5 text-xs font-medium disabled:opacity-50"
+            >
+              {reactivateMutation.isPending ? "Restoring…" : "Restore Booking"}
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </DropdownMenu>
   );
 
@@ -1031,6 +1090,23 @@ function BookingDetail() {
                         className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-[11px] text-destructive hover:bg-destructive/20">
                         Cancel Booking
                       </Button>
+                    )}
+                    {(b.status === "Cancelled" || b.status === "No-Show") && (
+                      canManage ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => { setRestoreReason(""); setRestoreOpen(true); }}
+                          className="w-full inline-flex items-center justify-center gap-2 rounded-md border-amber-500/40 bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 dark:text-amber-400 text-xs"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          {b.status === "Cancelled" ? "Revert Cancellation" : "Revert No-Show"}
+                        </Button>
+                      ) : (
+                        <div className="rounded-md border border-border bg-secondary/30 p-2 text-[11px] text-muted-foreground">
+                          This booking is {b.status}. Only an Owner or Administrator can restore it.
+                        </div>
+                      )
                     )}
                     {(b as any).checkout_override_at && (
                       <div className="rounded-md border border-warning/30 bg-warning/5 p-2 text-[10px] text-warning">
