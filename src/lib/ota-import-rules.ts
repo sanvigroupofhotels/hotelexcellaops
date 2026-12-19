@@ -11,20 +11,57 @@ export const DEFAULT_OTA_CATEGORY_MAP: Record<string, string> = {
 };
 export const otaCategoryMapSchema = z.record(z.string().trim().min(1).max(120), z.string().trim().min(1).max(120));
 
-export function resolveOtaRooms(details: string, explicit: string | number | null, mappings: Record<string, string> = DEFAULT_OTA_CATEGORY_MAP) {
+export function resolveOtaRooms(
+  details: string,
+  explicit: string | number | null,
+  mappings: Record<string, string> = DEFAULT_OTA_CATEGORY_MAP,
+  guests = 1,
+) {
   const prefix = details.trim().match(/^(\d+)\s*(?:[x×]\s*)?(.+)$/i);
-  const raw = explicit == null || explicit === "" ? (prefix?.[1] ?? "1") : String(explicit);
-  const count = Number(raw.match(/^\s*(\d+)\b/)?.[1]);
-  if (!Number.isInteger(count) || count < 1 || count > 20) throw new Error("Number of rooms must be between 1 and 20");
+  const hasExplicit = explicit != null && explicit !== "";
+  let count: number;
+  if (hasExplicit) {
+    count = Number(String(explicit).match(/^\s*(\d+)\b/)?.[1]);
+    if (!Number.isInteger(count) || count < 1 || count > 20) {
+      throw new Error("Number of rooms must be between 1 and 20");
+    }
+  } else if (prefix?.[1]) {
+    count = Number(prefix[1]);
+    if (!Number.isInteger(count) || count < 1 || count > 20) {
+      throw new Error("Number of rooms must be between 1 and 20");
+    }
+  } else {
+    const safeGuests = Number.isFinite(guests) && guests > 0 ? guests : 1;
+    count = Math.min(20, Math.max(1, Math.ceil(safeGuests / 2)));
+  }
   const name = (prefix?.[2] ?? details).trim();
   const normalized = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
   const key = Object.keys(mappings).find((label) => normalized(label) === normalized(name));
-  return { rooms: count, room_type: key ? mappings[key] : name || "Imported Room" };
+  const fallbackName = !name || /^(?:imported\s+room|room)$/i.test(name) ? "Oak Room" : name;
+  return { rooms: count, room_type: key ? mappings[key] : fallbackName };
 }
 
-export function otaPaymentAmount(mode: string | null, total: number) {
-  // Part Pay emails do not reliably state the split. Never guess a credit.
-  return /^pre[\s-]?paid$/i.test((mode ?? "").trim()) ? Math.max(0, total) : 0;
+export function otaPaymentAmount(
+  mode: string | null,
+  total: number,
+  amountPaid?: number | null,
+  balanceDue?: number | null,
+) {
+  const safeTotal = Math.max(0, Number.isFinite(total) ? total : 0);
+  if (amountPaid != null && Number.isFinite(amountPaid) && amountPaid > 0) {
+    return Math.min(safeTotal, amountPaid);
+  }
+  const normalizedMode = (mode ?? "").trim();
+  if (!normalizedMode || /\bnot\s+pre[\s-]?paid\b/i.test(normalizedMode)) {
+    return 0;
+  }
+  if (/^(?:pre[\s-]?paid|online|card|upi|full[\s-]?pay)$/i.test(normalizedMode)) {
+    if (balanceDue != null && Number.isFinite(balanceDue) && balanceDue > 0 && balanceDue < safeTotal) {
+      return Math.max(0, safeTotal - balanceDue);
+    }
+    return safeTotal;
+  }
+  return 0;
 }
 
 export function buildOtaGmailQuery(opts: {
@@ -41,7 +78,7 @@ export function buildOtaGmailQuery(opts: {
   if (opts.customQuery && opts.customQuery.trim()) {
     return opts.customQuery.trim();
   }
-  const lookback = opts.days ?? 30;
+  const lookback = opts.days ?? 14;
   return sender ? `from:${sender} newer_than:${lookback}d` : "";
 }
 
@@ -70,11 +107,12 @@ export function sanitizeOtaItemForDb<T extends Record<string, any>>(
 export function buildOtaImport(input: {
   room_details: string; rooms?: string | number | null; guests: number;
   check_in: string; check_out: string; total_amount: number; payment_mode: string | null;
+  amount_paid?: number | null; balance_due?: number | null;
 }, taxRate: number, mappings?: Record<string, string>) {
   if (!Number.isFinite(input.total_amount) || input.total_amount <= 0) throw new Error("Missing or invalid total booking amount");
   const nights = (Date.parse(input.check_out) - Date.parse(input.check_in)) / 86400000;
   if (!Number.isInteger(nights) || nights < 1 || nights > 365) throw new Error("Invalid OTA stay dates");
-  const room = resolveOtaRooms(input.room_details, input.rooms ?? null, mappings);
+  const room = resolveOtaRooms(input.room_details, input.rooms ?? null, mappings, input.guests);
   const pricing = applyTaxes(input.total_amount, taxRate, true);
   const rate = pricing.subtotal / (nights * room.rooms);
   const items = expandLineToRooms({
@@ -83,5 +121,10 @@ export function buildOtaImport(input: {
     late_check_out: false, late_check_out_slot: null, pet_size: "none", extra_adults: 0, drivers: 0,
     notes: "OTA imported room",
   }).map((item, position) => ({ ...item, position, subtotal: rate * nights }));
-  return { pricing, room, items, advance: otaPaymentAmount(input.payment_mode, pricing.total) };
+  return {
+    pricing,
+    room,
+    items,
+    advance: otaPaymentAmount(input.payment_mode, pricing.total, input.amount_paid, input.balance_due),
+  };
 }

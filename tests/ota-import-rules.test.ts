@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildOtaImport, resolveOtaRooms, otaPaymentAmount } from "@/lib/ota-import-rules";
+import { buildOtaImport, resolveOtaRooms, otaPaymentAmount, DEFAULT_OTA_CATEGORY_MAP } from "@/lib/ota-import-rules";
 import { computePricing } from "@/lib/pricing";
 import { canCaptureWhatsAppLead } from "@/lib/whatsapp-lead-capture";
 import { parseGeneric, HOTELZIFY_DEFAULTS, PARSERS } from "@/lib/ota-email-parser";
@@ -36,9 +36,16 @@ describe("OTA import rules", () => {
   it("records the full email amount only for prepaid", () => { expect(otaPaymentAmount("Prepaid", 14601)).toBe(14601); });
   it("does not guess a Part Pay advance", () => { expect(otaPaymentAmount("Part Pay", 14601)).toBe(0); });
   it("leaves Pay @ Hotel fully due", () => { expect(otaPaymentAmount("Pay @ Hotel", 14601)).toBe(0); });
-  it("does not mistake not prepaid or online for prepaid", () => {
+  it("recognizes online and prepaid modes and respects explicit amountPaid", () => {
     expect(otaPaymentAmount("Not Prepaid", 14601)).toBe(0);
-    expect(otaPaymentAmount("online", 14601)).toBe(0);
+    expect(otaPaymentAmount("online", 25311.57, 25311.57)).toBe(25311.57);
+    expect(otaPaymentAmount("online", 14601)).toBe(14601);
+  });
+  it("derives room count from guest count when explicit count is absent", () => {
+    expect(resolveOtaRooms("", null, DEFAULT_OTA_CATEGORY_MAP, 6)).toEqual({
+      rooms: 3,
+      room_type: "Oak Room",
+    });
   });
   it("rejects malformed room count instead of importing one room", () => { expect(() => resolveOtaRooms("Deluxe Room", "0")).toThrow(); });
 });

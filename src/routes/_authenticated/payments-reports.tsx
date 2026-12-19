@@ -28,16 +28,34 @@ export const Route = createFileRoute("/_authenticated/payments-reports")({
   component: PaymentsReportsPage,
 });
 
-async function listAllBookingPayments(propertyId?: string) {
-  let q = propertyId
-    ? supabase
-        .from("booking_payments" as any)
-        .select("*, bookings!inner(property_id)")
-        .eq("bookings.property_id", propertyId)
-    : supabase.from("booking_payments" as any).select("*");
-  const { data, error } = await q.order("occurred_at", { ascending: false });
+export async function listAllBookingPayments(propertyId?: string, client: any = supabase) {
+  const hasSpecificProperty = Boolean(propertyId && propertyId !== "all");
+  const baseQuery = () =>
+    hasSpecificProperty
+      ? client
+          .from("booking_payments" as any)
+          .select("*, bookings!inner(property_id)")
+          .eq("bookings.property_id", propertyId)
+      : client.from("booking_payments" as any).select("*");
+
+  const [{ data, error }, { data: flaggedData, error: flaggedError }] = await Promise.all([
+    baseQuery().order("occurred_at", { ascending: false }).limit(5000),
+    baseQuery()
+      .is("ocr_flag_cleared_at", null)
+      .or("ocr_payee_unverified.eq.true,ocr_amount_unverified.eq.true")
+      .order("occurred_at", { ascending: false }),
+  ]);
   if (error) throw error;
-  return (data ?? []) as any[];
+  if (flaggedError) throw flaggedError;
+
+  const byId = new Map<string, any>();
+  for (const row of (data ?? []) as any[]) byId.set(row.id, row);
+  for (const row of (flaggedData ?? []) as any[]) {
+    if (!byId.has(row.id)) byId.set(row.id, row);
+  }
+  return [...byId.values()].sort((a, b) =>
+    String(b.occurred_at ?? "").localeCompare(String(a.occurred_at ?? "")),
+  );
 }
 
 export function PaymentsReportsPage() {
