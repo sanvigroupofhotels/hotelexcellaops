@@ -38,11 +38,12 @@ import {
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   groupStayAssignments, groupStayItems, pairStaySlotsToRooms,
   segmentCoversDate, segmentOverlapsRange, segmentsOverlap, stayRoomTypesMatch, slotEndExclusive,
 } from "@/lib/stay-segments";
-import { countOccupiedRoomsOnDate, sumCommittedRoomsOnDate } from "@/lib/room-counts";
+import { countOccupiedRoomsOnDate, sumCommittedRoomsOnDate, computeDailyOccupancyInfoMap } from "@/lib/room-counts";
 import { placeHouseViewChips } from "@/lib/house-view-placement";
 import { houseViewGroupLayout } from "@/lib/house-view-group-layout";
 import { BOOKING_CANCELLATION_DENIED } from "@/lib/booking-cancellation-access";
@@ -368,7 +369,7 @@ function HouseView() {
 
   const [moveDialog, setMoveDialog] = useState<{
     bookingId: string; guestName: string; oldRoomId: string | null;
-    checkIn: string; checkOut: string; status: string; virtual?: boolean;
+    checkIn: string; checkOut: string; status: string; virtual?: boolean; propertyId?: string | null;
   } | null>(null);
   function openMoveDialogForBooking(b: any, roomId: string) {
     emitLongPressDebug({ kind: "dialog-open", id: b.id, reason: `Move dialog for ${b.guest_name || b.id} (${b.status}${b._virtual ? " · unassigned" : ""})` });
@@ -628,6 +629,7 @@ function HouseView() {
       newRoomId?: string | null;
       newCheckIn: string;
       newCheckOut: string;
+      historicalCorrection?: boolean;
     }) => {
       return await updateBookingStay({
         booking_id: opts.bookingId,
@@ -635,6 +637,7 @@ function HouseView() {
         new_room_id: opts.newRoomId ?? undefined,
         new_check_in: opts.newCheckIn,
         new_check_out: opts.newCheckOut,
+        historical_correction: opts.historicalCorrection,
         source: "house_view",
         page: "House View",
       });
@@ -770,11 +773,15 @@ function HouseView() {
       checkOut: b._bookingCheckOut ?? b.check_out,
       status: b.status,
       virtual: !!b._virtual,
+      propertyId: b.property_id ?? activePropertyId ?? null,
     });
-  }, []);
+  }, [activePropertyId]);
   const handleChipDragStartAvail = useCallback((b: any, payload: string) => {
     listAvailableRoomsForStay({
-      check_in: b.check_in, check_out: b.check_out, exclude_booking_id: b.id,
+      check_in: b.check_in,
+      check_out: b.check_out,
+      exclude_booking_id: b.id,
+      property_id: b.property_id ?? activePropertyId ?? undefined,
     })
       .then((rs: AvailableRoomRow[]) => {
         setDragAvail({ bookingId: b.id, availableRoomIds: new Set(rs.map((x) => x.id)) });
@@ -814,6 +821,10 @@ function HouseView() {
   const occupancyByDay = useMemo(
     () => computeDailyOccupancyMap(bookings as any[], itemsByBooking, assignmentsByBooking, rooms as any[], dayKeys),
     [bookings, itemsByBooking, assignmentsByBooking, rooms, dayKeys],
+  );
+  const occupancyInfoByDay = useMemo(
+    () => computeDailyOccupancyInfoMap(bookings as any[], itemsByBooking, rooms as any[], dayKeys),
+    [bookings, itemsByBooking, rooms, dayKeys],
   );
 
 
@@ -1065,7 +1076,7 @@ function HouseView() {
                   {days.map((d, i) => {
                     const dk = dayKeys[i];
                     const isToday = dk === todayKey;
-                    const occ = occupancyByDay.get(dk) ?? 0;
+                    const info = occupancyInfoByDay.get(dk) ?? { pct: occupancyByDay.get(dk) ?? 0, confirmed: 0, total: totalRooms };
                     const isLast = i === days.length - 1;
                     return (
                       <th key={d.toISOString()}
@@ -1077,7 +1088,7 @@ function HouseView() {
                           {d.getDate()} {d.toLocaleDateString("en-IN", { weekday: "short" })}
                         </div>
                         <div className={cn("text-[10px] font-medium tabular-nums leading-none mt-0.5", isToday ? "text-current opacity-90" : "text-muted-foreground")}>
-                          ({occ}%)
+                          {info.pct}% ({info.confirmed}/{info.total})
                         </div>
                       </th>
                     );
@@ -1456,6 +1467,7 @@ function HouseView() {
               newRoomId: target.newRoomId,
               newCheckIn: target.newCheckIn,
               newCheckOut: target.newCheckOut,
+              historicalCorrection: target.historicalCorrection,
             }, {
               onSuccess: () => setMoveDialog(null),
             });
@@ -1554,6 +1566,10 @@ function HouseViewLegendContent() {
     <div className="flex items-center gap-1.5"><span>🐾</span> Pet-Friendly Booking</div>
     <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">FH</span> FabHotels Booking</div>
     <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">D</span> Dileep Booking</div>
+    <div className="flex items-center gap-1.5 text-xs text-muted-foreground sm:col-span-2">
+      <span>📊</span>
+      <span><strong>Header e.g. 20% (4/23):</strong> Occupancy % (Confirmed Rooms / Total Sellable Rooms)</span>
+    </div>
   </div>;
 }
 
@@ -2033,6 +2049,7 @@ interface MoveDialogState {
   checkOut: string;
   status: string;
   virtual?: boolean;
+  propertyId?: string | null;
 }
 
 function MoveBookingDialog({
@@ -2042,7 +2059,7 @@ function MoveBookingDialog({
   minCheckInDate: string;
   submitting: boolean;
   onClose: () => void;
-  onSubmit: (v: { newRoomId: string | null; newCheckIn: string; newCheckOut: string }) => void;
+  onSubmit: (v: { newRoomId: string | null; newCheckIn: string; newCheckOut: string; historicalCorrection?: boolean }) => void;
 }) {
   const isCheckedIn = state.status === "Checked-In";
   // Only Checked-In bookings (with a real room) can change room. Arriving / Upcoming
@@ -2051,12 +2068,16 @@ function MoveBookingDialog({
   const [newCheckIn, setNewCheckIn] = useState(state.checkIn);
   const [newCheckOut, setNewCheckOut] = useState(state.checkOut);
   const [newRoomId, setNewRoomId] = useState<string | null>(state.oldRoomId);
+  const [isHistoricalCorrection, setIsHistoricalCorrection] = useState(false);
 
-  // Only offer rooms that are actually available for the selected stay window.
+  // Only offer rooms that are actually available for the selected stay window (scoped to property).
   const { data: avail = [], isLoading } = useQuery({
-    queryKey: ["available-rooms", state.bookingId, newCheckIn, newCheckOut],
+    queryKey: ["available-rooms", state.bookingId, state.propertyId ?? "all", newCheckIn, newCheckOut],
     queryFn: () => listAvailableRoomsForStay({
-      check_in: newCheckIn, check_out: newCheckOut, exclude_booking_id: state.bookingId,
+      check_in: newCheckIn,
+      check_out: newCheckOut,
+      exclude_booking_id: state.bookingId,
+      property_id: state.propertyId ?? undefined,
     }),
     enabled: allowRoomChange && !!newCheckIn && !!newCheckOut && newCheckIn < newCheckOut,
     staleTime: 30_000,
@@ -2127,6 +2148,16 @@ function MoveBookingDialog({
               <p className="text-[10px] text-muted-foreground mt-1">
                 Only available rooms are listed. Occupied and blocked rooms are hidden.
               </p>
+              <div className="flex items-center space-x-2 pt-2">
+                <Checkbox
+                  id="historical-correction"
+                  checked={isHistoricalCorrection}
+                  onCheckedChange={(v) => setIsHistoricalCorrection(!!v)}
+                />
+                <Label htmlFor="historical-correction" className="text-xs text-muted-foreground font-normal cursor-pointer">
+                  Historical correction (reassign entire stay to new room instead of mid-stay split)
+                </Label>
+              </div>
             </div>
           )}
         </div>
@@ -2135,7 +2166,7 @@ function MoveBookingDialog({
           <Button
             size="sm"
             disabled={submitting || !validDates}
-            onClick={() => onSubmit({ newRoomId, newCheckIn, newCheckOut })}
+            onClick={() => onSubmit({ newRoomId, newCheckIn, newCheckOut, historicalCorrection: isHistoricalCorrection })}
             className="gold-gradient text-charcoal hover:opacity-90"
           >
             {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Move"}

@@ -237,9 +237,42 @@ export function applyScheduleChange(
   const dates = computeBookingDatesFromItems(safeLines, { check_in: value.check_in, check_out: value.check_out });
   const totals = aggregateGuests(safeLines, value);
   const firstPatch = lineItemToPrimary(first);
-  const nextDepartureTime = mode === "booking"
+  const earlySlotTimeMap: Record<string, string> = {
+    "10-13": "10:00",
+    "8-10": "08:00",
+    "6-8": "06:00",
+    "before-6": "05:00",
+  };
+  const lateSlotTimeMap: Record<string, string> = {
+    "upto-2pm": "14:00",
+    "2-4pm": "15:00",
+    "after-4pm": "17:00",
+  };
+
+  let nextArrivalTime = value.expected_arrival_time;
+  if (
+    first.early_check_in &&
+    first.early_check_in_slot &&
+    (first.early_check_in_slot !== value.early_check_in_slot || !value.early_check_in)
+  ) {
+    nextArrivalTime = earlySlotTimeMap[first.early_check_in_slot] ?? nextArrivalTime;
+  } else if (!first.early_check_in && value.early_check_in) {
+    nextArrivalTime = "";
+  }
+
+  let nextDepartureTime = mode === "booking"
     ? departureAfterDateChange(dates.check_in, dates.check_out, value.expected_departure_time)
     : value.expected_departure_time;
+  if (
+    first.late_check_out &&
+    first.late_check_out_slot &&
+    (first.late_check_out_slot !== value.late_check_out_slot || !value.late_check_out)
+  ) {
+    nextDepartureTime = lateSlotTimeMap[first.late_check_out_slot] ?? nextDepartureTime;
+  } else if (!first.late_check_out && value.late_check_out) {
+    nextDepartureTime = "";
+  }
+
   return {
     nextValue: {
       ...value,
@@ -249,6 +282,7 @@ export function applyScheduleChange(
       adults: totals.adults,
       children: totals.children,
       guests: totals.guests,
+      expected_arrival_time: nextArrivalTime,
       expected_departure_time: nextDepartureTime,
     },
     nextExtras: rest,

@@ -73,13 +73,6 @@ export const Route = createFileRoute("/_authenticated")({
 function AuthenticatedLayout() {
   const { user, loading } = useAuth();
   const { role, isLoading: roleLoading } = useUserRole();
-  const queryClient = useQueryClient();
-  // Stay sweep runs only once signed in, so the login screen never waits on it.
-  useEffect(() => {
-    if (!user || !canAccessFrontdeskData([role]) || (window as any).__excella_swept) return;
-    (window as any).__excella_swept = true;
-    supabase.rpc("sweep_stay_completed" as any).then(() => queryClient.invalidateQueries({ queryKey: ["bookings"] }));
-  }, [user, role, queryClient]);
 
   if (loading) {
     return (

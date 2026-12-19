@@ -112,6 +112,9 @@ export function AddBookingPaymentModal({
     setOcrImagePath(null);
     setOcrRawText(null);
     setOcrOriginal(null);
+    if (!isEdit && paymentModes.includes("Cash")) {
+      setMode("Cash");
+    }
   };
 
   const handleExtracted = (r: { extracted: ExtractedPayment; raw_text: string; image_path: string }) => {
@@ -262,6 +265,10 @@ export function AddBookingPaymentModal({
             <PaymentOcrPicker
               bookingId={bookingId}
               required={requiresScreenshot}
+              onFileSelected={() => {
+                const upi = paymentModes.find((m) => /^upi$/i.test(m)) ?? paymentModes.find((m) => /upi/i.test(m)) ?? "UPI";
+                setMode(upi);
+              }}
               onExtracted={handleExtracted}
               onCleared={handleClearedOcr}
             />

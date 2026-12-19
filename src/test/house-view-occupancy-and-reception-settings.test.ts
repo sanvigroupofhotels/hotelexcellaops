@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { computeDailyOccupancyMap } from "@/routes/_authenticated/house-view";
+import { computeDailyOccupancyInfoMap } from "@/lib/room-counts";
 import { getVisibleGroupItems, settingsChildren } from "@/components/app-sidebar";
 import { defaultLeadSourceForCreator, resolveBookingLeadSource } from "@/lib/booking-create";
 import { LEAD_SOURCES } from "@/lib/mock-data";
@@ -113,7 +114,7 @@ describe("House View daily occupancy percentage header", () => {
     const src = readRepoFile("src/routes/_authenticated/house-view.tsx");
     expect(src).toContain("DATE_HEADER_H = 46");
     expect(src).toContain("computeDailyOccupancyMap");
-    expect(src).toContain("({occ}%)");
+    expect(src).toContain("{info.pct}% ({info.confirmed}/{info.total})");
     expect(src).toContain("top: DATE_HEADER_H");
   });
 });
@@ -227,5 +228,30 @@ describe("Copilot booking attribution and creator lead source auto-defaulting", 
 
     const chatSrc = readRepoFile("src/hooks/use-copilot-chat.ts");
     expect(chatSrc).toContain("creatorUsername");
+  });
+
+  it("computes confirmed/total counts and pct in computeDailyOccupancyInfoMap and renders them in House View header", () => {
+    const rooms = Array.from({ length: 10 }, (_, idx) => ({
+      id: `room-${idx + 1}`,
+      room_number: String(101 + idx),
+      room_type: "Oak Room",
+      active: true,
+    }));
+    const bookings = [
+      { id: "b1", status: "Checked-In", check_in: "2026-12-18", check_out: "2026-12-20", advance_paid: 1000, deleted_at: null },
+      { id: "b2", status: "Advance Paid", check_in: "2026-12-18", check_out: "2026-12-20", advance_paid: 500, deleted_at: null },
+      { id: "b3", status: "Confirmed", check_in: "2026-12-18", check_out: "2026-12-20", advance_paid: 0, deleted_at: null },
+    ];
+    const itemsByBooking = new Map<string, any[]>([
+      ["b1", [{ id: "i1", booking_id: "b1", room_type: "Oak Room", check_in: "2026-12-18", check_out: "2026-12-20", rooms: 1 }]],
+      ["b2", [{ id: "i2", booking_id: "b2", room_type: "Oak Room", check_in: "2026-12-18", check_out: "2026-12-20", rooms: 1 }]],
+      ["b3", [{ id: "i3", booking_id: "b3", room_type: "Oak Room", check_in: "2026-12-18", check_out: "2026-12-20", rooms: 1 }]],
+    ]);
+    const infoMap = computeDailyOccupancyInfoMap(bookings as any[], itemsByBooking, rooms as any[], ["2026-12-18"]);
+    expect(infoMap.get("2026-12-18")).toEqual({ pct: 30, confirmed: 2, total: 10 });
+
+    const hv = readRepoFile("src/routes/_authenticated/house-view.tsx");
+    expect(hv).toContain("{info.pct}% ({info.confirmed}/{info.total})");
+    expect(hv).toContain("Occupancy % (Confirmed Rooms / Total Sellable Rooms)");
   });
 });

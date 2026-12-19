@@ -53,6 +53,8 @@ export interface UpdateBookingStayInput {
   correlation_id?: string | null;
   /** Optional current/in-memory line items from caller to avoid stale DB reads */
   items?: StayCheckItem[];
+  /** Historical correction: reassign entire stay to new room without mid-stay split. */
+  historical_correction?: boolean;
 }
 
 export interface UpdateBookingStayResult {
@@ -368,6 +370,7 @@ export async function updateBookingStay(input: UpdateBookingStayInput): Promise<
   }
 
 
+  let historicalReassignSummary: string | null = null;
   try {
     const { error: bErr } = await supabase
       .from("bookings")
@@ -381,25 +384,44 @@ export async function updateBookingStay(input: UpdateBookingStayInput): Promise<
     // Pre-arrival segments (start_date >= business_date) are replaced in
     // place by the RPC, so this same path is safe for future bookings too.
     if (!sameRoom && moveFromRoom && newRoom) {
-      const { data: segRow, error: segLookupErr } = await supabase
-        .from("booking_room_assignments" as any)
-        .select("id, start_date")
-        .eq("booking_id", booking_id)
-        .eq("room_id", moveFromRoom)
-        .order("start_date", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (segLookupErr) throw segLookupErr;
-      if ((segRow as any)?.id) {
-        // Route through the shared helper so the HK "room moved" side-effect
-        // (mark previous room dirty + ensure checkout task) fires once, for
-        // every entry point (Booking Detail, House View drag/drop, mobile
-        // Move dialog, Edit Booking, popup).
-        await splitAssignment(booking_id, (segRow as any).id, newRoom, null);
+      if (input.historical_correction) {
+        const [{ data: roomRows }, { error: assignErr }, { error: itemAssignErr }] = await Promise.all([
+          supabase.from("rooms").select("id, room_number").in("id", [moveFromRoom, newRoom]),
+          supabase
+            .from("booking_room_assignments" as any)
+            .update({ room_id: newRoom } as any)
+            .eq("booking_id", booking_id)
+            .eq("room_id", moveFromRoom)
+            .is("ended_reason", null),
+          supabase
+            .from("booking_items" as any)
+            .update({ assigned_room_id: newRoom } as any)
+            .eq("booking_id", booking_id)
+            .eq("assigned_room_id", moveFromRoom),
+        ]);
+        if (assignErr) throw assignErr;
+        if (itemAssignErr) throw itemAssignErr;
+        const roomMap = new Map(((roomRows ?? []) as any[]).map((r) => [r.id, r.room_number]));
+        const oldRoomNum = roomMap.get(moveFromRoom) ?? moveFromRoom;
+        const newRoomNum = roomMap.get(newRoom) ?? newRoom;
+        historicalReassignSummary = `Room reassigned (historical correction) from Room ${oldRoomNum} to Room ${newRoomNum}`;
       } else {
-        // No segment for the from-room (edge case: legacy booking without
-        // assignment rows). Fall back to updating bookings.room_id only —
-        // no history to preserve.
+        const { data: segRow, error: segLookupErr } = await supabase
+          .from("booking_room_assignments" as any)
+          .select("id, start_date")
+          .eq("booking_id", booking_id)
+          .eq("room_id", moveFromRoom)
+          .order("start_date", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (segLookupErr) throw segLookupErr;
+        if ((segRow as any)?.id) {
+          // Route through the shared helper so the HK "room moved" side-effect
+          // (mark previous room dirty + ensure checkout task) fires once, for
+          // every entry point (Booking Detail, House View drag/drop, mobile
+          // Move dialog, Edit Booking, popup).
+          await splitAssignment(booking_id, (segRow as any).id, newRoom, null);
+        }
       }
     }
 
@@ -446,10 +468,14 @@ export async function updateBookingStay(input: UpdateBookingStayInput): Promise<
         if (seg.ended_reason) continue; // Never stretch closed physical-stay history.
         const segIn = seg.start_date || oldIn;
         const segOut = seg.end_date || oldOut;
+        const targetEnd = newIn === newOut ? ymdAddDays(newIn, 1) : newOut;
+        const shouldExpandOnExtension = newOut > oldOut && (!seg.end_date || seg.end_date < newOut);
         const patch = {
           start_date: segIn === oldIn ? newIn : segIn,
-          end_date: segOut === (oldIn === oldOut ? ymdAddDays(oldIn, 1) : oldOut)
-            ? (newIn === newOut ? ymdAddDays(newIn, 1) : newOut) : segOut,
+          end_date:
+            shouldExpandOnExtension || segOut === (oldIn === oldOut ? ymdAddDays(oldIn, 1) : oldOut)
+              ? targetEnd
+              : segOut,
         };
         if (patch.start_date === segIn && patch.end_date === segOut) continue;
         const { error: segErr } = await supabase
@@ -485,7 +511,7 @@ export async function updateBookingStay(input: UpdateBookingStayInput): Promise<
       p_entity_type: "booking",
       p_entity_id: booking_id,
       p_entity_reference: (current as any).booking_reference ?? null,
-      p_summary: `Stay updated`,
+      p_summary: historicalReassignSummary ?? `Stay updated`,
       p_before: before as any,
       p_after: after as any,
       p_metadata: null,
@@ -505,12 +531,14 @@ export async function updateBookingStay(input: UpdateBookingStayInput): Promise<
   // drag/drop, mobile Move dialog, Booking Detail popup, guest portal.
   // Non-blocking — the hooks own their own error logging.
   if (newOut > oldOut) {
-    try {
+    let historicalReassignSummary: string | null = null;
+  try {
       const { onBookingExtended } = await import("@/lib/hk-checkout-hook");
       await onBookingExtended(booking_id);
     } catch { /* non-blocking */ }
   } else if (newOut < oldOut) {
-    try {
+    let historicalReassignSummary: string | null = null;
+  try {
       const { onBookingCheckoutShortened } = await import("@/lib/hk-checkout-hook");
       await onBookingCheckoutShortened(booking_id);
     } catch { /* non-blocking */ }
@@ -520,7 +548,8 @@ export async function updateBookingStay(input: UpdateBookingStayInput): Promise<
   // resized booking_items. Keeps House View / Move Dialog / Popup / Edit
   // Booking in perfect agreement without any parallel pricing logic.
   if (newIn !== oldIn || newOut !== oldOut) {
-    try {
+    let historicalReassignSummary: string | null = null;
+  try {
       const { recomputeBookingAmount } = await import("@/lib/booking-pricing-sync");
       await recomputeBookingAmount(booking_id);
     } catch { /* non-blocking */ }
