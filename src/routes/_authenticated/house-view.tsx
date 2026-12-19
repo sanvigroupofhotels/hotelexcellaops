@@ -11,7 +11,7 @@ import { listBookingItems } from "@/lib/booking-items-api";
 import { supabase } from "@/integrations/supabase/client";
 import { updateBookingStay } from "@/lib/booking-stay";
 import { listAvailableRoomsForStay, type AvailableRoomRow } from "@/lib/room-availability";
-import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble, Moon } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble, Moon, CreditCard } from "lucide-react";
 import { NightAuditDialog } from "@/components/night-audit-dialog";
 import { useOpsTimeLabels } from "@/lib/check-times";
 import { cn, toLocalYMD, smartArrival } from "@/lib/utils";
@@ -1560,7 +1560,12 @@ function HouseViewLegendContent() {
     <Legend cls="bg-amber-700 border-amber-900" label="Blocked / Maintenance" />
     <Legend cls="bg-card border-border border-dashed" label="Unassigned (shown in vacant room)" />
     <div className="flex items-center gap-1.5"><UtensilsCrossed className="h-3 w-3 text-gold" /> Breakfast included</div>
-    <div className="flex items-center gap-1.5"><span>💳</span> Balance due</div>
+    <div className="flex items-center gap-1.5">
+      <span className="inline-flex items-center justify-center rounded px-1 py-0.5 bg-orange-500 text-white border border-orange-700 shadow-xs" aria-hidden>
+        <CreditCard className="h-2.5 w-2.5" />
+      </span>
+      Balance due
+    </div>
     <div className="flex items-center gap-1.5"><MessageCircle className="h-3 w-3 text-emerald-600" /> WhatsApp booking</div>
     <div className="flex items-center gap-1.5"><span className="font-semibold text-foreground">*</span> Unassigned / Unconfirmed Booking</div>
     <div className="flex items-center gap-1.5"><span>🐾</span> Pet-Friendly Booking</div>
@@ -2323,7 +2328,15 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
           D
         </span>
       )}
-      {balanceDue > 0 && <span className="shrink-0" aria-label="Balance due">💳</span>}
+      {balanceDue > 0 && (
+        <span
+          className="shrink-0 inline-flex items-center justify-center rounded px-1 py-0.5 bg-orange-500 text-white border border-orange-700 shadow-xs"
+          aria-label="Balance due"
+          title={`Balance due ₹${balanceDue.toLocaleString("en-IN")}`}
+        >
+          <CreditCard className="h-2.5 w-2.5" />
+        </span>
+      )}
       {/whatsapp/i.test(`${b.lead_source ?? ""} ${b.source_channel ?? ""} ${b.special_requests ?? ""} ${b.notes ?? ""}`) && <MessageCircle className="h-3 w-3 shrink-0 text-emerald-600" aria-label="WhatsApp booking" />}
       {/* Booker + per-room occupant (multi-room bookings). */}
       <span className="truncate font-medium">
