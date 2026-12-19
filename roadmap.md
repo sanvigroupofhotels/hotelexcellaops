@@ -1,5 +1,12 @@
 # Roadmap
 
+## Current request — PR 144 database closure
+- [x] Verified PR 144 is not yet present in this workspace; its 0080 instructions contain incorrect live IDs and column names.
+- [x] Retired the live stay sweep and removed the login/reload caller; guarded room splits against cross-property rooms, ended assignments and zero-night overnight moves.
+- [x] Repaired HEXB-7B51C7 atomically, retaining duplicate item as Removed and all audit history; monetary fields unchanged.
+- [x] Live read-back confirms sweep returns 0, one Checked-In item, Room 102 Dec 15–18 followed by Room 103 Dec 18–19, and repair audit entry; 10 focused tests pass and build is clean. Signed-in browser verification is blocked because own-account session lookup found no account.
+- [ ] PR 144 screen changes and historical-correction option await merge; reconcile its 0080 with this applied migration before rollout. Do not execute its stale destructive repair SQL.
+
 ## Current request — PR 143 activation
 - [x] Verify merged code and activate the Copilot audit table with protected-role reads and server-only writes; replace the unapplied invalid 0077 policy.
 - [x] Verified live table/grants, protected-role safeguards, signed-out browser guard and clean build; 811 tests pass, one existing test skipped. Own-account log view and real guest approval actions remain unverified because automatic own-account sign-in found no matching account.

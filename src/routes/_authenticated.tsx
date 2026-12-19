@@ -4,11 +4,8 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { Loader2 } from "lucide-react";
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { lazyWithRetry } from "@/lib/lazy-retry";
-import { useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { usePushNotifications } from "@/hooks/use-push-notifications";
 import { useUserRole } from "@/hooks/use-role";
-import { canAccessFrontdeskData } from "@/lib/access-policy";
 import { PropertyProvider } from "@/context/property-context";
 
 const CopilotDrawer = lazyWithRetry(() =>
