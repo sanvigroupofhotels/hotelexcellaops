@@ -40,6 +40,7 @@ export function resolvePermittedPaymentModes(opts: {
   fallbackModes: ReadonlyArray<string>;
   purpose?: "collection" | "reporting";
   userEmail?: string | null;
+  userRole?: string | null;
   userRoles?: ReadonlyArray<string>;
 }): string[] {
   const purpose = opts.purpose ?? "collection";
@@ -50,12 +51,15 @@ export function resolvePermittedPaymentModes(opts: {
     return allLabels;
   }
 
+  const normalizedEmail = (opts.userEmail ?? "").trim().toLowerCase();
+  const roles = [
+    ...(opts.userRoles ?? []),
+    ...(opts.userRole ? [opts.userRole] : []),
+  ].map(normalizeRole);
+
   if (isAuditSuperAdminEmail(opts.userEmail)) {
     return allLabels;
   }
-
-  const normalizedEmail = (opts.userEmail ?? "").trim().toLowerCase();
-  const roles = (opts.userRoles ?? []).map(normalizeRole);
   if (roles.length === 0 && !normalizedEmail) {
     return [];
   }
@@ -95,6 +99,7 @@ export function isPaymentModePermittedForUser(opts: {
   rows: ReadonlyArray<Pick<MasterDataRow, "label" | "value" | "active" | "allowed_roles" | "allowed_user_emails">>;
   fallbackModes: ReadonlyArray<string>;
   userEmail?: string | null;
+  userRole?: string | null;
   userRoles?: ReadonlyArray<string>;
 }): boolean {
   if (isAuditSuperAdminEmail(opts.userEmail)) return true;

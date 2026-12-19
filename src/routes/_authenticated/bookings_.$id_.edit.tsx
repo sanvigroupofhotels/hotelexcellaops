@@ -184,7 +184,8 @@ function EditBooking() {
   const balance = Math.max(0, pricing.grandTotal - Number(advancePaid));
 
   const { user } = useAuth();
-  const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email);
+  const { role } = useUserRole();
+  const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email, role);
   const { modes: paymentModes = [], isLoading: paymentModesLoading } = usePaymentModes({ purpose: "collection" });
   const [advancePaymentMode, setAdvancePaymentMode] = useState<string>("");
   const [advanceDialogOpen, setAdvanceDialogOpen] = useState(false);

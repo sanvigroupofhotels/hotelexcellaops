@@ -64,6 +64,7 @@ export async function verifyCopilotPaymentScreenshot(opts: {
   expectedAmount: number;
   propertyId?: string | null;
   userEmail?: string | null;
+  userRole?: string | null;
   upiId?: string | null;
   /** Super Admin only: explicitly confirm proceeding without a screenshot. */
   superAdminConfirmNoScreenshot?: boolean;
@@ -84,7 +85,7 @@ export async function verifyCopilotPaymentScreenshot(opts: {
   }
 
   const cash = isCashMode(opts.paymentMode);
-  const superAdmin = isSuperAdminPaymentEmail(opts.userEmail);
+  const superAdmin = isSuperAdminPaymentEmail(opts.userEmail, opts.userRole);
   const img = typeof opts.imageData === "string" && opts.imageData.trim().startsWith("data:image/")
     ? opts.imageData.trim()
     : null;

@@ -8,6 +8,7 @@ import { listBookings } from "@/lib/bookings-api";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useActivePropertyId } from "@/context/property-context";
 import { useAuth } from "@/lib/auth";
+import { useUserRole } from "@/hooks/use-role";
 import { downloadCSV } from "@/lib/csv";
 import { PAYMENT_MODES, deleteBookingPayment, signedAttachmentUrl, type BookingPaymentRow } from "@/lib/booking-payments-api";
 import { isPaymentAuditFlagged, isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
@@ -43,7 +44,8 @@ export function PaymentsReportsPage() {
   const { has, isLoading: permissionsLoading } = usePermissions();
   const activePropertyId = useActivePropertyId();
   const { user } = useAuth();
-  const isSuperAdmin = isSuperAdminPaymentEmail(user?.email);
+  const { role } = useUserRole();
+  const isSuperAdmin = isSuperAdminPaymentEmail(user?.email, role);
   const canView = has("reporting.payments.view");
   const canExport = has("reporting.payments.export");
   const qc = useQueryClient();

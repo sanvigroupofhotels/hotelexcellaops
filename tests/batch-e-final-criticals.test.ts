@@ -16,7 +16,7 @@ describe("Batch E — Final Critical Fixes (GU-C2, RC-C1, RC-M1)", () => {
   it("RC-C1 & RC-M1: Quick Booking blocks non-cash advance without OCR screenshot (except Super Admin) and tracks guest fields in isDirty", () => {
     const src = read("src/routes/_authenticated/bookings_.quick.tsx");
     expect(src).toContain('paymentMode.trim().toLowerCase() !== "cash"');
-    expect(src).toContain("isSuperAdminPaymentEmail(user?.email)");
+    expect(src).toContain("isSuperAdminPaymentEmail(user?.email, role)");
     expect(src).toContain("AdvanceAttachmentDialog");
     expect(src).toContain("setAdvanceDialogOpen(true)");
     expect(src).toContain("propertyId, guestName, phone, email, checkIn, checkOut");
@@ -25,7 +25,7 @@ describe("Batch E — Final Critical Fixes (GU-C2, RC-C1, RC-M1)", () => {
   it("RC-C1: New Booking blocks non-cash advance without OCR screenshot (except Super Admin) before creating booking", () => {
     const src = read("src/routes/_authenticated/bookings_.new.tsx");
     expect(src).toContain('paymentMethod.trim().toLowerCase() !== "cash"');
-    expect(src).toContain("isSuperAdminPaymentEmail(user?.email)");
+    expect(src).toContain("isSuperAdminPaymentEmail(user?.email, role)");
     expect(src).toContain("AdvanceAttachmentDialog");
     expect(src).toContain("setAdvanceDialogOpen(true)");
   });

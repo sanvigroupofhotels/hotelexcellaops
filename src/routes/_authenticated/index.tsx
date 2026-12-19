@@ -209,7 +209,7 @@ function HomePage() {
   const { role } = useUserRole();
   const { user } = useAuth();
   const isFrontOffice = role === "fo_staff" || role === "housekeeping";
-  const isSuperAdmin = isSuperAdminPaymentEmail(user?.email);
+  const isSuperAdmin = isSuperAdminPaymentEmail(user?.email, role);
 
   const { data: unverifiedPaymentsCount = 0 } = useQuery({
     queryKey: ["unverified-payments-count", activePropertyId],

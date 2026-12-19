@@ -20,19 +20,20 @@ export function isCashPaymentMode(mode?: string | null): boolean {
   return (mode ?? "").trim().toLowerCase() === "cash";
 }
 
-export function isSuperAdminPaymentExempt(email?: string | null): boolean {
-  return isSuperAdminPaymentEmail(email);
+export function isSuperAdminPaymentExempt(email?: string | null, role?: string | null): boolean {
+  return isSuperAdminPaymentEmail(email, role);
 }
 
 export function assertPaymentScreenshotAllowed(opts: {
   email?: string | null;
+  role?: string | null;
   ocrImagePath?: string | null;
   isRefund?: boolean;
   paymentMode?: string | null;
 }): void {
   if (opts.isRefund) return;
   if (isCashPaymentMode(opts.paymentMode)) return;
-  if (isSuperAdminPaymentExempt(opts.email)) return;
+  if (isSuperAdminPaymentExempt(opts.email, opts.role)) return;
   if (!opts.ocrImagePath?.trim()) {
     throw new Error("Payment screenshot / receipt is mandatory for non-super-admin staff.");
   }
@@ -106,9 +107,20 @@ export async function createBookingPayment(input: BookingPaymentInput) {
   if (!input.collected_by?.trim()) throw new Error("Collected by is required");
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
+  let resolvedUserRoles: string[] = [];
+  let primaryUserRole: string | null = null;
+  try {
+    const { data: roleRows } = await supabase.from("user_roles").select("role").eq("user_id", user.id);
+    resolvedUserRoles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => String(r.role ?? ""));
+    primaryUserRole = resolvedUserRoles.find((r) => r.trim().toLowerCase() === "admin") ?? resolvedUserRoles[0] ?? null;
+  } catch {
+    resolvedUserRoles = [];
+  }
+
   if (!input.skip_screenshot_check) {
     assertPaymentScreenshotAllowed({
       email: user.email,
+      role: primaryUserRole,
       ocrImagePath: input.ocr_image_path,
       isRefund: input.is_refund,
       paymentMode: input.payment_mode,
@@ -117,24 +129,21 @@ export async function createBookingPayment(input: BookingPaymentInput) {
   assertSubmittedAmountMatchesVerifiedOcr({
     amount: input.amount,
     email: user.email,
+    role: primaryUserRole,
     isRefund: input.is_refund,
     ocrData: (input.ocr_data as Partial<ValidatedPaymentOcrResult> | null | undefined) ?? null,
   });
   if (!input.is_refund && !isAuditSuperAdminEmail(user.email)) {
-    const [{ data: roleRows }, { data: modeRows }] = await Promise.all([
-      supabase.from("user_roles").select("role").eq("user_id", user.id),
-      supabase
-        .from("master_data" as any)
-        .select("label,value,active,allowed_roles,allowed_user_emails")
-        .eq("category", "payment_method"),
-    ]);
-    const userRoles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => r.role);
+    const { data: modeRows } = await supabase
+      .from("master_data" as any)
+      .select("label,value,active,allowed_roles,allowed_user_emails")
+      .eq("category", "payment_method");
     const permitted = isPaymentModePermittedForUser({
       mode: input.payment_mode,
       rows: (modeRows ?? []) as unknown as MasterDataRow[],
       fallbackModes: PAYMENT_MODES,
       userEmail: user.email ?? null,
-      userRoles,
+      userRoles: resolvedUserRoles,
     });
     if (!permitted) {
       throw new Error(`Payment mode "${input.payment_mode}" is not permitted for your role.`);
@@ -258,7 +267,7 @@ export async function createBookingPayment(input: BookingPaymentInput) {
       });
 
       const isFlagged = Boolean(created.ocr_amount_unverified || created.ocr_payee_unverified);
-      if (isFlagged && !isSuperAdminPaymentEmail(user.email)) {
+      if (isFlagged && !isSuperAdminPaymentEmail(user.email, primaryUserRole)) {
         let superAdminUserId: string | null = null;
         try {
           const { data: superProfile } = await supabase

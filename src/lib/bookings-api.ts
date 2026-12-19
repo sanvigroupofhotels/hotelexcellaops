@@ -150,8 +150,9 @@ export function assertZeroBookingAllowed(
   discount: number,
   subtotal: number,
   userEmail?: string | null,
+  userRole?: string | null,
 ) {
-  if (isSuperAdminPaymentEmail(userEmail)) return;
+  if (isSuperAdminPaymentEmail(userEmail, userRole)) return;
   const safeAmount = Number(amount);
   const safeDiscount = Number(discount) || 0;
   const safeSubtotal = Number(subtotal) || 0;
@@ -160,7 +161,7 @@ export function assertZeroBookingAllowed(
   }
 }
 
-export function validateBookingInput(b: BookingInput, opts?: { userEmail?: string | null }) {
+export function validateBookingInput(b: BookingInput, opts?: { userEmail?: string | null; userRole?: string | null }) {
   if (!b.guest_name?.trim()) throw new Error("Guest name is required");
   if (!b.phone?.trim()) throw new Error("Mobile number is required");
   const normPhone = normalizePhoneNumber(b.phone);
@@ -174,7 +175,7 @@ export function validateBookingInput(b: BookingInput, opts?: { userEmail?: strin
   if (b.amount < 0) throw new Error("Amount cannot be negative");
   if (opts && "userEmail" in opts) {
     const grossBase = Math.max(Number(b.subtotal ?? 0), Number(b.amount ?? 0) + Number(b.discount ?? 0));
-    assertZeroBookingAllowed(b.amount, Number(b.discount ?? 0), grossBase, opts.userEmail);
+    assertZeroBookingAllowed(b.amount, Number(b.discount ?? 0), grossBase, opts.userEmail, opts.userRole);
   } else if (!(b.amount > 0)) {
     throw new Error(ZERO_BOOKING_DENIED_ERROR);
   }

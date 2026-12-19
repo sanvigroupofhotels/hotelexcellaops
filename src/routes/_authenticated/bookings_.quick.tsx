@@ -25,6 +25,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useActivePropertyId } from "@/context/property-context";
 import { useAuth } from "@/lib/auth";
+import { useUserRole } from "@/hooks/use-role";
 import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -187,6 +188,7 @@ function QuickBookingPage() {
 
   // ---- More Options (lead source / requests / internal notes) ----
   const { user } = useAuth();
+  const { role } = useUserRole();
   const creatorDefaultLead = defaultLeadSourceForCreator({
     email: user?.email ?? null,
     username: (user?.user_metadata as any)?.username ?? null,
@@ -361,11 +363,11 @@ function QuickBookingPage() {
       e.push("Room count exceeds available inventory");
     }
     if (effectiveAdults < 1) e.push("At least one adult required");
-    if (!isSuperAdminPaymentEmail(user?.email) && (pricing.total <= 0 || (pricing.itemsTotal > 0 && discount >= pricing.itemsTotal))) {
+    if (!isSuperAdminPaymentEmail(user?.email, role) && (pricing.total <= 0 || (pricing.itemsTotal > 0 && discount >= pricing.itemsTotal))) {
       e.push("Only Super Admin (shobhan.india@gmail.com) is authorized to create a ₹0 booking or grant 100% discount.");
     }
     return e;
-  }, [guestName, phoneValid, checkIn, checkOut, activeCategories, extraLines, categoryInventories, effectiveAdults, dayUse, arrivalTime, departureTime, advanceAmount, paymentMode, user?.email]);
+  }, [guestName, phoneValid, checkIn, checkOut, activeCategories, extraLines, categoryInventories, effectiveAdults, dayUse, arrivalTime, departureTime, advanceAmount, paymentMode, user?.email, role]);
 
   // ---- Booking creation (shared submitNewBooking helper) ----
   const [createdBookingId, setCreatedBookingId] = useState<string | null>(null);
@@ -380,7 +382,7 @@ function QuickBookingPage() {
 
   const save = useMutation({
     mutationFn: async (opts?: { skipAdvance?: boolean; attachment?: AdvanceAttachmentPayload }) => {
-      assertZeroBookingAllowed(pricing.total, discount, pricing.itemsTotal, user?.email);
+      assertZeroBookingAllowed(pricing.total, discount, pricing.itemsTotal, user?.email, role);
       if (errors.length > 0) throw new Error(errors[0]);
       const effectiveAdvance = opts?.skipAdvance ? 0 : advanceAmount;
       const settings = await getPaymentSettings(propertyId).catch(() => DEFAULT_PAYMENT_SETTINGS);
@@ -835,11 +837,11 @@ function QuickBookingPage() {
           {advanceAmount > 0 && paymentMode && paymentMode.trim().toLowerCase() !== "cash" && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
               <span>
-                {isSuperAdminPaymentEmail(user?.email)
+                {isSuperAdminPaymentEmail(user?.email, role)
                   ? "You will be prompted to attach a payment screenshot or proceed without attachment when saving."
                   : "Non-cash advances require a screenshot. You will be prompted to attach it when saving."}
               </span>
-              {!isSuperAdminPaymentEmail(user?.email) && (
+              {!isSuperAdminPaymentEmail(user?.email, role) && (
                 <button
                   type="button"
                   onClick={() => setAdvanceAmount(0)}
@@ -951,7 +953,7 @@ function QuickBookingPage() {
         onOpenChange={setAdvanceDialogOpen}
         amount={advanceAmount}
         paymentMode={paymentMode}
-        isSuperAdmin={isSuperAdminPaymentEmail(user?.email)}
+        isSuperAdmin={isSuperAdminPaymentEmail(user?.email, role)}
         isSubmitting={save.isPending}
         onSaveWithAttachment={(attachment) => save.mutate({ attachment })}
         onProceedWithoutAttachment={() => save.mutate({})}
