@@ -125,7 +125,9 @@ import { PhoneField } from "@/components/phone-field";
 
 function CashPage() {
   const { isAdmin, canManage } = useUserRole();
-  const { activePropertyId } = useProperty();
+  const { activePropertyId, isAllPropertiesMode, properties } = useProperty();
+  const [tabPropertyId, setTabPropertyId] = useState<string>("hotel-excella");
+  const selectedPropertyId = isAllPropertiesMode ? tabPropertyId : activePropertyId;
   const routeSearch = Route.useSearch();
   const [tab, setTab] = useState<"dashboard" | "audit">("dashboard");
   const [openForm, setOpenForm] = useState<null | { kind: "collection" | "expense"; tx?: CashTxRow }>(
@@ -135,10 +137,10 @@ function CashPage() {
   const [reportsOpen, setReportsOpen] = useState(false);
   const [search, setSearch] = useState("");
 
-  // Main dashboard is ALWAYS All-Time for the active hotel. Filters live in the Reports modal.
+  // Main dashboard is ALWAYS All-Time for the selected hotel. Filters live in the Reports modal.
   const { data: tx = [] } = useQuery({
-    queryKey: ["cash-tx", "all-time", activePropertyId],
-    queryFn: () => listCashTx({ propertyId: activePropertyId }),
+    queryKey: ["cash-tx", "all-time", selectedPropertyId],
+    queryFn: () => listCashTx({ propertyId: selectedPropertyId }),
   });
 
   const totals = useMemo(() => {
@@ -170,6 +172,26 @@ function CashPage() {
     <>
       <Topbar title="CashBook" subtitle={isAdmin ? "All-time cash collections, expenses & balance" : "Current cash balance"} />
       <div className="px-4 md:px-8 py-6 md:py-8 max-w-[1400px] pb-32 lg:pb-8 space-y-6">
+        {isAllPropertiesMode && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gold/40 bg-gold-soft/15 px-3 py-2">
+            <span className="text-xs font-medium text-muted-foreground mr-1">Cash Drawer:</span>
+            {properties.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setTabPropertyId(p.id)}
+                className={cn(
+                  "px-3 py-1.5 rounded-md text-xs font-medium border transition-colors",
+                  selectedPropertyId === p.id
+                    ? "bg-gold text-charcoal border-gold"
+                    : "border-border text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {p.name}
+              </button>
+            ))}
+          </div>
+        )}
         {/* Tabs — admins see Audit Close, staff masters live in Master Data */}
         {isAdmin && (
           <div className="flex items-center gap-2 border-b border-border overflow-x-auto">
@@ -258,11 +280,11 @@ function CashPage() {
           </>
         )}
 
-        {tab === "audit" && isAdmin && <AuditClosePanel />}
+        {tab === "audit" && isAdmin && <AuditClosePanel propertyId={selectedPropertyId} />}
       </div>
 
       {openForm && (
-        <TxFormModal kind={openForm.kind} edit={openForm.tx} onClose={()=>setOpenForm(null)} />
+        <TxFormModal kind={openForm.kind} edit={openForm.tx} propertyId={selectedPropertyId} onClose={()=>setOpenForm(null)} />
       )}
       {detailTx && (
         <TxDetailModal tx={detailTx} onClose={()=>setDetailTx(null)}
@@ -411,7 +433,7 @@ function StatCard({ label, value, icon: Icon, tone }: { label: string; value: nu
   return (
     <MetricCard
       label={label}
-      value={Math.abs(value)}
+      value={value < 0 ? `-₹${Math.abs(value).toLocaleString("en-IN")}` : Math.abs(value)}
       icon={<Icon className="h-4 w-4" />}
       tone={mappedTone as any}
       currency
@@ -691,17 +713,18 @@ function DetailRow({ label, value, full }: { label: string; value: React.ReactNo
 }
 
 // ---------- Tx Form Modal (Create + Edit) ----------
-function TxFormModal({ kind, edit, onClose }: { kind: "collection"|"expense"; edit?: CashTxRow; onClose: ()=>void }) {
+function TxFormModal({ kind, edit, propertyId: propOverride, onClose }: { kind: "collection"|"expense"; edit?: CashTxRow; propertyId?: string; onClose: ()=>void }) {
   const qc = useQueryClient();
   const { isAdmin, isOwner } = useUserRole();
   const { activePropertyId } = useProperty();
+  const resolvedPropertyId = propOverride ?? activePropertyId;
   const canBypassAttachmentRule = isAdmin || isOwner;
   const { data: staff = [] } = useQuery({ queryKey: ["staff","active","cashbook"], queryFn: () => listStaff(true, { availability: "cashbook" }) });
   const { data: etypes = [] } = useQuery({ queryKey: ["etypes","active"], queryFn: () => listExpenseTypes(true) });
   const { values: incomeTypes } = useMasterData("income_category", [...COLLECTION_TYPES]);
   const { data: bookings = [] } = useQuery({
-    queryKey: ["bookings-cash-pick", activePropertyId],
-    queryFn: () => listBookings(activePropertyId),
+    queryKey: ["bookings-cash-pick", resolvedPropertyId],
+    queryFn: () => listBookings(resolvedPropertyId),
     enabled: kind === "collection",
   });
 
@@ -742,7 +765,7 @@ function TxFormModal({ kind, edit, onClose }: { kind: "collection"|"expense"; ed
   const selectedBooking = bookings.find(b => b.id === bookingId);
 
   const payload = () => ({
-    property_id: edit?.property_id ?? activePropertyId,
+    property_id: edit?.property_id ?? resolvedPropertyId,
     kind, type_name: typeName,
     description: isOther ? description : null,
     guest_name: guestName || null,
@@ -765,6 +788,9 @@ function TxFormModal({ kind, edit, onClose }: { kind: "collection"|"expense"; ed
     mutationFn: async () => {
       if (isEdit) return updateCashTx(edit!.id, payload());
       const p = payload();
+      if (!p.property_id || p.property_id === "all") {
+        throw new Error("Please select a specific property to record cash transactions or close cash audit.");
+      }
       if (kind === "collection" && bookingId) {
         // Sync to folio: booking payment (Cash) auto-creates the linked cash entry via DB trigger.
         const { createBookingPayment } = await import("@/lib/booking-payments-api");
@@ -778,7 +804,7 @@ function TxFormModal({ kind, edit, onClose }: { kind: "collection"|"expense"; ed
         if (linked) {
           // Trigger stamps "Advance Payment"; restore the receptionist's chosen category and details.
           const { error: fixErr } = await supabase.from("cash_transactions").update({
-            property_id: selectedBooking?.property_id ?? activePropertyId,
+            property_id: selectedBooking?.property_id ?? resolvedPropertyId,
             type_name: p.type_name,
             description: p.description ?? null,
             room_number: p.room_number ?? null,
@@ -1387,16 +1413,17 @@ function ReportsModal({ tx, onClose }: { tx: CashTxRow[]; onClose: () => void })
 }
 
 // ============================== AUDIT CLOSE ==============================
-function AuditClosePanel() {
+function AuditClosePanel({ propertyId: propOverride }: { propertyId?: string }) {
   const qc = useQueryClient();
   const { activePropertyId } = useProperty();
+  const resolvedPropertyId = propOverride ?? activePropertyId;
   const { data: active } = useQuery({
-    queryKey: ["cash-audit-active", activePropertyId],
-    queryFn: () => getActiveAuditClose(activePropertyId),
+    queryKey: ["cash-audit-active", resolvedPropertyId],
+    queryFn: () => getActiveAuditClose(resolvedPropertyId),
   });
   const { data: history = [] } = useQuery({
-    queryKey: ["cash-audit-history", activePropertyId],
-    queryFn: () => listCashAuditCloses(activePropertyId),
+    queryKey: ["cash-audit-history", resolvedPropertyId],
+    queryFn: () => listCashAuditCloses(resolvedPropertyId),
   });
   const { data: activities = [] } = useQuery({ queryKey: ["cash-audit-activities"], queryFn: listCashAuditActivities });
 
@@ -1405,7 +1432,7 @@ function AuditClosePanel() {
   const [reopenReason, setReopenReason] = useState("");
 
   const closeMut = useMutation({
-    mutationFn: () => createCashAuditClose(closeDate, activePropertyId),
+    mutationFn: () => createCashAuditClose(closeDate, resolvedPropertyId),
     onSuccess: () => {
       toast.success("Audit closed");
       qc.invalidateQueries({ queryKey: ["cash-audit-active"] });

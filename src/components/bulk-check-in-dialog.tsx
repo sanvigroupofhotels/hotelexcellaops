@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Loader2, Zap, LayoutList, LayoutGrid, CheckCircle2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
+import { cn, toLocalYMD } from "@/lib/utils";
 import { listRooms, listOccupiedRoomIds } from "@/lib/rooms-api";
 import { listActiveBlocks, isRoomBlockedInRange } from "@/lib/blocks-api";
 import { listBookingItems } from "@/lib/booking-items-api";
@@ -786,6 +786,20 @@ export function BulkCheckInDialog({
         </div>
 
         {/* Footer */}
+        {booking?.check_in && toLocalYMD() < booking.check_in && (
+          <div className="px-5 py-2 border-t border-amber-500/30 bg-amber-500/10 text-xs text-amber-400 flex items-center gap-2 shrink-0">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+            <span>
+              Check-In available from{" "}
+              {new Date(`${booking.check_in}T00:00:00`).toLocaleDateString("en-IN", {
+                day: "2-digit",
+                month: "short",
+                year: "numeric",
+              })}
+              . You can still save room assignments now.
+            </span>
+          </div>
+        )}
         <div className="px-5 py-3.5 border-t border-border/70 bg-muted/20 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div>
             {onSwitchToSingleMode && (
@@ -814,7 +828,7 @@ export function BulkCheckInDialog({
             <Button
               type="button"
               size="sm"
-              disabled={saving !== "idle" || selectedPendingCount === 0}
+              disabled={saving !== "idle" || selectedPendingCount === 0 || Boolean(booking?.check_in && toLocalYMD() < booking.check_in)}
               onClick={handleBulkCheckIn}
               className="gold-gradient text-charcoal font-semibold"
             >

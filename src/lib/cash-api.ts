@@ -220,6 +220,9 @@ export async function createCashTx(input: CashTxInput) {
     const { getActivePropertyIdSnapshot } = await import("@/context/property-context");
     propertyId = getActivePropertyIdSnapshot();
   }
+  if (!propertyId || propertyId === "all") {
+    throw new Error("Please select a specific property to record cash transactions or close cash audit.");
+  }
   const row: any = {
     user_id: user.id, modified_by: user.id,
     occurred_at: normalized.occurred_at ?? new Date().toISOString(),

@@ -5,6 +5,7 @@ import { Download, Printer, Loader2, StickyNote } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { EodShell } from "@/components/eod-shell";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { scopedPropertyFilter, useProperty } from "@/context/property-context";
 
 const Schema = z.object({ session_id: z.string().uuid().optional() });
@@ -91,7 +92,7 @@ function EodReportPage() {
           <div className="text-xs text-muted-foreground">Perform Night Audit from the Dashboard to generate the first report.</div>
         </div>
       ) : (
-        <>
+        <div className="space-y-4 pb-24">
           {/* Actions */}
           <div className="flex justify-end gap-2 print:hidden">
             <Button variant="outline" size="sm" onClick={onPrint} className="gap-1"><Printer className="h-4 w-4" /> Print</Button>
@@ -117,7 +118,7 @@ function EodReportPage() {
           </div>
 
           {/* Sections */}
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <Section title="Room Status">
               <Row k="Occupied Rooms" v={String(roomsSold)} />
               <Row k="Vacant Rooms" v={String(Math.max(0, roomsTotal - roomsSold))} />
@@ -155,7 +156,7 @@ function EodReportPage() {
               <Row k="System Time" v={fmtDT(session.closed_at)} />
             </div>
           </div>
-        </>
+        </div>
       )}
     </EodShell>
   );
@@ -173,7 +174,7 @@ function SummaryCard({ label, valueAccent, sub }: { label: string; valueAccent: 
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-lg border border-border bg-card/40 p-4">
+    <div className="min-w-0 rounded-lg border border-border bg-card/40 p-4">
       <div className="text-sm font-medium mb-2">{title}</div>
       <div className="space-y-1 text-sm">{children}</div>
     </div>
@@ -182,9 +183,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 
 function Row({ k, v, bold }: { k: string; v: string; bold?: boolean }) {
   return (
-    <div className="flex items-center justify-between">
-      <span className="text-muted-foreground">{k}</span>
-      <span className={bold ? "font-semibold" : ""}>{v}</span>
+    <div className="flex items-center justify-between gap-2 min-w-0">
+      <span className="text-muted-foreground truncate">{k}</span>
+      <span className={cn("tabular-nums shrink-0", bold ? "font-semibold" : "")}>{v}</span>
     </div>
   );
 }

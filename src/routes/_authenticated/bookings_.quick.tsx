@@ -23,7 +23,7 @@
  *      opens the existing dialog against the new booking id.
  */
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useActivePropertyId } from "@/context/property-context";
+import { useProperty, resolveConcretePropertyId } from "@/context/property-context";
 import { useAuth } from "@/lib/auth";
 import { useUserRole } from "@/hooks/use-role";
 import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
@@ -86,8 +86,10 @@ export const Route = createFileRoute("/_authenticated/bookings_/quick")({
 const PAYMENT_MODES = ["Cash", "UPI", "Card", "Bank Transfer", "Other"];
 
 function QuickBookingPage() {
-  const propertyId = useActivePropertyId();
-  const roomCategories = usePropertyRoomTypes();
+  const { activePropertyId, isAllPropertiesMode, properties } = useProperty();
+  const [selectedPropId, setSelectedPropId] = useState<string>("hotel-excella");
+  const propertyId = isAllPropertiesMode ? selectedPropId : resolveConcretePropertyId(activePropertyId);
+  const roomCategories = usePropertyRoomTypes(propertyId);
   const navigate = useNavigate();
   const qc = useQueryClient();
 
@@ -375,7 +377,7 @@ function QuickBookingPage() {
 
   const dupGuard = useDuplicateBookingGuard();
   const confirmNotDuplicate = () => dupGuard.confirm({
-    phone: normalizedPhone, customerId: linkedCustomer?.id ?? null, checkIn, checkOut,
+    phone: normalizedPhone, customerId: linkedCustomer?.id ?? null, checkIn, checkOut, propertyId,
   });
 
   const [advanceDialogOpen, setAdvanceDialogOpen] = useState(false);
@@ -391,6 +393,7 @@ function QuickBookingPage() {
       const depositAmt = Math.max(0, Number(securityDepositAmount) || 0);
 
       const booking: Omit<BookingInput, "customer_id"> = {
+        property_id: propertyId,
         source_quote_id: null,
         guest_name: guestName.trim(),
         phone: normalizedPhone,
@@ -613,6 +616,24 @@ function QuickBookingPage() {
     <div className="min-h-screen bg-background">
       {dupGuard.dialog}
       <Topbar title="Quick Booking" subtitle="Fast Reception flow · shared pricing & inventory" />
+      {isAllPropertiesMode && (
+        <div className="mx-4 md:mx-8 mt-4 rounded-xl border border-gold/40 bg-gold-soft/15 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-xs">
+            <span className="font-medium text-foreground">All Properties Mode:</span>{" "}
+            <span className="text-muted-foreground">Select the target hotel for this booking.</span>
+          </div>
+          <select
+            aria-label="Target Hotel"
+            value={propertyId}
+            onChange={(e) => setSelectedPropId(e.target.value)}
+            className="h-8 rounded-md border border-input bg-background px-3 text-xs font-medium"
+          >
+            {properties.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}</option>
+            ))}
+          </select>
+        </div>
+      )}
       <div className="md:hidden sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border bg-card/95 backdrop-blur px-3 py-2">
         <span className="font-display text-sm">Quick Booking</span>
         <button type="button" onClick={() => openCopilot()} className="rounded-full border border-gold/40 px-3 py-1 text-xs text-gold">Back to Copilot</button>

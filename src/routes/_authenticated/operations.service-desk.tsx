@@ -146,12 +146,10 @@ function ServiceDeskBoard() {
     queryKey: ["service-desk", "hk-assignments", user?.id, activePropertyId],
     enabled: isHousekeeping && !canManage && Boolean(user?.id),
     queryFn: async () => {
-      const todayYmd = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
       const { data } = await supabase
-        .from("hk_room_assignments" as any)
+        .from("housekeeping_room_assignments" as any)
         .select("room_id")
-        .eq("staff_user_id", user!.id)
-        .eq("business_date", todayYmd);
+        .eq("user_id", user!.id);
       return new Set(((data ?? []) as any[]).map((r) => String(r.room_id)));
     },
   });
