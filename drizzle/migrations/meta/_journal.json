@@ -565,8 +565,8 @@
     {
       "idx": 80,
       "version": "7",
-      "when": 1797650000000,
-      "tag": "0080_room_move_split_fix_and_hexb_7b51c7_repair",
+      "when": 1797639151617,
+      "tag": "0080_disable_stay_sweep_and_guard_room_splits",
       "breakpoints": true
     }
   ]
