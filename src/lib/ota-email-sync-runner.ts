@@ -193,6 +193,118 @@ async function scanMetadataOnlyFallback(
   return { scanned: messages.length, matched, samples };
 }
 
+export type GmailConnectionEntry = { key: string; envVarName: string };
+
+export function resolveGmailConnectionKeys(
+  env: Record<string, string | undefined> = process.env,
+): GmailConnectionEntry[] {
+  const candidates: GmailConnectionEntry[] = [];
+  const primary = env.GOOGLE_MAIL_API_KEY?.trim();
+  if (primary) candidates.push({ key: primary, envVarName: "GOOGLE_MAIL_API_KEY" });
+  for (let i = 1; i <= 10; i++) {
+    const name = `GOOGLE_MAIL_API_KEY_${i}`;
+    const val = env[name]?.trim();
+    if (val) candidates.push({ key: val, envVarName: name });
+  }
+  const seen = new Set<string>();
+  const out: GmailConnectionEntry[] = [];
+  for (const c of candidates) {
+    if (seen.has(c.key)) continue;
+    seen.add(c.key);
+    out.push(c);
+  }
+  return out;
+}
+
+export type InboxMessageRef = {
+  id: string;
+  connectionKey: string;
+  accountEmail: string;
+};
+
+export type InboxScanSummary = {
+  accountEmail: string;
+  envVarName: string;
+  count: number;
+};
+
+export async function fetchMessagesFromAllInboxes(opts: {
+  gatewayKey: string;
+  connectionKeys: GmailConnectionEntry[];
+  gmailQuery: string;
+  senders?: string[];
+  subjectFilters?: string[];
+  fetchFn?: (path: string, gatewayKey: string, connectionKey: string) => Promise<any>;
+  getProfileFn?: (gatewayKey: string, connectionKey: string) => Promise<string | null>;
+}): Promise<{
+  messages: InboxMessageRef[];
+  accounts: string[];
+  inboxCounts: InboxScanSummary[];
+  inboxErrors: string[];
+  allMetadataOnly: boolean;
+  metadataFallback: { scanned: number; matched: number; samples: HeaderSample[] } | null;
+}> {
+  const fetchFn = opts.fetchFn ?? gmailFetch;
+  const getProfileFn = opts.getProfileFn ?? getGmailProfile;
+  const seenIds = new Set<string>();
+  const messages: InboxMessageRef[] = [];
+  const accounts: string[] = [];
+  const inboxCounts: InboxScanSummary[] = [];
+  const inboxErrors: string[] = [];
+  let metadataOnlyFailures = 0;
+  let totalFailures = 0;
+  let metadataFallback: { scanned: number; matched: number; samples: HeaderSample[] } | null = null;
+
+  for (const entry of opts.connectionKeys) {
+    const profileEmail = await getProfileFn(opts.gatewayKey, entry.key);
+    const accountEmail = profileEmail || entry.envVarName;
+    if (!accounts.includes(accountEmail)) accounts.push(accountEmail);
+
+    try {
+      const list = await fetchFn(
+        `/users/me/messages?maxResults=50&q=${encodeURIComponent(opts.gmailQuery)}`,
+        opts.gatewayKey,
+        entry.key,
+      );
+      const rawMsgs: { id: string }[] = list?.messages ?? [];
+      inboxCounts.push({ accountEmail, envVarName: entry.envVarName, count: rawMsgs.length });
+      for (const m of rawMsgs) {
+        if (!m?.id || seenIds.has(m.id)) continue;
+        seenIds.add(m.id);
+        messages.push({ id: m.id, connectionKey: entry.key, accountEmail });
+      }
+    } catch (e: any) {
+      totalFailures++;
+      inboxCounts.push({ accountEmail, envVarName: entry.envVarName, count: 0 });
+      if (isGmailMetadataOnlyError(e)) {
+        metadataOnlyFailures++;
+        if (!metadataFallback && opts.senders && opts.subjectFilters) {
+          try {
+            metadataFallback = await scanMetadataOnlyFallback(
+              opts.gatewayKey,
+              entry.key,
+              opts.senders,
+              opts.subjectFilters,
+            );
+          } catch {
+            // ignore fallback failure
+          }
+        }
+        inboxErrors.push(`${accountEmail}: metadata-only Gmail token`);
+      } else {
+        inboxErrors.push(`${accountEmail}: ${e?.message?.slice(0, 200) ?? String(e)}`);
+      }
+    }
+  }
+
+  const allMetadataOnly =
+    opts.connectionKeys.length > 0 &&
+    totalFailures === opts.connectionKeys.length &&
+    metadataOnlyFailures === totalFailures;
+
+  return { messages, accounts, inboxCounts, inboxErrors, allMetadataOnly, metadataFallback };
+}
+
 async function getGmailProfile(gatewayKey: string, connectionKey: string): Promise<string | null> {
   try {
     const profile = await gmailFetch("/users/me/profile", gatewayKey, connectionKey);
@@ -251,7 +363,7 @@ async function processIntegration(
   intg: any,
   supabaseAdmin: any,
   gatewayKey: string,
-  connectionKey: string,
+  connectionKeysInput: GmailConnectionEntry[] | string,
   debug: boolean,
   dryRun: boolean = false,
   opts: ProcessIntegrationOptions = {},
@@ -331,21 +443,32 @@ async function processIntegration(
     return result;
   }
 
+  const connectionKeys: GmailConnectionEntry[] = Array.isArray(connectionKeysInput)
+    ? connectionKeysInput
+    : [{ key: connectionKeysInput, envVarName: "GOOGLE_MAIL_API_KEY" }];
+  const primaryConnectionKey = connectionKeys[0]?.key ?? "";
   const runStart = new Date().toISOString();
   const gmailQuery = initialQuery;
   result.query = gmailQuery;
+  let inboxCounts: InboxScanSummary[] = [];
 
   try {
-    result.gmail_account = await getGmailProfile(gatewayKey, connectionKey);
+    const inboxScan = await fetchMessagesFromAllInboxes({
+      gatewayKey,
+      connectionKeys,
+      gmailQuery,
+      senders,
+      subjectFilters,
+    });
+    result.gmail_account = inboxScan.accounts.join(", ") || null;
+    inboxCounts = inboxScan.inboxCounts;
+    if (inboxScan.inboxErrors.length > 0) {
+      result.errors.push(...inboxScan.inboxErrors);
+    }
 
-    let list: any;
-    try {
-      list = await gmailFetch(`/users/me/messages?maxResults=50&q=${encodeURIComponent(gmailQuery)}`, gatewayKey, connectionKey);
-    } catch (e: any) {
-      if (!isGmailMetadataOnlyError(e)) throw e;
-
+    if (inboxScan.allMetadataOnly) {
       result.gmail_access_mode = "metadata_only";
-      const fallback = await scanMetadataOnlyFallback(gatewayKey, connectionKey, senders, subjectFilters);
+      const fallback = inboxScan.metadataFallback ?? { scanned: 0, matched: 0, samples: [] };
       result.scanned = fallback.scanned;
       result.matched = fallback.matched;
       result.first_5_email_subjects_seen = fallback.samples;
@@ -381,7 +504,8 @@ async function processIntegration(
 
       return result;
     }
-    const messages: { id: string }[] = list.messages ?? [];
+
+    const messages: InboxMessageRef[] = inboxScan.messages;
     const recoveryIds = new Set<string>();
     if (!targetBookingId) {
       // Recover upcoming orphan imports even if their emails are outside the lookback.
@@ -396,12 +520,18 @@ async function processIntegration(
         // Apply corrected inclusive-total semantics once to active old imports.
         if (orphan.booking_id && (orphan.raw_payload as any)?.import_rules_version === 2) continue;
         recoveryIds.add(id);
-        if (!messages.some((message) => message.id === id)) messages.push({ id });
+        if (!messages.some((message) => message.id === id) && primaryConnectionKey) {
+          messages.push({
+            id,
+            connectionKey: primaryConnectionKey,
+            accountEmail: inboxScan.accounts[0] ?? "GOOGLE_MAIL_API_KEY",
+          });
+        }
       }
     }
     result.scanned = messages.length;
 
-    if (messages.length === 0 && debug && (sender || targetBookingId)) {
+    if (messages.length === 0 && debug && (sender || targetBookingId) && primaryConnectionKey) {
       result.diagnostic_searches = [];
       const diagQueries = targetBookingId
         ? [gmailQuery, `in:anywhere "${targetBookingId}"`]
@@ -410,7 +540,11 @@ async function processIntegration(
             `in:anywhere from:${sender} newer_than:${days}d`,
             `in:anywhere ${sender} newer_than:365d`,
           ];
-      for (const q of diagQueries) result.diagnostic_searches.push(await runDiagnosticSearch(q, gatewayKey, connectionKey));
+      for (const q of diagQueries) {
+        for (const ck of connectionKeys) {
+          result.diagnostic_searches.push(await runDiagnosticSearch(q, gatewayKey, ck.key));
+        }
+      }
     }
 
     // Idempotency ledger: Gmail message IDs already processed are skipped instantly
@@ -438,7 +572,7 @@ async function processIntegration(
       try {
         let msg: any;
         try {
-          msg = await gmailFetch(`/users/me/messages/${m.id}?format=full`, gatewayKey, connectionKey);
+          msg = await gmailFetch(`/users/me/messages/${m.id}?format=full`, gatewayKey, m.connectionKey);
         } catch (e: any) {
           if (isGmailMetadataOnlyError(e)) {
             result.gmail_access_mode = "metadata_only";
@@ -896,9 +1030,13 @@ async function processIntegration(
       bookings_imported: (intg.bookings_imported ?? 0) + result.created,
     } as any).eq("id", intg.id);
 
+    const inboxBreakdown = inboxCounts.length
+      ? `Scanned inboxes: ${inboxCounts.map((c) => `${c.accountEmail} (${c.count} msgs)`).join(", ")}`
+      : "";
     const excerpt = [
       `Provider: ${provider}`,
       `Gmail account: ${result.gmail_account ?? "unknown"}`,
+      inboxBreakdown,
       `Query: ${gmailQuery}`,
       `Emails Scanned: ${result.scanned}`,
       `Emails Matched: ${result.matched}`,
@@ -958,7 +1096,7 @@ export async function handleOtaEmailSyncRequest(request: Request): Promise<Respo
           }
         }
         const gatewayKey = process.env.LOVABLE_API_KEY;
-        const connectionKey = process.env.GOOGLE_MAIL_API_KEY;
+        const connectionKeys = resolveGmailConnectionKeys();
         // Gmail is required ONLY for the email-fetch step of email-parser
         // integrations (FabHotels, Hotelzify, OYO, etc.). It is not part of
         // the FabHotels configuration itself — connecting/disconnecting Gmail
@@ -966,7 +1104,7 @@ export async function handleOtaEmailSyncRequest(request: Request): Promise<Respo
         // edited, and saved without Gmail. We surface a structured error so
         // the integration editor can show a "Connect Gmail" CTA inline
         // without treating the FabHotels config as broken.
-        if (!gatewayKey || !connectionKey) {
+        if (!gatewayKey || connectionKeys.length === 0) {
           return Response.json({
             ok: false,
             code: "gmail_not_connected",
@@ -1006,7 +1144,7 @@ export async function handleOtaEmailSyncRequest(request: Request): Promise<Respo
         const results: RunResult[] = [];
         for (const intg of rows) {
           results.push(
-            await processIntegration(intg, supabaseAdmin, gatewayKey, connectionKey, debug, dryRun, {
+            await processIntegration(intg, supabaseAdmin, gatewayKey, connectionKeys, debug, dryRun, {
               targetBookingId,
               overridePhone,
               forceResync,
