@@ -638,6 +638,7 @@ export async function createCopilotBooking(
     allowZeroAdvanceFallback?: boolean;
     superAdminConfirmNoScreenshot?: boolean;
     userEmail?: string | null;
+    userRole?: string | null;
     creatorUsername?: string | null;
     permittedModes?: ReadonlyArray<string>;
     extractOcr?: (input: { imageData: string }) => Promise<{
@@ -652,7 +653,7 @@ export async function createCopilotBooking(
       throw new Error(`Only ${firstShort.available} ${firstShort.room_type} available for ${firstShort.check_in} → ${firstShort.check_out}`);
     }
   }
-  assertZeroBookingAllowed(pv.total, pv.discount, pv.itemsTotal, opts?.userEmail);
+  assertZeroBookingAllowed(pv.total, pv.discount, pv.itemsTotal, opts?.userEmail, opts?.userRole);
   const propertyId = getActivePropertyIdSnapshot();
   const s = await getPaymentSettings(propertyId).catch(() => DEFAULT_PAYMENT_SETTINGS);
   const d = pv.draft;
@@ -663,7 +664,7 @@ export async function createCopilotBooking(
   let verification: CopilotPaymentVerificationResult | null = pv.advanceVerification ?? null;
 
   if (effectiveAdvance > 0) {
-    const isSuperAdmin = isSuperAdminPaymentEmail(opts?.userEmail);
+    const isSuperAdmin = isSuperAdminPaymentEmail(opts?.userEmail, opts?.userRole);
     if (!isSuperAdmin && opts?.permittedModes) {
       const allowed = opts.permittedModes.some(
         (m) => m.trim().toLowerCase() === effectiveMode.trim().toLowerCase(),
@@ -686,6 +687,7 @@ export async function createCopilotBooking(
         expectedAmount: effectiveAdvance,
         propertyId,
         userEmail: opts?.userEmail,
+        userRole: opts?.userRole,
         upiId: (s as any).upi_id ?? null,
         superAdminConfirmNoScreenshot: opts?.superAdminConfirmNoScreenshot,
         extractOcr: opts?.extractOcr,

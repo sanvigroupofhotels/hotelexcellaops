@@ -8,8 +8,9 @@ export function isNotificationVisibleToUser(
   n: Pick<NotificationRow, "audience_role" | "user_id" | "metadata">,
   userEmail?: string | null,
   userId?: string | null,
+  userRole?: string | null,
 ): boolean {
-  if (isSuperAdminPaymentEmail(userEmail)) return true;
+  if (isSuperAdminPaymentEmail(userEmail, userRole)) return true;
   if (n.metadata?.super_admin_only === true) return false;
   if (n.audience_role === "super_admin") {
     return Boolean(n.user_id && userId && n.user_id === userId);

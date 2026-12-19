@@ -193,11 +193,12 @@ export function assertValidPaymentOcrResult(
 export function assertSubmittedAmountMatchesVerifiedOcr(opts: {
   amount: number;
   email?: string | null;
+  role?: string | null;
   isRefund?: boolean;
   ocrData?: Partial<ValidatedPaymentOcrResult> | null;
 }): void {
   if (opts.isRefund) return;
-  if (isSuperAdminPaymentEmail(opts.email)) return;
+  if (isSuperAdminPaymentEmail(opts.email, opts.role)) return;
   if (!opts.ocrData) return;
 
   if (opts.ocrData.is_valid_payment === false) {

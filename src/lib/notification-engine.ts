@@ -69,14 +69,27 @@ function resolveNotificationPropertyId(
 export async function emitNotification(event: NotificationEvent): Promise<void> {
   try {
     const property_id = resolveNotificationPropertyId(event.propertyId, event.metadata);
-    let actorUser: { id?: string | null; email?: string | null } | null = null;
+    let actorUser: { id?: string | null; email?: string | null; role?: string | null } | null = null;
     try {
       const authRes = await supabase.auth?.getUser?.();
       actorUser = authRes?.data?.user ?? null;
     } catch {
       actorUser = null;
     }
-    const actorIsSuperAdmin = isSuperAdminPaymentEmail(actorUser?.email);
+    let actorRole: string | null = actorUser?.role ?? null;
+    if (!actorRole && actorUser?.id) {
+      try {
+        const { data: roleRows } = await (supabase as any)
+          .from("user_roles")
+          .select("role")
+          .eq("user_id", actorUser.id);
+        const roles = ((roleRows ?? []) as Array<{ role?: string }>).map((r) => String(r.role ?? ""));
+        actorRole = roles.find((r) => r.trim().toLowerCase() === "admin") ?? roles[0] ?? null;
+      } catch {
+        // best-effort role lookup
+      }
+    }
+    const actorIsSuperAdmin = isSuperAdminPaymentEmail(actorUser?.email, actorRole);
     const audience_role = actorIsSuperAdmin
       ? "super_admin"
       : (event.audience_role ?? "operations");

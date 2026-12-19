@@ -84,6 +84,7 @@ function NewBooking() {
   const { customerId, fromQuoteId, fromBookingId, fromLeadId, roomType: prefillRoomType, checkIn: prefillIn, checkOut: prefillOut, fromPaymentLinkId } = Route.useSearch();
 
   const { user } = useAuth();
+  const { role } = useUserRole();
   const creatorDefaultLead = defaultLeadSourceForCreator({
     email: user?.email ?? null,
     username: (user?.user_metadata as any)?.username ?? null,
@@ -404,11 +405,11 @@ function NewBooking() {
     phone: stay.phone, customerId: linkedCustomerId ?? null, checkIn: stay.check_in, checkOut: stay.check_out,
   });
 
-  const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email);
+  const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email, role);
   const [advanceDialogOpen, setAdvanceDialogOpen] = useState(false);
   const save = useMutation({
     mutationFn: async (opts?: { skipAdvance?: boolean; attachment?: AdvanceAttachmentPayload }) => {
-      assertZeroBookingAllowed(pricing.total, Number(stay.discount) || 0, pricing.itemsTotal, user?.email);
+      assertZeroBookingAllowed(pricing.total, Number(stay.discount) || 0, pricing.itemsTotal, user?.email, role);
       const effectiveAdvance = opts?.skipAdvance ? 0 : advancePaid;
       if (stay.check_in === stay.check_out && stay.expected_arrival_time && stay.expected_departure_time && stay.expected_departure_time <= stay.expected_arrival_time) {
         throw new Error("Day-use departure must be after arrival.");

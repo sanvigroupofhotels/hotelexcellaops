@@ -22,9 +22,9 @@ export const Route = createFileRoute("/_authenticated/operations/copilot-log")({
 function CopilotAuditLogPage() {
   const activePropertyId = useActivePropertyId();
   const { isAllPropertiesMode } = useProperty();
-  const { isAdmin, isLoading: roleLoading } = useUserRole();
+  const { role, isAdmin, isLoading: roleLoading } = useUserRole();
   const { user } = useAuth();
-  const isSuperAdmin = isSuperAdminPaymentEmail(user?.email);
+  const isSuperAdmin = isSuperAdminPaymentEmail(user?.email, role);
   const canView = isSuperAdmin || isAdmin;
 
   const fetchLogs = useServerFn(listCopilotInteractions);
