@@ -21,15 +21,14 @@ describe("Mid-stay room split, property isolation, sweep removal, and early/late
     expect(stay).toContain("shouldExpandOnExtension");
   });
 
-  it("includes migration 0080 fixing split_room_assignment, disabling sweep_stay_completed, and repairing HEXB-7B51C7", () => {
+  it("includes migration 0080 fixing split_room_assignment and disabling sweep_stay_completed", () => {
     const sql = fs.readFileSync(
-      path.resolve(process.cwd(), "drizzle/migrations/0080_room_move_split_fix_and_hexb_7b51c7_repair.sql"),
+      path.resolve(process.cwd(), "drizzle/migrations/0080_disable_stay_sweep_and_guard_room_splits.sql"),
       "utf8",
     );
     expect(sql).toContain("v_new_end := GREATEST(COALESCE(v_old.end_date, v_booking.check_out), v_booking.check_out)");
     expect(sql).toContain("CREATE OR REPLACE FUNCTION public.sweep_stay_completed()");
     expect(sql).toContain("RETURN 0;");
-    expect(sql).toContain("a32fbd20-0081-46be-a7fe-419b48f654b9");
 
     const auth = fs.readFileSync(path.resolve(process.cwd(), "src/routes/_authenticated.tsx"), "utf8");
     expect(auth).not.toContain("sweep_stay_completed");
