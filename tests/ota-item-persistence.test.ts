@@ -68,7 +68,7 @@ describe("OTA Booking Items Persistence & Check-In Fallback", () => {
   });
 
   it("sanitizes both refresh_unassigned_ota_items and direct inserts in hotelzify-poll.ts and backs migration 0039", () => {
-    const pollSrc = readFileSync(resolve(process.cwd(), "src/routes/api/public/hotelzify-poll.ts"), "utf8");
+    const pollSrc = readFileSync(resolve(process.cwd(), "src/lib/ota-email-sync-runner.ts"), "utf8");
     expect(pollSrc).toContain("syntheticItems.map(sanitizeOtaItemForDb)");
     expect(pollSrc).toContain("...sanitizeOtaItemForDb(item)");
 

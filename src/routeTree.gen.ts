@@ -132,6 +132,7 @@ import { Route as ApiPublicHotelzifyPollRouteImport } from './routes/api/public/
 import { Route as ApiPublicNightAuditRouteImport } from './routes/api/public/night-audit'
 import { Route as ApiPublicNightAuditRunRouteImport } from './routes/api/public/night-audit-run'
 import { Route as ApiPublicNotificationEmailDispatchRouteImport } from './routes/api/public/notification-email-dispatch'
+import { Route as ApiPublicOtaEmailSyncRouteImport } from './routes/api/public/ota-email-sync'
 import { Route as ApiPublicPushDispatchRouteImport } from './routes/api/public/push-dispatch'
 import { Route as ApiPublicRazorpayWebhookRouteImport } from './routes/api/public/razorpay-webhook'
 import { Route as BookingEngineConfirmationRefRouteImport } from './routes/booking-engine.confirmation.$ref'
@@ -822,6 +823,11 @@ const ApiPublicNotificationEmailDispatchRoute =
     path: '/api/public/notification-email-dispatch',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicOtaEmailSyncRoute = ApiPublicOtaEmailSyncRouteImport.update({
+  id: '/api/public/ota-email-sync',
+  path: '/api/public/ota-email-sync',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicPushDispatchRoute = ApiPublicPushDispatchRouteImport.update({
   id: '/api/public/push-dispatch',
   path: '/api/public/push-dispatch',
@@ -997,6 +1003,7 @@ export interface FileRoutesByFullPath {
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
   '/api/public/notification-email-dispatch': typeof ApiPublicNotificationEmailDispatchRoute
+  '/api/public/ota-email-sync': typeof ApiPublicOtaEmailSyncRoute
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
@@ -1125,6 +1132,7 @@ export interface FileRoutesByTo {
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
   '/api/public/notification-email-dispatch': typeof ApiPublicNotificationEmailDispatchRoute
+  '/api/public/ota-email-sync': typeof ApiPublicOtaEmailSyncRoute
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
@@ -1260,6 +1268,7 @@ export interface FileRoutesById {
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
   '/api/public/notification-email-dispatch': typeof ApiPublicNotificationEmailDispatchRoute
+  '/api/public/ota-email-sync': typeof ApiPublicOtaEmailSyncRoute
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
@@ -1395,6 +1404,7 @@ export interface FileRouteTypes {
     | '/api/public/night-audit'
     | '/api/public/night-audit-run'
     | '/api/public/notification-email-dispatch'
+    | '/api/public/ota-email-sync'
     | '/api/public/push-dispatch'
     | '/api/public/razorpay-webhook'
     | '/booking-engine/confirmation/$ref'
@@ -1523,6 +1533,7 @@ export interface FileRouteTypes {
     | '/api/public/night-audit'
     | '/api/public/night-audit-run'
     | '/api/public/notification-email-dispatch'
+    | '/api/public/ota-email-sync'
     | '/api/public/push-dispatch'
     | '/api/public/razorpay-webhook'
     | '/booking-engine/confirmation/$ref'
@@ -1657,6 +1668,7 @@ export interface FileRouteTypes {
     | '/api/public/night-audit'
     | '/api/public/night-audit-run'
     | '/api/public/notification-email-dispatch'
+    | '/api/public/ota-email-sync'
     | '/api/public/push-dispatch'
     | '/api/public/razorpay-webhook'
     | '/booking-engine/confirmation/$ref'
@@ -1697,6 +1709,7 @@ export interface RootRouteChildren {
   ApiPublicNightAuditRoute: typeof ApiPublicNightAuditRoute
   ApiPublicNightAuditRunRoute: typeof ApiPublicNightAuditRunRoute
   ApiPublicNotificationEmailDispatchRoute: typeof ApiPublicNotificationEmailDispatchRoute
+  ApiPublicOtaEmailSyncRoute: typeof ApiPublicOtaEmailSyncRoute
   ApiPublicPushDispatchRoute: typeof ApiPublicPushDispatchRoute
   ApiPublicRazorpayWebhookRoute: typeof ApiPublicRazorpayWebhookRoute
   ApiPublicMulesoftOauthTokenRoute: typeof ApiPublicMulesoftOauthTokenRoute
@@ -2566,6 +2579,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicNotificationEmailDispatchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/ota-email-sync': {
+      id: '/api/public/ota-email-sync'
+      path: '/api/public/ota-email-sync'
+      fullPath: '/api/public/ota-email-sync'
+      preLoaderRoute: typeof ApiPublicOtaEmailSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/push-dispatch': {
       id: '/api/public/push-dispatch'
       path: '/api/public/push-dispatch'
@@ -3013,6 +3033,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicNightAuditRunRoute: ApiPublicNightAuditRunRoute,
   ApiPublicNotificationEmailDispatchRoute:
     ApiPublicNotificationEmailDispatchRoute,
+  ApiPublicOtaEmailSyncRoute: ApiPublicOtaEmailSyncRoute,
   ApiPublicPushDispatchRoute: ApiPublicPushDispatchRoute,
   ApiPublicRazorpayWebhookRoute: ApiPublicRazorpayWebhookRoute,
   ApiPublicMulesoftOauthTokenRoute: ApiPublicMulesoftOauthTokenRoute,
@@ -3022,6 +3043,7 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
 
 import type { getRouter } from './router.tsx'
 import type { startInstance } from './start.ts'

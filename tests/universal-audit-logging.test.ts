@@ -94,7 +94,7 @@ describe("Universal Booking Audit Logging, Trigger Migration & 3-Year Retention"
     expect(beSrc).toContain("Guest (WhatsApp Booking)");
     expect(beSrc).toContain("Guest (Booking Engine)");
 
-    const otaSrc = readFileSync(resolve(process.cwd(), "src/routes/api/public/hotelzify-poll.ts"), "utf8");
+    const otaSrc = readFileSync(resolve(process.cwd(), "src/lib/ota-email-sync-runner.ts"), "utf8");
     expect(otaSrc).toContain('.from("booking_activities").insert');
     expect(otaSrc).toContain('.from("activity_log").insert');
     expect(otaSrc).toContain('"OTA Email Sync"');

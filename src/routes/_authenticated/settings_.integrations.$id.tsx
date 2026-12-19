@@ -12,7 +12,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, Loader2, AlertTriangle, RefreshCw
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { DEFAULT_OTA_CATEGORY_MAP, otaCategoryMapSchema, resolveOtaRooms } from "@/lib/ota-import-rules";
+import { DEFAULT_OTA_CATEGORY_MAP, otaCategoryMapSchema, resolveOtaRooms, normalizeSenderEmails } from "@/lib/ota-import-rules";
 import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/_authenticated/settings_/integrations/$id")({
@@ -127,12 +127,12 @@ function Content({ id }: { id: string }) {
     const cfg = (row.config ?? {}) as any;
     setName(row.name);
     setStatus(row.status);
-    setSenderEmail(cfg.sender_email ?? "");
+    setSenderEmail(normalizeSenderEmails(cfg.sender_emails, cfg.sender_email).join(", "));
     setInboxEmail(cfg.inbox_email ?? "");
-    setLookbackDays(typeof cfg.lookback_days === "number" ? cfg.lookback_days : 7);
+    setLookbackDays(typeof cfg.lookback_days === "number" ? cfg.lookback_days : 14);
     setSubjectFilters(Array.isArray(cfg.subject_filters) ? cfg.subject_filters.join(", ") : "");
     setLeadSource(cfg.lead_source ?? PROVIDER_LABELS[row.provider] ?? "");
-    setAllowUpdates(cfg.allow_updates === true);
+    setAllowUpdates(cfg.allow_updates !== false);
     setTaxRate(
       typeof cfg.tax_rate === "number"
         ? cfg.tax_rate <= 1 ? cfg.tax_rate * 100 : cfg.tax_rate
@@ -155,9 +155,11 @@ function Content({ id }: { id: string }) {
       const arr = (fieldLabels[f.key] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
       if (arr.length) fl[f.key] = arr;
     }
+    const parsedSenders = normalizeSenderEmails(senderEmail);
     return {
       ...(row?.config ?? {}),
-      sender_email: senderEmail.trim() || undefined,
+      sender_emails: parsedSenders,
+      sender_email: parsedSenders[0] || undefined,
       inbox_email: inboxEmail.trim() || undefined,
       lookback_days: lookbackDays,
       subject_filters: subjectFilters.split(",").map((s) => s.trim()).filter(Boolean),
@@ -178,7 +180,7 @@ function Content({ id }: { id: string }) {
   const runSync = useMutation({
     mutationFn: async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch(`/api/public/hotelzify-poll?debug=1&integration_id=${id}`, { method: "POST", headers: { Authorization: `Bearer ${session?.access_token ?? ""}` } });
+      const res = await fetch(`/api/public/ota-email-sync?debug=1&integration_id=${id}`, { method: "POST", headers: { Authorization: `Bearer ${session?.access_token ?? ""}` } });
       const data = await res.json().catch(() => ({}));
       if (data?.gmail_access_mode === "metadata_only") return data as SyncDebugResponse;
       if (!res.ok || !data.ok) throw new Error(data.error || `Sync failed (${res.status})`);
@@ -202,7 +204,7 @@ function Content({ id }: { id: string }) {
   const runPreview = useMutation({
     mutationFn: async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch(`/api/public/hotelzify-poll?debug=1&dryRun=1&integration_id=${id}`, { method: "POST", headers: { Authorization: `Bearer ${session?.access_token ?? ""}` } });
+      const res = await fetch(`/api/public/ota-email-sync?debug=1&dryRun=1&integration_id=${id}`, { method: "POST", headers: { Authorization: `Bearer ${session?.access_token ?? ""}` } });
       const data = await res.json().catch(() => ({}));
       if (data?.gmail_access_mode === "metadata_only") return data as SyncDebugResponse & { dryRun: boolean };
       if (!res.ok || !data.ok) throw new Error(data.error || `Preview failed (${res.status})`);
@@ -233,7 +235,7 @@ function Content({ id }: { id: string }) {
       if (manualPhone.trim()) params.set("phone", manualPhone.trim());
       if (allowResync) params.set("force_resync", "1");
 
-      const res = await fetch(`/api/public/hotelzify-poll?${params.toString()}`, {
+      const res = await fetch(`/api/public/ota-email-sync?${params.toString()}`, {
         method: "POST",
         headers: { Authorization: `Bearer ${session?.access_token ?? ""}` },
       });
@@ -473,10 +475,10 @@ function Content({ id }: { id: string }) {
               <option value="error">Error</option>
             </select>
           </Field>
-          <Field label="Sender Email"><input className={inputCls} value={senderEmail} onChange={(e) => setSenderEmail(e.target.value)} placeholder="e.g. bookings@fabhotels.com" /></Field>
+          <Field label="Monitored Sender Emails (comma separated)"><input className={inputCls} value={senderEmail} onChange={(e) => setSenderEmail(e.target.value)} placeholder="e.g. bookings@fabhotels.com, reservations@booking.com" /></Field>
           <Field label="Inbox Email (connected Gmail)"><input className={inputCls} value={inboxEmail} onChange={(e) => setInboxEmail(e.target.value)} placeholder="hotel@gmail.com" /></Field>
-          <Field label="Lookback Days"><input type="number" min={1} max={365} className={inputCls} value={lookbackDays} onChange={(e) => setLookbackDays(Number(e.target.value) || 7)} /></Field>
-          <Field label="Lead Source"><input className={inputCls} value={leadSource} onChange={(e) => setLeadSource(e.target.value)} placeholder="Hotelzify" /></Field>
+          <Field label="Lookback Days"><input type="number" min={1} max={365} className={inputCls} value={lookbackDays} onChange={(e) => setLookbackDays(Number(e.target.value) || 14)} /></Field>
+          <Field label="Lead Source (fallback)"><input className={inputCls} value={leadSource} onChange={(e) => setLeadSource(e.target.value)} placeholder="Auto-detect from email (or fallback e.g. OTA)" /></Field>
           <Field label="Default Tax Rate (%)"><input type="number" step="0.1" min="0" max="100" className={inputCls} value={taxRate} onChange={(e) => setTaxRate(Number(e.target.value))} placeholder="5" /></Field>
         </div>
 

@@ -64,22 +64,55 @@ export function otaPaymentAmount(
   return 0;
 }
 
+export function normalizeSenderEmails(
+  senderEmails?: string[] | string | null,
+  singleSender?: string | null,
+): string[] {
+  const list: string[] = [];
+  if (Array.isArray(senderEmails)) {
+    for (const item of senderEmails) {
+      if (typeof item === "string") list.push(...item.split(/[\s,;]+/));
+    }
+  } else if (typeof senderEmails === "string") {
+    list.push(...senderEmails.split(/[\s,;]+/));
+  }
+  if (typeof singleSender === "string" && singleSender.trim()) {
+    list.push(...singleSender.split(/[\s,;]+/));
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of list) {
+    const email = raw.trim().toLowerCase();
+    if (!email || seen.has(email)) continue;
+    seen.add(email);
+    out.push(email);
+  }
+  return out;
+}
+
 export function buildOtaGmailQuery(opts: {
   sender?: string | null;
+  senders?: string[];
   days?: number;
   customQuery?: string | null;
   targetBookingId?: string | null;
 }): string {
   const target = (opts.targetBookingId ?? "").trim();
-  const sender = (opts.sender ?? "").trim();
+  const senders = normalizeSenderEmails(opts.senders, opts.sender);
+  const fromClause =
+    senders.length > 1
+      ? `from:(${senders.join(" OR ")})`
+      : senders.length === 1
+        ? `from:${senders[0]}`
+        : "";
   if (target) {
-    return sender ? `from:${sender} "${target}"` : `"${target}"`;
+    return fromClause ? `${fromClause} "${target}"` : `"${target}"`;
   }
   if (opts.customQuery && opts.customQuery.trim()) {
     return opts.customQuery.trim();
   }
   const lookback = opts.days ?? 14;
-  return sender ? `from:${sender} newer_than:${lookback}d` : "";
+  return fromClause ? `${fromClause} newer_than:${lookback}d` : "";
 }
 
 export function applyManualOtaPhoneOverride<T extends { phone?: string | null }>(
