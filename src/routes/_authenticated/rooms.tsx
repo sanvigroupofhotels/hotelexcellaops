@@ -22,6 +22,24 @@ export const Route = createFileRoute("/_authenticated/rooms")({
 const inputCls =
   "w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40 focus:border-gold/50";
 
+export function buildRoomTypeCounts(
+  rooms: ReadonlyArray<Pick<RoomRow, "room_type">>,
+  propertyRoomTypes: ReadonlyArray<{ name: string }>,
+): { label: string; count: number }[] {
+  const options = Array.from(
+    new Set([
+      ...rooms.map((r) => r.room_type),
+      ...propertyRoomTypes.map((rt) => rt.name),
+    ]),
+  ).filter(Boolean);
+  return options
+    .map((cat) => ({
+      label: cat,
+      count: rooms.filter((r) => r.room_type === cat).length,
+    }))
+    .filter((c) => c.count > 0);
+}
+
 function RoomsPage() {
   const qc = useQueryClient();
   const propertyId = useActivePropertyId();
@@ -71,10 +89,7 @@ function RoomsPage() {
       ...propertyRoomTypes.map((rt) => rt.name),
     ]),
   ).filter(Boolean);
-  const countsByType = categoryOptions.map((cat) => ({
-    label: cat,
-    count: rooms.filter((r) => r.room_type === cat).length,
-  }));
+  const countsByType = buildRoomTypeCounts(rooms, propertyRoomTypes);
 
   return (
     <>

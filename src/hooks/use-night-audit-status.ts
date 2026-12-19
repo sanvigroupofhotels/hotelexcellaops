@@ -6,6 +6,7 @@
  * Night Audit interactions (open/close session, check-in) refresh it.
  */
 import { useQuery } from "@tanstack/react-query";
+import { useActivePropertyId } from "@/context/property-context";
 import { getPendingForAudit } from "@/lib/night-audit-api";
 import { getOpenSession } from "@/lib/night-audit-sessions-api";
 
@@ -15,13 +16,15 @@ export interface NightAuditStatus {
   pendingCount: number;
 }
 
-export function useNightAuditStatus() {
+export function useNightAuditStatus(propertyIdOverride?: string) {
+  const activePropertyId = useActivePropertyId();
+  const propertyId = propertyIdOverride ?? activePropertyId;
   return useQuery<NightAuditStatus>({
-    queryKey: ["night-audit-status"],
+    queryKey: ["night-audit-status", propertyId],
     queryFn: async () => {
       const { businessDate, pendingCheckIns, pendingCheckOuts } =
-        await getPendingForAudit();
-      const session = await getOpenSession(businessDate).catch(() => null);
+        await getPendingForAudit(undefined, undefined, propertyId);
+      const session = await getOpenSession(businessDate, propertyId).catch(() => null);
       return {
         businessDate,
         sessionStatus: session ? "open" : "none",
