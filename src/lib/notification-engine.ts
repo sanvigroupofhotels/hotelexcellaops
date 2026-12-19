@@ -22,6 +22,7 @@ export type NotificationEventType =
   | "lead_abandoned"
   | "booking_created"
   | "booking_cancelled"
+  | "booking_restored"
   | "payment_received"
   | "complaint_created"
   | "review_received"

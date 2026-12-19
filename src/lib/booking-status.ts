@@ -14,6 +14,8 @@
 
 import { supabase } from "@/integrations/supabase/client";
 import { setBookingStatus, getBooking } from "@/lib/bookings-api";
+import { assertBookingRevertAllowed } from "@/lib/booking-cancellation-access";
+import { logBookingActivity } from "@/lib/booking-activities-api";
 import type { BookingStatus } from "@/lib/mock-data";
 import { logActivity, type ActivityAction, type ActivitySource } from "@/lib/activity-log";
 
@@ -118,4 +120,126 @@ export async function transitionBookingStatus(
   }
 
   return { booking_id, from_status: from, to_status: to };
+}
+
+export interface ReactivateBookingInput {
+  bookingId: string;
+  reason: string;
+  staffName?: string | null;
+}
+
+export function resolveRestoredBookingStatus(
+  advancePaid: number,
+  amount: number,
+): "Confirmed" | "Advance Paid" | "Full Paid" {
+  const paid = Math.max(0, Number(advancePaid) || 0);
+  const total = Math.max(0, Number(amount) || 0);
+  if (paid > 0 && paid < total) return "Advance Paid";
+  if (paid >= total && total > 0) return "Full Paid";
+  return "Confirmed";
+}
+
+export async function reactivateCancelledBooking(input: ReactivateBookingInput): Promise<{
+  bookingId: string;
+  fromStatus: "Cancelled" | "No-Show";
+  targetStatus: "Confirmed" | "Advance Paid" | "Full Paid";
+}> {
+  await assertBookingRevertAllowed();
+
+  const cleanReason = String(input.reason ?? "").trim();
+  if (!cleanReason) {
+    throw new Error("A restoration reason is required.");
+  }
+
+  const current = await getBooking(input.bookingId);
+  if (!current) throw new Error("Booking not found.");
+
+  const fromStatus = current.status as string;
+  if (fromStatus !== "Cancelled" && fromStatus !== "No-Show") {
+    throw new Error("Only Cancelled or No-Show bookings can be restored.");
+  }
+
+  const targetStatus = resolveRestoredBookingStatus(
+    Number((current as any).advance_paid ?? 0),
+    Number((current as any).amount ?? 0),
+  );
+  const nowIso = new Date().toISOString();
+
+  const { error: upErr } = await supabase
+    .from("bookings" as any)
+    .update({
+      status: targetStatus,
+      cancel_reason: null,
+      cancel_refund_amount: null,
+      cancel_refund_mode: null,
+      cancel_refund_at: null,
+      room_id: null,
+      updated_at: nowIso,
+    } as any)
+    .eq("id", input.bookingId);
+  if (upErr) throw upErr;
+
+  const { error: itemErr } = await supabase
+    .from("booking_items" as any)
+    .update({
+      item_status: "Confirmed",
+      assigned_room_id: null,
+      updated_at: nowIso,
+    } as any)
+    .eq("booking_id", input.bookingId)
+    .in("item_status", ["Cancelled", "No-Show"]);
+  if (itemErr) throw itemErr;
+
+  const { error: assignErr } = await supabase
+    .from("booking_room_assignments" as any)
+    .delete()
+    .eq("booking_id", input.bookingId);
+  if (assignErr) throw assignErr;
+
+  const actor = input.staffName?.trim() || "Staff";
+  await logBookingActivity({
+    booking_id: input.bookingId,
+    action: "reactivated",
+    from_status: fromStatus,
+    to_status: targetStatus,
+    notes: `Restored from ${fromStatus} to ${targetStatus}. Reason: ${cleanReason} · by ${actor}`,
+    metadata: {
+      revert_type: fromStatus === "Cancelled" ? "cancellation_reverted" : "no_show_reverted",
+      reason: cleanReason,
+      staff: actor,
+    },
+  });
+
+  try {
+    const { emitNotification } = await import("@/lib/notification-engine");
+    const ref = (current as any).booking_reference ?? input.bookingId;
+    const guest = (current as any).guest_name ?? "Guest";
+    await emitNotification({
+      type: "booking_restored",
+      title: `Booking ${ref} Restored (${targetStatus})`,
+      body: `${guest} restored from ${fromStatus} as Unassigned. Reason: ${cleanReason}. Please assign available rooms.`,
+      entity_type: "booking",
+      entity_id: input.bookingId,
+      entity_reference: ref,
+      priority: "high",
+      audience_role: "operations",
+      propertyId: (current as any).property_id ?? null,
+      metadata: {
+        booking_id: input.bookingId,
+        booking_reference: ref,
+        from_status: fromStatus,
+        to_status: targetStatus,
+        url: `/bookings/${input.bookingId}`,
+        deep_link: `/bookings/${input.bookingId}`,
+      },
+    });
+  } catch {
+    // Non-blocking notification failure
+  }
+
+  return {
+    bookingId: input.bookingId,
+    fromStatus: fromStatus as "Cancelled" | "No-Show",
+    targetStatus,
+  };
 }

@@ -12,3 +12,9 @@ export async function assertBookingCancellationAllowed(): Promise<void> {
   const { data, error } = await supabase.rpc("can_cancel_bookings");
   if (error || data !== true) throw new Error(BOOKING_CANCELLATION_DENIED);
 }
+
+/** Caller-scoped gate for reverting a Cancelled or No-Show booking (Owner/Admin only). */
+export async function assertBookingRevertAllowed(): Promise<void> {
+  const { data, error } = await supabase.rpc("can_cancel_bookings");
+  if (error || data !== true) throw new Error(BOOKING_CANCELLATION_DENIED);
+}
