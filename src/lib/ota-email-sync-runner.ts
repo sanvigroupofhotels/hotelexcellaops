@@ -1,7 +1,7 @@
 /**
  * Generic email-integration polling endpoint.
  *
- * URL: /api/public/hotelzify-poll  (kept for backwards compatibility / pg_cron)
+ * URL: /api/public/ota-email-sync
  *
  * Behavior:
  *   - Optional ?integration_id=<uuid>  → process only that integration
