@@ -70,7 +70,7 @@ describe("Manual OTA Booking Import by ID", () => {
   });
 
   it("wires targetBookingId, phone override, force_resync, and UI Manual Booking Import card", () => {
-    const apiSrc = readFileSync(resolve(process.cwd(), "src/routes/api/public/hotelzify-poll.ts"), "utf8");
+    const apiSrc = readFileSync(resolve(process.cwd(), "src/lib/ota-email-sync-runner.ts"), "utf8");
     expect(apiSrc).toContain('url.searchParams.get("booking_id")');
     expect(apiSrc).toContain('url.searchParams.get("phone")');
     expect(apiSrc).toContain('url.searchParams.get("force_resync")');

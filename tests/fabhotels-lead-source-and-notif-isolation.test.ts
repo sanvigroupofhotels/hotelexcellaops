@@ -19,7 +19,7 @@ describe("FabHotels lead_source & Super Admin notification isolation", () => {
   });
 
   it("normalizes FabHotels integration lead_source in hotelzify-poll.ts", () => {
-    const src = readRepoFile("src/routes/api/public/hotelzify-poll.ts");
+    const src = readRepoFile("src/lib/ota-email-sync-runner.ts");
     expect(src).toContain('provider === "fabhotels"');
     expect(src).toContain('"FabHotels"');
     expect(src).toContain("(contactRepairPayload as any).lead_source = \"FabHotels\"");

@@ -190,7 +190,7 @@ function parseMoney(input: string | null): number {
 
 // ---------- Provider parsers ----------
 
-export const HOTELZIFY_DEFAULTS: Record<string, string[]> = {
+export const GENERIC_OTA_DEFAULTS: Record<string, string[]> = {
   booking_id: ["Booking ID", "Booking Id", "Booking Reference", "Booking Ref", "Booking No", "Booking Number", "Confirmation Number"],
   guest_name: ["Guest Name", "Name"],
   mobile: ["Mobile", "Phone", "Contact", "Mobile No", "Phone No", "Mobile Number"],
@@ -212,6 +212,8 @@ export const HOTELZIFY_DEFAULTS: Record<string, string[]> = {
   booking_status: ["Booking Status", "Status"],
   special_requests: ["Special Requests", "Special Request", "Guest Requests", "Notes"],
 };
+
+export const HOTELZIFY_DEFAULTS = GENERIC_OTA_DEFAULTS;
 
 export const FABHOTELS_DEFAULTS: Record<string, string[]> = {
   booking_id: ["Booking ID", "Booking Id"],
@@ -327,9 +329,31 @@ export function otaSubjectMatches(subject: string, filters: string[]): boolean {
   return filters.length === 0 || isOtaCancellationEmail(subject) || filters.some((filter) => subject.toLowerCase().includes(filter.toLowerCase()));
 }
 
+export function detectOtaLeadSource(
+  from: string,
+  subject: string,
+  text: string,
+  configuredLeadSource?: string | null,
+  provider?: string | null,
+): string {
+  const hay = `${from}\n${subject}\n${text.slice(0, 600)}`.toLowerCase();
+  if (hay.includes("fabhotel")) return "FabHotels";
+  if (hay.includes("booking.com")) return "Booking.com";
+  if (hay.includes("agoda")) return "Agoda";
+  if (hay.includes("makemytrip") || hay.includes("mmt")) return "MakeMyTrip";
+  if (hay.includes("goibibo")) return "Goibibo";
+  if (hay.includes("hotelzify")) return "Hotelzify";
+  const cfgSource = (configuredLeadSource ?? "").trim();
+  if (cfgSource) return cfgSource;
+  if (provider === "fabhotels") return "FabHotels";
+  if (provider === "hotelzify") return "Hotelzify";
+  return provider && provider !== "custom" ? provider : "OTA";
+}
+
 export const PARSERS: Record<string, ProviderParser> = {
-  hotelzify: (text, subject, fl, opts) => parseGeneric(text, subject, HOTELZIFY_DEFAULTS, fl, { statusFromSubject: true, ...opts }),
+  hotelzify: (text, subject, fl, opts) => parseGeneric(text, subject, GENERIC_OTA_DEFAULTS, fl, { statusFromSubject: true, ...opts }),
   fabhotels: (text, subject, fl, opts) => parseGeneric(text, subject, FABHOTELS_DEFAULTS, fl, { statusFromSubject: true, ...opts }),
+  custom: (text, subject, fl, opts) => parseGeneric(text, subject, GENERIC_OTA_DEFAULTS, fl, { statusFromSubject: true, ...opts }),
 };
 
 
