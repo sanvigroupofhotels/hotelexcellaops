@@ -6,6 +6,7 @@ import { Topbar } from "@/components/topbar";
 import { AdminOnly } from "@/components/admin-only";
 import { listQuotes } from "@/lib/quotes-api";
 import { listBookings } from "@/lib/bookings-api";
+import { filterActiveOperationalBookings } from "@/lib/booking-status";
 import { useActivePropertyId } from "@/context/property-context";
 import { DEFAULT_PROPERTY_ID } from "@/lib/property-domain";
 import { ChevronLeft, ChevronRight, Loader2, FileText, BedDouble } from "lucide-react";
@@ -64,7 +65,7 @@ function CalendarView() {
       (qa[q.check_in?.slice(0, 10)] ||= []).push(q);
       (qd[q.check_out?.slice(0, 10)] ||= []).push(q);
     }
-    for (const b of bookings as any[]) {
+    for (const b of filterActiveOperationalBookings(bookings as any[])) {
       (ba[b.check_in?.slice(0, 10)] ||= []).push(b);
       (bd[b.check_out?.slice(0, 10)] ||= []).push(b);
     }

@@ -52,6 +52,7 @@ export async function purgeExpiredDeletedBookings(
     retention_days: effectiveRetention,
     cutoff_iso: cutoffIso,
     purged_bookings: purgedIds.length,
+    skipped_restored: Math.max(0, ids.length - purgedIds.length),
     purged_ids: purgedIds,
   };
 }
