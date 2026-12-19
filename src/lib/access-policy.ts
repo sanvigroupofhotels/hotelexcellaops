@@ -19,10 +19,29 @@ export const DEFAULT_ABANDON_MINUTES = 5;
 export const SUPER_ADMIN_ONLY_ERROR =
   "Forbidden: Only Super Admin can manage Administrator accounts.";
 
-export function isSuperAdminCaller(roles: readonly string[], email?: string | null): boolean {
+export type SuperAdminCallerInput = {
+  role?: string | null;
+  roles?: readonly string[] | null;
+  email?: string | null;
+  id?: string | null;
+};
+
+export function isSuperAdminCaller(roles: readonly string[], email?: string | null): boolean;
+export function isSuperAdminCaller(caller: SuperAdminCallerInput): boolean;
+export function isSuperAdminCaller(
+  rolesOrCaller: readonly string[] | SuperAdminCallerInput,
+  email?: string | null,
+): boolean {
+  const caller = Array.isArray(rolesOrCaller)
+    ? undefined
+    : (rolesOrCaller as SuperAdminCallerInput);
+  const roles: readonly string[] = caller
+    ? [...(caller.roles ?? []), ...(caller.role ? [caller.role] : [])]
+    : (rolesOrCaller as readonly string[]);
+  const resolvedEmail = caller ? caller.email : email;
   const hasAdminRole = roles.some((role) => (role ?? "").trim().toLowerCase() === "admin");
   if (hasAdminRole) return true;
-  return (email ?? "").trim().toLowerCase() === "shobhan.india@gmail.com";
+  return (resolvedEmail ?? "").trim().toLowerCase() === "shobhan.india@gmail.com";
 }
 
 export function assertCanManageRoleTarget(opts: {

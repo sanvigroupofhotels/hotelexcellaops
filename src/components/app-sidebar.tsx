@@ -57,20 +57,20 @@ export const endOfDayChildren = [
 ] as const;
 
 const inventoryChildren = [
-  { to: "/operations/inventory",         label: "Inventory Items",       icon: Boxes },
-  { to: "/operations/vendors",           label: "Vendors",               icon: Truck },
+  { to: "/operations/inventory",         label: "Inventory Items",       icon: Boxes, permission: "operations.inventory" },
+  { to: "/operations/vendors",           label: "Vendors",               icon: Truck, permission: "operations.vendors", adminOnly: true },
 ] as const;
 
 const housekeepingChildren = [
-  { to: "/operations/service-desk",      label: "Service Desk",          icon: ListChecks },
-  { to: "/housekeeping",                 label: "Today's Tasks",         icon: ListChecks },
+  { to: "/operations/service-desk",      label: "Service Desk",          icon: ListChecks, permission: "housekeeping.view", allowRoles: ["admin", "owner", "housekeeping", "fo_staff"] as const },
+  { to: "/housekeeping",                 label: "Today's Tasks",         icon: ListChecks, permission: "housekeeping.view", allowRoles: ["admin", "owner", "housekeeping", "fo_staff"] as const },
   { to: "/housekeeping/assignments",    label: "Room Assignments",     icon: UsersRound, adminOnly: true },
   // v1.1 UAT-006 — direct entry to HK work history from the operational menu.
   // The report still lives under /reporting/housekeeping (SoT); this is a
   // convenience link so ops staff don't need to leave the HK context.
   { to: "/reporting/housekeeping",       label: "Work History",          icon: ListChecks, permission: "reporting.housekeeping.view" },
-  { to: "/operations/linen-types",       label: "Linen Types",           icon: ListChecks, adminOnly: true },
-  { to: "/operations/hk-issue-types",    label: "Housekeeping Issues",   icon: ListChecks, adminOnly: true },
+  { to: "/operations/linen-types",       label: "Linen Types",           icon: ListChecks, adminOnly: true, permission: "operations.linen_types" },
+  { to: "/operations/hk-issue-types",    label: "Housekeeping Issues",   icon: ListChecks, adminOnly: true, permission: "operations.hk_issue_types" },
 ] as const;
 
 const foodKitchenChildren = [
@@ -86,10 +86,10 @@ export const financeChildren = [
 ] as const;
 
 const utilitiesChildren = [
-  { to: "/utilities/payment-links", label: "Payment Links", icon: Link2 },
-  { to: "/utilities/gst-calculator", label: "GST Calculator", icon: Calculator },
-  { to: "/utilities/counter-upi", label: "Counter UPI QR", icon: QrCode },
-  { to: "/utilities/quote-estimator", label: "Stay Quote", icon: FileText },
+  { to: "/utilities/payment-links", label: "Payment Links", icon: Link2, anyOf: ["dues.receive_payment", "house_view.add_payments", "cash.view", "finance.view"] as const },
+  { to: "/utilities/gst-calculator", label: "GST Calculator", icon: Calculator, anyOf: ["bookings.create", "quotes.create", "finance.view"] as const },
+  { to: "/utilities/counter-upi", label: "Counter UPI QR", icon: QrCode, anyOf: ["dues.receive_payment", "house_view.add_payments", "cash.view", "finance.view"] as const },
+  { to: "/utilities/quote-estimator", label: "Stay Quote", icon: FileText, anyOf: ["quotes.view", "quotes.create", "bookings.create"] as const },
 ] as const;
 
 const reportingChildren = [

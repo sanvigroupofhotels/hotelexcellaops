@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { MessageCircle, Plus, Minus, CalendarDays } from "lucide-react";
 import { Topbar } from "@/components/topbar";
+import { PermissionGate } from "@/components/permission-gate";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getBrandingSettings, getOpsSettings } from "@/lib/app-settings-api";
@@ -20,7 +21,11 @@ export const Route = createFileRoute("/_authenticated/utilities/quote-estimator"
     { property: "og:type", content: "website" },
     { name: "twitter:card", content: "summary" },
   ] }),
-  component: QuoteEstimatorPage,
+  component: () => (
+    <PermissionGate anyOf={["quotes.view", "quotes.create", "bookings.create"]} redirectTo="/house-view">
+      <QuoteEstimatorPage />
+    </PermissionGate>
+  ),
 });
 
 const todayInput = (date: Date) => {

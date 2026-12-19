@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { useUserRole } from "@/hooks/use-role";
+import { usePermissions } from "@/hooks/use-permissions";
 import { useAuth } from "@/lib/auth";
 import { listRooms } from "@/lib/rooms-api";
 import { formatSlaCountdown } from "@/lib/guest-service-desk";
@@ -29,6 +30,7 @@ import {
   type EarlyLateDecision,
 } from "@/lib/early-late-approval";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StaffVoiceIntakeButton } from "@/components/service-desk/staff-voice-intake";
 import { RoomQrPlacardsModal } from "@/components/service-desk/room-qr-placard";
 import { getBrandingSettings } from "@/lib/app-settings-api";
@@ -85,6 +87,8 @@ function ServiceDeskBoard() {
   const activePropertyId = useActivePropertyId();
   const { activeProperty, isAllPropertiesMode } = useProperty();
   const { isKitchen, isHousekeeping, canManage } = useUserRole();
+  const { has } = usePermissions();
+  const canReassign = canManage || has("complaints.assign") || has("housekeeping.work");
   const { user } = useAuth();
 
   const [tab, setTab] = useState<FilterTab>("open");
@@ -109,6 +113,28 @@ function ServiceDeskBoard() {
   const { data: rooms = [] } = useQuery({
     queryKey: ["service-desk", "rooms", propFilter ?? "all"],
     queryFn: () => listRooms(false, propFilter),
+  });
+  const { data: staffOptions = [] } = useQuery({
+    queryKey: ["service-desk", "staff-options", propFilter ?? "all"],
+    enabled: canReassign,
+    queryFn: async () => {
+      const [{ data: profiles }, { data: roleRows }] = await Promise.all([
+        supabase.from("profiles").select("id, display_name, email, assigned_property_id").order("display_name"),
+        supabase.from("user_roles").select("user_id, role").in("role", ["fo_staff", "housekeeping", "admin", "owner"]),
+      ]);
+      const eligibleIds = new Set((roleRows ?? []).map((r: any) => String(r.user_id)));
+      return ((profiles ?? []) as any[])
+        .filter(
+          (p) =>
+            eligibleIds.has(p.id) &&
+            (!propFilter || !p.assigned_property_id || p.assigned_property_id === propFilter),
+        )
+        .map((p) => ({
+          id: String(p.id),
+          name: String(p.display_name || p.email || "Staff").trim(),
+        }));
+    },
+    staleTime: 60_000,
   });
   const { data: branding } = useQuery({
     queryKey: ["branding-settings", activePropertyId],
@@ -330,6 +356,44 @@ function ServiceDeskBoard() {
     onError: (e: any) => toast.error(e?.message ?? "Failed to process approval"),
   });
 
+  const reassignMut = useMutation({
+    mutationFn: async (opts: { row: ServiceBoardRow; staff: { id: string; name: string } | null }) => {
+      if (opts.row.table === "complaints") {
+        const { error } = await supabase
+          .from("complaints" as any)
+          .update({
+            assigned_to_staff_id: opts.staff?.id ?? null,
+            assigned_to_name: opts.staff?.name ?? null,
+          } as any)
+          .eq("id", opts.row.id);
+        if (error) throw error;
+      } else if (opts.row.table === "hk_restock_requests") {
+        const { error } = await supabase
+          .from("hk_restock_requests" as any)
+          .update({
+            fulfilled_by: opts.staff?.id ?? null,
+            fulfilled_by_name: opts.staff?.name ?? null,
+          } as any)
+          .eq("id", opts.row.id);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase
+          .from("housekeeping_tasks" as any)
+          .update({
+            performed_by: opts.staff?.id ?? null,
+            performed_by_name: opts.staff?.name ?? null,
+          } as any)
+          .eq("id", opts.row.id);
+        if (error) throw error;
+      }
+    },
+    onSuccess: (_data, vars) => {
+      void qc.invalidateQueries({ queryKey: ["service-desk"] });
+      toast.success(vars.staff ? `Reassigned ticket to ${vars.staff.name}` : "Cleared ticket assignee");
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not reassign ticket"),
+  });
+
   if (isKitchen) {
     return (
       <div className="p-8 text-sm text-muted-foreground">
@@ -527,9 +591,34 @@ function ServiceDeskBoard() {
                       )}
                     </div>
                     <div className="text-sm text-foreground break-words">{r.title}</div>
-                    <div className="text-[11px] text-muted-foreground">
-                      Status: {r.rawStatus} · Created {new Date(r.createdAt).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
-                      {r.assignee ? ` · ${r.assignee}` : ""}
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                      <span>
+                        Status: {r.rawStatus} · Created {new Date(r.createdAt).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
+                      </span>
+                      {canReassign && staffOptions.length > 0 ? (
+                        <Select
+                          value={staffOptions.find((s) => s.name === r.assignee)?.id ?? "__unassigned__"}
+                          disabled={reassignMut.isPending}
+                          onValueChange={(val) => {
+                            const staff = val === "__unassigned__" ? null : (staffOptions.find((s) => s.id === val) ?? null);
+                            reassignMut.mutate({ row: r, staff });
+                          }}
+                        >
+                          <SelectTrigger className="h-6 w-auto min-w-[140px] max-w-[200px] text-[11px] px-2 py-0 bg-background/60 border-border">
+                            <SelectValue placeholder={r.assignee ? r.assignee : "Assign staff…"} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="__unassigned__">Unassigned</SelectItem>
+                            {staffOptions.map((s) => (
+                              <SelectItem key={s.id} value={s.id}>
+                                {s.name}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        r.assignee ? <span>· {r.assignee}</span> : null
+                      )}
                     </div>
                   </div>
 
