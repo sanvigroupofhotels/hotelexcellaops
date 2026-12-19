@@ -24,6 +24,7 @@ import { authenticateCronRequest } from "@/integrations/supabase/cron-auth";
 import { createClient } from "@supabase/supabase-js";
 
 import { PARSERS, parseGeneric, HOTELZIFY_DEFAULTS, isReceptionPhone, otaSubjectMatches, type ParsedBooking } from "@/lib/ota-email-parser";
+import { buildOtaSmartLinkPatch, findExistingBookingForOtaSync } from "@/lib/ota-smart-sync";
 
 const GMAIL_BASE = "https://connector-gateway.lovable.dev/google_mail/gmail/v1";
 
@@ -252,7 +253,7 @@ async function processIntegration(
   const cfg = (intg.config ?? {}) as any;
   const sender: string | undefined = cfg.sender_email?.trim() || undefined;
   const subjectFilters: string[] = Array.isArray(cfg.subject_filters) ? cfg.subject_filters : [];
-  const days = cfg.lookback_days ?? 30;
+  const days = cfg.lookback_days ?? 14;
   const customQuery: string | undefined = cfg.search_query;
   const rawLeadSource = typeof cfg.lead_source === "string" ? cfg.lead_source.trim() : "";
   const leadSource: string =
@@ -463,15 +464,20 @@ async function processIntegration(
         parsed = applyManualOtaPhoneOverride(parsed, overridePhone, isReceptionPhone);
         result.parsed++;
 
-        const { data: existing, error: existingError } = await supabaseAdmin
-          .from("bookings")
-          .select("id, phone, email, customer_id, advance_paid, status, property_id")
-          .eq("external_ref", parsed.external_ref)
-          .eq("integration_id", intg.id)
-          .order("created_at", { ascending: true })
-          .limit(1)
-          .maybeSingle();
-        if (existingError) throw existingError;
+        const otaPropertyId =
+          (typeof cfg.property_id === "string" && cfg.property_id.trim()) ||
+          (typeof (intg as any).property_id === "string" && (intg as any).property_id.trim()) ||
+          "hotel-excella";
+
+        const { booking: existing } = await findExistingBookingForOtaSync(supabaseAdmin, {
+          integrationId: intg.id,
+          propertyId: otaPropertyId,
+          externalRef: parsed.external_ref,
+          phone: parsed.phone,
+          guestName: parsed.guest_name,
+          checkIn: parsed.check_in,
+          checkOut: parsed.check_out,
+        });
 
         if (mapStatus(parsed.booking_status) !== "Cancelled") {
           const { data: previousImport, error } = await supabaseAdmin.from("external_bookings")
@@ -577,11 +583,6 @@ async function processIntegration(
         const effectiveTaxRate = plan.pricing.taxRate;
         const discountAmount = 0; // Email total is authoritative, already after OTA discounts.
 
-        const otaPropertyId =
-          (typeof cfg.property_id === "string" && cfg.property_id.trim()) ||
-          (typeof (intg as any).property_id === "string" && (intg as any).property_id.trim()) ||
-          "hotel-excella";
-
         const bookingPayload = {
           user_id: systemUserId,
           customer_id: customerId,
@@ -638,7 +639,14 @@ async function processIntegration(
             // Dedupe-skip: existing booking, updates disabled in integration config.
             // Exception: safely fill contact fields that are currently empty, because
             // staff cannot use imported bookings when mobile/email were lost in an older run.
-            contactRepairPayload = contactPatchFromParsed(existing, parsed, blockedEmails);
+            contactRepairPayload = {
+              ...contactPatchFromParsed(existing, parsed, blockedEmails),
+              ...buildOtaSmartLinkPatch(existing, {
+                externalRef: parsed.external_ref,
+                integrationId: intg.id,
+                incomingStatus: mapStatus(parsed.booking_status),
+              }),
+            };
             // Follow-up OTA emails (e.g. FabHotels payment update) may only RAISE the
             // advance collected; staff-owned fields are never touched.
             const incomingAdv = Number(bookingPayload.advance_paid ?? 0);
@@ -712,6 +720,11 @@ async function processIntegration(
                   ? (existing as any).status
                   : bookingPayload.status,
                 special_requests: bookingPayload.special_requests,
+                ...buildOtaSmartLinkPatch(existing, {
+                  externalRef: parsed.external_ref,
+                  integrationId: intg.id,
+                  incomingStatus: mapStatus(parsed.booking_status),
+                }),
                 ...contactPatchFromParsed(existing, parsed, blockedEmails),
               } as any).eq("id", existing.id);
               if (updateBookingError) throw updateBookingError;
@@ -810,13 +823,13 @@ async function processIntegration(
             state: "processed",
           } as any, { onConflict: "integration_id,external_ref" });
           if (externalError) throw externalError;
-          if (existing && bookingIdForExternal && Object.keys(contactRepairPayload).length > 0) {
+          if (existing && bookingIdForExternal && (Object.keys(contactRepairPayload).length > 0 || effectiveAllowUpdates)) {
             await supabaseAdmin.from("booking_activities").insert({
               booking_id: bookingIdForExternal,
               actor_name: `System (${leadSource} Sync)`,
               actor_role: "system",
               action: "booking_updated",
-              notes: `Follow-up email from ${leadSource} applied`,
+              notes: `Updated via ${leadSource} Sync · Linked Booking #${parsed.external_ref} to existing stay`,
               metadata: { source: "ota_import", changes: contactRepairPayload, gmail_message_id: m.id },
             } as any);
             const adv = (contactRepairPayload as any).advance_paid;
