@@ -25,6 +25,7 @@ import {
   type CashTxAttachment,
 } from "@/lib/cash-api";
 import { ImageLightbox } from "@/components/image-lightbox";
+import { compressUploadImage } from "@/lib/compress-upload-image";
 
 /** Local staged file (used pre-save when the tx row does not yet exist). */
 export interface StagedAttachment {
@@ -83,20 +84,23 @@ export function CashTxAttachmentsPanel({
         return;
       }
     }
+    const processed = await Promise.all(
+      arr.map((f) => (isImageMime(f.type) ? compressUploadImage(f) : Promise.resolve(f))),
+    );
     if (txId) {
       setBusy(true);
       try {
-        for (const f of arr) await uploadCashTxAttachment(txId, f);
+        for (const f of processed) await uploadCashTxAttachment(txId, f);
         qc.invalidateQueries({ queryKey: ["cash-tx-attachments", txId] });
         qc.invalidateQueries({ queryKey: ["cash-tx-activities", txId] });
-        toast.success(arr.length === 1 ? "Attachment added" : `${arr.length} attachments added`);
+        toast.success(processed.length === 1 ? "Attachment added" : `${processed.length} attachments added`);
       } catch (e: any) {
         toast.error(e?.message ?? "Upload failed");
       } finally {
         setBusy(false);
       }
     } else {
-      const next: StagedAttachment[] = arr.map((f) => ({
+      const next: StagedAttachment[] = processed.map((f) => ({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         file: f,
         previewUrl: URL.createObjectURL(f),

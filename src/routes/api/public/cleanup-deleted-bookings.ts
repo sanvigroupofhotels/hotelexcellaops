@@ -35,19 +35,24 @@ export async function purgeExpiredDeletedBookings(
   if (listErr) throw listErr;
 
   const ids = (expiredBookings ?? []).map((b: any) => b.id);
+  let purgedIds: string[] = [];
   if (ids.length > 0) {
-    const { error: delErr } = await supabaseAdmin
+    const { data: deletedRows, error: delErr } = await supabaseAdmin
       .from("bookings")
       .delete()
-      .in("id", ids);
+      .in("id", ids)
+      .not("deleted_at", "is", null)
+      .lt("deleted_at", cutoffIso)
+      .select("id");
     if (delErr) throw delErr;
+    purgedIds = (deletedRows ?? []).map((r: any) => String(r.id));
   }
 
   return {
     retention_days: effectiveRetention,
     cutoff_iso: cutoffIso,
-    purged_bookings: ids.length,
-    purged_ids: ids,
+    purged_bookings: purgedIds.length,
+    purged_ids: purgedIds,
   };
 }
 

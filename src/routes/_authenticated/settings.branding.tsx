@@ -15,6 +15,7 @@ import type { GstFilingFrequency, GstRecognitionBasis } from "@/lib/finance/type
 import { DEFAULT_PROPERTY_ID, getPropertyDisplayName } from "@/lib/property-domain";
 import crest from "@/assets/excella-crown-white-complete.webp.asset.json";
 import { AdminOnly } from "@/components/admin-only";
+import { SunriseLaunchReadinessCard } from "@/components/sunrise-launch-readiness";
 
 export const Route = createFileRoute("/_authenticated/settings/branding")({
   component: () => <AdminOnly><BrandingPage /></AdminOnly>,
@@ -35,7 +36,7 @@ const MAX_UPLOAD_BYTES = 4 * 1024 * 1024; // 4 MB raw upload accepted; processin
 function BrandingPage() {
   const qc = useQueryClient();
   const propertyId = useActivePropertyId();
-  const { activeProperty } = useProperty();
+  const { activeProperty, isAllPropertiesMode } = useProperty();
   const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
   const { data, isLoading } = useQuery({
     queryKey: ["branding-settings", propertyId],
@@ -133,6 +134,9 @@ function BrandingPage() {
         <h3 className="font-display text-lg md:text-xl">Branding & Invoice Identity</h3>
         <span className="rounded-full border border-gold/40 bg-gold/10 px-2.5 py-0.5 text-xs font-medium text-gold">{propertyName}</span>
       </div>
+      {(propertyId === "hotel-the-sunrise-inn" || isAllPropertiesMode) && (
+        <SunriseLaunchReadinessCard propertyId="hotel-the-sunrise-inn" draft={draft} />
+      )}
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Legal Entity Name"><input aria-label="Legal Entity Name" className={inputCls} maxLength={200} value={draft.legal_name} onChange={(e) => setDraft({ ...draft, legal_name: e.target.value })} /></Field>
         <Field label="Unit / Hotel Name"><input aria-label="Unit / Hotel Name" className={inputCls} maxLength={150} value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { MoreVertical, Printer, Share2, Download, X, Building2, Loader2, Save } from "lucide-react";
+import { MoreVertical, Printer, Share2, Download, X, Building2, Loader2, Save, Mail } from "lucide-react";
 import { toast } from "sonner";
 import type { BookingRow } from "@/lib/bookings-api";
 import type { BookingItemRow } from "@/lib/booking-items-api";
@@ -14,6 +14,7 @@ import { nodeToBlob } from "@/lib/share-quote";
 import { buildInvoiceDocument, invoiceMoney } from "@/lib/invoice-document";
 import { getInvoiceIdentityIssues } from "@/lib/invoice-data";
 import { getStaffInvoice, updateInvoiceBilling } from "@/lib/invoice.functions";
+import { sendInvoiceEmailFn } from "@/lib/email.functions";
 import { updatePortalInvoiceBilling } from "@/lib/portal.functions";
 import { downloadInvoicePdf, printInvoicePdf, prepareInvoicePdf } from "@/lib/invoice-pdf";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -45,7 +46,11 @@ export function InvoiceDialog({ booking, items = [], payments = [], charges = []
   const qc = useQueryClient();
   const readInvoice = useServerFn(getStaffInvoice);
   const saveBilling = useServerFn(updateInvoiceBilling);
+  const sendInvoiceEmail = useServerFn(sendInvoiceEmailFn);
   const [editing, setEditing] = useState(false);
+  const [emailPromptOpen, setEmailPromptOpen] = useState(false);
+  const [emailInput, setEmailInput] = useState((booking as any).email ?? "");
+  const [emailSending, setEmailSending] = useState(false);
   const [company, setCompany] = useState("");
   const [gst, setGst] = useState("");
   const [busy, setBusy] = useState(false);
@@ -110,6 +115,25 @@ export function InvoiceDialog({ booking, items = [], payments = [], charges = []
     } finally { setBusy(false); }
   };
 
+  const handleSendInvoiceEmail = async (toEmail?: string) => {
+    const addr = (toEmail ?? (booking as any).email ?? "").trim();
+    if (!addr) {
+      setEmailInput("");
+      setEmailPromptOpen(true);
+      return;
+    }
+    setEmailSending(true);
+    try {
+      const res = await sendInvoiceEmail({ data: { booking_id: booking.id, to_email: addr } });
+      toast.success(`Invoice emailed to ${res.to}${res.simulated ? " (simulated)" : ""}`);
+      setEmailPromptOpen(false);
+    } catch (e: unknown) {
+      toast.error(e instanceof Error ? e.message : "Could not email invoice");
+    } finally {
+      setEmailSending(false);
+    }
+  };
+
   return createPortal(
     <div className="invoice-print-portal fixed inset-0 z-[100] flex items-start justify-center overflow-auto bg-invoice-overlay p-2 sm:p-5" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={`${kind} ${model.number}`} className="invoice-modal-shell my-3 w-full max-w-4xl rounded-md border border-border bg-card" onClick={(e) => e.stopPropagation()}>
@@ -118,7 +142,7 @@ export function InvoiceDialog({ booking, items = [], payments = [], charges = []
           <div className="flex items-center gap-1">
             <Button size="sm" disabled={!ready || busy || mutation.isPending || invoiceBlocked} onClick={() => void runPdf(false)}>{busy ? <Loader2 className="animate-spin" /> : <Download />} Download PDF</Button>
             <DropdownMenu><DropdownMenuTrigger asChild><Button variant="outline" size="icon" aria-label="Invoice actions" disabled={!ready || busy}><MoreVertical /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end">{canEditBilling && <DropdownMenuItem onClick={() => { setCompany(model.guest.company ?? ""); setGst(model.guest.gstin ?? ""); setEditing(true); }}><Building2 /> Add / Edit Company Details (GST)</DropdownMenuItem>}<DropdownMenuItem disabled={invoiceBlocked} onClick={() => void handleShare()}><Share2 /> Share</DropdownMenuItem><DropdownMenuItem disabled={invoiceBlocked} onClick={() => void runPdf(true)}><Printer /> Print</DropdownMenuItem></DropdownMenuContent>
+              <DropdownMenuContent align="end">{canEditBilling && <DropdownMenuItem onClick={() => { setCompany(model.guest.company ?? ""); setGst(model.guest.gstin ?? ""); setEditing(true); }}><Building2 /> Add / Edit Company Details (GST)</DropdownMenuItem>}{!presentation && <DropdownMenuItem disabled={invoiceBlocked || emailSending} onClick={() => void handleSendInvoiceEmail()}><Mail /> Email Invoice</DropdownMenuItem>}<DropdownMenuItem disabled={invoiceBlocked} onClick={() => void handleShare()}><Share2 /> Share</DropdownMenuItem><DropdownMenuItem disabled={invoiceBlocked} onClick={() => void runPdf(true)}><Printer /> Print</DropdownMenuItem></DropdownMenuContent>
             </DropdownMenu>
             <Button size="icon" variant="ghost" aria-label="Close invoice" onClick={onClose}><X /></Button>
           </div>
@@ -128,9 +152,16 @@ export function InvoiceDialog({ booking, items = [], payments = [], charges = []
           <label className="space-y-1 text-xs">Guest GSTIN<input aria-label="Guest GSTIN" maxLength={15} className="block w-full rounded-md border border-input bg-background p-2 text-sm uppercase" value={gst} onChange={(e) => setGst(e.target.value.toUpperCase())} /></label>
           <div className="flex justify-end gap-2 sm:col-span-2"><Button variant="ghost" size="sm" type="button" onClick={() => setEditing(false)}>Cancel</Button><Button size="sm" disabled={mutation.isPending}>{mutation.isPending ? <Loader2 className="animate-spin" /> : <Save />} Save Details</Button></div>
         </form>}
+        {emailPromptOpen && (
+          <form className="invoice-print-hide flex flex-wrap items-center gap-2 border-b border-border bg-secondary/20 px-4 py-3" onSubmit={(e) => { e.preventDefault(); void handleSendInvoiceEmail(emailInput); }}>
+            <input type="email" required placeholder="Guest email address" className="flex-1 min-w-[200px] rounded-md border border-input bg-background px-3 py-1.5 text-sm" value={emailInput} onChange={(e) => setEmailInput(e.target.value)} />
+            <Button size="sm" type="submit" disabled={emailSending}>{emailSending ? <Loader2 className="animate-spin" /> : <Mail />} Send Invoice</Button>
+            <Button size="sm" type="button" variant="ghost" onClick={() => setEmailPromptOpen(false)}>Cancel</Button>
+          </form>
+        )}
         {invoiceBlocked && (
           <div className="invoice-print-hide border-b border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-700 dark:text-amber-300">
-            Tax invoice download/print is blocked until Branding & Invoice Identity is configured for {model.hotel.name || "this property"}: missing {identityIssues.join(", ")}.
+            Incomplete Property Statutory Details — Please configure in Settings → Branding before issuing official tax invoices. (Missing: {identityIssues.join(", ")})
           </div>
         )}
         {!ready ? <div className="flex min-h-48 items-center justify-center gap-2 p-5 text-sm">{invoice.isError ? <><span>Could not load invoice.</span><Button size="sm" variant="outline" onClick={() => void invoice.refetch()}>Retry</Button></> : <><Loader2 className="h-5 w-5 animate-spin" /> Loading invoice…</>}</div> :
@@ -170,6 +201,7 @@ export function CompanyBillingDialog({ bookingId, customerId, onClose }: { booki
     },
     onError: (e: unknown) => toast.error(e instanceof Error ? (e.message.startsWith("[") ? "Enter a valid 15-character GSTIN, or leave it blank." : e.message) : "Could not save company details"),
   });
+
   return createPortal(
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-invoice-overlay p-3" onClick={onClose}>
       <form role="dialog" aria-modal="true" aria-label="Company Details (GST)" onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); mutation.mutate(); }} className="luxe-card w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5">

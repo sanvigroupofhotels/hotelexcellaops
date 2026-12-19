@@ -613,7 +613,7 @@ export function InRoomServiceDesk({
       </Card>
 
       {/* 4. In-Room Google Review Booster & Private Feedback Interceptor */}
-      <GuestStayFeedback roomToken={roomToken} roomNumber={roomNumber} />
+      <GuestStayFeedback roomToken={roomToken} roomNumber={roomNumber} propertyId={propertyId} />
 
       <Dialog open={checkoutConfirmOpen} onOpenChange={setCheckoutConfirmOpen}>
         <DialogContent className="sm:max-w-md">

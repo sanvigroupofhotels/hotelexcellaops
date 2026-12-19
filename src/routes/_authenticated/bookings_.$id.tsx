@@ -50,7 +50,8 @@ import { isAuditSuperAdminEmail } from "@/lib/audit-admin-policy";
 import { softDeleteAuditEntryFn } from "@/lib/audit-admin.functions";
 import { isPaymentAuditFlagged } from "@/lib/payment-ocr-validation";
 import { clearPaymentAuditFlag } from "@/lib/payment-audit.functions";
-import { AlertTriangle as AuditAlertIcon, ShieldCheck as AuditShieldCheck, X as AuditModalClose } from "lucide-react";
+import { AlertTriangle as AuditAlertIcon, Mail as EmailActionIcon, ShieldCheck as AuditShieldCheck, X as AuditModalClose } from "lucide-react";
+import { sendBookingConfirmationEmailFn } from "@/lib/email.functions";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyBranding } from "@/hooks/use-property-branding";
 import { BookingPropertyGuard, resolveBookingPropertyAccess } from "@/components/booking-property-guard";
@@ -135,6 +136,28 @@ function BookingDetail() {
     order: ActiveFoodOrderBlockerItem;
     retry: () => void;
   } | null>(null);
+  const [emailPromptOpen, setEmailPromptOpen] = useState(false);
+  const [emailInput, setEmailInput] = useState("");
+  const sendConfirmEmail = useServerFn(sendBookingConfirmationEmailFn);
+  const emailConfirmMut = useMutation({
+    mutationFn: (toEmail?: string) => sendConfirmEmail({ data: { booking_id: id, ...(toEmail ? { to_email: toEmail } : {}) } }),
+    onSuccess: (res: any) => {
+      toast.success(`Confirmation emailed to ${res.to}${res.simulated ? " (simulated)" : ""}`);
+      setEmailPromptOpen(false);
+      qc.invalidateQueries({ queryKey: ["booking", id] });
+      qc.invalidateQueries({ queryKey: ["booking-activities", id] });
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not send confirmation email"),
+  });
+  const handleEmailConfirmation = () => {
+    const existing = String((b as any)?.email ?? "").trim();
+    if (existing) {
+      emailConfirmMut.mutate(existing);
+    } else {
+      setEmailInput("");
+      setEmailPromptOpen(true);
+    }
+  };
   const activePropertyId = useActivePropertyId();
   const { properties, setActivePropertyId, isLoading: propertyLoading } = useProperty();
   const currentStaff = useCurrentStaff();
@@ -684,6 +707,9 @@ function BookingDetail() {
         <DropdownMenuItem onClick={sharePaymentLink} className="cursor-pointer">
           <Link2 className="h-3.5 w-3.5 mr-2" /> Share Guest Portal
         </DropdownMenuItem>
+        <DropdownMenuItem disabled={emailConfirmMut.isPending} onClick={handleEmailConfirmation} className="cursor-pointer">
+          <EmailActionIcon className="h-3.5 w-3.5 mr-2" /> Email Confirmation
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={() => navigate({ to: "/bookings/new", search: { fromBookingId: id } as any })}
@@ -708,6 +734,37 @@ function BookingDetail() {
           </>
         )}
       </DropdownMenuContent>
+      <Dialog open={emailPromptOpen} onOpenChange={setEmailPromptOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="font-display">Email Booking Confirmation</DialogTitle>
+          </DialogHeader>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (emailInput.trim()) emailConfirmMut.mutate(emailInput.trim());
+            }}
+            className="space-y-3"
+          >
+            <input
+              type="email"
+              required
+              placeholder="guest@example.com"
+              value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
+            />
+            <DialogFooter>
+              <button type="button" onClick={() => setEmailPromptOpen(false)} className="rounded-md border border-border px-3 py-1.5 text-xs">
+                Cancel
+              </button>
+              <button type="submit" disabled={emailConfirmMut.isPending} className="gold-gradient text-charcoal rounded-md px-4 py-1.5 text-xs font-medium disabled:opacity-50">
+                {emailConfirmMut.isPending ? "Sending…" : "Send Email"}
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </DropdownMenu>
   );
 

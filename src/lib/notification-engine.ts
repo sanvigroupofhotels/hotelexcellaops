@@ -134,6 +134,7 @@ export function buildServiceRequestNotificationPayload(opts: {
   requestSource: string;
   serviceTable: "hk_restock_requests" | "housekeeping_tasks" | "complaints";
   propertyId: string;
+  priority?: "normal" | "high" | "urgent";
 }): NotificationEvent {
   const qty = Math.max(1, Math.round(opts.quantity ?? 1));
   const qtyPrefix = qty > 1 ? `${qty} × ` : "";
@@ -148,7 +149,7 @@ export function buildServiceRequestNotificationPayload(opts: {
     entity_type: "service_request",
     entity_id: opts.id,
     entity_reference: `Room ${opts.roomNumber}`,
-    priority: "high",
+    priority: opts.priority === "urgent" ? "urgent" : "high",
     audience_role: opts.department === "Housekeeping" ? "housekeeping" : "operations",
     user_id: null,
     propertyId: opts.propertyId,
