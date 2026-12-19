@@ -1,10 +1,13 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { CheckCircle2, ExternalLink, Loader2, Send, Star } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { supabase } from "@/integrations/supabase/client";
+import { DEFAULT_PROPERTY_ID, normalizePropertyId } from "@/lib/property-domain";
 import { submitRoomServiceRequest } from "@/lib/portal.functions";
 
 export const GOOGLE_REVIEW_URL =
@@ -14,15 +17,34 @@ export function getRoomFeedbackStorageKey(roomToken: string): string {
   return `heos_room_rated_${roomToken}`;
 }
 
-export function resolveFeedbackRouting(stars: number): {
-  mode: "google_review" | "private_recovery";
+export function resolveFeedbackRouting(
+  stars: number,
+  opts?: { propertyId?: string | null; configuredReviewUrl?: string | null },
+): {
+  mode: "google_review" | "internal_appreciation" | "private_recovery";
   googleReviewUrl: string | null;
   priority: "normal" | "urgent";
 } {
   if (stars >= 4) {
+    const customUrl = String(opts?.configuredReviewUrl ?? "").trim();
+    if (customUrl) {
+      return {
+        mode: "google_review",
+        googleReviewUrl: customUrl,
+        priority: "normal",
+      };
+    }
+    const pid = opts?.propertyId ? normalizePropertyId(opts.propertyId) : DEFAULT_PROPERTY_ID;
+    if (pid === DEFAULT_PROPERTY_ID) {
+      return {
+        mode: "google_review",
+        googleReviewUrl: GOOGLE_REVIEW_URL,
+        priority: "normal",
+      };
+    }
     return {
-      mode: "google_review",
-      googleReviewUrl: GOOGLE_REVIEW_URL,
+      mode: "internal_appreciation",
+      googleReviewUrl: null,
       priority: "normal",
     };
   }
@@ -56,11 +78,29 @@ function persistRating(roomToken: string, stars: number): void {
 export function GuestStayFeedback({
   roomToken,
   roomNumber,
+  propertyId,
+  externalReviewUrl,
 }: {
   roomToken: string;
   roomNumber: string;
+  propertyId?: string;
+  externalReviewUrl?: string | null;
 }) {
   const submitFn = useServerFn(submitRoomServiceRequest);
+  const { data: configuredUrl } = useQuery({
+    queryKey: ["external-review-url", propertyId ?? DEFAULT_PROPERTY_ID],
+    enabled: Boolean(propertyId) && externalReviewUrl === undefined,
+    staleTime: 300_000,
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("app_settings" as any)
+        .select("value")
+        .eq("key", `external_review_url:${normalizePropertyId(propertyId)}`)
+        .maybeSingle();
+      const val = (data as any)?.value;
+      return typeof val === "string" ? val : typeof val?.url === "string" ? val.url : null;
+    },
+  });
   const [storedRating, setStoredRating] = useState<number | null>(() => readStoredRating(roomToken));
   const [stars, setStars] = useState<number>(() => storedRating ?? 0);
   const [hoverStars, setHoverStars] = useState<number>(0);
@@ -69,7 +109,13 @@ export function GuestStayFeedback({
   const [submittedPrivate, setSubmittedPrivate] = useState(false);
 
   const activeStars = hoverStars || stars;
-  const routing = stars > 0 ? resolveFeedbackRouting(stars) : null;
+  const routing =
+    stars > 0
+      ? resolveFeedbackRouting(stars, {
+          propertyId,
+          configuredReviewUrl: externalReviewUrl !== undefined ? externalReviewUrl : configuredUrl,
+        })
+      : null;
 
   const handleStarSelect = (value: number) => {
     setStars(value);
@@ -154,6 +200,15 @@ export function GuestStayFeedback({
           >
             Share on Google Reviews <ExternalLink className="h-3.5 w-3.5" />
           </a>
+        </div>
+      )}
+
+      {routing?.mode === "internal_appreciation" && (
+        <div className="flex items-center gap-2 rounded-lg border border-gold/40 bg-gold-soft/20 p-3.5 text-xs text-foreground">
+          <CheckCircle2 className="h-4 w-4 shrink-0 text-gold" />
+          <span>
+            Thank you for the {stars}-star rating! Our team appreciates your kind feedback and looks forward to serving you.
+          </span>
         </div>
       )}
 

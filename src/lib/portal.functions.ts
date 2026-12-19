@@ -1624,6 +1624,7 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
         requestSource: data.requestSource,
         serviceTable,
         propertyId,
+        priority: data.priority,
       });
       await supabaseAdmin.from("notifications" as any).insert({
         type: evt.type,

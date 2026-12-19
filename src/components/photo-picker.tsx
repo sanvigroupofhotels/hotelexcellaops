@@ -13,6 +13,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Camera, Upload, X } from "lucide-react";
 import { ImageLightbox } from "./image-lightbox";
+import { compressUploadImage } from "@/lib/compress-upload-image";
 
 export interface PhotoPickerProps {
   files: File[];
@@ -31,9 +32,10 @@ export function PhotoPicker({ files, onFilesChange, existingUrls = [], onRemoveE
   const objectUrls = useMemo(() => files.map((f) => URL.createObjectURL(f)), [files]);
   const allUrls = [...existingUrls, ...objectUrls];
 
-  const append = (list: FileList | null) => {
+  const append = async (list: FileList | null) => {
     if (!list) return;
-    onFilesChange([...files, ...Array.from(list)]);
+    const compressed = await Promise.all(Array.from(list).map((f) => compressUploadImage(f)));
+    onFilesChange([...files, ...compressed]);
   };
 
   return (
@@ -53,9 +55,9 @@ export function PhotoPicker({ files, onFilesChange, existingUrls = [], onRemoveE
           <Upload className="h-3.5 w-3.5" /> Upload Photo
         </button>
         <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden"
-          onChange={(e) => { append(e.target.files); e.target.value = ""; }} />
+          onChange={(e) => { void append(e.target.files); e.target.value = ""; }} />
         <input ref={galleryRef} type="file" accept="image/*" multiple className="hidden"
-          onChange={(e) => { append(e.target.files); e.target.value = ""; }} />
+          onChange={(e) => { void append(e.target.files); e.target.value = ""; }} />
       </div>
       {allUrls.length > 0 && (
         <div className="flex flex-wrap gap-2">
