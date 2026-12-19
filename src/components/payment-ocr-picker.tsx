@@ -36,6 +36,7 @@ interface Props {
     image_path: string;
   }) => void;
   onCleared?: () => void;
+  onFileSelected?: () => void;
 }
 
 /**
@@ -48,7 +49,7 @@ interface Props {
  * call the AI verification & OCR server function. Invalid / non-payment images
  * are rejected immediately, deleted from storage, and block submission.
  */
-export function PaymentOcrPicker({ bookingId, required = false, onExtracted, onCleared }: Props) {
+export function PaymentOcrPicker({ bookingId, required = false, onExtracted, onCleared, onFileSelected }: Props) {
   const extractFn = useServerFn(extractPaymentDetails);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<{ name: string; url: string; storagePath: string } | null>(null);
@@ -72,6 +73,7 @@ export function PaymentOcrPicker({ bookingId, required = false, onExtracted, onC
       return;
     }
 
+    onFileSelected?.();
     setBusy(true);
     let uploadedPath: string | null = null;
     let localUrl: string | null = null;

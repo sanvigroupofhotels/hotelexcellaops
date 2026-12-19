@@ -41,7 +41,7 @@ import { Money } from "@/components/money";
 import { listBookingItems, computeNights } from "@/lib/booking-items-api";
 import { getCustomer } from "@/lib/customers-api";
 import { shareQuoteImage } from "@/lib/share-quote";
-import { bookingStatusStyles, type BookingStatus } from "@/lib/mock-data";
+import { bookingStatusStyles, EARLY_CHECK_IN_SLOTS, LATE_CHECK_OUT_SLOTS, type BookingStatus } from "@/lib/mock-data";
 import { useCheckInController } from "@/lib/check-in-flow";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { useUserRole } from "@/hooks/use-role";
@@ -2438,6 +2438,28 @@ function BookingCard({ b, items = [], balance, chargesTotal = 0, charges = [], h
             <li>• <span className="text-muted-foreground">Check-Out:</span> {fmtDate(items[0].check_out)}, {departure} {!dayUse && <>({items[0].nights}N)</>}</li>
             <li>• <span className="text-muted-foreground">Guests:</span> {formatGuestParty(party)}</li>
             {items[0].breakfast_included && <li>• <span className="text-muted-foreground">Breakfast:</span> Included</li>}
+            {items[0].early_check_in && (() => {
+              const slotVal = (items[0] as any).early_check_in_slot as string | null | undefined;
+              const slotLabel = EARLY_CHECK_IN_SLOTS.find((s) => s.value === slotVal)?.label ?? slotVal ?? "Early Check-in";
+              const slotFee = EARLY_CHECK_IN_SLOTS.find((s) => s.value === slotVal)?.fee ?? Number(items[0].rate || 0);
+              const fee = (items[0] as any).early_check_in_override != null ? Number((items[0] as any).early_check_in_override) : slotFee;
+              return (
+                <li className="text-gold">
+                  • <span className="text-muted-foreground">Early Check-in:</span> {slotLabel} (₹{Math.round(fee).toLocaleString("en-IN")})
+                </li>
+              );
+            })()}
+            {items[0].late_check_out && (() => {
+              const slotVal = (items[0] as any).late_check_out_slot as string | null | undefined;
+              const slotLabel = LATE_CHECK_OUT_SLOTS.find((s) => s.value === slotVal)?.label ?? slotVal ?? "Late Check-out";
+              const slotFee = LATE_CHECK_OUT_SLOTS.find((s) => s.value === slotVal)?.fee ?? Number(items[0].rate || 0);
+              const fee = (items[0] as any).late_check_out_override != null ? Number((items[0] as any).late_check_out_override) : slotFee;
+              return (
+                <li className="text-gold">
+                  • <span className="text-muted-foreground">Late Check-out:</span> {slotLabel} (₹{Math.round(fee).toLocaleString("en-IN")})
+                </li>
+              );
+            })()}
           </ul>
         </div>
       ) : (

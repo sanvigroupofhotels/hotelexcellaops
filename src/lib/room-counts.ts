@@ -244,3 +244,52 @@ export function buildStayMaps(
     assignmentsByBooking: groupStayAssignments(assignments),
   };
 }
+
+export interface DailyOccupancyInfo {
+  pct: number;
+  confirmed: number;
+  total: number;
+}
+
+const CONFIRMED_ADVANCE_STATUSES = new Set(["Advance Paid", "Full Paid", "Checked-In"]);
+
+/**
+ * Computes `{ pct, confirmed, total }` per day key:
+ * - `pct`: rounded occupancy % using `sumCommittedRoomsOnDate`
+ * - `confirmed`: count of sellable rooms committed to bookings with `advance_paid > 0`
+ *   or status in `["Advance Paid", "Full Paid", "Checked-In"]`
+ * - `total`: total active sellable rooms
+ */
+export function computeDailyOccupancyInfoMap(
+  bookings: Array<StayLike & { advance_paid?: number | null }>,
+  itemsByBooking: Map<string, StayItemLike[]>,
+  rooms: Array<{ id: string; active?: boolean | null }>,
+  dayKeys: readonly string[],
+): Map<string, DailyOccupancyInfo> {
+  const map = new Map<string, DailyOccupancyInfo>();
+  const total = rooms.filter((r) => r.active !== false).length || rooms.length;
+  for (const dk of dayKeys) {
+    if (!total) {
+      map.set(dk, { pct: 0, confirmed: 0, total: 0 });
+      continue;
+    }
+    const committed = sumCommittedRoomsOnDate(bookings, itemsByBooking, dk);
+    let confirmed = 0;
+    for (const b of bookings) {
+      const status = String(b.status ?? "");
+      if (status === "Cancelled" || status === "No-Show" || status === "Checked-Out" || status === "Stay Completed") continue;
+      const isConfirmed = CONFIRMED_ADVANCE_STATUSES.has(status) || Number(b.advance_paid ?? 0) > 0;
+      if (!isConfirmed) continue;
+      const slots = expandStaySlots(b, itemsByBooking.get(b.id) ?? []);
+      for (const slot of slots) {
+        if (segmentCoversDate(slot, dk)) confirmed += 1;
+      }
+    }
+    map.set(dk, {
+      pct: Math.round((committed / total) * 100),
+      confirmed,
+      total,
+    });
+  }
+  return map;
+}

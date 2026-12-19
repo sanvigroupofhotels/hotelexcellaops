@@ -347,6 +347,7 @@ export function planExpectedTimeSync(input: ExpectedTimeSyncInput): ExpectedTime
     category: string,
     win: ResolvedWindow<EarlyCheckInSlot | LateCheckOutSlot> | null,
     expected: string | null | undefined,
+    standardTime: string,
     flagKey: "early_check_in" | "late_check_out",
     slotKey: "early_check_in_slot" | "late_check_out_slot",
     overrideKey: "early_check_in_override" | "late_check_out_override",
@@ -355,6 +356,7 @@ export function planExpectedTimeSync(input: ExpectedTimeSyncInput): ExpectedTime
     // time exists we have no evidence about the service, so a staff-picked slot
     // (or a pre-existing booking) must be left completely untouched.
     if (minutesOf(expected) == null) return;
+    const isStandardDefaultTime = minutesOf(expected) === minutesOf(standardTime);
     for (const it of scoped) {
       // Day-use hours belong to the paid day, not overnight early/late services.
       // Explicit staff-selected extras remain untouched.
@@ -363,6 +365,11 @@ export function planExpectedTimeSync(input: ExpectedTimeSyncInput): ExpectedTime
       const carriesExtra = !!it[flagKey];
       const supplied = suppliedOverride(it.id, category);
       if (!win) {
+        // Preserve explicit staff-selected Extras when the primary form's arrival/departure
+        // time was simply left at the property's standard check-in / check-out time.
+        if (carriesExtra && isStandardDefaultTime) {
+          continue;
+        }
         // Service no longer applies → clear the item extra (and its override)
         // and drop the charge.
         if (carriesExtra) patch(it.id, { [flagKey]: false, [slotKey]: null, [overrideKey]: null });
@@ -442,9 +449,25 @@ export function planExpectedTimeSync(input: ExpectedTimeSyncInput): ExpectedTime
 
 
   if (syncEarly)
-    reconcile(EARLY_CHECK_IN_CATEGORY, early, input.expectedArrival, "early_check_in", "early_check_in_slot", "early_check_in_override");
+    reconcile(
+      EARLY_CHECK_IN_CATEGORY,
+      early,
+      input.expectedArrival,
+      input.standardCheckIn ?? STANDARD_CHECK_IN,
+      "early_check_in",
+      "early_check_in_slot",
+      "early_check_in_override",
+    );
   if (syncLate)
-    reconcile(LATE_CHECK_OUT_CATEGORY, late, input.expectedDeparture, "late_check_out", "late_check_out_slot", "late_check_out_override");
+    reconcile(
+      LATE_CHECK_OUT_CATEGORY,
+      late,
+      input.expectedDeparture,
+      input.standardCheckOut ?? STANDARD_CHECK_OUT,
+      "late_check_out",
+      "late_check_out_slot",
+      "late_check_out_override",
+    );
 
   for (const [id, p] of patches) plan.itemUpdates.push({ id, patch: p });
   return plan;
