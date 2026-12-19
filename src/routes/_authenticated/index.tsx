@@ -216,11 +216,12 @@ function HomePage() {
     enabled: isSuperAdmin,
     staleTime: 30_000,
     queryFn: async () => {
-      let q = activePropertyId
+      const scopedProp = activePropertyId && activePropertyId !== "all" ? activePropertyId : undefined;
+      let q = scopedProp
         ? supabase
             .from("booking_payments" as any)
             .select("id, bookings!inner(property_id)", { count: "exact", head: true })
-            .eq("bookings.property_id", activePropertyId)
+            .eq("bookings.property_id", scopedProp)
         : supabase.from("booking_payments" as any).select("id", { count: "exact", head: true });
       const { count } = await q
         .or("ocr_amount_unverified.eq.true,ocr_payee_unverified.eq.true")

@@ -205,26 +205,34 @@ export function RoomAssignmentDialog({
     enabled: open && !!bookingPropertyId,
   });
   const { data: blocks = [] } = useQuery({
-    queryKey: ["blocks", "active"], queryFn: listActiveBlocks, enabled: open,
+    queryKey: ["blocks", "active", bookingPropertyId ?? "all"],
+    queryFn: () => listActiveBlocks(bookingPropertyId),
+    enabled: open && !!bookingPropertyId,
   });
   const { data: businessDate } = useQuery({
-    queryKey: ["business-date"],
-    queryFn: async () => (await import("@/lib/night-audit-api")).getBusinessDate(),
+    queryKey: ["business-date", bookingPropertyId ?? "default"],
+    queryFn: async () => (await import("@/lib/night-audit-api")).getBusinessDate(undefined, bookingPropertyId),
     enabled: open,
     staleTime: 30_000,
   });
 
+  const targetItem = useMemo(
+    () => (targetItemId ? (items as any[]).find((it) => it.id === targetItemId) ?? null : null),
+    [items, targetItemId],
+  );
+  const effectiveCheckOut = (targetItem?.check_out as string | undefined) || (booking?.check_out as string | undefined) || "";
+
   const availabilityStart = useMemo(() => {
-    const ci = booking?.check_in as string | undefined;
+    const ci = (targetItem?.check_in as string | undefined) || (booking?.check_in as string | undefined);
     if (!ci) return "";
     if (booking?.status === "Checked-In" && businessDate && businessDate > ci) return businessDate;
     return ci;
-  }, [booking?.check_in, booking?.status, businessDate]);
+  }, [targetItem?.check_in, booking?.check_in, booking?.status, businessDate]);
 
   const { data: occupiedRoomIds = new Set<string>() } = useQuery({
-    queryKey: ["rooms-occupied", availabilityStart, booking?.check_out, bookingId],
-    queryFn: () => listOccupiedRoomIds(availabilityStart, booking!.check_out, bookingId),
-    enabled: open && !!(availabilityStart && booking?.check_out),
+    queryKey: ["rooms-occupied", availabilityStart, effectiveCheckOut, bookingId],
+    queryFn: () => listOccupiedRoomIds(availabilityStart, effectiveCheckOut, bookingId),
+    enabled: open && !!(availabilityStart && effectiveCheckOut),
   });
 
   // Distinct categories — group rooms by their base label (first word of room_type).
@@ -248,23 +256,29 @@ export function RoomAssignmentDialog({
     };
   }, [categories]);
 
+  const activeItems = useMemo(
+    () => (items as any[]).filter((it) => !["Removed", "Cancelled"].includes(String(it.item_status ?? ""))),
+    [items],
+  );
+
   // requiredMix keyed by canonical category labels.
   const requiredMix = useMemo(
-    () => deriveRequiredMix({ items: items as any[], roomDetails: booking?.room_details, canonicalize: canon }),
-    [items, canon, booking?.room_details],
+    () => deriveRequiredMix({ items: activeItems, roomDetails: booking?.room_details, canonicalize: canon }),
+    [activeItems, canon, booking?.room_details],
   );
 
   const required = useMemo(() => {
-    if ((items as any[]).length > 0) return requiredRoomCount(items as any);
+    if (activeItems.length > 0) return requiredRoomCount(activeItems as any);
     const derived = Object.values(requiredMix).reduce((a, b) => a + b, 0);
     return Math.max(1, derived);
-  }, [items, requiredMix]);
+  }, [activeItems, requiredMix]);
 
-  // Assigned-by-category, derived from current assignments + rooms.
+  // Assigned-by-category, derived from current active assignments + rooms.
   const assignedMix = useMemo(() => {
     const out: Record<string, number> = {};
     const co = booking?.check_out as string | undefined;
     for (const a of assignments) {
+      if (a.ended_reason) continue;
       if (availabilityStart && co && !(a.start_date < co && availabilityStart < a.end_date)) continue;
       const r = (rooms as any[]).find((x) => x.id === a.room_id);
       const t = canon(r?.room_type);
@@ -333,12 +347,12 @@ export function RoomAssignmentDialog({
     // the booking window) block re-selection. Historical segments closed by a
     // prior room-change are already released and must not gate future picks —
     // otherwise moving 105→201→105 hides 105 from the dropdown.
-    const ci = availabilityStart || (booking?.check_in as string | undefined);
-    const co = booking?.check_out as string | undefined;
+    const ci = availabilityStart || (targetItem?.check_in as string | undefined) || (booking?.check_in as string | undefined);
+    const co = effectiveCheckOut || (booking?.check_out as string | undefined);
     return computeEligibleRooms({
       rooms: rooms as any[],
       pickedCategory,
-      assignments,
+      assignments: assignments.filter((a) => !a.ended_reason),
       sessionAssignedRoomIds,
       availabilityStart: ci,
       checkOut: co,
@@ -349,7 +363,7 @@ export function RoomAssignmentDialog({
       occupiedRoomIds,
       isBlocked: isRoomBlockedInRange as any,
     });
-  }, [rooms, pickedCategory, assignments, sessionAssignedRoomIds, booking, blocks, occupiedRoomIds, mode, changingAssignment, availabilityStart]);
+  }, [rooms, pickedCategory, assignments, sessionAssignedRoomIds, booking, targetItem, effectiveCheckOut, blocks, occupiedRoomIds, mode, changingAssignment, availabilityStart]);
 
   // ---------- Mutations ----------
   const invalidate = async () => {
@@ -470,13 +484,18 @@ export function RoomAssignmentDialog({
           fallbackCreatedItemId ??
           targetItemId ??
           selectUnassignedItemIdForAssignment(
-            items as any[],
+            activeItems as any[],
             canon(newRoom?.room_type) || pickedCategory,
             canon,
             sessionAssignedItemIds,
           );
+        const resolvedItem = resolvedItemId
+          ? (activeItems as any[]).find((it) => it.id === resolvedItemId) ?? targetItem
+          : targetItem;
         await addAssignment(bookingId, pickedRoomId, {
           item_id: resolvedItemId,
+          start_date: resolvedItem?.check_in ?? undefined,
+          end_date: resolvedItem?.check_out ?? undefined,
         });
         await logBookingActivity({
           booking_id: bookingId,

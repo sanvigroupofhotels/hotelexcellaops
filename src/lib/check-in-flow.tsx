@@ -253,9 +253,13 @@ export function useCheckInController(
         const target = (items as any[]).find((it) => it.id === targetItemId);
         fullyAssigned = !!target?.assigned_room_id;
       } else {
-        const required = requiredRoomCount(items as any);
-        const assignedItems = (items as any[]).filter((it) => it.assigned_room_id).length;
-        fullyAssigned = assignedItems >= required || (assignments?.length ?? 0) >= required;
+        const activeItems = (items as any[]).filter(
+          (it) => !["Removed", "Cancelled"].includes(String(it?.item_status ?? "")),
+        );
+        const openAssignments = (assignments ?? []).filter((a: any) => !a.ended_reason);
+        const required = requiredRoomCount(activeItems as any);
+        const assignedItems = activeItems.filter((it) => it.assigned_room_id).length;
+        fullyAssigned = assignedItems >= required || openAssignments.length >= required;
       }
 
       const docsOk = hasDocs || docsForcedRef.current || opts2?.skipDocs === true || opts2?.allowDocsOverride === true;

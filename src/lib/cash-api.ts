@@ -172,7 +172,8 @@ export async function listCashTx(
 }
 
 export async function getCurrentCashBalance(propertyIdOrContext?: string | unknown) {
-  const propertyId = typeof propertyIdOrContext === "string" ? propertyIdOrContext : undefined;
+  const raw = typeof propertyIdOrContext === "string" ? propertyIdOrContext.trim() : undefined;
+  const propertyId = raw && raw !== "all" ? raw : undefined;
   let from = 0;
   let balance = 0;
   while (true) {

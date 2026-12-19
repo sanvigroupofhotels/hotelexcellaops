@@ -29,7 +29,9 @@ function CalendarView() {
   const [selected, setSelected] = useState<string | null>(localDateKey(new Date()));
   const { data: allQuotes = [], isLoading: lq } = useQuery({ queryKey: ["quotes"], queryFn: listQuotes });
   const quotes = useMemo(
-    () => allQuotes.filter((q: any) => (q.property_id ?? DEFAULT_PROPERTY_ID) === activePropertyId),
+    () => (activePropertyId === "all"
+      ? allQuotes
+      : allQuotes.filter((q: any) => (q.property_id ?? DEFAULT_PROPERTY_ID) === activePropertyId)),
     [allQuotes, activePropertyId],
   );
   const { data: bookings = [], isLoading: lb } = useQuery({

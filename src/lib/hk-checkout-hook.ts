@@ -17,9 +17,19 @@ import { ensureCheckoutTask, ensureContinueServiceTask } from "@/lib/hk-tasks";
 import { logActivity, newCorrelationId } from "@/lib/activity-log";
 import { getBusinessDate } from "@/lib/night-audit-api";
 
+async function getBookingBusinessDate(bookingId: string): Promise<string> {
+  const { data } = await supabase
+    .from("bookings" as any)
+    .select("property_id")
+    .eq("id", bookingId)
+    .maybeSingle();
+  const propertyId = ((data as any)?.property_id as string | undefined) || undefined;
+  return getBusinessDate(undefined, propertyId);
+}
+
 export async function onBookingCheckedOut(bookingId: string): Promise<void> {
   try {
-    const businessDate = await getBusinessDate();
+    const businessDate = await getBookingBusinessDate(bookingId);
     const correlation_id = newCorrelationId();
 
     // UAT-047: segments are the SINGLE SOURCE OF TRUTH. Pick only the FINAL
@@ -97,7 +107,7 @@ export async function onBookingCheckedOut(bookingId: string): Promise<void> {
  */
 export async function onBookingExtended(bookingId: string): Promise<void> {
   try {
-    const businessDate = await getBusinessDate();
+    const businessDate = await getBookingBusinessDate(bookingId);
     const correlation_id = newCorrelationId();
 
     // Only in-house stays qualify for continue-service. Pending / Confirmed
@@ -193,7 +203,7 @@ export async function onBookingExtended(bookingId: string): Promise<void> {
  */
 export async function onBookingCheckoutShortened(bookingId: string): Promise<void> {
   try {
-    const businessDate = await getBusinessDate();
+    const businessDate = await getBookingBusinessDate(bookingId);
     const correlation_id = newCorrelationId();
 
     const { data: b } = await supabase
@@ -276,7 +286,7 @@ export async function onBookingCheckoutShortened(bookingId: string): Promise<voi
  */
 export async function onBookingCheckedIn(bookingId: string): Promise<void> {
   try {
-    const businessDate = await getBusinessDate();
+    const businessDate = await getBookingBusinessDate(bookingId);
     const correlation_id = newCorrelationId();
 
     const { data: b } = await supabase
@@ -375,7 +385,7 @@ export async function onBookingRoomMoved(
 ): Promise<void> {
   if (!previousRoomId) return;
   try {
-    const businessDate = await getBusinessDate();
+    const businessDate = await getBookingBusinessDate(bookingId);
     const correlation_id = newCorrelationId();
 
     // Supersede any open continue-service task on the vacated room for today.
@@ -438,7 +448,7 @@ export async function onBookingItemCheckedOut(
 ): Promise<void> {
   if (!roomId) return;
   try {
-    const businessDate = await getBusinessDate();
+    const businessDate = await getBookingBusinessDate(bookingId);
     const correlation_id = newCorrelationId();
 
     await supabase.from("housekeeping_tasks" as any)

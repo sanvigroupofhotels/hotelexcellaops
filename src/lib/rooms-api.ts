@@ -63,8 +63,9 @@ export async function deleteRoom(id: string) {
 }
 
 export async function listMaintenance(client: Db = supabase, propertyId?: string) {
-  let q = propertyId
-    ? client.from("room_maintenance" as any).select("*, rooms!inner(property_id)").eq("rooms.property_id", propertyId)
+  const scoped = scopedPropertyFilter(propertyId);
+  let q = scoped
+    ? client.from("room_maintenance" as any).select("*, rooms!inner(property_id)").eq("rooms.property_id", scoped)
     : client.from("room_maintenance" as any).select("*");
   const { data, error } = await q.order("start_date", { ascending: false });
   if (error) throw error;

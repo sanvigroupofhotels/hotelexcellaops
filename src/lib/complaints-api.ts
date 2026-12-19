@@ -247,12 +247,13 @@ export async function listComplaintActivities(complaintId: string) {
  */
 export async function findActiveBookingForRoom(roomNumber: string, propertyId?: string) {
   if (!roomNumber?.trim()) return null;
+  const scopedProp = propertyId && propertyId !== "all" ? propertyId : undefined;
   const today = toLocalYMD();
   let q = supabase.from("bookings" as any)
     .select("id,booking_reference,guest_name,phone,customer_id,room_details,check_in,check_out,status")
     .lte("check_in", today).gte("check_out", today)
     .not("status", "in", "(Cancelled,Stay Completed)");
-  if (propertyId) q = q.eq("property_id", propertyId);
+  if (scopedProp) q = q.eq("property_id", scopedProp);
   const { data, error } = await q.order("check_in", { ascending: false }).limit(20);
   if (error) return null;
   const rx = new RegExp(`(^|[^0-9])${roomNumber.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^0-9]|$)`, "i");

@@ -49,7 +49,8 @@ export interface AvailableRoomRow {
  * Two stays overlap when: a.check_in < b.check_out AND b.check_in < a.check_out.
  */
 export async function listAvailableRoomsForStay(input: AvailableRoomsInput): Promise<AvailableRoomRow[]> {
-  const { check_in, check_out, exclude_booking_id, room_type, property_id } = input;
+  const { check_in, check_out, exclude_booking_id, room_type, property_id: rawPropertyId } = input;
+  const property_id = rawPropertyId && rawPropertyId !== "all" ? rawPropertyId : undefined;
   if (!check_in || !check_out || check_in > check_out) return [];
 
   let roomsQ = supabase

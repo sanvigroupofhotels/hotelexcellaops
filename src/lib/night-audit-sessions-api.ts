@@ -259,7 +259,7 @@ export async function closeSession(opts: {
   void (async () => {
     try {
       const { generateContinueServiceTasks } = await import("@/lib/hk-generator");
-      await generateContinueServiceTasks(next);
+      await generateContinueServiceTasks(next, resolvedPropertyId);
     } catch { /* logged inside the generator on partial failure */ }
   })();
 

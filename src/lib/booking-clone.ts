@@ -52,6 +52,7 @@ export interface BookingClonePrefill {
   totalOverride: number | null;
   taxesIncluded: boolean;
   sourceReference: string;
+  propertyId: string | null;
 }
 
 /** Operational rooms that must not be carried into a clone. */
@@ -113,6 +114,7 @@ export async function buildBookingClonePrefill(bookingId: string): Promise<Booki
     totalOverride: b.total_override != null ? Number(b.total_override) : null,
     taxesIncluded: b.taxes_included ?? true,
     sourceReference: b.booking_reference,
+    propertyId: (b as any).property_id ?? null,
   };
 }
 

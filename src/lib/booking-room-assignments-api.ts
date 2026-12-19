@@ -64,13 +64,14 @@ export async function addAssignment(
 
   let start_date = opts?.start_date;
   let end_date = opts?.end_date;
+  const { data: b, error: bErr } = await supabase
+    .from("bookings" as any)
+    .select("check_in,check_out,property_id")
+    .eq("id", booking_id)
+    .single();
+  if (bErr) throw bErr;
+  const bookingPropertyId = ((b as any)?.property_id as string | undefined) || undefined;
   if (!start_date || !end_date) {
-    const { data: b, error: bErr } = await supabase
-      .from("bookings" as any)
-      .select("check_in,check_out")
-      .eq("id", booking_id)
-      .single();
-    if (bErr) throw bErr;
     const ci = (b as any).check_in as string;
     const co = (b as any).check_out as string;
     // Day-use: give the segment at least one day so it's visible / occupies.
@@ -93,7 +94,7 @@ export async function addAssignment(
     .eq("room_id", room_id);
   let earliest = start_date;
   try {
-    const bd = await getBusinessDate();
+    const bd = await getBusinessDate(undefined, bookingPropertyId);
     if (bd && bd > earliest) earliest = bd;
   } catch { /* fall through */ }
   for (const s of (priorSegs ?? []) as any[]) {
@@ -309,7 +310,10 @@ export async function splitAssignment(
   if (prevRoomId && prevRoomId !== new_room_id) {
     try {
       let businessDate: string | null = null;
-      try { businessDate = await getBusinessDate(); } catch { businessDate = null; }
+      try {
+        const { data: bProp } = await supabase.from("bookings" as any).select("property_id").eq("id", booking_id).maybeSingle();
+        businessDate = await getBusinessDate(undefined, ((bProp as any)?.property_id as string | undefined) || undefined);
+      } catch { businessDate = null; }
       const started = !prevStart || !businessDate || prevStart <= businessDate;
       if (started) await onBookingRoomMoved(booking_id, prevRoomId);
     } catch { /* non-blocking */ }
@@ -317,10 +321,23 @@ export async function splitAssignment(
 }
 
 /** Keep legacy `bookings.room_id` pointed at the segment covering today. */
-async function syncLegacyBookingRoom(booking_id: string) {
+async function syncLegacyBookingRoom(booking_id: string, propertyId?: string) {
   const list = await listAssignments(booking_id);
-  const today = new Date().toISOString().slice(0, 10);
-  const active = list.find((a) => a.start_date <= today && today < a.end_date) ?? list[0];
+  let today: string;
+  try {
+    let pid = propertyId;
+    if (!pid) {
+      const { data: b } = await supabase.from("bookings" as any).select("property_id").eq("id", booking_id).maybeSingle();
+      pid = ((b as any)?.property_id as string | undefined) || undefined;
+    }
+    today = await getBusinessDate(undefined, pid);
+  } catch {
+    const tzFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
+    today = tzFmt.format(new Date());
+  }
+  const active = list.find((a) => !a.ended_reason && a.start_date <= today && today < a.end_date)
+    ?? list.find((a) => !a.ended_reason)
+    ?? list[0];
   await supabase.from("bookings" as any)
     .update({ room_id: active?.room_id ?? null } as any)
     .eq("id", booking_id);
@@ -467,8 +484,11 @@ export async function rebalanceBookingItemTypes(
   desiredMix: Record<string, number>,
   existingItems: BookingItemRow[],
 ) {
-  if (existingItems.length === 0) return;
-  const slots = existingItems
+  const eligible = existingItems.filter(
+    (it) => !["Removed", "Cancelled", "Checked-Out"].includes(String(it.item_status ?? "")),
+  );
+  if (eligible.length === 0) return;
+  const slots = eligible
     .slice()
     .sort((a, b) => a.position - b.position)
     .flatMap((it) => {

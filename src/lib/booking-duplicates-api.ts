@@ -10,6 +10,7 @@ export interface DuplicateCheckInput {
   checkIn: string;
   checkOut: string;
   excludeBookingId?: string | null;
+  propertyId?: string | null;
 }
 
 export interface DuplicateBookingMatch {
@@ -55,6 +56,7 @@ export async function checkBookingDuplicates(input: DuplicateCheckInput): Promis
     .gte("check_out", input.checkIn)
     .limit(10);
   if (input.excludeBookingId) q = q.neq("id", input.excludeBookingId);
+  if (input.propertyId && input.propertyId !== "all") q = q.eq("property_id", input.propertyId);
   const { data, error } = await q;
   if (error) throw error;
   return ((data ?? []) as any[])

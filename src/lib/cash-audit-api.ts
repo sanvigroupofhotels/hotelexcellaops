@@ -30,7 +30,8 @@ export interface CashAuditActivity {
 }
 
 export async function listCashAuditCloses(propertyIdOrContext?: string | unknown): Promise<CashAuditClose[]> {
-  const propertyId = typeof propertyIdOrContext === "string" ? propertyIdOrContext : undefined;
+  const raw = typeof propertyIdOrContext === "string" ? propertyIdOrContext.trim() : undefined;
+  const propertyId = raw && raw !== "all" ? raw : undefined;
   let q = supabase
     .from("cash_audit_closes" as any)
     .select("*");
@@ -41,7 +42,8 @@ export async function listCashAuditCloses(propertyIdOrContext?: string | unknown
 }
 
 export async function getActiveAuditClose(propertyIdOrContext?: string | unknown): Promise<CashAuditClose | null> {
-  const propertyId = typeof propertyIdOrContext === "string" ? propertyIdOrContext : undefined;
+  const raw = typeof propertyIdOrContext === "string" ? propertyIdOrContext.trim() : undefined;
+  const propertyId = raw && raw !== "all" ? raw : undefined;
   let q = supabase
     .from("cash_audit_closes" as any)
     .select("*")

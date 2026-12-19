@@ -103,6 +103,7 @@ import { getDocumentsRetention } from "@/lib/app-settings-api";
 import { toast } from "sonner";
 import { useOpsTimeLabels } from "@/lib/check-times";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
+import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { PhoneField } from "@/components/phone-field";
 import { assertBookingCancellationAllowed, BOOKING_CANCELLATION_DENIED } from "@/lib/booking-cancellation-access";
 import { Button } from "@/components/ui/button";
@@ -156,9 +157,10 @@ function BookingDetail() {
     queryFn: () => listRooms(true, b?.property_id),
     enabled: !!b && !propertyMismatch,
   });
+  const businessDatePropId = (b?.property_id as string | undefined) || (activePropertyId !== "all" ? activePropertyId : undefined);
   const { data: businessDate } = useQuery({
-    queryKey: ["business-date"],
-    queryFn: async () => (await import("@/lib/night-audit-api")).getBusinessDate(),
+    queryKey: ["business-date", businessDatePropId ?? "default"],
+    queryFn: async () => (await import("@/lib/night-audit-api")).getBusinessDate(undefined, businessDatePropId),
     staleTime: 30_000,
   });
 
@@ -612,9 +614,12 @@ function BookingDetail() {
   const overpaid = (b.status === "Cancelled" || b.status === "No-Show") ? 0 : Math.max(0, advance - payable);
   const isCheckedOut = b.status === "Checked-Out";
   const operationalStart = b.status === "Checked-In" && businessDate && businessDate > b.check_in ? businessDate : b.check_in;
-  const activeAssignments = assignments.filter(
-    (a) => a.ended_reason !== "booking_deleted" && a.start_date < b.check_out && operationalStart < a.end_date,
-  );
+  const isDayUse = b.check_in === b.check_out;
+  const activeAssignments = assignments.filter((a) => {
+    if (a.ended_reason) return false;
+    if (isDayUse) return a.start_date === b.check_in;
+    return a.start_date < b.check_out && operationalStart < a.end_date;
+  });
 
   const sendWa = (template: WhatsAppTemplate) => {
     if (!b.phone) { toast.error("Customer has no phone number"); return; }
@@ -1627,7 +1632,7 @@ function RoomManagementGrid({
   const runBulk = async (action: "assign" | "move" | "checkin" | "checkout") => {
     if (selectedItems.length === 0) return;
     if (action === "checkout") {
-      const early = (items as any[]).filter((it) => selectedItems.includes(it.id) && nightsRemaining(it.check_out ?? booking.check_out, businessDate) > 0);
+      const early = (items as any[]).filter((it) => selected[it.id] && nightsRemaining(it.check_out ?? booking.check_out, businessDate) > 0);
       if (early.length > 0 && !confirmEarlyCheckout(`${early.length} selected room(s)`, early[0].check_out ?? booking.check_out, businessDate)) return;
     }
     setBulkBusy(true);
@@ -2105,6 +2110,8 @@ function AddRoomDialog({
     occupantPhone?: string | null;
   }) => void;
 }) {
+  const propertyRoomTypes = usePropertyRoomTypes(booking?.property_id);
+  const defaultRoomType = propertyRoomTypes[0]?.name ?? "";
   const defaultDate = (() => {
     const bd = businessDate ?? toLocalYMD();
     // Clamp between check_in and (check_out - 1 day).
@@ -2112,23 +2119,22 @@ function AddRoomDialog({
     if (bd >= booking.check_out) return booking.check_in;
     return bd;
   })();
-  const [roomType, setRoomType] = useState<string>("Oak Room");
+  const [roomType, setRoomType] = useState<string>(defaultRoomType);
   const [effectiveDate, setEffectiveDate] = useState<string>(defaultDate);
   const [checkOutDate, setCheckOutDate] = useState<string>(booking.check_out);
   const [rate, setRate] = useState<string>("");
   const [occupantName, setOccupantName] = useState("");
   const [occupantPhone, setOccupantPhone] = useState("");
-  const seededRef = useRef<boolean>(false);
-  if (open && !seededRef.current) {
-    seededRef.current = true;
-    setRoomType("Oak Room");
+  useEffect(() => {
+    if (!open) return;
+    setRoomType(propertyRoomTypes[0]?.name ?? "");
     setEffectiveDate(defaultDate);
     setCheckOutDate(booking.check_out);
     setRate("");
     setOccupantName("");
     setOccupantPhone("");
-  }
-  if (!open && seededRef.current) seededRef.current = false;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, booking.id]);
 
   // Preview only — the authoritative figure is computed by the shared pricing
   // engine (computeBookingItemSubtotal) inside addBookingItemDuringStay.
@@ -2169,11 +2175,16 @@ function AddRoomDialog({
         <div className="space-y-3 py-2">
           <label className="block">
             <span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Room Type</span>
-            <input
-              value={roomType} onChange={(e) => setRoomType(e.target.value)}
-              placeholder="Oak Room"
+            <select
+              value={roomType}
+              onChange={(e) => setRoomType(e.target.value)}
               className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
-            />
+            >
+              {propertyRoomTypes.length === 0 && <option value="">No room types configured</option>}
+              {propertyRoomTypes.map((rt) => (
+                <option key={rt.name} value={rt.name}>{rt.name}</option>
+              ))}
+            </select>
           </label>
           <div className="grid grid-cols-2 gap-3">
             <label className="block">

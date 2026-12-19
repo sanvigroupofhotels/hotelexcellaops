@@ -516,7 +516,7 @@ export async function updateBookingStay(input: UpdateBookingStayInput): Promise<
       p_after: after as any,
       p_metadata: null,
       p_source: source,
-      p_property_id: null,
+      p_property_id: (current as any).property_id ?? null,
       p_correlation_id: input.correlation_id ?? null,
     } as any);
   } catch {

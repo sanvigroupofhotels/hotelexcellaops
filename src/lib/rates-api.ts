@@ -19,7 +19,8 @@ export interface RateOverrideRow {
 }
 
 export async function listRoomRates(propertyIdOrContext?: unknown): Promise<RoomRateRow[]> {
-  const propertyId = typeof propertyIdOrContext === "string" ? propertyIdOrContext : "hotel-excella";
+  const raw = typeof propertyIdOrContext === "string" ? propertyIdOrContext.trim() : "hotel-excella";
+  const propertyId = !raw || raw === "all" ? "hotel-excella" : raw;
   const { data, error } = await supabase.from("room_rates").select("*").eq("property_id", propertyId).order("room_type");
   if (error) throw error;
   return (data ?? []) as unknown as RoomRateRow[];
@@ -32,9 +33,10 @@ export async function upsertRoomRate(input: {
   weekend_rate: number | null;
 }, propertyId = "hotel-excella") {
   const { data: { user } } = await supabase.auth.getUser();
+  const pid = propertyId && propertyId !== "all" ? propertyId : "hotel-excella";
   const { error } = await supabase
     .from("room_rates" as any)
-    .upsert({ ...input, property_id: propertyId, updated_by: user?.id } as any, { onConflict: "property_id,room_type" });
+    .upsert({ ...input, property_id: pid, updated_by: user?.id } as any, { onConflict: "property_id,room_type" });
   if (error) throw error;
 }
 

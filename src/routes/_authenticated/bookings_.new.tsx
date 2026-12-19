@@ -419,6 +419,7 @@ function NewBooking() {
       const roomDetails = summarizeActiveBookingRoomDetails(allLines as any[]) ?? `${stay.room_type} × ${stay.rooms}`;
       const depositAmt = Math.max(0, Number(securityDepositAmount) || 0);
       const booking: Omit<BookingInput, "customer_id"> = {
+        property_id: clonePrefill?.propertyId ?? (quote as any)?.property_id ?? undefined,
         source_quote_id: fromQuoteId ?? null,
         guest_name: stay.guest_name, phone: stay.phone, email: stay.email,
         check_in: masterDates.check_in, check_out: masterDates.check_out,

@@ -128,7 +128,9 @@ function EditBooking() {
 
   useEffect(() => {
     if (!b || existingItems.length === 0 || loaded) return;
-    const items = existingItems.map(rowToLineItem);
+    const activeRows = existingItems.filter((it) => it.item_status !== "Removed" && it.item_status !== "Cancelled");
+    if (activeRows.length === 0) return;
+    const items = activeRows.map(rowToLineItem);
     setStay((s) => ({ ...s, ...lineItemToPrimary(items[0]) } as SharedStayValue));
     setExtras(items.slice(1));
     // Preserve the rate that was already agreed with the guest. Newly added
@@ -151,7 +153,7 @@ function EditBooking() {
     setTotalOverride((cur) => (cur === next ? cur : next));
   }, [loaded, originalOverride, originalNights, stay.check_in, stay.check_out]);
 
-  const resolvedRate = useResolvedRate(stay.room_type, stay.check_in, stay.check_out, stay.breakfast_included);
+  const resolvedRate = useResolvedRate(stay.room_type, stay.check_in, stay.check_out, stay.breakfast_included, b?.property_id);
   // If the booking already had an overridden rate, keep using it; otherwise fall
   // back to the standard rates engine. Switching room type clears the override.
   const effectivePrimaryRate =
