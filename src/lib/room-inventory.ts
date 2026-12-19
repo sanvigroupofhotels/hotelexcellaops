@@ -91,7 +91,8 @@ export async function getRoomTypeAvailability(
   input: RoomTypeAvailabilityInput,
   client: Db = supabase,
 ): Promise<RoomTypeAvailability> {
-  const { check_in, check_out, exclude_booking_id, property_id } = input;
+  const { check_in, check_out, exclude_booking_id, property_id: rawPropertyId } = input;
+  const property_id = rawPropertyId && rawPropertyId !== "all" ? rawPropertyId : undefined;
   if (!check_in || !check_out || check_in > check_out) return { byType: {} };
   const demandEnd = check_in === check_out ? addLocalDay(check_in) : check_out;
 
@@ -116,7 +117,7 @@ export async function getRoomTypeAvailability(
       itemsQ,
       // Maintenance blocks come from the shared occupancy source — one
       // implementation for every availability granularity.
-      listMaintenanceBlocks({ check_in, check_out }, client),
+      listMaintenanceBlocks({ check_in, check_out, property_id }, client),
     ]);
   if (rErr) throw rErr;
   if (iErr) throw iErr;

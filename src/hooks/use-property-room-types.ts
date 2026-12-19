@@ -11,9 +11,10 @@ export function mapRoomRatesToCategories(
   return rates.map((r) => ({ name: r.room_type, rate: Number(r.default_rate) || 0 }));
 }
 
-/** Room categories sellable at the active hotel, fetched dynamically from `room_rates`. */
-export function usePropertyRoomTypes(): { name: string; rate: number }[] {
-  const propertyId = useActivePropertyId();
+/** Room categories sellable at the active (or specified) hotel, fetched dynamically from `room_rates`. */
+export function usePropertyRoomTypes(propertyIdOverride?: string | null): { name: string; rate: number }[] {
+  const activePropertyId = useActivePropertyId();
+  const propertyId = propertyIdOverride || activePropertyId;
   const { data: rates } = useQuery({
     queryKey: ["room-rates", propertyId],
     queryFn: () => listRoomRates(propertyId),

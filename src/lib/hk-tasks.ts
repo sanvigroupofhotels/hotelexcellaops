@@ -17,6 +17,7 @@
  * Design refs: §4 helpers, §4.2 fanout, §7 edge cases.
  */
 import { db, type Db } from "@/lib/db";
+import { scopedPropertyFilter } from "@/context/property-context";
 import { logActivity, newCorrelationId } from "@/lib/activity-log";
 import { recordMovement } from "@/lib/inventory-movements";
 import { setRoomHousekeepingStatus, type HousekeepingStatus } from "@/lib/hk-status";
@@ -80,11 +81,12 @@ export async function listTasksForDate(
   client: Db = db(),
   propertyId?: string,
 ): Promise<HkTaskRow[]> {
-  let q = propertyId
+  const scoped = scopedPropertyFilter(propertyId);
+  let q = scoped
     ? client
         .from("housekeeping_tasks" as any)
         .select("*, rooms!inner(property_id)")
-        .eq("rooms.property_id", propertyId)
+        .eq("rooms.property_id", scoped)
     : client.from("housekeeping_tasks" as any).select("*");
   const { data, error } = await q
     .eq("business_date", businessDate)

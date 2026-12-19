@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { AdminOnly } from "@/components/admin-only";
 import { listRooms, createRoom, updateRoom, deleteRoom, type RoomRow } from "@/lib/rooms-api";
-import { useActivePropertyId, useProperty } from "@/context/property-context";
+import { resolveConcretePropertyId, useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { getGuestPortalUrl, getPropertyDisplayName } from "@/lib/property-domain";
 import { Loader2, Plus, Trash2, Pencil, Save, X, QrCode, Copy, RefreshCw, Printer } from "lucide-react";
@@ -46,7 +46,7 @@ function RoomsPage() {
 
   const create = useMutation({
     mutationFn: (v: { room_number: string; floor: number; room_type: string; active: boolean }) =>
-      createRoom({ ...v, property_id: propertyId }),
+      createRoom({ ...v, property_id: resolveConcretePropertyId(propertyId) }),
     onSuccess: () => { refresh(); setAdding(false); toast.success("Room added"); },
     onError: (e: any) => toast.error(e.message),
   });
@@ -308,7 +308,7 @@ function RoomQrGuideDialog({
   onSave: (notes: RoomGuideNotes) => void;
 }) {
   const [notes, setNotes] = useState<RoomGuideNotes>(() => parseRoomGuideNotes((room as any).guide_notes));
-  const portalBase = getGuestPortalUrl(propertyId, "").replace(/\/portal\/?$/, "");
+  const portalBase = getGuestPortalUrl(room.property_id || resolveConcretePropertyId(propertyId), "").replace(/\/portal\/?$/, "");
   const qrToken = (room as any).service_qr_token as string | undefined;
   const qrUrl = qrToken
     ? `${portalBase}/portal?roomToken=${encodeURIComponent(qrToken)}`

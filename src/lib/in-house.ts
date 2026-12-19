@@ -21,6 +21,7 @@ import type { Db } from "@/lib/db";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { toLocalYMD } from "@/lib/utils";
+import { scopedPropertyFilter } from "@/context/property-context";
 
 export type InHouseItem = {
   bookingId: string;
@@ -38,13 +39,14 @@ const IN_HOUSE_BOOKING_STATUSES = new Set(["Checked-In"]);
 
 export async function listInHouseItems(propertyId?: string, client: Db = supabase): Promise<InHouseItem[]> {
   const today = toLocalYMD();
+  const scopedProp = scopedPropertyFilter(propertyId);
 
   let bookingsQuery = client
     .from("bookings")
     .select("id, guest_name, phone, status, check_in, check_out, amount, advance_paid, customer_id")
     .is("deleted_at", null)
     .in("status", ["Checked-In"] as const);
-  if (propertyId) bookingsQuery = bookingsQuery.eq("property_id", propertyId);
+  if (scopedProp) bookingsQuery = bookingsQuery.eq("property_id", scopedProp);
   const { data: bookings, error: bErr } = await bookingsQuery;
   if (bErr) throw bErr;
   const bookingIds = (bookings ?? []).map((b: any) => b.id);
@@ -65,7 +67,7 @@ export async function listInHouseItems(propertyId?: string, client: Db = supabas
   let roomsQuery = client
     .from("rooms")
     .select("id, room_number, room_type");
-  if (propertyId) roomsQuery = roomsQuery.eq("property_id", propertyId);
+  if (scopedProp) roomsQuery = roomsQuery.eq("property_id", scopedProp);
   const { data: rooms, error: rErr } = await roomsQuery;
   if (rErr) throw rErr;
   const roomById = new Map<string, any>();

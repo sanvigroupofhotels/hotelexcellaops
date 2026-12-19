@@ -118,14 +118,14 @@ export function BulkCheckInDialog({
   });
 
   const { data: blocks = [] } = useQuery({
-    queryKey: ["blocks", "active"],
-    queryFn: listActiveBlocks,
-    enabled: open,
+    queryKey: ["blocks", "active", bookingPropertyId ?? "all"],
+    queryFn: () => listActiveBlocks(bookingPropertyId),
+    enabled: open && !!bookingPropertyId,
   });
 
   const { data: businessDate } = useQuery({
-    queryKey: ["business-date"],
-    queryFn: async () => (await import("@/lib/night-audit-api")).getBusinessDate(),
+    queryKey: ["business-date", bookingPropertyId ?? "default"],
+    queryFn: async () => (await import("@/lib/night-audit-api")).getBusinessDate(undefined, bookingPropertyId),
     enabled: open,
     staleTime: 30_000,
   });

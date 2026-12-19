@@ -14,7 +14,10 @@ import { ensureContinueServiceTask } from "@/lib/hk-tasks";
 import { setRoomHousekeepingStatus } from "@/lib/hk-status";
 import { logActivity, newCorrelationId } from "@/lib/activity-log";
 
-export async function generateContinueServiceTasks(businessDate: string): Promise<{
+export async function generateContinueServiceTasks(
+  businessDate: string,
+  propertyId?: string,
+): Promise<{
   created: number;
   skippedForException: number;
 }> {
@@ -28,12 +31,16 @@ export async function generateContinueServiceTasks(businessDate: string): Promis
   //    UAT-047: room occupancy comes from `booking_room_assignments` segments
   //    (start_date ≤ businessDate < end_date), NEVER from the legacy
   //    `bookings.room_id` column.
-  const { data: stays } = await db()
+  let staysQ = db()
     .from("bookings" as any)
     .select("id, check_in, check_out, status")
     .lt("check_in", businessDate)
     .gt("check_out", businessDate)
     .eq("status", "Checked-In");
+  if (propertyId && propertyId !== "all") {
+    staysQ = staysQ.eq("property_id", propertyId);
+  }
+  const { data: stays } = await staysQ;
   const bookingIds = ((stays ?? []) as any[]).map((b) => b.id as string);
   if (bookingIds.length === 0) return { created: 0, skippedForException: 0 };
 

@@ -14,10 +14,12 @@ export interface BlockRow {
   created_at: string;
 }
 
-export async function listActiveBlocks(): Promise<BlockRow[]> {
-  const { data, error } = await supabase
-    .from("room_maintenance" as any)
-    .select("*")
+export async function listActiveBlocks(propertyId?: string): Promise<BlockRow[]> {
+  const scoped = propertyId && propertyId !== "all" ? propertyId : undefined;
+  let q = scoped
+    ? supabase.from("room_maintenance" as any).select("*, rooms!inner(property_id)").eq("rooms.property_id", scoped)
+    : supabase.from("room_maintenance" as any).select("*");
+  const { data, error } = await q
     .eq("active", true)
     .order("start_date", { ascending: false });
   if (error) throw error;

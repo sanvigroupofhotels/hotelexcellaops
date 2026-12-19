@@ -181,7 +181,8 @@ export async function searchBookings(
     .select("id,property_id,booking_reference,guest_name,phone,email,check_in,check_out,status,customer_id")
     .is("deleted_at", null)
     .in("id", Array.from(ids));
-  if (opts.propertyId) rowsQ = rowsQ.eq("property_id", opts.propertyId);
+  const scopedProp = opts.propertyId && opts.propertyId !== "all" ? opts.propertyId : undefined;
+  if (scopedProp) rowsQ = rowsQ.eq("property_id", scopedProp);
   const { data: rows } = await rowsQ
     .order("check_in", { ascending: false })
     .limit(limit * 3);

@@ -99,6 +99,7 @@ export function isEligibleForPermanentPurge(
 }
 
 export interface BookingInput {
+  property_id?: string | null;
   expected_arrival_at?: string | null;
   expected_departure_at?: string | null;
   customer_id?: string | null;

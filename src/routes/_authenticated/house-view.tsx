@@ -216,10 +216,10 @@ function HouseView() {
   // Business date is the source of truth for "today" in operations.
   // Fall back to system date until the query resolves so the grid still renders.
   const { data: businessDate } = useQuery({
-    queryKey: ["business-date"],
+    queryKey: ["business-date", activePropertyId],
     queryFn: async () => {
       const { getBusinessDate } = await import("@/lib/night-audit-api");
-      return getBusinessDate();
+      return getBusinessDate(undefined, activePropertyId);
     },
     staleTime: 60_000,
   });

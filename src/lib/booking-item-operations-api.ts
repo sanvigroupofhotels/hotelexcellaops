@@ -56,12 +56,21 @@ async function logItemActivity(input: {
 async function getItem(itemId: string) {
   const { data, error } = await supabase
     .from("booking_items" as any)
-    .select("id, booking_id, assigned_room_id, item_status, check_in, check_out")
+    .select("id, booking_id, assigned_room_id, item_status, check_in, check_out, bookings(property_id)")
     .eq("id", itemId)
     .maybeSingle();
   if (error) throw error;
   if (!data) throw new Error("Room item not found");
   return data as any;
+}
+
+async function getBookingPropertyId(bookingId: string): Promise<string | undefined> {
+  const { data } = await supabase
+    .from("bookings" as any)
+    .select("property_id")
+    .eq("id", bookingId)
+    .maybeSingle();
+  return ((data as any)?.property_id as string | undefined) || undefined;
 }
 
 async function getAssignment(assignmentId: string) {
@@ -90,8 +99,8 @@ async function getAssignment(assignmentId: string) {
  * the GiST exclusion constraint, the conflict trigger, or a same-day re-sale
  * of the room.
  */
-async function closeAssignmentSegment(assignment: any, reason: string) {
-  const businessDate = await getBusinessDate();
+async function closeAssignmentSegment(assignment: any, reason: string, businessDateOverride?: string) {
+  const businessDate = businessDateOverride ?? (await getBusinessDate(undefined, await getBookingPropertyId(assignment.booking_id)));
   const effectiveDate = businessDate > assignment.start_date ? businessDate : assignment.start_date;
   const { error } = await supabase
     .from("booking_room_assignments" as any)
@@ -176,7 +185,8 @@ export async function checkOutBookingItem(itemId: string, opts: { allowOverride?
   const { assertCheckoutAllowed } = await import("@/lib/checkout-validation");
   await assertCheckoutAllowed(item.booking_id, opts);
   const previous = item.item_status ?? "Confirmed";
-  const businessDate = await getBusinessDate();
+  const propertyId = (item.bookings?.property_id as string | undefined) ?? (await getBookingPropertyId(item.booking_id));
+  const businessDate = await getBusinessDate(undefined, propertyId);
   const occupancyDate = dayUseCheckoutDate(item.check_in, item.check_out, businessDate);
   const { data: activeAssignment, error: activeErr } = await supabase
     .from("booking_room_assignments" as any)
@@ -195,7 +205,7 @@ export async function checkOutBookingItem(itemId: string, opts: { allowOverride?
     .update({ assigned_room_id: null, item_status: "Checked-Out", checked_out_at: new Date().toISOString() } as any)
     .eq("id", itemId);
   if (error) throw error;
-  if (activeAssignment) await closeAssignmentSegment(activeAssignment, "item_check_out");
+  if (activeAssignment) await closeAssignmentSegment(activeAssignment, "item_check_out", businessDate);
   try {
     const { onBookingItemCheckedOut } = await import("@/lib/hk-checkout-hook");
     await onBookingItemCheckedOut(item.booking_id, itemId, item.assigned_room_id);
@@ -228,7 +238,8 @@ export async function checkOutBookingItem(itemId: string, opts: { allowOverride?
  * rewritten: only the open tail is trimmed and stamped with `ended_reason`.
  */
 export async function closeOpenSegmentsForBooking(bookingId: string, reason = "booking_check_out") {
-  const businessDate = await getBusinessDate();
+  const propertyId = await getBookingPropertyId(bookingId);
+  const businessDate = await getBusinessDate(undefined, propertyId);
   const { data, error } = await supabase
     .from("booking_room_assignments" as any)
     .select("id, booking_id, room_id, item_id, start_date, end_date")
@@ -236,7 +247,7 @@ export async function closeOpenSegmentsForBooking(bookingId: string, reason = "b
     .gt("end_date", businessDate);
   if (error) throw error;
   for (const seg of ((data ?? []) as any[])) {
-    await closeAssignmentSegment(seg, reason);
+    await closeAssignmentSegment(seg, reason, businessDate);
   }
 }
 
@@ -367,23 +378,21 @@ export async function revertItemCheckOut(itemId: string) {
 
 export async function removeRoomFromBookingItem(input: { itemId: string; assignmentId: string }) {
   const item = await getItem(input.itemId);
+  if (item.item_status === "Checked-In" || item.item_status === "Checked-Out") {
+    throw new Error("Cannot unassign a room from a checked-in or checked-out stay. Use Room Move or Check-Out instead.");
+  }
   const assignment = await getAssignment(input.assignmentId);
-  const businessDate = await getBusinessDate();
-  const started = assignment.start_date < businessDate || item.item_status === "Checked-In";
+  const propertyId = (item.bookings?.property_id as string | undefined) ?? (await getBookingPropertyId(item.booking_id));
+  const businessDate = await getBusinessDate(undefined, propertyId);
+  const started = assignment.start_date < businessDate;
   if (started) {
-    await closeAssignmentSegment(assignment, "room_removed");
-    try {
-      const { onBookingItemCheckedOut } = await import("@/lib/hk-checkout-hook");
-      await onBookingItemCheckedOut(item.booking_id, input.itemId, assignment.room_id);
-    } catch {
-      /* non-blocking housekeeping fanout */
-    }
+    await closeAssignmentSegment(assignment, "room_removed", businessDate);
   } else {
     await removeAssignment(item.booking_id, input.assignmentId);
   }
   const { error } = await supabase
     .from("booking_items" as any)
-    .update({ assigned_room_id: null, item_status: "Confirmed", checked_in_at: null, checked_out_at: null } as any)
+    .update({ assigned_room_id: null } as any)
     .eq("id", input.itemId);
   if (error) throw error;
   await logItemActivity({
@@ -525,7 +534,8 @@ export async function moveBookingItemRoom(input: {
     const { data: isManager } = await supabase.rpc("can_cancel_bookings" as any);
     if (isManager !== true) throw new Error("Cannot change the room of a checked-out stay. Please contact an Admin.");
   }
-  const businessDate = await getBusinessDate();
+  const propertyId = (item.bookings?.property_id as string | undefined) ?? (await getBookingPropertyId(item.booking_id));
+  const businessDate = await getBusinessDate(undefined, propertyId);
 
   // Locate the segment currently linked to this item on/after today. Prefer
   // the segment that covers the business date; fall back to the earliest
@@ -714,20 +724,23 @@ export async function removeBookingItem(input: { itemId: string; reason?: string
   }
 
 
-  const businessDate = await getBusinessDate();
+  const propertyId = (item.bookings?.property_id as string | undefined) ?? (await getBookingPropertyId(item.booking_id));
+  const businessDate = await getBusinessDate(undefined, propertyId);
 
-  // Close any active segment for this item on the business date.
-  const { data: activeSegs } = await supabase
+  // Close ALL open segments for this item (past, present, or future) so
+  // future physical rooms are immediately freed for re-assignment.
+  const { data: openSegs, error: openSegErr } = await supabase
     .from("booking_room_assignments" as any)
-    .select("id, room_id, start_date, end_date")
+    .select("id, booking_id, room_id, start_date, end_date")
     .eq("item_id", input.itemId)
-    .lte("start_date", businessDate)
-    .gt("end_date", businessDate);
-  const active = ((activeSegs ?? []) as any[])[0];
+    .is("ended_reason", null);
+  if (openSegErr) throw openSegErr;
   let vacatedRoomId: string | null = null;
-  if (active) {
-    await closeAssignmentSegment(active, "item_removed");
-    vacatedRoomId = active.room_id;
+  for (const seg of ((openSegs ?? []) as any[])) {
+    await closeAssignmentSegment(seg, "item_removed", businessDate);
+    if (!vacatedRoomId && seg.start_date <= businessDate && seg.end_date > businessDate) {
+      vacatedRoomId = seg.room_id;
+    }
   }
 
   const previous = item.item_status ?? "Confirmed";
