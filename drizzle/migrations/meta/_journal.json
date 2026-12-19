@@ -561,6 +561,13 @@
       "when": 1797615930131,
       "tag": "0079_restrict_copilot_audit_default_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1797639151617,
+      "tag": "0080_disable_stay_sweep_and_guard_room_splits",
+      "breakpoints": true
     }
   ]
 }

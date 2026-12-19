@@ -4,11 +4,8 @@ import { AppSidebar } from "@/components/app-sidebar";
 import { Loader2 } from "lucide-react";
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { lazyWithRetry } from "@/lib/lazy-retry";
-import { useQueryClient } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
 import { usePushNotifications } from "@/hooks/use-push-notifications";
 import { useUserRole } from "@/hooks/use-role";
-import { canAccessFrontdeskData } from "@/lib/access-policy";
 import { PropertyProvider } from "@/context/property-context";
 
 const CopilotDrawer = lazyWithRetry(() =>
@@ -73,13 +70,6 @@ export const Route = createFileRoute("/_authenticated")({
 function AuthenticatedLayout() {
   const { user, loading } = useAuth();
   const { role, isLoading: roleLoading } = useUserRole();
-  const queryClient = useQueryClient();
-  // Stay sweep runs only once signed in, so the login screen never waits on it.
-  useEffect(() => {
-    if (!user || !canAccessFrontdeskData([role]) || (window as any).__excella_swept) return;
-    (window as any).__excella_swept = true;
-    supabase.rpc("sweep_stay_completed" as any).then(() => queryClient.invalidateQueries({ queryKey: ["bookings"] }));
-  }, [user, role, queryClient]);
 
   if (loading) {
     return (
