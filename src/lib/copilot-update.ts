@@ -115,6 +115,16 @@ export async function buildUpdatePreview(bookingId: string, u: CopilotUpdate): P
     if (u.late_time <= STANDARD_CHECK_OUT) throw new Error(`Late checkout must be after ${to12h(STANDARD_CHECK_OUT)}.`);
     changes.push({ label: "Late checkout", from: "Standard", to: `${to12h(u.late_time)} (charge as per tariff)` });
   }
+  if (u.breakfast_included !== null && u.breakfast_included !== undefined) {
+    const curBreakfast = Boolean(rows[0]?.breakfast_included);
+    if (curBreakfast !== u.breakfast_included) {
+      changes.push({
+        label: "Meal Plan",
+        from: curBreakfast ? "Included (CP Plan)" : "Room Only (No Breakfast)",
+        to: u.breakfast_included ? "Included (CP Plan)" : "Room Only (No Breakfast)",
+      });
+    }
+  }
   if (!changes.length) throw new Error("I didn't find anything to change. Tell me the new rate, time or date.");
   return { bookingId, label: bookingLabel(b), guest_name: b.guest_name, phone: b.phone ?? null, changes, update: u, oldTotal: Number(b.amount ?? 0), newTotal };
 }
@@ -147,6 +157,16 @@ export async function applyCopilotUpdate(pv: CopilotUpdatePreview, qc: QueryClie
       syncEarly: !!u.early_time,
       syncLate: !!u.late_time,
     });
+  }
+  if (u.breakfast_included !== null && u.breakfast_included !== undefined) {
+    const rows = (await listBookingItems(id)).filter((r) => (r.item_status ?? "") !== "Removed");
+    for (const r of rows) {
+      const { error } = await supabase
+        .from("booking_items" as any)
+        .update({ breakfast_included: u.breakfast_included } as any)
+        .eq("id", r.id);
+      if (error) throw error;
+    }
   }
   await refreshAfterBookingMutation(qc, id);
 }

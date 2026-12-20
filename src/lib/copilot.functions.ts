@@ -22,6 +22,7 @@ export type CopilotDraftLeg = {
   early_check_in_slot?: string | null;
   late_check_out?: boolean | null;
   late_check_out_slot?: string | null;
+  breakfast_included?: boolean | null;
 };
 
 export type CopilotDraft = {
@@ -53,6 +54,8 @@ export type CopilotDraft = {
   /** Late check-out flag & slot key. */
   late_check_out?: boolean | null;
   late_check_out_slot?: string | null;
+  /** Whether complimentary / CP plan breakfast is included. */
+  breakfast_included?: boolean | null;
   /** Staggered / multi-leg itinerary rows for group or split-date bookings. */
   legs?: CopilotDraftLeg[] | null;
   /** Refundable security deposit amount (₹, 0% GST). */
@@ -174,6 +177,7 @@ export type CopilotUpdate = {
   late_time?: string | null; // HH:MM 24h expected departure
   check_in?: string | null;
   check_out?: string | null;
+  breakfast_included?: boolean | null;
 };
 
 export type CopilotDocType = "Aadhaar" | "Passport" | "Driving License" | "PAN" | "Other";
@@ -388,8 +392,8 @@ Staff speak English, Telugu, Hindi or conversational code-switching (e.g. "Room 
 Active booking in this chat: ${data.active ? data.active.label : "none"}.
 
 Decide intent:
-- "update" when staff ask to change rate/tariff, early check-in time, late checkout time, or check-in/check-out dates directly on an existing booking — e.g. "update price to 2000", "add early check-in 9am", "late checkout 3pm". Never create a new booking for these.
-  update fields: target (guest name, phone, room number or booking reference; null = active booking), rate (number per night), early_time ("HH:MM" 24h), late_time ("HH:MM" 24h), check_in, check_out (YYYY-MM-DD).
+- "update" when staff ask to change rate/tariff, early check-in time, late checkout time, meal plan (breakfast), or check-in/check-out dates directly on an existing booking — e.g. "update price to 2000", "add early check-in 9am", "late checkout 3pm", "Add breakfast to room 201", "Include breakfast for Mohan", "Remove breakfast from 204". Never create a new booking for these.
+  update fields: target (guest name, phone, room number or booking reference; null = active booking), rate (number per night), early_time ("HH:MM" 24h), late_time ("HH:MM" 24h), check_in, check_out (YYYY-MM-DD), breakfast_included (boolean or null).
 - "query" for read-only questions: vacancy ("how many rooms vacant today"), occupant ("who is in room 204"), balance ("folio balance for Ravi").
   query fields: kind ("vacancy"|"occupant"|"balance"), room_type (string or null), room (room number string or null), target (guest name/phone or null), date (YYYY-MM-DD or null).
 - "check_in": check a guest in; "check_out": check out / settle & check out; "payment": collect or record payment/advance.
@@ -433,6 +437,10 @@ Universal Extras, Pets, Times & Financial Separation (applies across ALL propert
   * Otherwise -> "none".
 - Early Check-In / Late Check-Out / Extra Bed / Extra Adults:
   * Set draft.early_check_in (boolean), draft.early_check_in_slot ("6am_8am" | "8am_10am" | "10am_12pm" | null), draft.late_check_out (boolean), draft.late_check_out_slot ("11am_2pm" | "2pm_5pm" | "after_5pm" | null), draft.extra_bed (integer), draft.extra_adults (integer).
+- Meal Plan / Breakfast extraction:
+  * Positive indicators ("with breakfast", "including breakfast", "incl breakfast", "CP plan", "breakfast included", "breakfast tho", "naashta included", "plus breakfast") -> set draft.breakfast_included = true.
+  * Negative indicators ("without breakfast", "room only", "EP plan", "no breakfast", "breakfast vaddu") -> set draft.breakfast_included = false.
+  * Default when not mentioned: false.
 - Arrival / Departure time phrases: extract HH:MM 24h strings (e.g. "1 pm or later" -> expected_arrival_time: "13:00", "9:30 am" -> "09:30"). Standard check-in is 1:00 PM (13:00); any overnight arrival before 13:00 must set early_check_in: true with the matching early_check_in_slot.
 - Room Tariff vs Security Deposit vs Advance:
   * "Room Tarriff : 2500/-" (or "Tariff 2500") -> agreed_rate: 2500 (pure room rate; extras add on top automatically).
@@ -465,11 +473,11 @@ Speech & Voice Input Resilience:
 - Seamlessly auto-adjust and extract the intended guest name, phone number, check-in/out dates, room category, and pricing. Never complain about stutters or voice transcription repetitions.
 
 Always reply in the same language the staff used (Telugu script for Telugu, Devanagari for Hindi).
-Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}"), rooms (1), pet_size ("none"), extra_adults (0), extra_bed (0), early_check_in (false), late_check_out (false), security_deposit (0), advance_paid (0), gst_included (true).
+Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}"), rooms (1), pet_size ("none"), extra_adults (0), extra_bed (0), early_check_in (false), late_check_out (false), breakfast_included (false), security_deposit (0), advance_paid (0), gst_included (true).
 Current draft so far: ${JSON.stringify(data.draft ?? {})}. Merge new info into it; later messages override earlier values.
 If all required fields are present, reply with a one-line summary and say "Tap Confirm to create."
 For any state-modifying operation, reply briefly explaining what the preview card is ready for.
-Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"guest_id_doc"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"food_order"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, legs, security_deposit, advance_paid, advance_mode, address, doc_type, doc_number, doc_side}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
+Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"guest_id_doc"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"food_order"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, breakfast_included, legs, security_deposit, advance_paid, advance_mode, address, doc_type, doc_number, doc_side}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out, breakfast_included} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
 }
 
 /**
@@ -556,6 +564,7 @@ export const copilotParse = createServerFn({ method: "POST" })
             early_check_in_slot: l.early_check_in_slot ? String(l.early_check_in_slot).slice(0, 32) : null,
             late_check_out: l.late_check_out == null ? null : Boolean(l.late_check_out),
             late_check_out_slot: l.late_check_out_slot ? String(l.late_check_out_slot).slice(0, 32) : null,
+            breakfast_included: l.breakfast_included == null ? (d.breakfast_included ?? false) : Boolean(l.breakfast_included),
           }));
         if (d.legs.length > 0) {
           d.check_in = d.legs.reduce((min, l) => (l.check_in < min ? l.check_in : min), d.legs[0].check_in);
@@ -569,6 +578,7 @@ export const copilotParse = createServerFn({ method: "POST" })
       if (d.extra_bed != null) d.extra_bed = Math.max(0, Math.floor(Number(d.extra_bed) || 0));
       if (d.early_check_in != null) d.early_check_in = Boolean(d.early_check_in);
       if (d.late_check_out != null) d.late_check_out = Boolean(d.late_check_out);
+      d.breakfast_included = d.breakfast_included == null ? false : Boolean(d.breakfast_included);
       if (d.security_deposit != null) d.security_deposit = Math.max(0, Math.round(Number(d.security_deposit) || 0));
       if (d.advance_paid != null) d.advance_paid = Math.max(0, Math.round(Number(d.advance_paid) || 0));
       if (d.advance_mode) {
@@ -660,6 +670,7 @@ export const copilotParse = createServerFn({ method: "POST" })
           rate: Number(u.rate) > 0 ? Math.round(Number(u.rate)) : null,
           early_time: hm(u.early_time), late_time: hm(u.late_time),
           check_in: ymd(u.check_in), check_out: ymd(u.check_out),
+          breakfast_included: u.breakfast_included == null ? null : Boolean(u.breakfast_included),
         };
         const interactionId = await recordInteraction({ intent, update });
         return { intent, reply: String(p.reply ?? ""), draft: data.draft, ready: false, update, interactionId };

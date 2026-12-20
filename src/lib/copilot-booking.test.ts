@@ -79,4 +79,14 @@ describe("Copilot duplicate safeguard", () => {
     expect(preview.items[0]?.adults).toBe(24);
     expect(preview.total).toBe(24000);
   });
+
+  it("forwards breakfast_included: true from CopilotDraft onto generated line items", async () => {
+    dupMock.mockResolvedValue([]);
+    const preview = await buildCopilotPreview({
+      ...draft,
+      breakfast_included: true,
+      agreed_rate: 3000,
+    });
+    expect(preview.items[0]?.breakfast_included).toBe(true);
+  });
 });

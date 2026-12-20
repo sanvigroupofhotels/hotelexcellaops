@@ -181,7 +181,9 @@ export function expandStaySlots(booking: StayBookingLike, items: StayItemLike[])
 
   return sorted.flatMap((item, itemIndex) => {
     const count = Math.max(1, Number(item.rooms ?? 1));
-    const itemAdults = (Number(item.adults) || 0) + (Number(item.extra_adults) || 0);
+    const itemAdults = item.adults != null
+      ? Math.max(0, Number(item.adults) || 0)
+      : (Number(item.extra_adults) || 0);
     const itemChildren = Number(item.children) || 0;
     return Array.from({ length: count }, (_, roomIndex) => {
       const slotIdx = globalSlotIndex++;
