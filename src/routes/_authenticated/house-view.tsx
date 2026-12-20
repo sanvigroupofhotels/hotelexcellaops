@@ -1651,6 +1651,7 @@ function HouseViewLegendContent() {
     <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-blue-600 text-white border border-blue-800">D</span> Dileep (Owner) Booking</div>
     <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-emerald-600 text-white border border-emerald-800">S</span> Shobhan (Super Admin) Booking</div>
     <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-sky-600 text-white border border-sky-800">W</span> Front Office / Walk-In Booking</div>
+    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-slate-800 text-white border border-slate-900/20">3A, 2C</span> Room Guest Count (Adults, Children)</div>
     <div className="flex items-center gap-1.5 text-xs text-muted-foreground sm:col-span-2">
       <span>📊</span>
       <span><strong>Header e.g. 20% (4/23):</strong> Occupancy % (Confirmed Rooms / Total Sellable Rooms)</span>
@@ -2324,6 +2325,13 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
     debugId: b.id,
     disabledReason: moveReason,
   });
+  const adults = Number((b as any)._adults ?? b.adults ?? 0);
+  const children = Number((b as any)._children ?? b.children ?? 0);
+  const partyParts: string[] = [];
+  if (adults > 0) partyParts.push(`${adults}A`);
+  if (children > 0) partyParts.push(`${children}C`);
+  const guestPill = partyParts.join(", ");
+  const isWhiteChip = blockClasses(b).includes("bg-white");
   // True caps: rounded only on true check-in / check-out edges.
   const radiusClasses = cn(
     continuesLeft ? "rounded-l-none" : "rounded-l-xl",
@@ -2383,13 +2391,9 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
         } as React.CSSProperties;
       })()}
 
-      title={(b._virtual ? "Unassigned · " : "") + `${b.guest_name}${occupantName ? ` · Occupant: ${occupantName}` : ""} · ${b._itemStatus || b.status}${b._turnoverDeparture ? " · Departing (same-day turnover)" : ""}${b._turnoverArrival ? " · Arriving after today's checkout" : ""}${balanceDue > 0 ? ` · Due ₹${balanceDue.toLocaleString("en-IN")}` : ""}${dragEnabled ? (isMobile ? " · Long-press to move" : " · Drag to move room/dates") : ` · ${moveReason}`}`}
+      title={(b._virtual ? "Unassigned · " : "") + `${b.guest_name}${occupantName ? ` · Occupant: ${occupantName}` : ""}${guestPill ? ` · ${guestPill}` : ""} · ${b._itemStatus || b.status}${b._turnoverDeparture ? " · Departing (same-day turnover)" : ""}${b._turnoverArrival ? " · Arriving after today's checkout" : ""}${balanceDue > 0 ? ` · Due ₹${balanceDue.toLocaleString("en-IN")}` : ""}${dragEnabled ? (isMobile ? " · Long-press to move" : " · Drag to move room/dates") : ` · ${moveReason}`}`}
     >
       {continuesLeft && <span aria-hidden className="shrink-0 opacity-70 -ml-0.5">‹</span>}
-      {/* UAT-053: same-day turnover markers — departure and arrival stay
-          visually distinguishable on the same room row. */}
-      {b._turnoverDeparture && <span className="shrink-0 opacity-90" aria-label="Departing">↑</span>}
-      {b._turnoverArrival && <span className="shrink-0 opacity-90" aria-label="Arriving">↓</span>}
       {hasBreakfast && <UtensilsCrossed className="h-3 w-3 shrink-0 opacity-90" />}
       {hasPet && <span className="shrink-0" aria-label="Pet">🐾</span>}
       {isFabHotelsBooking(b) && (
@@ -2435,6 +2439,19 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
           aria-label="Front Office"
         >
           W
+        </span>
+      )}
+      {guestPill && (
+        <span
+          className={cn(
+            "shrink-0 rounded px-1 py-0 text-[9px] font-bold tracking-tight shadow-xs border",
+            isWhiteChip
+              ? "bg-slate-800/85 text-white border-slate-900/20"
+              : "bg-black/25 text-white border-white/20",
+          )}
+          title={`${adults} Adults${children > 0 ? `, ${children} Children` : ""} in this room`}
+        >
+          {guestPill}
         </span>
       )}
       {balanceDue > 0 && (
