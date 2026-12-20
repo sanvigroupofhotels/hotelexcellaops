@@ -651,8 +651,10 @@ function BookingDetail() {
   // UAT-044: preserve negative sign so UI can render "Guest Credit". Downstream
   // consumers that need a non-negative amount (Add-Payment maxAmount, checkout
   // override gating) must clamp locally with Math.max(0, balance).
-  const balance = (b.status === "Cancelled" || b.status === "No-Show") ? 0 : (payable - advance);
-  const overpaid = (b.status === "Cancelled" || b.status === "No-Show") ? 0 : Math.max(0, advance - payable);
+  const isClosedOrDeleted =
+    b.status === "Cancelled" || b.status === "No-Show" || Boolean((b as any).deleted_at);
+  const balance = isClosedOrDeleted ? 0 : (payable - advance);
+  const overpaid = isClosedOrDeleted ? 0 : Math.max(0, advance - payable);
   const isCheckedOut = b.status === "Checked-Out";
   const operationalStart = b.status === "Checked-In" && businessDate && businessDate > b.check_in ? businessDate : b.check_in;
   const isDayUse = b.check_in === b.check_out;
@@ -997,12 +999,13 @@ function BookingDetail() {
               </div>
               {/* Operational transitions — staff cannot check out with balance due; admin can override */}
               {(() => {
-                const canCheckIn = ["Pending", "Confirmed", "Advance Paid", "Full Paid"].includes(b.status as any)
+                const isDeleted = Boolean((b as any).deleted_at);
+                const canCheckIn = !isDeleted && ["Pending", "Confirmed", "Advance Paid", "Full Paid"].includes(b.status as any)
                   && toLocalYMD() >= b.check_in;
-                const canMarkNoShow = ["Pending", "Confirmed", "Advance Paid", "Full Paid"].includes(b.status as any)
+                const canMarkNoShow = !isDeleted && ["Pending", "Confirmed", "Advance Paid", "Full Paid"].includes(b.status as any)
                   && !!businessDate && b.check_out < businessDate;
-                const canCheckOut = b.status === "Checked-In";
-                const canCancel = !["Checked-In", "Checked-Out", "Cancelled", "No-Show"].includes(b.status as any);
+                const canCheckOut = !isDeleted && b.status === "Checked-In";
+                const canCancel = !isDeleted && !["Checked-In", "Checked-Out", "Cancelled", "No-Show"].includes(b.status as any);
                 const handleCheckOutClick = async () => {
                   if (!confirmEarlyCheckout(`Booking ${b.booking_reference} (${b.guest_name})`, b.check_out, businessDate)) return;
                   try {
@@ -1130,7 +1133,7 @@ function BookingDetail() {
               })()}
             </div>
 
-            <InHouseChargesSection bookingId={id} propertyId={b.property_id} />
+            {!Boolean((b as any).deleted_at) && <InHouseChargesSection bookingId={id} propertyId={b.property_id} />}
 
             <SecurityDepositCard booking={b} onMutated={invalidateAll} />
 
@@ -1138,6 +1141,7 @@ function BookingDetail() {
               bookingId={id} bookingAmount={Number(b.amount)} chargesTotal={chargesTotal}
               heldDeposit={heldDeposit}
               advance={Number(b.advance_paid || 0)} balance={balance} customerId={b.customer_id}
+              isDeleted={Boolean((b as any).deleted_at)}
               onRequestRefund={(suggested) => {
                 setRefundAmount(suggested);
                 setRefundMode("Cash");
@@ -2758,8 +2762,8 @@ function PriceRow({ label, value, percent }: { label: string; value: number; per
 
 
 
-function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposit = 0, advance, balance, customerId, onRequestRefund }: {
-  bookingId: string; bookingAmount: number; chargesTotal?: number; heldDeposit?: number; advance: number; balance: number; customerId: string;
+function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposit = 0, advance, balance, customerId, isDeleted = false, onRequestRefund }: {
+  bookingId: string; bookingAmount: number; chargesTotal?: number; heldDeposit?: number; advance: number; balance: number; customerId: string; isDeleted?: boolean;
   onRequestRefund?: (suggestedAmount: number) => void;
 }) {
   const qc = useQueryClient();
@@ -2833,13 +2837,16 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
           {onRequestRefund && advance > 0 && (
             <button
               onClick={() => onRequestRefund(0)}
-              className="rounded-md border border-destructive/40 bg-destructive/10 text-destructive px-2.5 py-1.5 text-[11px] font-medium hover:bg-destructive/20">
+              disabled={isDeleted}
+              title={isDeleted ? "Booking is in Recycle Bin. Restore to issue refunds." : undefined}
+              className="rounded-md border border-destructive/40 bg-destructive/10 text-destructive px-2.5 py-1.5 text-[11px] font-medium hover:bg-destructive/20 disabled:opacity-50 disabled:cursor-not-allowed">
               Refund
             </button>
           )}
           <button
             onClick={() => setAddOpen(true)}
-            disabled={balance <= 0}
+            disabled={balance <= 0 || isDeleted}
+            title={isDeleted ? "Booking is in Recycle Bin. Restore to record payments." : undefined}
             className="rounded-md gold-gradient px-3 py-1.5 text-xs font-medium text-charcoal disabled:opacity-50 disabled:cursor-not-allowed">
             + Add Payment
           </button>

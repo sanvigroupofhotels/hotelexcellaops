@@ -369,7 +369,11 @@ export const getPortalBooking = createServerFn({ method: "POST" })
     const taxesIncluded = !!(b as any).taxes_included;
     const advance = Number((b as any).advance_paid) || 0;
     const payable = total + chargesTotal;
-    const balance = ((b as any).status === "Cancelled" || (b as any).status === "No-Show") ? 0 : Math.max(0, payable - advance);
+    const isClosedOrDeleted =
+      (b as any).status === "Cancelled" ||
+      (b as any).status === "No-Show" ||
+      Boolean((b as any).deleted_at);
+    const balance = isClosedOrDeleted ? 0 : Math.max(0, payable - advance);
     const additionalStay = additionalLineItems.reduce((s, x) => s + x.value, 0);
     const itemsTotal = rows.reduce((s: number, r: any) => s + Number(r.subtotal || 0), 0);
     const discount = Math.max(0, itemsTotal - subtotal);
@@ -750,7 +754,7 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
       await resolvePortalRef(data.token);
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id, property_id, amount, advance_paid, booking_reference, guest_name, phone, status")
+      .select("id, property_id, amount, advance_paid, booking_reference, guest_name, phone, status, deleted_at")
       .eq("id", (bLite as any).id)
       .maybeSingle();
     if (!b) throw new Error("Booking not found");
@@ -761,7 +765,7 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
       .eq("id", orderPropertyId)
       .maybeSingle();
     const propertyName = ((orderProp as any)?.name as string | undefined)?.trim() || getPropertyDisplayName(orderPropertyId);
-    if ((b as any).status === "Cancelled" || (b as any).status === "No-Show") {
+    if ((b as any).status === "Cancelled" || (b as any).status === "No-Show" || Boolean((b as any).deleted_at)) {
       throw new Error("This booking is closed. Please contact reception.");
     }
 

@@ -315,7 +315,11 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
   const chargesTotal = charges.reduce((s, c) => s + num(c.amount), 0);
   const total = bookingAmount + chargesTotal;
   const paid = num(booking.advance_paid);
-  const balance = total - paid;
+  const isClosedOrDeleted =
+    Boolean((booking as any).deleted_at) ||
+    booking.status === "Cancelled" ||
+    booking.status === "No-Show";
+  const balance = isClosedOrDeleted ? 0 : total - paid;
   const chargeLines = buildChargeLines(charges, items, roomLabels);
   const chargeTaxes = roundMoney(chargeLines.reduce((s, c) => s + (c.taxAmount ?? 0), 0));
   const chargesNetTotal = roundMoney(
@@ -482,7 +486,7 @@ export function buildInvoiceDocument(input: BuildInvoiceInput): InvoiceDocModel 
       total,
       paid,
       balance,
-      isCredit: balance < 0,
+      isCredit: balance < 0 && !isClosedOrDeleted,
     },
     payments: payments.map((p) => ({ date: p.occurred_at, mode: p.payment_mode, amount: num(p.amount) })),
     paymentsTotal: payments.reduce((s, p) => s + num(p.amount), 0),

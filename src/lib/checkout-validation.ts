@@ -90,7 +90,7 @@ export type CheckoutValidation = {
 async function loadBookingFinancials(bookingId: string, client: Db = supabase): Promise<CheckoutValidation> {
   const { data: booking, error: bErr } = await client
     .from("bookings")
-    .select("id, amount, advance_paid, status, security_deposit_amount, security_deposit_status")
+    .select("id, amount, advance_paid, status, deleted_at, security_deposit_amount, security_deposit_status")
     .eq("id", bookingId)
     .maybeSingle();
   if (bErr) throw bErr;
@@ -107,8 +107,10 @@ async function loadBookingFinancials(bookingId: string, client: Db = supabase): 
     0,
   );
   const status = (booking as any).status as string;
+  const isClosedOrDeleted =
+    status === "Cancelled" || status === "No-Show" || Boolean((booking as any).deleted_at);
   let blockingFoodOrders: CheckoutBlocker[] = [];
-  if (status !== "Cancelled" && status !== "No-Show") {
+  if (!isClosedOrDeleted) {
     try {
       const foodTbl = (client as any)?.from?.("food_orders");
       if (foodTbl) {
@@ -129,8 +131,7 @@ async function loadBookingFinancials(bookingId: string, client: Db = supabase): 
     : 0;
   const payable = Number((booking as any).amount || 0) + chargesTotal + heldDeposit;
   const advance = Number((booking as any).advance_paid || 0);
-  const balance =
-    status === "Cancelled" || status === "No-Show" ? 0 : payable - advance;
+  const balance = isClosedOrDeleted ? 0 : payable - advance;
 
   const blockers: CheckoutBlocker[] = [...blockingFoodOrders];
   if (balance > 0) {

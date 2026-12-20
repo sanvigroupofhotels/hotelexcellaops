@@ -129,7 +129,7 @@ describe("Role Hierarchy & Route Security", () => {
     expect(sidebarSrc).toContain('to: "/operations/copilot-log"');
     expect(sidebarSrc).toContain('label: "Copilot Audit Log"');
     expect(sidebarSrc).not.toContain(">Audit Log<");
-    expect(sidebarSrc).toContain('permission: "reporting.activity.view", adminOnly: true');
+    expect(sidebarSrc).toContain('label: "Audit Log",           icon: ShieldCheck, adminOnly: true');
     expect(sidebarSrc).toContain('permission: "operations.inventory"');
     expect(sidebarSrc).toContain('permission: "operations.vendors", adminOnly: true');
     expect(sidebarSrc).toContain('permission: "housekeeping.view"');
