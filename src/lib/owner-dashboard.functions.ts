@@ -188,6 +188,7 @@ export const getOwnerDashboardKpis = createServerFn({ method: "POST" })
     let openBookingsQ = supabase
       .from("bookings" as any)
       .select("amount,advance_paid,status")
+      .is("deleted_at", null)
       .not("status", "in", "(Cancelled,No-Show,Draft)");
     if (propertyId) {
       openBookingsQ = openBookingsQ.eq("property_id", propertyId);
@@ -346,6 +347,7 @@ export const getGroupDashboardMetrics = createServerFn({ method: "POST" })
         supabase
           .from("bookings" as any)
           .select("id,property_id,booking_reference,guest_name,status,check_in,check_out,adults,children,guests,amount,advance_paid")
+          .is("deleted_at", null)
           .in("property_id", [...GROUP_PROPERTY_IDS])
           .or(`${overlap},status.in.(Checked-In,Pending,Confirmed,Advance Paid,Full Paid)`)
           .order("id")

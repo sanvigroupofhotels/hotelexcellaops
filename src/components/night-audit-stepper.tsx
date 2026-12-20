@@ -123,6 +123,7 @@ export function NightAuditStepper({ businessDate }: { businessDate: string }) {
       const { data, error } = await supabase
         .from("bookings" as any)
         .select("id,booking_reference,guest_name,phone,check_in,check_out,status,room_id,lead_source,amount,advance_paid,customer_id,created_at")
+        .is("deleted_at", null)
         .lte("check_in", businessDate)
         .not("status", "in", "(Checked-In,Checked-Out,Cancelled,Stay Completed,No-Show)")
         .order("check_in", { ascending: true });
@@ -138,6 +139,7 @@ export function NightAuditStepper({ businessDate }: { businessDate: string }) {
       const { data, error } = await supabase
         .from("bookings" as any)
         .select("id,booking_reference,guest_name,phone,check_in,check_out,status,room_id,lead_source,amount,advance_paid,customer_id,created_at")
+        .is("deleted_at", null)
         .eq("status", "Checked-In" as any)
         .order("check_out", { ascending: true });
       if (error) throw error;
@@ -198,7 +200,7 @@ export function NightAuditStepper({ businessDate }: { businessDate: string }) {
     const seen = new Set<string>();
     const all: (BookingRow & { room_number?: string | null; due: number })[] = [];
     [...arrivalsRows, ...inhouseRows].forEach((b) => {
-      if (seen.has(b.id)) return;
+      if (seen.has(b.id) || (b as any).deleted_at) return;
       const due = Math.max(0, (b.amount ?? 0) - (b.advance_paid ?? 0));
       if (due > 0) { all.push({ ...b, due }); seen.add(b.id); }
     });

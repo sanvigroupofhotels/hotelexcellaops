@@ -102,7 +102,7 @@ const reportingChildren = [
 ] as const;
 
 const logsHistoryChildren = [
-  { to: "/reporting/activity",        label: "Audit Log",           icon: ShieldCheck, permission: "reporting.activity.view", adminOnly: true },
+  { to: "/reporting/activity",        label: "Audit Log",           icon: ShieldCheck, adminOnly: true },
   { to: "/operations/copilot-log",    label: "Copilot Audit Log",   icon: Bot,         adminOnly: true },
 ] as const;
 

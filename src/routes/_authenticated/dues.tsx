@@ -133,7 +133,7 @@ function DuesPage() {
   // Filters only change which dueDate vs business-date subset is shown — never the math.
   const enriched = useMemo(() => {
     return bookings
-      .filter((b) => b.status !== "Cancelled" && b.status !== "No-Show")
+      .filter((b) => b.status !== "Cancelled" && b.status !== "No-Show" && !(b as any).deleted_at)
       .map((b) => {
         const charges = Number((chargeTotals as any)[b.id] ?? 0);
         const total = Number(b.amount) + charges;
