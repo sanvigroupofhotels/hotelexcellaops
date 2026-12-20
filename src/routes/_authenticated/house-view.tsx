@@ -130,6 +130,56 @@ export function isFrontOfficeBooking(b: any, foUserIds?: ReadonlySet<string>): b
   return false;
 }
 
+export type HouseViewSourceBadge = {
+  code: "FH" | "H" | "D" | "S" | "W";
+  label: string;
+  title: string;
+};
+
+/**
+ * Resolve at most ONE source/owner badge for a House View chip.
+ * `lead_source` is authoritative when explicitly set (non-empty, non-"Direct"),
+ * so editing lead_source (e.g. Shobhan -> FabHotels) immediately updates the badge
+ * and OTA bookings never show a duplicate creator badge.
+ */
+export function resolveHouseViewBadge(
+  b: any,
+  sets?: {
+    dilipUserIds?: ReadonlySet<string>;
+    shobhanUserIds?: ReadonlySet<string>;
+    foUserIds?: ReadonlySet<string>;
+  },
+): HouseViewSourceBadge | null {
+  const lead = String(b?.lead_source ?? "").trim();
+  const leadLc = lead.toLowerCase();
+
+  if (lead && leadLc !== "direct") {
+    if (leadLc.includes("fabhotel") || leadLc.includes("fab hotel") || leadLc.includes("ota:fab") || /\bfab\b/.test(leadLc)) {
+      return { code: "FH", label: "FabHotels", title: "FabHotels OTA Booking" };
+    }
+    if (leadLc.includes("hotelzify")) {
+      return { code: "H", label: "Hotelzify", title: "Hotelzify OTA Booking" };
+    }
+    if (/\b(dileep|dilip)\b/.test(leadLc)) {
+      return { code: "D", label: "Dileep", title: "Dileep (Owner) Booking" };
+    }
+    if (/\bshobhan\b/.test(leadLc)) {
+      return { code: "S", label: "Shobhan", title: "Shobhan (Super Admin) Booking" };
+    }
+    if (leadLc === "walk-in" || leadLc === "walk in") {
+      return { code: "W", label: "Front Office", title: "Front Office / Walk-In Booking" };
+    }
+    return null;
+  }
+
+  if (isFabHotelsBooking(b)) return { code: "FH", label: "FabHotels", title: "FabHotels OTA Booking" };
+  if (isHotelzifyBooking(b)) return { code: "H", label: "Hotelzify", title: "Hotelzify OTA Booking" };
+  if (isDilipBooking(b, sets?.dilipUserIds)) return { code: "D", label: "Dileep", title: "Dileep (Owner) Booking" };
+  if (isShobhanBooking(b, sets?.shobhanUserIds)) return { code: "S", label: "Shobhan", title: "Shobhan (Super Admin) Booking" };
+  if (isFrontOfficeBooking(b, sets?.foUserIds)) return { code: "W", label: "Front Office", title: "Front Office / Walk-In Booking" };
+  return null;
+}
+
 const MOVE_ELIGIBLE_STATUSES = new Set([
   "pending",
   "confirmed",
@@ -1348,9 +1398,7 @@ function HouseView() {
                                           cellW={cellW}
                                           hasBreakfast={hasBreakfast}
                                           hasPet={hasPet}
-                                          isDilip={isDilipBooking(b, dilipUserIds)}
-                                          isShobhan={isShobhanBooking(b, shobhanUserIds)}
-                                          isFrontOffice={!isFabHotelsBooking(b) && !isHotelzifyBooking(b) && !isDilipBooking(b, dilipUserIds) && !isShobhanBooking(b, shobhanUserIds) && isFrontOfficeBooking(b, foUserIds)}
+                                          sourceBadge={resolveHouseViewBadge(b, { dilipUserIds, shobhanUserIds, foUserIds })}
                                           balanceDue={balanceDue}
                                           moveEligible={moveEligibility.eligible}
                                           moveReason={moveEligibility.reason}
@@ -1646,11 +1694,11 @@ function HouseViewLegendContent() {
     <div className="flex items-center gap-1.5"><MessageCircle className="h-3 w-3 text-emerald-600" /> WhatsApp booking</div>
     <div className="flex items-center gap-1.5"><span className="font-semibold text-foreground">*</span> Unassigned / Unconfirmed Booking</div>
     <div className="flex items-center gap-1.5"><span>🐾</span> Pet-Friendly Booking</div>
-    <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-amber-600 text-white border border-amber-800">F</span> FabHotels OTA Booking</div>
-    <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-purple-600 text-white border border-purple-800">H</span> Hotelzify OTA Booking</div>
-    <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-blue-600 text-white border border-blue-800">D</span> Dileep (Owner) Booking</div>
-    <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-emerald-600 text-white border border-emerald-800">S</span> Shobhan (Super Admin) Booking</div>
-    <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-sky-600 text-white border border-sky-800">W</span> Front Office / Walk-In Booking</div>
+    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">FH</span> FabHotels Booking</div>
+    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">H</span> Hotelzify Booking</div>
+    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">D</span> Dileep Booking</div>
+    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">S</span> Shobhan Booking</div>
+    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">W</span> Front Office / Walk-In Booking</div>
     <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-slate-800 text-white border border-slate-900/20">3A, 2C</span> Room Guest Count (Adults, Children)</div>
     <div className="flex items-center gap-1.5 text-xs text-muted-foreground sm:col-span-2">
       <span>📊</span>
@@ -2274,9 +2322,7 @@ interface BookingChipProps {
   cellW: number;
   hasBreakfast: boolean;
   hasPet: boolean;
-  isDilip?: boolean;
-  isShobhan?: boolean;
-  isFrontOffice?: boolean;
+  sourceBadge?: HouseViewSourceBadge | null;
   balanceDue: number;
   moveEligible: boolean;
   moveReason: string;
@@ -2304,7 +2350,7 @@ interface BookingChipProps {
 }
 const BookingChip = memo(function BookingChip(props: BookingChipProps) {
   const {
-    b, roomId, span, cellW, hasBreakfast, hasPet, isDilip = false, isShobhan = false, isFrontOffice = false, balanceDue, moveEligible, moveReason,
+    b, roomId, span, cellW, hasBreakfast, hasPet, sourceBadge = null, balanceDue, moveEligible, moveReason,
     isMobile, highlight, continuesLeft, continuesRight, origCheckIn, origCheckOut,
     groupSlot = 0, groupSlots = 1, stackedGroup = false, lateFractionDays = 0, incomingLateDays = 0,
     isHistorical = false,
@@ -2396,49 +2442,13 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
       {continuesLeft && <span aria-hidden className="shrink-0 opacity-70 -ml-0.5">‹</span>}
       {hasBreakfast && <UtensilsCrossed className="h-3 w-3 shrink-0 opacity-90" />}
       {hasPet && <span className="shrink-0" aria-label="Pet">🐾</span>}
-      {isFabHotelsBooking(b) && (
+      {sourceBadge && (
         <span
-          className="shrink-0 inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-amber-600 text-white border border-amber-800 shadow-xs"
-          title="FabHotels OTA Booking"
-          aria-label="FabHotels"
+          className="shrink-0 rounded px-1 py-0 text-[9px] font-bold leading-tight bg-amber-600 text-white border border-amber-800 shadow-xs"
+          title={sourceBadge.title}
+          aria-label={sourceBadge.label}
         >
-          F
-        </span>
-      )}
-      {isHotelzifyBooking(b) && (
-        <span
-          className="shrink-0 inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-purple-600 text-white border border-purple-800 shadow-xs"
-          title="Hotelzify OTA Booking"
-          aria-label="Hotelzify"
-        >
-          H
-        </span>
-      )}
-      {isDilip && (
-        <span
-          className="shrink-0 inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-blue-600 text-white border border-blue-800 shadow-xs"
-          title="Dileep (Owner) Booking"
-          aria-label="Dileep"
-        >
-          D
-        </span>
-      )}
-      {isShobhan && (
-        <span
-          className="shrink-0 inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-emerald-600 text-white border border-emerald-800 shadow-xs"
-          title="Shobhan (Super Admin) Booking"
-          aria-label="Shobhan"
-        >
-          S
-        </span>
-      )}
-      {isFrontOffice && (
-        <span
-          className="shrink-0 inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-sky-600 text-white border border-sky-800 shadow-xs"
-          title="Front Office / Walk-In Booking"
-          aria-label="Front Office"
-        >
-          W
+          {sourceBadge.code}
         </span>
       )}
       {guestPill && (

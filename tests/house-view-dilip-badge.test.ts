@@ -20,13 +20,13 @@ describe("House View Dilip (D) badge", () => {
     expect(isDilipBooking({ lead_source: "Direct", guest_name: "Arjun" })).toBe(false);
   });
 
-  it("renders circular D badge in BookingChip and Legend", () => {
+  it("renders square amber D badge in BookingChip and Legend", () => {
     const src = fs.readFileSync(
       path.resolve(__dirname, "../src/routes/_authenticated/house-view.tsx"),
       "utf8",
     );
-    expect(src).toContain('bg-blue-600 text-white border border-blue-800">D</span> Dileep (Owner) Booking');
-    expect(src).toContain('aria-label="Dileep"');
+    expect(src).toContain('bg-amber-600 text-white border border-amber-800">D</span> Dileep Booking');
+    expect(src).toContain("resolveHouseViewBadge");
     expect(src).toContain("houseview-creator-profile-sets");
   });
 });
