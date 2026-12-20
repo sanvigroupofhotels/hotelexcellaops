@@ -674,8 +674,13 @@ export function PreviewCard({ m, onConfirm, onDismiss, onOpen, onAttachPayment }
         </>
       )}
       <div className="text-xs text-muted-foreground">Stay Tariff {inr(p.total ?? 0)} (GST {inr(p.taxes ?? 0)}){(p.discount ?? 0) > 0 ? ` · Discount ${inr(p.discount ?? 0)}` : ""}</div>
-      {((d?.pet_size && d.pet_size !== "none") || (d?.extra_bed ?? 0) > 0 || (d?.extra_adults ?? 0) > 0 || d?.early_check_in || d?.late_check_out) && (
+      {((d?.pet_size && d.pet_size !== "none") || (d?.extra_bed ?? 0) > 0 || (d?.extra_adults ?? 0) > 0 || d?.early_check_in || d?.late_check_out || d?.breakfast_included) && (
         <div className="flex flex-wrap gap-1.5 text-[11px] text-muted-foreground">
+          {d?.breakfast_included && (
+            <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-emerald-600 dark:text-emerald-400 font-medium">
+              Breakfast Included
+            </span>
+          )}
           {d?.pet_size && d.pet_size !== "none" && (
             <span className="rounded border border-gold/30 bg-gold-soft/20 px-1.5 py-0.5 text-gold">Pet ({d.pet_size})</span>
           )}

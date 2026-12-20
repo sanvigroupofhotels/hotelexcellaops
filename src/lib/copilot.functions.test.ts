@@ -59,4 +59,20 @@ describe("Copilot dynamic property context & room normalization", () => {
       expect(prompt).toContain(`"${intent}"`);
     }
   });
+
+  it("includes breakfast_included in system prompt schema, multilingual cues, and update intent", () => {
+    const prompt = buildCopilotSystemPrompt({
+      today: "2026-12-20",
+      draft: null,
+      active: null,
+      property_id: "hotel-excella",
+      property_name: "Hotel Excella",
+      booking_prefix: "HEXB-",
+      room_categories: ["Mapple Room", "Oak Room"],
+    });
+    expect(prompt).toContain("breakfast_included");
+    expect(prompt).toContain("CP plan");
+    expect(prompt).toContain("Add breakfast to room 201");
+    expect(prompt).toContain("breakfast vaddu");
+  });
 });

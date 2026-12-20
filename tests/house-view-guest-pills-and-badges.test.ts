@@ -18,7 +18,7 @@ describe("House View Guest Count Pills (3A, 2C), Arrow Removal & Badges", () => 
           booking_id: "bk-1",
           room_type: "Oak Room",
           rooms: 2,
-          adults: 4,
+          adults: 5,
           extra_adults: 1,
           children: 3,
         },

@@ -254,4 +254,15 @@ describe("Copilot booking attribution and creator lead source auto-defaulting", 
     expect(hv).toContain("{info.pct}% ({info.confirmed}/{info.total})");
     expect(hv).toContain("Occupancy % (Confirmed Rooms / Total Sellable Rooms)");
   });
+
+  it("does not double-count extra_adults when item.adults already represents total adults (HEXB-A42961)", async () => {
+    const { expandStaySlots } = await import("@/lib/stay-segments");
+    const slots = expandStaySlots(
+      { id: "hexb-a42961", check_in: "2026-12-20", check_out: "2026-12-21", adults: 3, children: 0 },
+      [{ id: "it-1", booking_id: "hexb-a42961", room_type: "Mapple Room", rooms: 1, adults: 3, extra_adults: 1, children: 0 }],
+    );
+    expect(slots).toHaveLength(1);
+    expect(slots[0].adults).toBe(3);
+    expect(slots[0].children).toBe(0);
+  });
 });

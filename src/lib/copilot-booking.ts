@@ -510,7 +510,7 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
       children: Math.max(0, leg.children ?? 0),
       check_in: leg.check_in,
       check_out: leg.check_out,
-      breakfast_included: false,
+      breakfast_included: Boolean((leg as any).breakfast_included ?? d.breakfast_included ?? false),
       extra_bed: legExtraBed,
       rate: legRate,
       early_check_in: legEarlyCi,
