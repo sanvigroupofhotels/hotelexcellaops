@@ -11,7 +11,7 @@ import { listBookingItems } from "@/lib/booking-items-api";
 import { supabase } from "@/integrations/supabase/client";
 import { updateBookingStay } from "@/lib/booking-stay";
 import { listAvailableRoomsForStay, type AvailableRoomRow } from "@/lib/room-availability";
-import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble, Moon, CreditCard } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble, Moon, Wallet } from "lucide-react";
 import { NightAuditDialog } from "@/components/night-audit-dialog";
 import { useOpsTimeLabels } from "@/lib/check-times";
 import { cn, toLocalYMD, smartArrival } from "@/lib/utils";
@@ -1547,6 +1547,49 @@ function HouseView() {
 function Stat({ label, value }: { label: string; value: any }) {
   return <MetricCard label={label} value={value} tone="gold" />;
 }
+function PaymentPendingIcon({
+  onDarkSurface = false,
+  title = "Payment Pending",
+}: {
+  onDarkSurface?: boolean;
+  title?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "relative inline-flex items-center justify-center shrink-0 h-4 w-4",
+        onDarkSurface ? "text-white" : "text-slate-900",
+      )}
+      aria-label="Payment Pending"
+      title={title}
+    >
+      <Wallet className="h-3.5 w-3.5" strokeWidth={2} />
+      <svg
+        viewBox="0 0 12 12"
+        className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 drop-shadow-[0_1px_1px_rgba(0,0,0,0.35)]"
+        aria-hidden="true"
+      >
+        <circle
+          cx="6"
+          cy="6"
+          r="5.2"
+          fill="#F59E0B"
+          stroke={onDarkSurface ? "#0F172A" : "#FFFFFF"}
+          strokeWidth="1.2"
+        />
+        <path
+          d="M6 3.3V6l1.8 1.2"
+          fill="none"
+          stroke="#0F172A"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
+  );
+}
+
 function Legend({ cls, label }: { cls: string; label: string }) {
   return <div className="flex items-center gap-1.5"><span className={cn("inline-block h-3 w-6 rounded-full border-2", cls)} />{label}</div>;
 }
@@ -1561,10 +1604,8 @@ function HouseViewLegendContent() {
     <Legend cls="bg-card border-border border-dashed" label="Unassigned (shown in vacant room)" />
     <div className="flex items-center gap-1.5"><UtensilsCrossed className="h-3 w-3 text-gold" /> Breakfast included</div>
     <div className="flex items-center gap-1.5">
-      <span className="inline-flex items-center justify-center rounded px-1 py-0.5 bg-orange-500 text-white border border-orange-700 shadow-xs" aria-hidden>
-        <CreditCard className="h-2.5 w-2.5" />
-      </span>
-      Balance due
+      <PaymentPendingIcon onDarkSurface={false} title="Payment Pending" />
+      Payment Pending
     </div>
     <div className="flex items-center gap-1.5"><MessageCircle className="h-3 w-3 text-emerald-600" /> WhatsApp booking</div>
     <div className="flex items-center gap-1.5"><span className="font-semibold text-foreground">*</span> Unassigned / Unconfirmed Booking</div>
@@ -2329,13 +2370,10 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
         </span>
       )}
       {balanceDue > 0 && (
-        <span
-          className="shrink-0 inline-flex items-center justify-center rounded px-1 py-0.5 bg-orange-500 text-white border border-orange-700 shadow-xs"
-          aria-label="Balance due"
-          title={`Balance due ₹${balanceDue.toLocaleString("en-IN")}`}
-        >
-          <CreditCard className="h-2.5 w-2.5" />
-        </span>
+        <PaymentPendingIcon
+          onDarkSurface={!blockClasses(b).includes("bg-white")}
+          title={`Payment Pending · Due ₹${balanceDue.toLocaleString("en-IN")}`}
+        />
       )}
       {/whatsapp/i.test(`${b.lead_source ?? ""} ${b.source_channel ?? ""} ${b.special_requests ?? ""} ${b.notes ?? ""}`) && <MessageCircle className="h-3 w-3 shrink-0 text-emerald-600" aria-label="WhatsApp booking" />}
       {/* Booker + per-room occupant (multi-room bookings). */}
