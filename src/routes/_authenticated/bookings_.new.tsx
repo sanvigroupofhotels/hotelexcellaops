@@ -88,6 +88,8 @@ function NewBooking() {
   const creatorDefaultLead = defaultLeadSourceForCreator({
     email: user?.email ?? null,
     username: (user?.user_metadata as any)?.username ?? null,
+    role,
+    roles: role ? [role] : [],
   });
   const stayLeadTouchedRef = useRef(false);
   // Shared stay sections shape (same as Quote forms).

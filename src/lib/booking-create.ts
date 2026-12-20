@@ -42,6 +42,8 @@ import { canAccessFrontdeskData } from "@/lib/access-policy";
 export interface CreatorLeadContext {
   email?: string | null;
   username?: string | null;
+  role?: string | null;
+  roles?: string[] | null;
 }
 
 export interface SubmitNewBookingInput {
@@ -84,7 +86,9 @@ export interface SubmitNewBookingResult {
  *   - Shobhan (`shobhan.india@gmail.com` / `shobhan.india`) → "Shobhan"
  *   - Dilip   (`killamsetti.kumar@gmail.com` / `dileep`)     → "Dilip"
  */
-export function defaultLeadSourceForCreator(creator?: CreatorLeadContext | null): "Shobhan" | "Dilip" | null {
+export function defaultLeadSourceForCreator(
+  creator?: CreatorLeadContext | null,
+): "Shobhan" | "Dileep" | "Walk-In" | null {
   if (!creator) return null;
   const email = (creator.email ?? "").trim().toLowerCase();
   const username = (creator.username ?? "").trim().toLowerCase();
@@ -92,7 +96,14 @@ export function defaultLeadSourceForCreator(creator?: CreatorLeadContext | null)
     return "Shobhan";
   }
   if (email === "killamsetti.kumar@gmail.com" || username === "dileep" || username === "dilip") {
-    return "Dilip";
+    return "Dileep";
+  }
+  const roleList = [
+    ...(creator.role ? [creator.role] : []),
+    ...(Array.isArray(creator.roles) ? creator.roles : []),
+  ].map((r) => String(r ?? "").trim().toLowerCase());
+  if (roleList.some((r) => r === "fo_staff" || r === "reception")) {
+    return "Walk-In";
   }
   return null;
 }
@@ -121,6 +132,9 @@ export function resolveBookingLeadSource(
   if (hay.includes("fabhotel") || hay.includes("fab hotel") || hay.includes("ota:fab") || /\bfab\b/.test(hay)) {
     return "FabHotels";
   }
+  if (hay.includes("hotelzify")) {
+    return "Hotelzify";
+  }
   const creatorDefault = defaultLeadSourceForCreator(creator);
   if (creatorDefault) return creatorDefault;
   return explicit || "Direct";
@@ -128,22 +142,43 @@ export function resolveBookingLeadSource(
 
 export async function submitNewBooking(input: SubmitNewBookingInput): Promise<SubmitNewBookingResult> {
   const { data: { user: authUser } } = await supabase.auth.getUser();
+  let fetchedRoles: string[] | null = null;
+  const getAuthRoles = async (): Promise<string[]> => {
+    if (fetchedRoles) return fetchedRoles;
+    if (!authUser) return [];
+    const { data: roles, error } = await supabase.from("user_roles").select("role").eq("user_id", authUser.id);
+    if (error) return [];
+    fetchedRoles = (roles ?? []).map((row) => String(row.role ?? ""));
+    return fetchedRoles;
+  };
   if (input.booking.check_in === input.booking.check_out || input.items.some((item) => item.check_in === item.check_out)) {
     if (!authUser) throw new Error("Only Front Office or administrators can create day-use bookings.");
-    const { data: roles, error } = await supabase.from("user_roles").select("role").eq("user_id", authUser.id);
-    if (error || !canAccessFrontdeskData((roles ?? []).map((row) => row.role))) throw new Error("Only Front Office or administrators can create day-use bookings.");
+    const roles = await getAuthRoles();
+    if (!canAccessFrontdeskData(roles)) throw new Error("Only Front Office or administrators can create day-use bookings.");
   }
   let effectiveCustomerId: string | null = input.linkedCustomerId ?? null;
   let createdCustomerId: string | null = null;
 
-  const creatorCtx: CreatorLeadContext | null = input.creator ?? (
-    authUser
-      ? {
-          email: authUser.email ?? null,
-          username: (authUser.user_metadata as any)?.username ?? null,
-        }
-      : null
-  );
+  const needRolesForCreator =
+    !input.creator?.role && (!input.creator?.roles || input.creator.roles.length === 0) && Boolean(authUser);
+  const resolvedRoles = input.creator?.roles?.length
+    ? input.creator.roles
+    : (needRolesForCreator ? await getAuthRoles() : []);
+
+  const creatorCtx: CreatorLeadContext | null = input.creator
+    ? {
+        ...input.creator,
+        roles: resolvedRoles.length ? resolvedRoles : input.creator.roles ?? null,
+      }
+    : (
+      authUser
+        ? {
+            email: authUser.email ?? null,
+            username: (authUser.user_metadata as any)?.username ?? null,
+            roles: resolvedRoles,
+          }
+        : null
+    );
   const resolvedLeadSource = resolveBookingLeadSource(input.booking as any, creatorCtx);
   const sourceChannel = (input.booking as any).source_channel ?? "PMS";
   const isCopilotSource = sourceChannel === "Copilot";

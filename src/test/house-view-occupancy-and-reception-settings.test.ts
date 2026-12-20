@@ -196,13 +196,13 @@ describe("Copilot booking attribution and creator lead source auto-defaulting", 
   it("auto-defaults lead_source to Shobhan and Dilip for their accounts/usernames while preserving explicit channels", () => {
     expect(defaultLeadSourceForCreator({ email: "shobhan.india@gmail.com" })).toBe("Shobhan");
     expect(defaultLeadSourceForCreator({ username: "shobhan.india" })).toBe("Shobhan");
-    expect(defaultLeadSourceForCreator({ email: "killamsetti.kumar@gmail.com" })).toBe("Dilip");
-    expect(defaultLeadSourceForCreator({ username: "dileep" })).toBe("Dilip");
+    expect(defaultLeadSourceForCreator({ email: "killamsetti.kumar@gmail.com" })).toBe("Dileep");
+    expect(defaultLeadSourceForCreator({ username: "dileep" })).toBe("Dileep");
     expect(defaultLeadSourceForCreator({ email: "reception@hotelexcella.in" })).toBeNull();
 
     // Creator defaults apply when lead_source is missing or Direct
     expect(resolveBookingLeadSource({ lead_source: "Direct" }, { email: "shobhan.india@gmail.com" })).toBe("Shobhan");
-    expect(resolveBookingLeadSource({ lead_source: null }, { email: "killamsetti.kumar@gmail.com" })).toBe("Dilip");
+    expect(resolveBookingLeadSource({ lead_source: null }, { email: "killamsetti.kumar@gmail.com" })).toBe("Dileep");
     expect(resolveBookingLeadSource({ lead_source: "Direct" }, { email: "reception@hotelexcella.in" })).toBe("Direct");
 
     // Explicit non-Direct lead sources and FabHotels OTA detection still take priority

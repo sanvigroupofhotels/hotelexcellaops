@@ -194,6 +194,8 @@ function QuickBookingPage() {
   const creatorDefaultLead = defaultLeadSourceForCreator({
     email: user?.email ?? null,
     username: (user?.user_metadata as any)?.username ?? null,
+    role,
+    roles: role ? [role] : [],
   });
   const [leadSource, setLeadSource] = useState<string>(() => creatorDefaultLead ?? "Direct");
   const leadSourceTouchedRef = useRef(false);
@@ -208,7 +210,8 @@ function QuickBookingPage() {
   const leadSources = useMemo(() => {
     const set = new Set<string>(rawLeadSources);
     set.add("Shobhan");
-    set.add("Dilip");
+    set.add("Dileep");
+    set.add("Walk-In");
     if (leadSource) set.add(leadSource);
     return Array.from(set);
   }, [rawLeadSources, leadSource]);
