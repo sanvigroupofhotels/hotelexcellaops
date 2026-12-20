@@ -106,10 +106,28 @@ export function isFabHotelsBooking(b: any): boolean {
   return hay.includes("fabhotel") || hay.includes("ota:fab") || /\bfab\b/.test(hay);
 }
 
+export function isHotelzifyBooking(b: any): boolean {
+  const hay = `${b?.lead_source ?? ""} ${b?.source_channel ?? ""} ${b?.ota_provider ?? ""} ${b?.source ?? ""} ${b?.booking_reference ?? ""} ${b?.notes ?? ""} ${b?.internal_notes ?? ""}`.toLowerCase();
+  return hay.includes("hotelzify");
+}
+
 export function isDilipBooking(b: any, dilipUserIds?: ReadonlySet<string>): boolean {
   if (dilipUserIds && b?.user_id && dilipUserIds.has(String(b.user_id))) return true;
   const hay = `${b?.lead_source ?? ""} ${b?.source_channel ?? ""} ${b?.source ?? ""} ${b?.created_by_name ?? ""} ${b?.internal_notes ?? ""} ${b?.notes ?? ""}`.toLowerCase();
   return /\b(dileep|dilip)\b/.test(hay);
+}
+
+export function isShobhanBooking(b: any, shobhanUserIds?: ReadonlySet<string>): boolean {
+  if (shobhanUserIds && b?.user_id && shobhanUserIds.has(String(b.user_id))) return true;
+  const hay = `${b?.lead_source ?? ""} ${b?.source_channel ?? ""} ${b?.source ?? ""} ${b?.created_by_name ?? ""} ${b?.internal_notes ?? ""} ${b?.notes ?? ""}`.toLowerCase();
+  return /\bshobhan\b/.test(hay);
+}
+
+export function isFrontOfficeBooking(b: any, foUserIds?: ReadonlySet<string>): boolean {
+  const lead = String(b?.lead_source ?? "").trim().toLowerCase();
+  if (lead === "walk-in" || lead === "walk in") return true;
+  if (foUserIds && b?.user_id && foUserIds.has(String(b.user_id))) return true;
+  return false;
 }
 
 const MOVE_ELIGIBLE_STATUSES = new Set([
@@ -223,25 +241,41 @@ function HouseView() {
     },
     staleTime: 60_000,
   });
-  const { data: dilipUserIds } = useQuery({
-    queryKey: ["dilip-profile-ids"],
+  const { data: creatorProfileSets } = useQuery({
+    queryKey: ["houseview-creator-profile-sets"],
     staleTime: 5 * 60_000,
-    queryFn: async (): Promise<Set<string>> => {
+    queryFn: async (): Promise<{
+      dilipUserIds: Set<string>;
+      shobhanUserIds: Set<string>;
+      foUserIds: Set<string>;
+    }> => {
+      const dilipUserIds = new Set<string>();
+      const shobhanUserIds = new Set<string>();
+      const foUserIds = new Set<string>();
       try {
-        const { data } = await supabase
-          .from("profiles")
-          .select("id, display_name, username, email");
-        const ids = new Set<string>();
-        for (const p of (data ?? []) as any[]) {
+        const [{ data: profiles }, { data: roles }] = await Promise.all([
+          supabase.from("profiles").select("id, display_name, username, email"),
+          supabase.from("user_roles").select("user_id, role").in("role", ["fo_staff", "reception"]),
+        ]);
+        for (const p of (profiles ?? []) as any[]) {
           const hay = `${p?.display_name ?? ""} ${p?.username ?? ""} ${p?.email ?? ""}`;
-          if (/\b(dileep|dilip)\b/i.test(hay)) ids.add(String(p.id));
+          if (/\b(dileep|dilip)\b/i.test(hay)) dilipUserIds.add(String(p.id));
+          if (/\bshobhan\b/i.test(hay)) shobhanUserIds.add(String(p.id));
         }
-        return ids;
+        for (const r of (roles ?? []) as any[]) {
+          if (r?.user_id && !dilipUserIds.has(String(r.user_id)) && !shobhanUserIds.has(String(r.user_id))) {
+            foUserIds.add(String(r.user_id));
+          }
+        }
       } catch {
-        return new Set<string>();
+        // non-fatal
       }
+      return { dilipUserIds, shobhanUserIds, foUserIds };
     },
   });
+  const dilipUserIds = creatorProfileSets?.dilipUserIds;
+  const shobhanUserIds = creatorProfileSets?.shobhanUserIds;
+  const foUserIds = creatorProfileSets?.foUserIds;
   const [anchorBound, setAnchorBound] = useState(() => {
     if (typeof window === "undefined") return false;
     try {
@@ -1315,6 +1349,8 @@ function HouseView() {
                                           hasBreakfast={hasBreakfast}
                                           hasPet={hasPet}
                                           isDilip={isDilipBooking(b, dilipUserIds)}
+                                          isShobhan={isShobhanBooking(b, shobhanUserIds)}
+                                          isFrontOffice={!isFabHotelsBooking(b) && !isHotelzifyBooking(b) && !isDilipBooking(b, dilipUserIds) && !isShobhanBooking(b, shobhanUserIds) && isFrontOfficeBooking(b, foUserIds)}
                                           balanceDue={balanceDue}
                                           moveEligible={moveEligibility.eligible}
                                           moveReason={moveEligibility.reason}
@@ -1610,8 +1646,11 @@ function HouseViewLegendContent() {
     <div className="flex items-center gap-1.5"><MessageCircle className="h-3 w-3 text-emerald-600" /> WhatsApp booking</div>
     <div className="flex items-center gap-1.5"><span className="font-semibold text-foreground">*</span> Unassigned / Unconfirmed Booking</div>
     <div className="flex items-center gap-1.5"><span>🐾</span> Pet-Friendly Booking</div>
-    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">FH</span> FabHotels Booking</div>
-    <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-amber-600 text-white border border-amber-800">D</span> Dileep Booking</div>
+    <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-amber-600 text-white border border-amber-800">F</span> FabHotels OTA Booking</div>
+    <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-purple-600 text-white border border-purple-800">H</span> Hotelzify OTA Booking</div>
+    <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-blue-600 text-white border border-blue-800">D</span> Dileep (Owner) Booking</div>
+    <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-emerald-600 text-white border border-emerald-800">S</span> Shobhan (Super Admin) Booking</div>
+    <div className="flex items-center gap-1.5"><span className="inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-sky-600 text-white border border-sky-800">W</span> Front Office / Walk-In Booking</div>
     <div className="flex items-center gap-1.5 text-xs text-muted-foreground sm:col-span-2">
       <span>📊</span>
       <span><strong>Header e.g. 20% (4/23):</strong> Occupancy % (Confirmed Rooms / Total Sellable Rooms)</span>
@@ -2235,6 +2274,8 @@ interface BookingChipProps {
   hasBreakfast: boolean;
   hasPet: boolean;
   isDilip?: boolean;
+  isShobhan?: boolean;
+  isFrontOffice?: boolean;
   balanceDue: number;
   moveEligible: boolean;
   moveReason: string;
@@ -2262,7 +2303,7 @@ interface BookingChipProps {
 }
 const BookingChip = memo(function BookingChip(props: BookingChipProps) {
   const {
-    b, roomId, span, cellW, hasBreakfast, hasPet, isDilip = false, balanceDue, moveEligible, moveReason,
+    b, roomId, span, cellW, hasBreakfast, hasPet, isDilip = false, isShobhan = false, isFrontOffice = false, balanceDue, moveEligible, moveReason,
     isMobile, highlight, continuesLeft, continuesRight, origCheckIn, origCheckOut,
     groupSlot = 0, groupSlots = 1, stackedGroup = false, lateFractionDays = 0, incomingLateDays = 0,
     isHistorical = false,
@@ -2353,20 +2394,47 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
       {hasPet && <span className="shrink-0" aria-label="Pet">🐾</span>}
       {isFabHotelsBooking(b) && (
         <span
-          className="shrink-0 rounded px-1 py-0 text-[9px] font-bold leading-tight bg-amber-600 text-white border border-amber-800 shadow-xs"
+          className="shrink-0 inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-amber-600 text-white border border-amber-800 shadow-xs"
           title="FabHotels OTA Booking"
           aria-label="FabHotels"
         >
-          FH
+          F
+        </span>
+      )}
+      {isHotelzifyBooking(b) && (
+        <span
+          className="shrink-0 inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-purple-600 text-white border border-purple-800 shadow-xs"
+          title="Hotelzify OTA Booking"
+          aria-label="Hotelzify"
+        >
+          H
         </span>
       )}
       {isDilip && (
         <span
-          className="shrink-0 rounded px-1 py-0 text-[9px] font-bold leading-tight bg-amber-600 text-white border border-amber-800 shadow-xs"
+          className="shrink-0 inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-blue-600 text-white border border-blue-800 shadow-xs"
           title="Dileep (Owner) Booking"
           aria-label="Dileep"
         >
           D
+        </span>
+      )}
+      {isShobhan && (
+        <span
+          className="shrink-0 inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-emerald-600 text-white border border-emerald-800 shadow-xs"
+          title="Shobhan (Super Admin) Booking"
+          aria-label="Shobhan"
+        >
+          S
+        </span>
+      )}
+      {isFrontOffice && (
+        <span
+          className="shrink-0 inline-flex items-center justify-center h-4 w-4 rounded-full text-[9px] font-bold leading-none bg-sky-600 text-white border border-sky-800 shadow-xs"
+          title="Front Office / Walk-In Booking"
+          aria-label="Front Office"
+        >
+          W
         </span>
       )}
       {balanceDue > 0 && (
