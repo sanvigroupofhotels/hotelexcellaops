@@ -9,6 +9,7 @@ import {
   isDilipBooking,
   isShobhanBooking,
   isFrontOfficeBooking,
+  resolveHouseViewBadge,
 } from "../src/routes/_authenticated/house-view";
 
 describe("House View Circled Badges & Auto Lead Source Attribution", () => {
@@ -67,5 +68,30 @@ describe("House View Circled Badges & Auto Lead Source Attribution", () => {
     expect(isFrontOfficeBooking({ lead_source: "Walk-in" })).toBe(true);
     expect(isFrontOfficeBooking({ user_id: "u-fo", lead_source: "Direct" }, foIds)).toBe(true);
     expect(isFrontOfficeBooking({ user_id: "u-other", lead_source: "Direct" }, foIds)).toBe(false);
+  });
+
+  it("4. resolveHouseViewBadge returns at most one badge synced strictly to lead_source", () => {
+    const sets = {
+      dilipUserIds: new Set(["u-dilip"]),
+      shobhanUserIds: new Set(["u-shobhan"]),
+      foUserIds: new Set(["u-fo"]),
+    };
+
+    // FabHotels booking touched/updated by Shobhan must show ONLY FH (never FH + S)
+    expect(
+      resolveHouseViewBadge(
+        { lead_source: "FabHotels", user_id: "u-shobhan", notes: "Updated by Shobhan" },
+        sets,
+      )?.code,
+    ).toBe("FH");
+
+    // Changing lead_source from Shobhan -> FabHotels switches badge from S -> FH
+    expect(resolveHouseViewBadge({ lead_source: "Shobhan", user_id: "u-shobhan" }, sets)?.code).toBe("S");
+    expect(resolveHouseViewBadge({ lead_source: "FabHotels", user_id: "u-shobhan" }, sets)?.code).toBe("FH");
+
+    // Hotelzify, Dileep, and Walk-In resolve to H, D, W
+    expect(resolveHouseViewBadge({ lead_source: "Hotelzify", user_id: "u-shobhan" }, sets)?.code).toBe("H");
+    expect(resolveHouseViewBadge({ lead_source: "Dileep", user_id: "u-shobhan" }, sets)?.code).toBe("D");
+    expect(resolveHouseViewBadge({ lead_source: "Walk-In", user_id: "u-shobhan" }, sets)?.code).toBe("W");
   });
 });
