@@ -79,6 +79,8 @@ export interface PlacedChip {
   _itemId?: string | null;
   /** Occupant of this specific room (booking_items.primary_occupant_name). */
   _occupantName?: string | null;
+  _adults?: number | null;
+  _children?: number | null;
   _itemCheckedOutAt?: string | null;
 
   /** Closed zero-night segment: visible for its day, frees the room same day. */
@@ -203,6 +205,8 @@ export function placeHouseViewChips(input: PlacementInput): PlacementResult {
         _itemCheckedOutAt: slot.checked_out_at ?? null,
         _itemId: slot.item_id ?? null,
         _occupantName: slot.occupant_name ?? null,
+        _adults: slot.adults ?? b.adults ?? null,
+        _children: slot.children ?? b.children ?? null,
         _zeroNight: !!slot.zero_night,
         // "Historical" = superseded by a room change (dimmed, non-interactive).
         // A checkout closure is NOT historical: it is the room's live departure
@@ -276,6 +280,8 @@ export function placeHouseViewChips(input: PlacementInput): PlacementResult {
         _itemCheckedOutAt: slot.checked_out_at ?? null,
         _itemId: slot.item_id ?? null,
         _occupantName: slot.occupant_name ?? null,
+        _adults: slot.adults ?? b.adults ?? null,
+        _children: slot.children ?? b.children ?? null,
         _virtual: true,
       });
       byRoom.set(r.id, arr);

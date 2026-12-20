@@ -3,6 +3,8 @@ export type StayBookingLike = {
   room_id?: string | null;
   check_in: string;
   check_out: string;
+  adults?: number | null;
+  children?: number | null;
 };
 
 export type StayItemLike = {
@@ -12,6 +14,9 @@ export type StayItemLike = {
   assigned_room_id?: string | null;
   room_type?: string | null;
   rooms?: number | null;
+  adults?: number | null;
+  extra_adults?: number | null;
+  children?: number | null;
   check_in?: string | null;
   check_out?: string | null;
   /** Per-item operational status (Confirmed / Checked-In / Checked-Out ...). */
@@ -58,6 +63,10 @@ export type StaySlot = {
   checked_out_at?: string | null;
   /** Per-item occupant name carried from booking_items. */
   occupant_name?: string | null;
+  /** Per-room adult count (distributed when rooms > 1). */
+  adults?: number | null;
+  /** Per-room child count (distributed when rooms > 1). */
+  children?: number | null;
   /**
    * Closed segment covering zero nights (arrival and departure on the same
    * day). It is real occupancy history and must stay visible, but it releases
@@ -134,6 +143,14 @@ export function groupStayAssignments(assignments: StayAssignmentLike[]) {
   return map;
 }
 
+function distributeCount(total: number, parts: number, index: number): number {
+  const safeParts = Math.max(1, parts);
+  const safeTotal = Math.max(0, Math.floor(total));
+  const base = Math.floor(safeTotal / safeParts);
+  const rem = safeTotal % safeParts;
+  return base + (index < rem ? 1 : 0);
+}
+
 export function expandStaySlots(booking: StayBookingLike, items: StayItemLike[]) {
   if (!items.length) {
     return [{
@@ -146,6 +163,8 @@ export function expandStaySlots(booking: StayBookingLike, items: StayItemLike[])
       item_status: null,
       checked_out_at: null,
       occupant_name: null,
+      adults: booking.adults ?? null,
+      children: booking.children ?? null,
     }] satisfies StaySlot[];
   }
 
@@ -153,11 +172,26 @@ export function expandStaySlots(booking: StayBookingLike, items: StayItemLike[])
   const live = items.filter((item) => !INACTIVE_ITEM_STATUSES.has(String(item.item_status ?? "")));
   if (!live.length) return [] as StaySlot[];
 
-  return [...live]
-    .sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0))
-    .flatMap((item, itemIndex) => {
-      const count = Math.max(1, Number(item.rooms ?? 1));
-      return Array.from({ length: count }, (_, roomIndex) => ({
+  const hasItemCounts = live.some(
+    (item) => item.adults != null || item.extra_adults != null || item.children != null,
+  );
+  const sorted = [...live].sort((a, b) => Number(a.position ?? 0) - Number(b.position ?? 0));
+  const totalSlots = sorted.reduce((s, item) => s + Math.max(1, Number(item.rooms ?? 1)), 0);
+  let globalSlotIndex = 0;
+
+  return sorted.flatMap((item, itemIndex) => {
+    const count = Math.max(1, Number(item.rooms ?? 1));
+    const itemAdults = (Number(item.adults) || 0) + (Number(item.extra_adults) || 0);
+    const itemChildren = Number(item.children) || 0;
+    return Array.from({ length: count }, (_, roomIndex) => {
+      const slotIdx = globalSlotIndex++;
+      const adults = hasItemCounts
+        ? distributeCount(itemAdults, count, roomIndex)
+        : (booking.adults != null ? distributeCount(Number(booking.adults) || 0, totalSlots, slotIdx) : null);
+      const children = hasItemCounts
+        ? distributeCount(itemChildren, count, roomIndex)
+        : (booking.children != null ? distributeCount(Number(booking.children) || 0, totalSlots, slotIdx) : null);
+      return {
         key: `${booking.id}:${item.id ?? item.position ?? itemIndex}:${roomIndex}`,
         booking_id: booking.id,
         item_id: item.id ?? null,
@@ -167,8 +201,11 @@ export function expandStaySlots(booking: StayBookingLike, items: StayItemLike[])
         item_status: item.item_status ?? null,
         checked_out_at: item.checked_out_at ?? null,
         occupant_name: item.primary_occupant_name ?? null,
-      }) satisfies StaySlot);
+        adults,
+        children,
+      } satisfies StaySlot;
     });
+  });
 }
 
 export function pairStaySlotsToRooms(
@@ -309,6 +346,8 @@ export function pairStaySlotsToRooms(
             item_status: base.item_status ?? null,
             checked_out_at: base.checked_out_at ?? null,
             occupant_name: base.occupant_name ?? null,
+            adults: base.adults ?? null,
+            children: base.children ?? null,
             zero_night: true,
           },
         });
@@ -356,6 +395,8 @@ export function pairStaySlotsToRooms(
         item_status: base.item_status ?? null,
         checked_out_at: base.checked_out_at ?? null,
         occupant_name: base.occupant_name ?? null,
+        adults: base.adults ?? null,
+        children: base.children ?? null,
       },
     });
     cursors[slotIndex] = range.b;
@@ -378,6 +419,8 @@ export function pairStaySlotsToRooms(
         item_status: s.item_status ?? null,
         checked_out_at: s.checked_out_at ?? null,
         occupant_name: s.occupant_name ?? null,
+        adults: s.adults ?? null,
+        children: s.children ?? null,
       });
     }
   }
