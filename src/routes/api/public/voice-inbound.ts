@@ -8,6 +8,8 @@ import {
   type WebhookAuthResult,
 } from "@/lib/voice-provider-adapter";
 
+export const MAX_VOICE_WEBHOOK_BODY_BYTES = 64 * 1024; // 64 KB ceiling
+
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -87,37 +89,57 @@ export function verifyVoiceWebhookRequest(
   return Boolean(candidate) && timingSafeEqualString(secret, candidate);
 }
 
+export async function handleVoiceInboundPost(
+  request: Request,
+  deps?: {
+    handleWebhook?: typeof handleVoiceInboundWebhook;
+    env?: Parameters<typeof verifyPublicVoiceWebhook>[3];
+  },
+): Promise<Response> {
+  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > MAX_VOICE_WEBHOOK_BODY_BYTES) {
+    return json({ ok: false, error: "payload_too_large" }, 413);
+  }
+
+  let rawBody: string;
+  try {
+    rawBody = await request.text();
+  } catch {
+    return json({ ok: false, error: "Invalid request body" }, 400);
+  }
+
+  if (new TextEncoder().encode(rawBody).length > MAX_VOICE_WEBHOOK_BODY_BYTES) {
+    return json({ ok: false, error: "payload_too_large" }, 413);
+  }
+
+  let payload: any;
+  try {
+    payload = rawBody ? JSON.parse(rawBody) : {};
+  } catch {
+    return json({ ok: false, error: "Invalid JSON body" }, 400);
+  }
+
+  const auth = await verifyPublicVoiceWebhook(request, rawBody, payload, deps?.env);
+  if (!auth.ok) {
+    return json({ ok: false, error: "unauthorized_webhook" }, 401);
+  }
+
+  try {
+    const handler = deps?.handleWebhook ?? handleVoiceInboundWebhook;
+    const res = await handler(payload ?? {}, undefined, {
+      authenticatedProvider: auth.providerKey,
+    });
+    return json(res.body, res.status);
+  } catch (err: any) {
+    return json({ ok: false, action: "hangup", error: err?.message || "Webhook error" }, 500);
+  }
+}
+
 export const Route = createFileRoute("/api/public/voice-inbound")({
   server: {
     handlers: {
       OPTIONS: async () => new Response(null, { status: 204, headers: WEBSITE_BRIDGE_CORS_HEADERS }),
-      POST: async ({ request }) => {
-        let rawBody: string;
-        try {
-          rawBody = await request.text();
-        } catch {
-          return json({ ok: false, error: "Invalid request body" }, 400);
-        }
-
-        let payload: any;
-        try {
-          payload = rawBody ? JSON.parse(rawBody) : {};
-        } catch {
-          return json({ ok: false, error: "Invalid JSON body" }, 400);
-        }
-
-        const auth = await verifyPublicVoiceWebhook(request, rawBody, payload);
-        if (!auth.ok) {
-          return json({ ok: false, error: "unauthorized_webhook" }, 401);
-        }
-
-        try {
-          const res = await handleVoiceInboundWebhook(payload ?? {});
-          return json(res.body, res.status);
-        } catch (err: any) {
-          return json({ ok: false, action: "hangup", error: err?.message || "Webhook error" }, 500);
-        }
-      },
+      POST: async ({ request }) => handleVoiceInboundPost(request),
     },
   },
 });

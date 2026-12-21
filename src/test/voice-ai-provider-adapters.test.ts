@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { handleVoiceInboundWebhook } from "@/lib/voice-inbound-server";
 import {
   assertValidVoiceTransferTransition,
   chunkPcmForExotel,
@@ -11,7 +12,11 @@ import {
   verifyExotelCallback,
   verifyOpenAiStandardWebhook,
 } from "@/lib/voice-provider-adapter";
-import { verifyPublicVoiceWebhook } from "@/routes/api/public/voice-inbound";
+import {
+  handleVoiceInboundPost,
+  MAX_VOICE_WEBHOOK_BODY_BYTES,
+  verifyPublicVoiceWebhook,
+} from "@/routes/api/public/voice-inbound";
 
 describe("Phase 2 Milestone 1 — OpenAI Standard Webhooks Verification", () => {
   const rawSecretBytes = Buffer.from("super-secret-signing-key-32bytes", "utf8");
@@ -197,5 +202,199 @@ describe("Phase 2 Milestone 1 — Exotel Sample-Rate-Aware Audio Framing & Trans
     expect(mapExotelDialStatusToTransferOutcome("completed", 18)).toBe("connected");
     expect(mapExotelDialStatusToTransferOutcome("no-answer", 0)).toBe("timed_out");
     expect(mapExotelDialStatusToTransferOutcome("busy", 0)).toBe("timed_out");
+  });
+});
+
+function createReplayMockDb() {
+  const tables: Record<string, any[]> = {
+    properties: [{ id: "hotel-excella", name: "Hotel Excella", active: true }],
+    voice_agents: [
+      { id: "ag-hex", property_id: "hotel-excella", name: "Excella AI", enabled: true, active_config_id: "cfg-hex" },
+    ],
+    voice_agent_configs: [{ id: "cfg-hex", property_id: "hotel-excella", agent_id: "ag-hex" }],
+    voice_phone_numbers: [
+      { id: "num-hex", property_id: "hotel-excella", agent_id: "ag-hex", did_e164: "+918912345001", provider_key: "exotel", active: true },
+    ],
+    voice_webhook_events: [],
+    voice_calls: [],
+  };
+  let seq = 1;
+
+  function makeBuilder(tableName: string) {
+    const filters: Array<(r: any) => boolean> = [];
+    let pendingInsert: any = null;
+    let pendingUpdate: any = null;
+
+    const execute = () => {
+      const rows = tables[tableName] ?? (tables[tableName] = []);
+      if (pendingInsert !== null) {
+        const items = Array.isArray(pendingInsert) ? pendingInsert : [pendingInsert];
+        if (tableName === "voice_webhook_events") {
+          for (const item of items) {
+            if (
+              rows.some(
+                (r) =>
+                  r.provider_key === item.provider_key &&
+                  r.provider_event_id === item.provider_event_id,
+              )
+            ) {
+              return { data: null, error: { code: "23505", message: "duplicate key value violates unique constraint" } };
+            }
+          }
+        }
+        const inserted = items.map((item) => {
+          const row = { id: item.id ?? `${tableName}-${seq++}`, ...item };
+          rows.push(row);
+          return row;
+        });
+        return { data: Array.isArray(pendingInsert) ? inserted : inserted[0], error: null };
+      }
+      if (pendingUpdate !== null) {
+        const updated: any[] = [];
+        for (const r of rows) {
+          if (filters.every((f) => f(r))) {
+            Object.assign(r, pendingUpdate);
+            updated.push(r);
+          }
+        }
+        return { data: updated, error: null };
+      }
+      return { data: rows.filter((r) => filters.every((f) => f(r))), error: null };
+    };
+
+    const api: any = {
+      select: () => api,
+      insert: (p: any) => {
+        pendingInsert = p;
+        return api;
+      },
+      update: (p: any) => {
+        pendingUpdate = p;
+        return api;
+      },
+      eq: (col: string, val: any) => {
+        filters.push((r) => r?.[col] === val);
+        return api;
+      },
+      maybeSingle: async () => {
+        const res = execute();
+        return { data: Array.isArray(res.data) ? (res.data[0] ?? null) : res.data, error: res.error };
+      },
+      single: async () => {
+        const res = execute();
+        return { data: Array.isArray(res.data) ? (res.data[0] ?? null) : res.data, error: res.error };
+      },
+      then: (resolve: any, reject: any) => Promise.resolve(execute()).then(resolve, reject),
+    };
+    return api;
+  }
+
+  return { from: (t: string) => makeBuilder(t), tables };
+}
+
+describe("Phase 2 Milestone 1 — Route Boundary, Body Size, Provider Binding & Replay Protection", () => {
+  it("rejects oversized payloads (>64KB) and failed auth BEFORE calling handleVoiceInboundWebhook", async () => {
+    const mockHandler = vi.fn();
+
+    const oversized = "x".repeat(MAX_VOICE_WEBHOOK_BODY_BYTES + 10);
+    const largeReq = new Request("https://ops.hotelexcella.in/api/public/voice-inbound", {
+      method: "POST",
+      body: oversized,
+    });
+    const largeRes = await handleVoiceInboundPost(largeReq, { handleWebhook: mockHandler });
+    expect(largeRes.status).toBe(413);
+    expect(mockHandler).not.toHaveBeenCalled();
+
+    const unauthReq = new Request("https://ops.hotelexcella.in/api/public/voice-inbound", {
+      method: "POST",
+      body: JSON.stringify({ provider_key: "exotel", CallSid: "c1" }),
+    });
+    const unauthRes = await handleVoiceInboundPost(unauthReq, {
+      handleWebhook: mockHandler,
+      env: { exotelCallbackTokens: "valid_token_only" },
+    });
+    expect(unauthRes.status).toBe(401);
+    expect(mockHandler).not.toHaveBeenCalled();
+  });
+
+  it("binds authenticated provider identity and rejects payload.provider_key mismatch (403)", async () => {
+    const db = createReplayMockDb();
+    const res = await handleVoiceInboundWebhook(
+      {
+        provider_key: "openai_sip",
+        provider_event_id: "evt-spoof-1",
+        provider_call_id: "call-spoof-1",
+        To: "+918912345001",
+      },
+      db,
+      { authenticatedProvider: "exotel" },
+    );
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe("provider_mismatch");
+    expect(db.tables.voice_calls).toHaveLength(0);
+    expect(db.tables.voice_webhook_events).toHaveLength(0);
+  });
+
+  it("supports Exotel auth_token query param & Basic Auth, deduplicates repeated events, and isolates event IDs across providers", async () => {
+    const token = "exotel_flow_token_xyz987";
+    const queryReq = new Request(
+      `https://ops.hotelexcella.in/api/public/voice-inbound?auth_token=${token}`,
+      { method: "POST" },
+    );
+    const queryAuth = await verifyExotelCallback(queryReq, "{}", { callbackTokensRaw: token });
+    expect(queryAuth.ok).toBe(true);
+
+    const basicReq = new Request("https://ops.hotelexcella.in/api/public/voice-inbound", {
+      method: "POST",
+      headers: {
+        authorization: `Basic ${Buffer.from(`exotel_user:${token}`).toString("base64")}`,
+      },
+    });
+    const basicAuth = await verifyExotelCallback(basicReq, "{}", { callbackTokensRaw: token });
+    expect(basicAuth.ok).toBe(true);
+
+    const db = createReplayMockDb();
+    const first = await handleVoiceInboundWebhook(
+      {
+        provider_key: "exotel",
+        provider_event_id: "shared-evt-1",
+        provider_call_id: "call-exo-1",
+        To: "+918912345001",
+        From: "+919876543210",
+      },
+      db,
+    );
+    expect(first.status).toBe(200);
+    expect(first.body.action).toBe("accept");
+
+    // Repeated event ID is deduplicated and cannot re-run lifecycle.
+    const dup = await handleVoiceInboundWebhook(
+      {
+        provider_key: "exotel",
+        provider_event_id: "shared-evt-1",
+        event_type: "call_completed",
+        provider_call_id: "call-exo-1",
+        To: "+918912345001",
+      },
+      db,
+    );
+    expect(dup.status).toBe(200);
+    expect(dup.body.deduplicated).toBe(true);
+    expect(db.tables.voice_calls[0].status).toBe("initiated");
+
+    // Same event ID under a different provider does not collide in (provider_key, provider_event_id),
+    // and fails closed at DID-to-provider check without creating a call.
+    const crossProvider = await handleVoiceInboundWebhook(
+      {
+        provider_key: "openai_sip",
+        provider_event_id: "shared-evt-1",
+        provider_call_id: "call-oai-1",
+        To: "+918912345001",
+      },
+      db,
+    );
+    expect(crossProvider.status).toBe(403);
+    expect(crossProvider.body.code).toBe("provider_mismatch");
+    expect(db.tables.voice_calls).toHaveLength(1);
   });
 });

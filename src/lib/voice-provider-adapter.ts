@@ -283,6 +283,9 @@ export async function verifyExotelCallback(
     }
   }
 
+  // NOTE: X-Exotel-Signature (HMAC-SHA256) is documented for Exotel Messaging/WhatsApp webhooks,
+  // not confirmed for classic App Bazaar Voice Flow Passthru callbacks. Keep as an adapter option
+  // only for Exotel endpoints documented to emit it.
   const sigHeader = request.headers.get("x-exotel-signature")?.trim() ?? "";
   const hmacSecrets = parseRotationSecrets(options?.hmacSecretsRaw ?? process.env.EXOTEL_WEBHOOK_SECRET);
   if (sigHeader && hmacSecrets.length > 0) {
@@ -300,12 +303,35 @@ export async function verifyExotelCallback(
     return { ok: false, providerKey: "exotel", scheme: "exotel_hmac", reason: "signature_mismatch" };
   }
 
-  // Classic App Bazaar Voice Flow callbacks lack HMAC headers: require dedicated callback token header.
+  // Classic App Bazaar Voice Flow callbacks (Passthru / Dynamic URL) do not support arbitrary
+  // custom HTTP headers in Flow Builder; Exotel supports URL query tokens (?auth_token=...)
+  // or HTTP Basic Auth, plus edge IP allowlisting. We also accept x-voice-callback-token if
+  // set by a trusted proxy. Never log request.url or tokens.
   const callbackTokens = parseRotationSecrets(options?.callbackTokensRaw ?? process.env.EXOTEL_CALLBACK_TOKEN);
   if (callbackTokens.length === 0) {
     return { ok: false, providerKey: "exotel", scheme: "exotel_callback_token", reason: "missing_secret" };
   }
-  const providedToken = request.headers.get("x-voice-callback-token")?.trim() ?? "";
+  const headerToken = request.headers.get("x-voice-callback-token")?.trim() ?? "";
+  let queryToken = "";
+  if (!headerToken) {
+    try {
+      queryToken = new URL(request.url).searchParams.get("auth_token")?.trim() ?? "";
+    } catch {
+      queryToken = "";
+    }
+  }
+  let basicToken = "";
+  const authHeader = request.headers.get("authorization")?.trim() ?? "";
+  if (authHeader.toLowerCase().startsWith("basic ")) {
+    try {
+      const decoded = new TextDecoder().decode(base64ToBytes(authHeader.slice(6).trim()));
+      const colonIdx = decoded.indexOf(":");
+      basicToken = colonIdx >= 0 ? decoded.slice(colonIdx + 1).trim() : decoded.trim();
+    } catch {
+      basicToken = "";
+    }
+  }
+  const providedToken = headerToken || basicToken || queryToken;
   if (!providedToken) {
     return { ok: false, providerKey: "exotel", scheme: "exotel_callback_token", reason: "missing_token" };
   }
