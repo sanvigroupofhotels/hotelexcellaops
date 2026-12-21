@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { Minus, Plus, SlidersHorizontal } from "lucide-react";
+import { Expand, Minus, Plus, SlidersHorizontal } from "lucide-react";
 import { classifyMenuItemDiet, resolveMenuImageUrl, type MenuItemRow } from "@/lib/food-ordering-core";
 import { FssaiBadge } from "./dining-category-nav";
+import { DishPhotoDialog } from "./dish-photo-dialog";
 
 export type PublicMenuItem = Omit<MenuItemRow, "vendor_price">;
 
@@ -25,6 +26,7 @@ export function DiningDishCard({
   onCustomize: () => void;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
+  const [photoOpen, setPhotoOpen] = useState(false);
   const diet = classifyMenuItemDiet(item.dietary_type, item.name);
   const badgeType = diet === "non_veg" ? "non_veg" : "veg";
   const imgUrl = !imgFailed ? resolveMenuImageUrl(item.image_url) : "";
@@ -78,14 +80,29 @@ export function DiningDishCard({
 
       {imgUrl && (
         <div className="flex flex-col items-center gap-2 shrink-0 w-24 sm:w-28">
-          <div className="relative h-20 w-24 sm:h-24 sm:w-28 overflow-hidden rounded-xl border border-[#EAE6DF] bg-[#FBF9F6]">
+          <div
+            role="button"
+            tabIndex={0}
+            aria-label={`View photo of ${item.name}`}
+            onClick={() => setPhotoOpen(true)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setPhotoOpen(true);
+              }
+            }}
+            className="group relative h-20 w-24 sm:h-24 sm:w-28 overflow-hidden rounded-xl border border-[#EAE6DF] bg-[#FBF9F6] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D0A54E]"
+          >
             <img
               src={imgUrl}
               alt={item.name}
               loading="lazy"
               onError={() => setImgFailed(true)}
-              className="h-full w-full object-cover"
+              className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-200"
             />
+            <span className="absolute bottom-1 right-1 grid h-5 w-5 place-items-center rounded-md bg-black/55 text-white opacity-80 group-hover:opacity-100 transition-opacity">
+              <Expand className="h-3 w-3" />
+            </span>
           </div>
           <DishControls
             itemName={item.name}
@@ -97,6 +114,8 @@ export function DiningDishCard({
           />
         </div>
       )}
+
+      <DishPhotoDialog item={item} open={photoOpen} onClose={() => setPhotoOpen(false)} />
     </article>
   );
 }

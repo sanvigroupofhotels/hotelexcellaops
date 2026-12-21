@@ -114,7 +114,7 @@ describe("House View daily occupancy percentage header", () => {
     const src = readRepoFile("src/routes/_authenticated/house-view.tsx");
     expect(src).toContain("DATE_HEADER_H = 46");
     expect(src).toContain("computeDailyOccupancyMap");
-    expect(src).toContain("{info.pct}% ({info.confirmed}/{info.total})");
+    expect(src).toContain("{info.pct}% ({info.paidConfirmed ?? info.confirmed}/{info.totalBooked ?? info.total})");
     expect(src).toContain("top: DATE_HEADER_H");
   });
 });
@@ -230,8 +230,8 @@ describe("Copilot booking attribution and creator lead source auto-defaulting", 
     expect(chatSrc).toContain("creatorUsername");
   });
 
-  it("computes confirmed/total counts and pct in computeDailyOccupancyInfoMap and renders them in House View header", () => {
-    const rooms = Array.from({ length: 10 }, (_, idx) => ({
+  it("computes paidConfirmed/totalBooked ratio, hotel occupancy pct, and extraAdults in computeDailyOccupancyInfoMap", () => {
+    const rooms = Array.from({ length: 24 }, (_, idx) => ({
       id: `room-${idx + 1}`,
       room_number: String(101 + idx),
       room_type: "Oak Room",
@@ -240,19 +240,41 @@ describe("Copilot booking attribution and creator lead source auto-defaulting", 
     const bookings = [
       { id: "b1", status: "Checked-In", check_in: "2026-12-18", check_out: "2026-12-20", advance_paid: 1000, deleted_at: null },
       { id: "b2", status: "Advance Paid", check_in: "2026-12-18", check_out: "2026-12-20", advance_paid: 500, deleted_at: null },
-      { id: "b3", status: "Confirmed", check_in: "2026-12-18", check_out: "2026-12-20", advance_paid: 0, deleted_at: null },
+      { id: "b3", status: "Full Paid", check_in: "2026-12-18", check_out: "2026-12-20", advance_paid: 3000, deleted_at: null },
+      { id: "b4", status: "Confirmed", check_in: "2026-12-18", check_out: "2026-12-20", advance_paid: 0, deleted_at: null },
     ];
     const itemsByBooking = new Map<string, any[]>([
-      ["b1", [{ id: "i1", booking_id: "b1", room_type: "Oak Room", check_in: "2026-12-18", check_out: "2026-12-20", rooms: 1 }]],
-      ["b2", [{ id: "i2", booking_id: "b2", room_type: "Oak Room", check_in: "2026-12-18", check_out: "2026-12-20", rooms: 1 }]],
-      ["b3", [{ id: "i3", booking_id: "b3", room_type: "Oak Room", check_in: "2026-12-18", check_out: "2026-12-20", rooms: 1 }]],
+      ["b1", [{ id: "i1", booking_id: "b1", room_type: "Oak Room", check_in: "2026-12-18", check_out: "2026-12-20", rooms: 1, extra_adults: 1 }]],
+      ["b2", [{ id: "i2", booking_id: "b2", room_type: "Oak Room", check_in: "2026-12-18", check_out: "2026-12-20", rooms: 1, extra_adults: 0 }]],
+      ["b3", [{ id: "i3", booking_id: "b3", room_type: "Oak Room", check_in: "2026-12-18", check_out: "2026-12-20", rooms: 1, extra_adults: 2 }]],
+      ["b4", [{ id: "i4", booking_id: "b4", room_type: "Oak Room", check_in: "2026-12-18", check_out: "2026-12-20", rooms: 2, extra_adults: 0 }]],
     ]);
-    const infoMap = computeDailyOccupancyInfoMap(bookings as any[], itemsByBooking, rooms as any[], ["2026-12-18"]);
-    expect(infoMap.get("2026-12-18")).toEqual({ pct: 30, confirmed: 2, total: 10 });
+    const infoMap = computeDailyOccupancyInfoMap(bookings as any[], itemsByBooking, rooms as any[], [
+      "2026-12-18",
+      "2026-12-21",
+    ]);
+    expect(infoMap.get("2026-12-18")).toEqual({
+      pct: 21, // Math.round(5 / 24 * 100)
+      paidConfirmed: 3,
+      totalBooked: 5,
+      extraAdults: 3,
+      confirmed: 3,
+      total: 5,
+    });
+    expect(infoMap.get("2026-12-21")).toEqual({
+      pct: 0,
+      paidConfirmed: 0,
+      totalBooked: 0,
+      extraAdults: 0,
+      confirmed: 0,
+      total: 0,
+    });
 
     const hv = readRepoFile("src/routes/_authenticated/house-view.tsx");
-    expect(hv).toContain("{info.pct}% ({info.confirmed}/{info.total})");
-    expect(hv).toContain("Occupancy % (Confirmed Rooms / Total Sellable Rooms)");
+    expect(hv).toContain("{info.pct}% ({info.paidConfirmed ?? info.confirmed}/{info.totalBooked ?? info.total})");
+    expect(hv).toContain("(info.extraAdults ?? 0) > 0");
+    expect(hv).toContain("{info.extraAdults} Extra");
+    expect(hv).toContain('label="Extra Beds Today"');
   });
 
   it("does not double-count extra_adults when item.adults already represents total adults (HEXB-A42961)", async () => {
