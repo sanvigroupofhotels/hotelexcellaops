@@ -236,6 +236,75 @@ describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idemp
       const dupErrors = [c1, c2].filter((r) => (r.error as any)?.code === "23505");
       expect(successes).toHaveLength(1);
       expect(dupErrors).toHaveLength(1);
+
+      // Verify transactional fencing via create_fenced_voice_service_ticket RPC:
+      // 1. Seed a room + claim with lease:A, then reclaim with lease:B.
+      // 2. Stale Worker A (lease:A) must get lease_lost=true and insert 0 tickets.
+      // 3. Valid Worker B (lease:B) must insert exactly 1 ticket and mark claim succeeded.
+      const { data: roomRow } = await db
+        .from("rooms")
+        .select("id")
+        .eq("property_id", property.id)
+        .limit(1)
+        .maybeSingle();
+      if (!roomRow) throw new Error("Database integration test requires a room fixture.");
+
+      const leaseA = `lease:A_${suffix}`;
+      const leaseB = `lease:B_${suffix}`;
+      const fencedKey = `fenced_test_${callId}_${suffix}`;
+      const { data: claimRow, error: claimErr } = await db
+        .from("voice_actions")
+        .insert({
+          call_id: callId,
+          property_id: property.id,
+          action_type: "create_guest_service_request",
+          status: "pending",
+          error_code: leaseA,
+          idempotency_key: fencedKey,
+        })
+        .select("id")
+        .single();
+      if (claimErr || !claimRow) throw claimErr ?? new Error("Could not create fenced claim fixture.");
+
+      await db
+        .from("voice_actions")
+        .update({ error_code: leaseB })
+        .eq("id", claimRow.id)
+        .eq("error_code", leaseA);
+
+      const staleAttempt = await db.rpc("create_fenced_voice_service_ticket", {
+        p_claim_id: claimRow.id,
+        p_call_id: callId,
+        p_property_id: property.id,
+        p_lease_token: leaseA,
+        p_service_table: "hk_restock_requests",
+        p_room_id: roomRow.id,
+        p_item_name: "Extra Water Bottles",
+        p_quantity: 1,
+        p_requested_by_name: "Test Fenced Voice",
+        p_description: `[Guest Voice] [Claim:${claimRow.id}]`,
+      });
+      expect(staleAttempt.error).toBeNull();
+      expect(staleAttempt.data).toMatchObject({ ok: false, lease_lost: true });
+
+      const validAttempt = await db.rpc("create_fenced_voice_service_ticket", {
+        p_claim_id: claimRow.id,
+        p_call_id: callId,
+        p_property_id: property.id,
+        p_lease_token: leaseB,
+        p_service_table: "hk_restock_requests",
+        p_room_id: roomRow.id,
+        p_item_name: "Extra Water Bottles",
+        p_quantity: 1,
+        p_requested_by_name: "Test Fenced Voice",
+        p_description: `[Guest Voice] [Claim:${claimRow.id}]`,
+      });
+      expect(validAttempt.error).toBeNull();
+      expect(validAttempt.data).toMatchObject({ ok: true, service_table: "hk_restock_requests" });
+      const createdTicketId = (validAttempt.data as any).ticket_id;
+      if (createdTicketId) {
+        await db.from("hk_restock_requests").delete().eq("id", createdTicketId);
+      }
     } finally {
       if (callId) {
         await db.from("voice_actions").delete().eq("call_id", callId);

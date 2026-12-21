@@ -449,7 +449,9 @@ export async function voiceToolCreateGuestServiceRequest(
   callSessionId: string,
   input: VoiceGuestServiceRequestInput,
   db?: any,
+  options?: { dryRun?: boolean },
 ) {
+  const isDryRun = options?.dryRun === true;
   const client = await getAdminDb(db);
   const session = await loadVerifiedCallSession(callSessionId, client);
 
@@ -462,6 +464,19 @@ export async function voiceToolCreateGuestServiceRequest(
     input.isSafetyOrMedicalEmergency === true ||
     SAFETY_OR_MEDICAL_EMERGENCY_PATTERN.test(combinedText)
   ) {
+    if (isDryRun) {
+      return {
+        dryRun: true as const,
+        created: false as const,
+        escalated: true as const,
+        reason: "safety_or_medical_escalation",
+        staffAlertSent: false as const,
+        transferStatus: "simulated_target_identified" as const,
+        message:
+          "[Dry-Run] Safety or medical emergency detected. Would alert Front Desk and request a Reception transfer without creating a service ticket.",
+      };
+    }
+
     const transfer = await voiceToolGetTransferTarget(
       callSessionId,
       { department: "Front Desk" },
@@ -533,27 +548,30 @@ export async function voiceToolCreateGuestServiceRequest(
     };
   }
 
-  const { data: rateRes, error: rateErr } = await client.rpc(
-    "consume_voice_booking_verification_attempt",
-    {
-      p_call_id: session.id,
-      p_property_id: session.property_id,
-      p_window_minutes: RATE_LIMIT_WINDOW_MINUTES,
-      p_max_attempts: MAX_FAILED_BOOKING_VERIFICATIONS,
-    },
-  );
-  if (rateErr) throw rateErr;
-  if (!rateRes || typeof rateRes.allowed !== "boolean") {
-    throw new Error("Rate limit check failed.");
-  }
-  if (!rateRes.allowed) {
-    return {
-      created: false as const,
-      verified: false as const,
-      rateLimited: true as const,
-      escalateToReception: true as const,
-      message: RATE_LIMITED_BOOKING_MESSAGE,
-    };
+  if (!isDryRun) {
+    const { data: rateRes, error: rateErr } = await client.rpc(
+      "consume_voice_booking_verification_attempt",
+      {
+        p_call_id: session.id,
+        p_property_id: session.property_id,
+        p_window_minutes: RATE_LIMIT_WINDOW_MINUTES,
+        p_max_attempts: MAX_FAILED_BOOKING_VERIFICATIONS,
+      },
+    );
+    if (rateErr) throw rateErr;
+    if (!rateRes || typeof rateRes.allowed !== "boolean") {
+      throw new Error("Rate limit check failed.");
+    }
+    if (!rateRes.allowed) {
+      return {
+        created: false as const,
+        verified: false as const,
+        rateLimited: true as const,
+        escalateToReception: true as const,
+        message: RATE_LIMITED_BOOKING_MESSAGE,
+      };
+    }
+    var rateActionId = rateRes.action_id as string | undefined;
   }
 
   const { data: roomRow, error: roomErr } = await client
@@ -608,14 +626,14 @@ export async function voiceToolCreateGuestServiceRequest(
     };
   }
 
-  if (rateRes.action_id) {
+  if (!isDryRun && typeof rateActionId === "string" && rateActionId) {
     const { error: markErr } = await client
       .from("voice_actions")
       .update({
         action_type: "booking_verification_succeeded",
         status: "succeeded",
       })
-      .eq("id", rateRes.action_id);
+      .eq("id", rateActionId);
     if (markErr) throw markErr;
   }
 
@@ -629,11 +647,33 @@ export async function voiceToolCreateGuestServiceRequest(
     };
   }
 
+  if (isDryRun) {
+    const targetTable: "hk_restock_requests" | "housekeeping_tasks" | "complaints" =
+      item.target === "hk_restock"
+        ? "hk_restock_requests"
+        : item.target === "hk_cleaning"
+          ? "housekeeping_tasks"
+          : "complaints";
+    return {
+      dryRun: true as const,
+      created: false as const,
+      simulatedCreated: true as const,
+      verified: true as const,
+      serviceTable: targetTable,
+      label: item.label,
+      department: item.department,
+      slaMinutes: item.slaMinutes,
+      message: `[Dry-Run] Validated active stay for Room ${roomRow.room_number} and item "${item.label}". No ticket or notification was created.`,
+    };
+  }
+
   const idemKey = input.idempotencyKey?.trim()
     ? `svc_${session.id}_${input.idempotencyKey.trim()}`
     : `svc_${session.id}_${roomRow.id}_${item.key}`;
 
-  // Atomic idempotency claim BEFORE creating any service ticket.
+  // Atomic idempotency claim BEFORE creating any service ticket, with a per-worker lease fencing token.
+  const leaseToken = `lease:${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  let activeClaimId: string | null = null;
   const { data: claimedAction, error: claimErr } = await client
     .from("voice_actions")
     .insert({
@@ -641,6 +681,7 @@ export async function voiceToolCreateGuestServiceRequest(
       property_id: session.property_id,
       action_type: "create_guest_service_request",
       status: "pending",
+      error_code: leaseToken,
       idempotency_key: idemKey,
     })
     .select("id")
@@ -671,7 +712,7 @@ export async function voiceToolCreateGuestServiceRequest(
       };
     }
 
-    // Reconcile pending claims where the ticket may have been created but the audit update failed.
+    // Reconcile pending claims using the unique [Claim:<id>] marker (works even under 42703 fallback).
     if (existing?.status === "pending") {
       const targetTable: "hk_restock_requests" | "housekeeping_tasks" | "complaints" =
         item.target === "hk_restock"
@@ -679,40 +720,28 @@ export async function voiceToolCreateGuestServiceRequest(
           : item.target === "hk_cleaning"
             ? "housekeeping_tasks"
             : "complaints";
-      let existingTicketId: string | null = null;
-      if (targetTable === "hk_restock_requests") {
-        const { data: found } = await client
-          .from("hk_restock_requests")
-          .select("id")
-          .eq("property_id", session.property_id)
-          .eq("room_id", roomRow.id)
-          .eq("item_name", item.label)
-          .eq("request_source", "guest_voice")
-          .limit(1)
-          .maybeSingle();
-        existingTicketId = (found as any)?.id ?? null;
-      } else if (targetTable === "housekeeping_tasks") {
-        const { data: found } = await client
-          .from("housekeeping_tasks")
-          .select("id")
-          .eq("room_id", roomRow.id)
-          .eq("booking_id", matchedBooking.id)
-          .eq("request_source", "guest_voice")
-          .limit(1)
-          .maybeSingle();
-        existingTicketId = (found as any)?.id ?? null;
-      } else {
-        const { data: found } = await client
-          .from("complaints")
-          .select("id")
-          .eq("property_id", session.property_id)
-          .eq("booking_id", matchedBooking.id)
-          .eq("category", item.category)
-          .eq("request_source", "guest_voice")
-          .limit(1)
-          .maybeSingle();
-        existingTicketId = (found as any)?.id ?? null;
+      const claimMarker = `[Claim:${existing.id}]`;
+      const textColumn =
+        targetTable === "hk_restock_requests"
+          ? "notes"
+          : targetTable === "housekeeping_tasks"
+            ? "remarks"
+            : "description";
+      const { data: found, error: findErr } = await client
+        .from(targetTable)
+        .select("id")
+        .ilike(textColumn, `%${claimMarker}%`)
+        .limit(1)
+        .maybeSingle();
+      if (findErr) {
+        return {
+          created: false as const,
+          inProgress: true as const,
+          lookupError: true as const,
+          message: "Your service request is already being processed.",
+        };
       }
+      const existingTicketId = (found as any)?.id ?? null;
 
       if (existingTicketId) {
         try {
@@ -736,13 +765,86 @@ export async function voiceToolCreateGuestServiceRequest(
           slaMinutes: item.slaMinutes,
         };
       }
-    }
 
-    return {
-      created: false as const,
-      inProgress: true as const,
-      message: "Your service request is already being processed.",
-    };
+      // Only reclaim a pending claim if it is stale (>= 30s old) via atomic CAS on created_at.
+      const STALE_PENDING_CLAIM_MS = 30_000;
+      const createdMs = Date.parse(String(existing.created_at ?? ""));
+      const isStalePending = Number.isFinite(createdMs) && Date.now() - createdMs >= STALE_PENDING_CLAIM_MS;
+      if (!isStalePending) {
+        return {
+          created: false as const,
+          inProgress: true as const,
+          message: "Your service request is already being processed.",
+        };
+      }
+
+      const staleBeforeIso = new Date(Date.now() - STALE_PENDING_CLAIM_MS).toISOString();
+      const { data: reclaimedPending, error: reclaimPendingErr } = await client
+        .from("voice_actions")
+        .update({
+          status: "pending",
+          created_at: new Date().toISOString(),
+          error_code: leaseToken,
+        })
+        .eq("id", existing.id)
+        .eq("status", "pending")
+        .lte("created_at", staleBeforeIso)
+        .select("id")
+        .maybeSingle();
+      if (reclaimPendingErr) throw reclaimPendingErr;
+      if (!reclaimedPending) {
+        return {
+          created: false as const,
+          inProgress: true as const,
+          message: "Your service request is already being processed.",
+        };
+      }
+      activeClaimId = reclaimedPending.id;
+    } else if (existing?.status === "failed") {
+      const { data: reclaimed, error: reclaimErr } = await client
+        .from("voice_actions")
+        .update({ status: "pending", error_code: leaseToken })
+        .eq("id", existing.id)
+        .eq("status", "failed")
+        .select("id")
+        .maybeSingle();
+      if (reclaimErr) throw reclaimErr;
+      if (!reclaimed) {
+        return {
+          created: false as const,
+          inProgress: true as const,
+          message: "Your service request is already being processed.",
+        };
+      }
+      activeClaimId = reclaimed.id;
+    } else {
+      return {
+        created: false as const,
+        inProgress: true as const,
+        message: "Your service request is already being processed.",
+      };
+    }
+  } else {
+    activeClaimId = claimedAction.id;
+  }
+
+  // Fencing check: verify this worker still holds the active lease before creating the ticket.
+  if (activeClaimId) {
+    const { data: leaseRow, error: leaseErr } = await client
+      .from("voice_actions")
+      .select("id")
+      .eq("id", activeClaimId)
+      .eq("status", "pending")
+      .eq("error_code", leaseToken)
+      .maybeSingle();
+    if (leaseErr || !leaseRow) {
+      return {
+        created: false as const,
+        inProgress: true as const,
+        leaseLost: true as const,
+        message: "Your service request is already being processed.",
+      };
+    }
   }
 
   const { createPropertyScopedServiceTicket } = await import("@/lib/guest-service-desk-server");
@@ -758,14 +860,22 @@ export async function voiceToolCreateGuestServiceRequest(
       notes: input.notes,
       requestSource: "guest_voice",
       priority: input.priority,
+      claimId: activeClaimId ?? undefined,
+      fencedClaim: activeClaimId
+        ? { claimId: activeClaimId, callId: session.id, leaseToken }
+        : undefined,
     });
   } catch (err) {
-    try {
-      await client
-        .from("voice_actions")
-        .update({ status: "failed", error_code: "ticket_create_failed" })
-        .eq("id", claimedAction.id);
-    } catch { /* best-effort failure update */ }
+    if (activeClaimId) {
+      try {
+        await client
+          .from("voice_actions")
+          .update({ status: "failed", error_code: "ticket_create_failed" })
+          .eq("id", activeClaimId)
+          .eq("status", "pending")
+          .eq("error_code", leaseToken);
+      } catch { /* best-effort fenced failure update */ }
+    }
     return {
       created: false as const,
       error: true as const,
@@ -775,19 +885,13 @@ export async function voiceToolCreateGuestServiceRequest(
     };
   }
 
-  let auditWarning = false;
-  try {
-    const { error: auditErr } = await client
-      .from("voice_actions")
-      .update({
-        status: "succeeded",
-        entity_type: ticket.serviceTable,
-        entity_id: ticket.id,
-      })
-      .eq("id", claimedAction.id);
-    if (auditErr) auditWarning = true;
-  } catch {
-    auditWarning = true;
+  if (!ticket.ok) {
+    return {
+      created: false as const,
+      inProgress: true as const,
+      leaseLost: true as const,
+      message: "Your service request is already being processed.",
+    };
   }
 
   return {
@@ -798,6 +902,5 @@ export async function voiceToolCreateGuestServiceRequest(
     department: ticket.department,
     slaMinutes: ticket.slaMinutes,
     slaDueAt: ticket.slaDueAt,
-    ...(auditWarning ? { auditWarning: true as const } : {}),
   };
 }
