@@ -1,6 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { WEBSITE_BRIDGE_CORS_HEADERS } from "@/lib/food-ordering-server";
 import { handleVoiceInboundWebhook } from "@/lib/voice-inbound-server";
+import {
+  timingSafeEqualString,
+  verifyExotelCallback,
+  verifyOpenAiStandardWebhook,
+  type WebhookAuthResult,
+} from "@/lib/voice-provider-adapter";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -9,11 +15,63 @@ function json(body: unknown, status = 200) {
   });
 }
 
+export async function verifyPublicVoiceWebhook(
+  request: Request,
+  rawBody: string,
+  payload: any,
+  env: {
+    openaiSecrets?: string;
+    exotelHmacSecrets?: string;
+    exotelCallbackTokens?: string;
+    exotelAllowedIps?: string;
+    sharedSecret?: string;
+  } = {},
+): Promise<WebhookAuthResult> {
+  const hasStandardWebhookHeaders =
+    request.headers.has("webhook-id") ||
+    request.headers.has("webhook-timestamp") ||
+    request.headers.has("webhook-signature");
+  const hasExotelHeaders =
+    request.headers.has("x-exotel-signature") ||
+    request.headers.has("x-voice-callback-token");
+
+  const declaredProvider = String(payload?.provider_key ?? "").trim().toLowerCase();
+
+  if (hasStandardWebhookHeaders || declaredProvider === "openai_sip" || declaredProvider === "openai") {
+    return verifyOpenAiStandardWebhook(request, rawBody, {
+      secretsRaw: env.openaiSecrets,
+    });
+  }
+
+  if (hasExotelHeaders || declaredProvider === "exotel") {
+    return verifyExotelCallback(request, rawBody, {
+      hmacSecretsRaw: env.exotelHmacSecrets,
+      callbackTokensRaw: env.exotelCallbackTokens,
+      allowedIpsRaw: env.exotelAllowedIps,
+    });
+  }
+
+  const secret = (env.sharedSecret ?? process.env.VOICE_WEBHOOK_SECRET ?? "").trim();
+  if (!secret) {
+    return { ok: false, providerKey: declaredProvider || "unknown", scheme: "shared_secret", reason: "missing_secret" };
+  }
+  const headerSecret = request.headers.get("x-voice-webhook-secret")?.trim() ?? "";
+  const authHeader = request.headers.get("authorization")?.trim() ?? "";
+  const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  const candidate = headerSecret || bearer;
+  const matched = Boolean(candidate) && secret
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .some((s) => timingSafeEqualString(s, candidate));
+
+  return matched
+    ? { ok: true, providerKey: declaredProvider || "generic", scheme: "shared_secret" }
+    : { ok: false, providerKey: declaredProvider || "unknown", scheme: "shared_secret", reason: "unauthorized" };
+}
+
 /**
- * Interim webhook access-control check using a shared `VOICE_WEBHOOK_SECRET`.
- * NOTE: This is NOT production provider authentication. Before connecting a live
- * telephony provider (e.g. Exotel / OpenAI SIP / Verloop), implement the provider's
- * documented HMAC request-signature verification, timestamp validation, and replay protection.
+ * Legacy sync helper retained for unit-test compatibility; delegates to shared-secret check.
  */
 export function verifyVoiceWebhookRequest(
   request: Request,
@@ -21,13 +79,12 @@ export function verifyVoiceWebhookRequest(
   configuredSecret = process.env.VOICE_WEBHOOK_SECRET,
 ): boolean {
   const secret = (configuredSecret ?? "").trim();
-  if (!secret) {
-    return false;
-  }
+  if (!secret) return false;
   const headerSecret = request.headers.get("x-voice-webhook-secret")?.trim() ?? "";
   const authHeader = request.headers.get("authorization")?.trim() ?? "";
   const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
-  return headerSecret === secret || bearer === secret;
+  const candidate = headerSecret || bearer;
+  return Boolean(candidate) && timingSafeEqualString(secret, candidate);
 }
 
 export const Route = createFileRoute("/api/public/voice-inbound")({
@@ -35,15 +92,25 @@ export const Route = createFileRoute("/api/public/voice-inbound")({
     handlers: {
       OPTIONS: async () => new Response(null, { status: 204, headers: WEBSITE_BRIDGE_CORS_HEADERS }),
       POST: async ({ request }) => {
+        let rawBody: string;
+        try {
+          rawBody = await request.text();
+        } catch {
+          return json({ ok: false, error: "Invalid request body" }, 400);
+        }
+
         let payload: any;
         try {
-          payload = await request.json();
+          payload = rawBody ? JSON.parse(rawBody) : {};
         } catch {
           return json({ ok: false, error: "Invalid JSON body" }, 400);
         }
-        if (!verifyVoiceWebhookRequest(request, payload)) {
+
+        const auth = await verifyPublicVoiceWebhook(request, rawBody, payload);
+        if (!auth.ok) {
           return json({ ok: false, error: "unauthorized_webhook" }, 401);
         }
+
         try {
           const res = await handleVoiceInboundWebhook(payload ?? {});
           return json(res.body, res.status);

@@ -1,12 +1,14 @@
 import { useEffect } from "react";
-import { Loader2, Minus, Plus, Receipt, X } from "lucide-react";
+import { Loader2, Minus, Plus, Receipt, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { PhoneField } from "@/components/phone-field";
-import { FOOD_SAC_CODE } from "@/lib/food-ordering-core";
+import { classifyMenuItemDiet, FOOD_SAC_CODE } from "@/lib/food-ordering-core";
+import { FssaiBadge } from "./dining-category-nav";
+import type { PublicMenuItem } from "./dining-dish-card";
 import type { CartEntry } from "./dining-cart-dock";
 
 function inr(n: number) {
@@ -26,6 +28,8 @@ export function DiningCheckoutSheet({
   multiRooms,
   notes,
   submitting,
+  upsellItems = [],
+  onAddUpsell,
   onChangeGuestName,
   onChangePhone,
   onChangeRoomNumber,
@@ -46,6 +50,8 @@ export function DiningCheckoutSheet({
   multiRooms: string[];
   notes: string;
   submitting: boolean;
+  upsellItems?: PublicMenuItem[];
+  onAddUpsell?: (item: PublicMenuItem) => void;
   onChangeGuestName: (v: string) => void;
   onChangePhone: (v: string) => void;
   onChangeRoomNumber: (v: string) => void;
@@ -125,6 +131,48 @@ export function DiningCheckoutSheet({
               </div>
             ))}
           </div>
+
+          {/* Frequently Paired With Upsells */}
+          {upsellItems.length > 0 && onAddUpsell && (
+            <div className="rounded-2xl border border-[#D0A54E]/40 bg-white p-3.5 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-[#7B5802]">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Frequently Paired With</span>
+              </div>
+              <div className="flex gap-2.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
+                {upsellItems.map((u) => {
+                  const badge = classifyMenuItemDiet(u.dietary_type, u.name) === "non_veg" ? "non_veg" : "veg";
+                  return (
+                    <div
+                      key={u.id}
+                      className="shrink-0 w-44 rounded-xl border border-[#EAE6DF] bg-[#FBF9F6] p-2.5 flex flex-col justify-between gap-2"
+                    >
+                      <div className="flex items-start gap-1.5">
+                        <div className="pt-0.5">
+                          <FssaiBadge type={badge} />
+                        </div>
+                        <p className="text-xs font-medium text-[#1E1B19] line-clamp-2 leading-snug">
+                          {u.name}
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold tabular-nums text-[#1E1B19]">
+                          {inr(Number(u.guest_price ?? 0))}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onAddUpsell(u)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[#D0A54E] bg-white px-2.5 py-1 text-[11px] font-bold text-[#7B5802] hover:bg-[#1E1B19] hover:text-[#FBF9F6] hover:border-[#1E1B19] transition-colors"
+                        >
+                          <Plus className="h-3 w-3" /> Add
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Guest & Room Form */}
           <div className="rounded-2xl border border-[#EAE6DF] bg-white p-4 space-y-3">
