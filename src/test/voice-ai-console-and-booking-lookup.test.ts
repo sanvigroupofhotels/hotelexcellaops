@@ -338,24 +338,6 @@ let mockContext = {
   },
 };
 
-vi.mock("@tanstack/react-start", () => ({
-  createServerFn: () => {
-    let validator: ((v: any) => any) | null = null;
-    const chain: any = {
-      inputValidator: (fn: any) => {
-        validator = fn;
-        return chain;
-      },
-      middleware: () => chain,
-      handler: (fn: any) => async (arg?: { data?: any }) => {
-        const parsed = validator ? validator(arg?.data) : arg?.data;
-        return fn({ data: parsed, context: mockContext });
-      },
-    };
-    return chain;
-  },
-}));
-
 vi.mock("@/integrations/supabase/auth-middleware", () => ({
   requireSupabaseAuth: {},
 }));
@@ -381,27 +363,44 @@ describe("Phase 1.5 Voice AI server functions", () => {
   });
 
   it("simulateVoiceInboundCall creates a call session for a valid DID and fails closed for unknown DIDs", async () => {
-    const { simulateVoiceInboundCall } = await import("@/lib/voice-ai.functions");
+    const {
+      executeSimulateVoiceInboundCall,
+      simulateVoiceInboundCallInputSchema,
+    } = await import("@/lib/voice-ai-server");
 
-    const okRes = await simulateVoiceInboundCall({
-      data: { did_e164: "+918912345001", from_phone: "+919876543210", provider_key: "exotel" },
+    const okRes = await executeSimulateVoiceInboundCall({
+      data: simulateVoiceInboundCallInputSchema.parse({
+        did_e164: "+918912345001",
+        from_phone: "+919876543210",
+        provider_key: "exotel",
+      }),
+      context: mockContext as any,
     });
     expect(okRes.ok).toBe(true);
     expect(okRes.callId).toBeTruthy();
     expect((okRes.route as any)?.propertyId).toBe("hotel-excella");
 
-    const failRes = await simulateVoiceInboundCall({
-      data: { did_e164: "+910000000000", from_phone: "+919876543210", provider_key: "exotel" },
+    const failRes = await executeSimulateVoiceInboundCall({
+      data: simulateVoiceInboundCallInputSchema.parse({
+        did_e164: "+910000000000",
+        from_phone: "+919876543210",
+        provider_key: "exotel",
+      }),
+      context: mockContext as any,
     });
     expect(failRes.ok).toBe(false);
     expect(failRes.code).toBe("unmapped_number");
   });
 
   it("getVoiceCallDetails enforces property access for non-admin staff", async () => {
-    const { getVoiceCallDetails } = await import("@/lib/voice-ai.functions");
+    const {
+      executeGetVoiceCallDetails,
+      getVoiceCallDetailsInputSchema,
+    } = await import("@/lib/voice-ai-server");
 
-    const adminView = await getVoiceCallDetails({
-      data: { call_id: "11111111-1111-4111-8111-111111111111" },
+    const adminView = await executeGetVoiceCallDetails({
+      data: getVoiceCallDetailsInputSchema.parse({ call_id: "11111111-1111-4111-8111-111111111111" }),
+      context: mockContext as any,
     });
     expect(adminView.propertyName).toBe("Hotel Excella");
     expect(adminView.transferLogs).toHaveLength(1);
@@ -414,12 +413,18 @@ describe("Phase 1.5 Voice AI server functions", () => {
     });
 
     await expect(
-      getVoiceCallDetails({ data: { call_id: "11111111-1111-4111-8111-111111111111" } }),
+      executeGetVoiceCallDetails({
+        data: getVoiceCallDetailsInputSchema.parse({ call_id: "11111111-1111-4111-8111-111111111111" }),
+        context: mockContext as any,
+      }),
     ).rejects.toThrow("You do not have access to this property's voice call details.");
   });
 
   it("saveVoiceAgentConfig persists create_guest_service_request only when explicitly enabled", async () => {
-    const { saveVoiceAgentConfig } = await import("@/lib/voice-ai.functions");
+    const {
+      executeSaveVoiceAgentConfig,
+      saveVoiceAgentConfigInputSchema,
+    } = await import("@/lib/voice-ai-server");
     (mockContext.supabase as any).from = (tableName: string) => mockDb.from(tableName);
     const agentUuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     mockDb.tables.voice_agents.push({
@@ -430,27 +435,29 @@ describe("Phase 1.5 Voice AI server functions", () => {
       active_config_id: null,
     });
 
-    const disabledRes = await saveVoiceAgentConfig({
-      data: {
+    const disabledRes = await executeSaveVoiceAgentConfig({
+      data: saveVoiceAgentConfigInputSchema.parse({
         agent_id: agentUuid,
         property_id: "hotel-excella",
         version: 1,
         languages: ["en-IN"],
         fallback_language: "en-IN",
         enable_guest_service_requests: false,
-      },
+      }),
+      context: mockContext as any,
     });
     expect(disabledRes.enabled_tools).not.toContain("create_guest_service_request");
 
-    const enabledRes = await saveVoiceAgentConfig({
-      data: {
+    const enabledRes = await executeSaveVoiceAgentConfig({
+      data: saveVoiceAgentConfigInputSchema.parse({
         agent_id: agentUuid,
         property_id: "hotel-excella",
         version: 2,
         languages: ["en-IN"],
         fallback_language: "en-IN",
         enable_guest_service_requests: true,
-      },
+      }),
+      context: mockContext as any,
     });
     expect(enabledRes.enabled_tools).toContain("create_guest_service_request");
   });
