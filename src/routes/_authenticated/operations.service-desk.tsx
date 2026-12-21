@@ -52,6 +52,7 @@ export const Route = createFileRoute("/_authenticated/operations/service-desk")(
 });
 
 type FilterTab = "open" | "in_progress" | "breached" | "completed";
+type DepartmentFilter = "all" | "Housekeeping" | "Maintenance" | "Front Office";
 
 interface ServiceBoardRow {
   id: string;
@@ -92,6 +93,7 @@ function ServiceDeskBoard() {
   const { user } = useAuth();
 
   const [tab, setTab] = useState<FilterTab>("open");
+  const [deptFilter, setDeptFilter] = useState<DepartmentFilter>("all");
   const [placardsOpen, setPlacardsOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getServiceDeskSoundEnabled());
   const [customFeeTargetId, setCustomFeeTargetId] = useState<string | null>(null);
@@ -449,18 +451,60 @@ function ServiceDeskBoard() {
     }
   }, [scopedRows, isLoading, now, soundEnabled]);
 
+  const openCount = useMemo(() => scopedRows.filter((r) => r.bucket === "open").length, [scopedRows]);
+  const inProgressCount = useMemo(() => scopedRows.filter((r) => r.bucket === "in_progress").length, [scopedRows]);
+  const resolvedTodayCount = useMemo(() => {
+    const todayIst = now.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+    return scopedRows.filter(
+      (r) => r.bucket === "completed" && new Date(r.createdAt).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }) === todayIst,
+    ).length;
+  }, [scopedRows, now]);
+
   const filtered = useMemo(() => {
     return scopedRows.filter((r) => {
+      if (deptFilter !== "all" && r.department !== deptFilter) return false;
       const sla = r.bucket !== "completed" ? formatSlaCountdown(r.slaDueAt, now) : null;
       if (tab === "breached") return r.bucket !== "completed" && sla?.tone === "breached";
       return r.bucket === tab;
     });
-  }, [scopedRows, tab, now]);
+  }, [scopedRows, deptFilter, tab, now]);
 
   return (
     <div>
       <Topbar title="Service Desk" subtitle="Live SLA queue across Housekeeping, Amenities & Maintenance" />
       <div className="px-4 md:px-8 py-6 max-w-[1200px] space-y-4">
+        {/* KPI Ticker Summary Bar */}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="luxe-card rounded-xl p-3.5">
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Open Tickets</div>
+            <div className="font-display text-2xl text-foreground tabular-nums mt-0.5">{openCount}</div>
+          </div>
+          <div className="luxe-card rounded-xl p-3.5">
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">In Progress</div>
+            <div className="font-display text-2xl text-gold tabular-nums mt-0.5">{inProgressCount}</div>
+          </div>
+          <div
+            className={cn(
+              "luxe-card rounded-xl p-3.5 transition",
+              breachedCount > 0 && "border-rose-500/60 bg-rose-500/10 ring-1 ring-rose-500/40",
+            )}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">SLA Breached</span>
+              {breachedCount > 0 && (
+                <span className="inline-flex h-2 w-2 rounded-full bg-rose-500 animate-ping" />
+              )}
+            </div>
+            <div className={cn("font-display text-2xl tabular-nums mt-0.5", breachedCount > 0 ? "text-rose-400" : "text-foreground")}>
+              {breachedCount}
+            </div>
+          </div>
+          <div className="luxe-card rounded-xl p-3.5">
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground">Resolved Today</div>
+            <div className="font-display text-2xl text-emerald-400 tabular-nums mt-0.5">{resolvedTodayCount}</div>
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap gap-1.5">
             {(
@@ -530,6 +574,32 @@ function ServiceDeskBoard() {
           </div>
         </div>
 
+        {/* Department Filter */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(
+            [
+              ["all", "All Departments"],
+              ["Housekeeping", "Housekeeping"],
+              ["Maintenance", "Maintenance"],
+              ["Front Office", "Front Office"],
+            ] as const
+          ).map(([dKey, dLabel]) => (
+            <button
+              key={dKey}
+              type="button"
+              onClick={() => setDeptFilter(dKey)}
+              className={cn(
+                "rounded-full border px-3 py-1 text-xs font-medium transition",
+                deptFilter === dKey
+                  ? "border-gold bg-gold-soft text-gold"
+                  : "border-border bg-card text-muted-foreground hover:border-gold/40 hover:text-foreground",
+              )}
+            >
+              {dLabel}
+            </button>
+          ))}
+        </div>
+
         {isLoading ? (
           <div className="p-12 flex justify-center">
             <Loader2 className="h-6 w-6 animate-spin text-gold" />
@@ -571,18 +641,20 @@ function ServiceDeskBoard() {
                       {sla && (
                         <span
                           className={cn(
-                            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium",
+                            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold tabular-nums",
                             sla.tone === "breached"
-                              ? "bg-destructive/15 text-destructive animate-pulse"
+                              ? "border-rose-500/50 bg-rose-500/15 text-rose-400 animate-pulse"
                               : sla.tone === "warn"
-                                ? "bg-amber-500/15 text-amber-400"
-                                : "bg-emerald-500/15 text-emerald-400",
+                                ? "border-amber-500/50 bg-amber-500/15 text-amber-400"
+                                : "border-emerald-500/40 bg-emerald-500/15 text-emerald-400",
                           )}
                         >
                           {sla.tone === "breached" ? (
-                            <AlertTriangle className="h-3 w-3" />
+                            <span className="h-1.5 w-1.5 rounded-full bg-rose-500 shrink-0" />
+                          ) : sla.tone === "warn" ? (
+                            <AlertTriangle className="h-3 w-3 shrink-0" />
                           ) : (
-                            <Clock className="h-3 w-3" />
+                            <Clock className="h-3 w-3 shrink-0" />
                           )}
                           {sla.label}
                         </span>
@@ -730,7 +802,7 @@ function ServiceDeskBoard() {
                           disabled={updateMut.isPending}
                           onClick={() => updateMut.mutate({ row: r, action: "start" })}
                         >
-                          Start
+                          Acknowledge &amp; Start
                         </Button>
                       )}
                       <Button
@@ -740,7 +812,7 @@ function ServiceDeskBoard() {
                         className="gold-gradient text-charcoal gap-1"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5" />
-                        Complete
+                        {r.table === "hk_restock_requests" ? "Mark Fulfilled" : "Mark Resolved"}
                       </Button>
                     </div>
                   )}

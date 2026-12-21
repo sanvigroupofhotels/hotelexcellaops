@@ -20,6 +20,17 @@ import { RECEPTION_WA, waLink } from "@/lib/whatsapp-pitch";
 
 export const LEAD_STAGES = ["Price Quoted", "Followed Up", "Negotiating", "Call Back Later"] as const;
 
+export function filterLeadsByQuery<
+  T extends { guest_name?: string | null; phone?: string | null; room_type_name?: string | null },
+>(leads: T[], query: string): T[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return leads;
+  return leads.filter((l) => {
+    const hay = `${l.guest_name ?? ""} ${l.phone ?? ""} ${l.room_type_name ?? ""}`.toLowerCase();
+    return hay.includes(q);
+  });
+}
+
 export function leadRoomLines(lead: {
   room_type_name: string | null; rooms: number | null; adults: number | null;
   children: number | null; check_in: string | null; check_out: string | null;

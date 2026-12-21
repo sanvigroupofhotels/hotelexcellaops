@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { MessageCircle, AlertTriangle, MessageSquareText, Archive, ChevronDown, Copy, Save, Link2, Plus } from "lucide-react";
+import { MessageCircle, AlertTriangle, MessageSquareText, Archive, ChevronDown, Copy, Save, Link2, Plus, Search } from "lucide-react";
 import { toast } from "sonner";
 import { Topbar } from "@/components/topbar";
 import { PermissionGate } from "@/components/permission-gate";
@@ -16,6 +16,7 @@ import {
   buildLeadReceptionWhatsappUrl,
   buildWhatsAppInboxTemplates,
   directOfferAmount,
+  filterLeadsByQuery,
   normalizeQuoteAdvance,
 } from "@/lib/whatsapp-inbox-tools";
 import { getBooking } from "@/lib/bookings-api";
@@ -95,6 +96,7 @@ function WhatsAppInbox() {
   const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
   const { leadId: urlLeadId } = Route.useSearch();
   const [tab, setTab] = useState<"live" | "history">("live");
+  const [searchQuery, setSearchQuery] = useState("");
   const [selId, setSelId] = useState<string | null>(null);
   const handledUrlLeadRef = useRef<string | null>(null);
   const leads = useQuery({
@@ -117,7 +119,16 @@ function WhatsAppInbox() {
     () => ({ propertyId, propertyName, branding, upiId: propertyUpiId }),
     [propertyId, propertyName, branding, propertyUpiId],
   );
-  const rows = useMemo(() => (leads.data ?? []).filter((l) => (tab === "live") === LIVE.includes(l.status)), [leads.data, tab]);
+  const liveCount = useMemo(() => (leads.data ?? []).filter((l) => LIVE.includes(l.status)).length, [leads.data]);
+  const historyCount = useMemo(() => (leads.data ?? []).filter((l) => !LIVE.includes(l.status)).length, [leads.data]);
+  const rows = useMemo(
+    () =>
+      filterLeadsByQuery(
+        (leads.data ?? []).filter((l) => (tab === "live") === LIVE.includes(l.status)),
+        searchQuery,
+      ),
+    [leads.data, tab, searchQuery],
+  );
   const sel = selId === "__none__" ? null : rows.find((l) => l.id === selId) ?? rows[0] ?? null;
 
   useEffect(() => {
@@ -140,12 +151,24 @@ function WhatsAppInbox() {
         <div className="flex gap-2">
           {(["live", "history"] as const).map((t) => (
             <Button key={t} size="sm" variant={tab === t ? "default" : "outline"} onClick={() => { setTab(t); setSelId(null); }}>
-              {t === "live" ? "Live Requests" : "History"}
+              {t === "live" ? `Live Requests (${liveCount})` : `History (${historyCount})`}
             </Button>
           ))}
         </div>
         <div className="grid md:grid-cols-[360px_1fr] gap-4">
           <div className="luxe-card rounded-xl divide-y divide-border md:max-h-[70vh] md:overflow-auto">
+            <div className="p-2.5 sticky top-0 z-10 bg-card/95 backdrop-blur border-b border-border">
+              <div className="relative">
+                <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Input
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search guest, phone, or room…"
+                  aria-label="Search enquiries"
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+            </div>
             {leads.isLoading && <p className="p-4 text-sm text-muted-foreground">Loading…</p>}
             {!leads.isLoading && rows.length === 0 && <p className="p-4 text-sm text-muted-foreground">No enquiries here.</p>}
             {rows.map((l) => {
@@ -281,11 +304,32 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
         <p className="text-sm mt-1">{lead.check_in ? `${lead.check_in} → ${lead.check_out}` : "Dates not chosen"} · {lead.adults ?? 1} adults{lead.children ? `, ${lead.children} children` : ""} · {roomSummary(lead)}{lead.estimated_total ? ` · ₹${Number(lead.estimated_total).toLocaleString("en-IN")}` : ""}</p>
         {lead.notes && <p className="text-sm text-muted-foreground mt-1">{lead.notes}</p>}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <Select value={lead.inbox_stage || "clear"} disabled={activity.isPending} onValueChange={(value) => activity.mutate({ kind: "stage", value: value === "clear" ? "" : value })}>
           <SelectTrigger className="w-auto min-w-36" aria-label="Enquiry stage"><SelectValue placeholder="Stage" /></SelectTrigger>
           <SelectContent>{LEAD_STAGES.map((stage) => <SelectItem key={stage} value={stage}>{stage}</SelectItem>)}<SelectItem value="clear">Clear Tag</SelectItem></SelectContent>
         </Select>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {LEAD_STAGES.map((stage) => {
+            const active = lead.inbox_stage === stage;
+            return (
+              <button
+                key={stage}
+                type="button"
+                disabled={activity.isPending}
+                onClick={() => activity.mutate({ kind: "stage", value: active ? "" : stage })}
+                className={cn(
+                  "rounded-full border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-60",
+                  active
+                    ? "border-gold bg-gold-soft text-gold"
+                    : "border-border bg-card text-muted-foreground hover:border-gold/50 hover:text-foreground",
+                )}
+              >
+                {stage}
+              </button>
+            );
+          })}
+        </div>
       </div>
       {matches.length > 0 && (
         <div className="rounded-lg border border-warning/50 bg-warning/10 p-3 text-sm space-y-1">
