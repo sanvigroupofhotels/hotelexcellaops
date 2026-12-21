@@ -18,8 +18,8 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
       { id: "ag-tsi", property_id: "hotel-the-sunrise-inn", name: "Sunrise AI", enabled: true, active_config_id: "cfg-tsi" },
     ],
     voice_agent_configs: [
-      { id: "cfg-hex", property_id: "hotel-excella" },
-      { id: "cfg-tsi", property_id: "hotel-the-sunrise-inn" },
+      { id: "cfg-hex", property_id: "hotel-excella", agent_id: "ag-hex" },
+      { id: "cfg-tsi", property_id: "hotel-the-sunrise-inn", agent_id: "ag-tsi" },
     ],
     voice_phone_numbers: [
       { id: "num-hex", property_id: "hotel-excella", agent_id: "ag-hex", did_e164: "+918912345001", provider_key: "exotel", active: true },
@@ -318,6 +318,7 @@ describe("HEOS Voice AI Inbound Webhook & Read-Only Tools", () => {
         provider_event_id: "evt-dup-end",
         event_type: "call_completed",
         CallSid: "call-dup-1",
+        To: "+918912345001",
         duration_seconds: 95,
       },
       db,

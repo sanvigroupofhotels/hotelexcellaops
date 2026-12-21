@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { voiceToolSearchGuestBooking } from "@/lib/voice-ai-tools";
+import {
+  resetVoiceBookingVerificationRateLimit,
+  voiceToolSearchGuestBooking,
+} from "@/lib/voice-ai-tools";
 
 function createMockDb(seed?: Partial<Record<string, any[]>>) {
   const tables: Record<string, any[]> = {
@@ -12,8 +15,8 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
       { id: "ag-tsi", property_id: "hotel-the-sunrise-inn", name: "Sunrise AI", enabled: true, active_config_id: "cfg-tsi" },
     ],
     voice_agent_configs: [
-      { id: "cfg-hex", property_id: "hotel-excella" },
-      { id: "cfg-tsi", property_id: "hotel-the-sunrise-inn" },
+      { id: "cfg-hex", property_id: "hotel-excella", agent_id: "ag-hex" },
+      { id: "cfg-tsi", property_id: "hotel-the-sunrise-inn", agent_id: "ag-tsi" },
     ],
     voice_phone_numbers: [
       { id: "num-hex", property_id: "hotel-excella", agent_id: "ag-hex", did_e164: "+918912345001", provider_key: "exotel", active: true },
@@ -218,11 +221,15 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
 }
 
 describe("voiceToolSearchGuestBooking", () => {
-  it("returns minimal disclosure for a verified bookingRef + second factor in the call session property", async () => {
+  beforeEach(() => {
+    resetVoiceBookingVerificationRateLimit();
+  });
+
+  it("returns minimal disclosure for a verified bookingRef + full phone in the call session property", async () => {
     const db = createMockDb();
     const res = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
-      { bookingRef: "hexb-1010aa", checkInDate: "2026-12-24" },
+      { bookingRef: "hexb-1010aa", guestPhone: "9833311075" },
       db,
     );
 
@@ -245,7 +252,7 @@ describe("voiceToolSearchGuestBooking", () => {
     const db = createMockDb();
     const res = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
-      { bookingRef: "TSI-2020BB", checkInDate: "2026-12-24" },
+      { bookingRef: "TSI-2020BB", guestPhone: "9885827725" },
       db,
     );
 
@@ -287,7 +294,7 @@ describe("voiceToolSearchGuestBooking", () => {
     const db = createMockDb();
     const res = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
-      { bookingRef: "HEXB-DEL999", checkInDate: "2026-12-25" },
+      { bookingRef: "HEXB-DEL999", guestPhone: "9999988888" },
       db,
     );
     expect(res.verified).toBe(false);

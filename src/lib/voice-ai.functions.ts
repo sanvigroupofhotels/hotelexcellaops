@@ -308,8 +308,10 @@ export const simulateVoiceInboundCall = createServerFn({ method: "POST" })
         event_type: "call_initiated",
         To: data.did_e164,
         From: data.from_phone || "+919800000000",
+        simulation: true,
       },
       supabaseAdmin,
+      { isSimulation: true },
     );
     const body = (webhookRes as { body?: Record<string, any> }).body ?? {};
     if (!body.ok) {
@@ -442,8 +444,10 @@ export const endVoiceCallSimulation = createServerFn({ method: "POST" })
         From: data.from_phone || "+919800000000",
         duration_seconds: data.duration_seconds,
         resolution: "simulated_completed",
+        simulation: true,
       },
       supabaseAdmin,
+      { isSimulation: true },
     );
   });
 

@@ -34,19 +34,30 @@ function sanitizeWebhookPayload(rawPayload: VoiceInboundPayload) {
   };
 }
 
-export async function handleVoiceInboundWebhook(rawPayload: VoiceInboundPayload, db?: any) {
+export interface VoiceWebhookOptions {
+  isSimulation?: boolean;
+}
+
+export async function handleVoiceInboundWebhook(
+  rawPayload: VoiceInboundPayload,
+  db?: any,
+  options?: VoiceWebhookOptions,
+) {
   const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
 
-  const providerKey = String(rawPayload.provider_key || "generic").trim().toLowerCase();
+  const providerKey = String(rawPayload.provider_key || "").trim().toLowerCase();
   const eventType = String(rawPayload.event_type || "call_initiated").trim().toLowerCase();
   const providerCallId = String(
     rawPayload.provider_call_id || rawPayload.CallSid || rawPayload.call_id || "",
   ).trim();
-  const providerEventId = String(
-    rawPayload.provider_event_id || (providerCallId ? `${providerCallId}:${eventType}` : ""),
-  ).trim();
+  const explicitEventId = String(rawPayload.provider_event_id || "").trim();
+  const providerEventId = explicitEventId || (
+    options?.isSimulation && providerCallId
+      ? `sim:${providerCallId}:${eventType}:${Date.now()}`
+      : ""
+  );
 
-  if (!providerEventId || !providerCallId) {
+  if (!providerKey || !providerEventId || !providerCallId) {
     return {
       status: 400,
       body: { ok: false, action: "reject", code: "missing_call_identifiers" },
@@ -92,44 +103,7 @@ export async function handleVoiceInboundWebhook(rawPayload: VoiceInboundPayload,
   }
   const webhookEventId = insertedEvent.id;
 
-  // 2. Call Status / Teardown Events
-  if (eventType === "call_completed" || eventType === "hangup" || eventType === "completed") {
-    const durationRaw = Number(rawPayload.duration_seconds ?? rawPayload.duration);
-    const durationSeconds = Number.isFinite(durationRaw) && durationRaw >= 0 ? Math.round(durationRaw) : null;
-    const { data: updatedCall } = await client
-      .from("voice_calls")
-      .update({
-        ended_at: new Date().toISOString(),
-        status: "completed",
-        duration_seconds: durationSeconds,
-        resolution: rawPayload.resolution ?? "normal_hangup",
-        updated_at: new Date().toISOString(),
-      })
-      .eq("provider_key", providerKey)
-      .eq("provider_call_id", providerCallId)
-      .select("id,property_id")
-      .maybeSingle();
-
-    await client
-      .from("voice_webhook_events")
-      .update({
-        property_id: updatedCall?.property_id ?? null,
-        processed_at: new Date().toISOString(),
-      })
-      .eq("id", webhookEventId);
-
-    return {
-      status: 200,
-      body: {
-        ok: true,
-        action: "completed",
-        call_id: updatedCall?.id ?? null,
-        property_id: updatedCall?.property_id ?? null,
-      },
-    };
-  }
-
-  // 3. Inbound Call DID Resolution (fail-closed)
+  // 2. Inbound DID & Provider Binding Resolution (fail-closed BEFORE any lifecycle transition)
   const rawTo = String(rawPayload.To ?? rawPayload.Called ?? rawPayload.to ?? "");
   const rawFrom = String(rawPayload.From ?? rawPayload.Caller ?? rawPayload.from ?? "");
   const did = normalizeVoiceDid(rawTo);
@@ -167,6 +141,90 @@ export async function handleVoiceInboundWebhook(rawPayload: VoiceInboundPayload,
     return {
       status: 403,
       body: { ok: false, action: "hangup", code: "provider_mismatch" },
+    };
+  }
+
+  // 3. Call Status / Teardown Events (only after DID + provider binding verified)
+  if (eventType === "call_completed" || eventType === "hangup" || eventType === "completed") {
+    if (!number || !number.active) {
+      await client
+        .from("voice_webhook_events")
+        .update({
+          property_id: number?.property_id ?? null,
+          processing_error: "call_identity_mismatch",
+          processed_at: new Date().toISOString(),
+        })
+        .eq("id", webhookEventId);
+      return {
+        status: 403,
+        body: { ok: false, action: "reject", code: "call_identity_mismatch" },
+      };
+    }
+
+    const { data: existingCall, error: callLookupErr } = await client
+      .from("voice_calls")
+      .select("id,property_id,number_id,status,ended_at")
+      .eq("provider_key", providerKey)
+      .eq("provider_call_id", providerCallId)
+      .eq("property_id", number.property_id)
+      .maybeSingle();
+    if (callLookupErr) throw callLookupErr;
+
+    if (
+      !existingCall ||
+      (existingCall.number_id && existingCall.number_id !== number.id) ||
+      existingCall.ended_at ||
+      String(existingCall.status ?? "").toLowerCase() === "completed"
+    ) {
+      await client
+        .from("voice_webhook_events")
+        .update({
+          property_id: number.property_id,
+          processing_error: existingCall ? "stale_call_completion" : "call_identity_mismatch",
+          processed_at: new Date().toISOString(),
+        })
+        .eq("id", webhookEventId);
+      return {
+        status: 403,
+        body: {
+          ok: false,
+          action: "reject",
+          code: existingCall ? "stale_call_completion" : "call_identity_mismatch",
+        },
+      };
+    }
+
+    const durationRaw = Number(rawPayload.duration_seconds ?? rawPayload.duration);
+    const durationSeconds = Number.isFinite(durationRaw) && durationRaw >= 0 ? Math.round(durationRaw) : null;
+    const { data: updatedCall } = await client
+      .from("voice_calls")
+      .update({
+        ended_at: new Date().toISOString(),
+        status: "completed",
+        duration_seconds: durationSeconds,
+        resolution: rawPayload.resolution ?? "normal_hangup",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", existingCall.id)
+      .select("id,property_id")
+      .maybeSingle();
+
+    await client
+      .from("voice_webhook_events")
+      .update({
+        property_id: updatedCall?.property_id ?? number.property_id,
+        processed_at: new Date().toISOString(),
+      })
+      .eq("id", webhookEventId);
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "completed",
+        call_id: updatedCall?.id ?? existingCall.id,
+        property_id: updatedCall?.property_id ?? number.property_id,
+      },
     };
   }
 

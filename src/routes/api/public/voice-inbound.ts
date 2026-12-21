@@ -9,22 +9,25 @@ function json(body: unknown, status = 200) {
   });
 }
 
+/**
+ * Interim webhook access-control check using a shared `VOICE_WEBHOOK_SECRET`.
+ * NOTE: This is NOT production provider authentication. Before connecting a live
+ * telephony provider (e.g. Exotel / OpenAI SIP / Verloop), implement the provider's
+ * documented HMAC request-signature verification, timestamp validation, and replay protection.
+ */
 export function verifyVoiceWebhookRequest(
   request: Request,
-  payload: any,
+  _payload: any,
   configuredSecret = process.env.VOICE_WEBHOOK_SECRET,
 ): boolean {
   const secret = (configuredSecret ?? "").trim();
-  if (secret) {
-    const headerSecret = request.headers.get("x-voice-webhook-secret")?.trim() ?? "";
-    const authHeader = request.headers.get("authorization")?.trim() ?? "";
-    const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
-    return headerSecret === secret || bearer === secret;
+  if (!secret) {
+    return false;
   }
-  const providerCallId = String(
-    payload?.provider_call_id || payload?.CallSid || payload?.call_id || "",
-  ).trim();
-  return payload?.simulation === true || providerCallId.startsWith("sim_");
+  const headerSecret = request.headers.get("x-voice-webhook-secret")?.trim() ?? "";
+  const authHeader = request.headers.get("authorization")?.trim() ?? "";
+  const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  return headerSecret === secret || bearer === secret;
 }
 
 export const Route = createFileRoute("/api/public/voice-inbound")({
