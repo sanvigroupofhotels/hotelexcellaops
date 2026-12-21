@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { setBrowserTabBranding } from "@/lib/dynamic-favicon";
 import { DEFAULT_PROPERTY_ID, getPropertyDomainConfig, getPublicFoodMenuUrl } from "@/lib/property-domain";
@@ -17,7 +18,12 @@ import {
   getPublicFoodMenuFn,
 } from "@/lib/food-ordering.functions";
 import { foodOrderPhoneError } from "@/lib/food-ordering-validation";
-import { sortDiningCategories } from "@/lib/food-ordering-dining";
+import {
+  resolveRepeatOrderItems,
+  sortDiningCategories,
+  suggestCartPairings,
+  type LastOrderSnapshot,
+} from "@/lib/food-ordering-dining";
 import { DiningHeader } from "@/components/food-ordering/dining-header";
 import { DiningCategoryNav } from "@/components/food-ordering/dining-category-nav";
 import { DiningDishCard, type PublicMenuItem } from "@/components/food-ordering/dining-dish-card";
@@ -122,6 +128,7 @@ function PublicOrderFoodPage() {
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [detailItem, setDetailItem] = useState<PublicMenuItem | null>(null);
   const [cart, setCart] = useState<Record<string, CartEntry>>({});
+  const [lastOrder, setLastOrder] = useState<LastOrderSnapshot | null>(null);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
 
   const [guestName, setGuestName] = useState(search.name?.trim() || "");
@@ -193,12 +200,19 @@ function PublicOrderFoodPage() {
           setCart(parsed);
         }
       }
+      const rawLast = window.localStorage.getItem(`heos_last_food_order_${propertyId}`);
+      if (rawLast) {
+        const parsedLast = JSON.parse(rawLast) as LastOrderSnapshot;
+        if (parsedLast && Array.isArray(parsedLast.items) && parsedLast.items.length > 0) {
+          setLastOrder(parsedLast);
+        }
+      }
     } catch {
       // Ignore corrupt cart storage
     } finally {
       cartHydratedRef.current = true;
     }
-  }, [cartKey]);
+  }, [cartKey, propertyId]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !cartHydratedRef.current) return;
@@ -354,6 +368,36 @@ function PublicOrderFoodPage() {
     () => items.filter((i) => matchesDietFilter("non_veg", i.dietary_type, i.name)).length,
     [items],
   );
+  const upsellItems = useMemo(
+    () => suggestCartPairings(cartLines.map((c) => c.item), items, 3),
+    [cartLines, items],
+  );
+  const repeatPreview = useMemo(
+    () => resolveRepeatOrderItems(lastOrder, items),
+    [lastOrder, items],
+  );
+
+  function handleRepeatLastOrder() {
+    if (repeatPreview.matched.length === 0) {
+      toast.info("Items from your last order are currently unavailable.");
+      return;
+    }
+    setCart((prev) => {
+      const next = { ...prev };
+      for (const entry of repeatPreview.matched) {
+        const existing = next[entry.item.id];
+        next[entry.item.id] = {
+          item: entry.item,
+          qty: (existing?.qty ?? 0) + entry.qty,
+          notes: entry.notes ?? existing?.notes,
+        };
+      }
+      return next;
+    });
+    toast.success(
+      `Added ${repeatPreview.matched.reduce((s, m) => s + m.qty, 0)} item(s) from your last order`,
+    );
+  }
 
   function addItem(item: PublicMenuItem, qty = 1, itemNote?: string) {
     setCart((prev) => {
@@ -435,10 +479,22 @@ function PublicOrderFoodPage() {
         guestWhatsappUrl: (res as any).guestWhatsappUrl ?? null,
         cancelled: created.status === "cancelled",
       });
+      const nextLastOrder: LastOrderSnapshot = {
+        orderReference: created.order_reference,
+        savedAt: new Date().toISOString(),
+        items: cartLines.map((c) => ({
+          id: c.item.id,
+          name: c.item.name,
+          qty: c.qty,
+          notes: c.notes,
+        })),
+      };
+      setLastOrder(nextLastOrder);
       setCart({});
       if (typeof window !== "undefined") {
         try {
           window.localStorage.removeItem(cartKey);
+          window.localStorage.setItem(`heos_last_food_order_${propertyId}`, JSON.stringify(nextLastOrder));
         } catch {
           // Ignore
         }
@@ -538,6 +594,27 @@ function PublicOrderFoodPage() {
               </div>
             )}
 
+            {totalCount === 0 && repeatPreview.matched.length > 0 && (
+              <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-[#D0A54E]/45 bg-white px-4 py-2.5 shadow-xs">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-[#1E1B19]">
+                    Repeat Last Order{lastOrder?.orderReference ? ` · #${lastOrder.orderReference}` : ""}
+                  </p>
+                  <p className="text-[11px] text-[#1E1B19]/65 truncate">
+                    {repeatPreview.matched.map((m) => `${m.qty}× ${m.item.name}`).join(", ")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRepeatLastOrder}
+                  className="shrink-0 inline-flex items-center gap-1.5 rounded-full bg-[#1E1B19] px-3.5 py-1.5 text-xs font-semibold text-[#FBF9F6] hover:bg-[#312d2a] transition-colors"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-[#D0A54E]" />
+                  <span>Repeat</span>
+                </button>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-8 space-y-8">
                 {groupedByCategory.length === 0 ? (
@@ -632,6 +709,8 @@ function PublicOrderFoodPage() {
             multiRooms={multiRooms}
             notes={notes}
             submitting={submitting}
+            upsellItems={upsellItems}
+            onAddUpsell={(item) => addItem(item, 1)}
             onChangeGuestName={setGuestName}
             onChangePhone={setPhone}
             onChangeRoomNumber={setRoomNumber}
