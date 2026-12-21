@@ -120,15 +120,59 @@ export function NightAuditStepper({ businessDate }: { businessDate: string }) {
   const arrivals = useQuery({
     queryKey: ["na-stepper-arrivals", businessDate],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from("bookings" as any)
-        .select("id,booking_reference,guest_name,phone,check_in,check_out,status,room_id,lead_source,amount,advance_paid,customer_id,created_at")
-        .is("deleted_at", null)
-        .lte("check_in", businessDate)
-        .not("status", "in", "(Checked-In,Checked-Out,Cancelled,Stay Completed,No-Show)")
-        .order("check_in", { ascending: true });
+      const [{ data, error }, { data: checkedInData, error: ciErr }] = await Promise.all([
+        supabase
+          .from("bookings" as any)
+          .select("id,booking_reference,guest_name,phone,check_in,check_out,status,room_id,lead_source,amount,advance_paid,customer_id,created_at")
+          .is("deleted_at", null)
+          .lte("check_in", businessDate)
+          .not("status", "in", "(Checked-In,Checked-Out,Cancelled,Stay Completed,No-Show)")
+          .order("check_in", { ascending: true }),
+        supabase
+          .from("bookings" as any)
+          .select("id,booking_reference,guest_name,phone,check_in,check_out,status,room_id,lead_source,amount,advance_paid,customer_id,created_at")
+          .is("deleted_at", null)
+          .lte("check_in", businessDate)
+          .eq("status", "Checked-In" as any)
+          .order("check_in", { ascending: true }),
+      ]);
       if (error) throw error;
-      return (data ?? []) as unknown as BookingRow[];
+      if (ciErr) throw ciErr;
+      const baseRows = (data ?? []) as unknown as (BookingRow & {
+        _partialCheckIn?: { checkedIn: number; total: number };
+      })[];
+      const ciRows = (checkedInData ?? []) as unknown as BookingRow[];
+      if (ciRows.length === 0) return baseRows;
+
+      const ciIds = ciRows.map((b) => b.id);
+      const { data: itemRows } = await supabase
+        .from("booking_items" as any)
+        .select("booking_id,item_status,check_in")
+        .in("booking_id", ciIds);
+      const byBooking = new Map<string, Array<{ item_status?: string | null; check_in?: string | null }>>();
+      for (const it of (itemRows ?? []) as any[]) {
+        if (["Removed", "Cancelled"].includes(String(it.item_status ?? ""))) continue;
+        const arr = byBooking.get(it.booking_id) ?? [];
+        arr.push(it);
+        byBooking.set(it.booking_id, arr);
+      }
+      const partialRows: (BookingRow & { _partialCheckIn?: { checkedIn: number; total: number } })[] = [];
+      for (const b of ciRows) {
+        const activeItems = byBooking.get(b.id) ?? [];
+        const pendingDue = activeItems.filter(
+          (it) =>
+            (it.item_status ?? "Confirmed") === "Confirmed" &&
+            String(it.check_in || b.check_in) <= businessDate,
+        );
+        if (pendingDue.length > 0) {
+          const checkedInCount = activeItems.filter((it) => it.item_status === "Checked-In").length;
+          partialRows.push({
+            ...b,
+            _partialCheckIn: { checkedIn: checkedInCount, total: activeItems.length },
+          });
+        }
+      }
+      return [...baseRows, ...partialRows];
     },
     enabled: !!businessDate && businessDate !== "—",
   });
@@ -493,7 +537,7 @@ function ArrivalsStep({
   businessDate, rows, loading, refetch, naLog,
 }: {
   businessDate: string;
-  rows: (BookingRow & { room_number?: string | null })[];
+  rows: (BookingRow & { room_number?: string | null; _partialCheckIn?: { checkedIn: number; total: number } })[];
   loading: boolean;
   refetch: () => void;
   naLog: (step: string, action: string, extra?: any) => Promise<void>;
@@ -610,6 +654,11 @@ function ArrivalsStep({
                     {ota && <Badge variant="outline" className="border-blue-500/40 text-blue-500 text-[10px] h-4">OTA</Badge>}
                     {walkin && <Badge variant="outline" className="border-emerald-500/40 text-emerald-500 text-[10px] h-4">Walk-in</Badge>}
                     {!b.room_id && <Badge variant="outline" className="border-amber-500/40 text-amber-500 text-[10px] h-4">No Room</Badge>}
+                    {b._partialCheckIn && (
+                      <Badge variant="outline" className="border-blue-500/40 text-blue-400 text-[10px] h-4">
+                        {b._partialCheckIn.checkedIn} of {b._partialCheckIn.total} rooms checked in
+                      </Badge>
+                    )}
                     {advanceDue > 0 && (
                       <Badge variant="outline" className="border-destructive/40 text-destructive text-[10px] h-4">
                         Adv Due {inr(advanceDue)}
@@ -700,7 +749,7 @@ function InHouseStep({
   businessDate, rows, loading,
 }: {
   businessDate: string;
-  rows: (BookingRow & { room_number?: string | null })[];
+  rows: (BookingRow & { room_number?: string | null; _partialCheckIn?: { checkedIn: number; total: number } })[];
   loading: boolean;
 }) {
   const [filter, setFilter] = useState<InHouseFilter>("all");
@@ -839,7 +888,7 @@ function DeparturesStep({
   businessDate, rows, loading, isAdmin, naLog, lateOverdue,
 }: {
   businessDate: string;
-  rows: (BookingRow & { room_number?: string | null })[];
+  rows: (BookingRow & { room_number?: string | null; _partialCheckIn?: { checkedIn: number; total: number } })[];
   loading: boolean;
   isAdmin: boolean;
   naLog: (step: string, action: string, extra?: any) => Promise<void>;

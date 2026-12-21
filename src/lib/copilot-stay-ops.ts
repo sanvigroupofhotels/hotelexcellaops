@@ -303,12 +303,45 @@ export async function buildCheckInPreview(bookingId: string): Promise<CopilotSta
   return { kind: "check_in", bookingId, label: bookingLabel(b), guest_name: b.guest_name, items, docsPending: docs.length === 0 };
 }
 
-export async function buildCheckOutPreview(bookingId: string): Promise<CopilotStayOp> {
+export async function buildCheckOutPreview(
+  bookingId: string,
+  opts?: { roomNumber?: string | null },
+): Promise<CopilotStayOp> {
   const { b, rows } = await base(bookingId);
   const propertyId = String(b.property_id || getActivePropertyIdSnapshot());
-  const inHouse = rows.filter((r) => r.item_status === "Checked-In");
-  if (!inHouse.length) throw new Error(`${b.guest_name} is not checked in.`);
-  const nums = await roomNumbers(inHouse.map((r) => r.assigned_room_id).filter(Boolean), propertyId);
+  const allInHouse = rows.filter((r) => r.item_status === "Checked-In");
+  const allNums = await roomNumbers(
+    rows.map((r) => r.assigned_room_id).filter(Boolean),
+    propertyId,
+  );
+  const cleanRoom = (opts?.roomNumber ?? "").trim().toLowerCase();
+  const inHouse = cleanRoom
+    ? allInHouse.filter(
+        (r) => (allNums.get(r.assigned_room_id) ?? "").trim().toLowerCase() === cleanRoom,
+      )
+    : allInHouse;
+  if (!inHouse.length) {
+    const hasConfirmed = rows.some((r) => (r.item_status ?? "Confirmed") === "Confirmed");
+    if (cleanRoom) {
+      const targetConfirmed = rows.find(
+        (r) =>
+          (r.item_status ?? "Confirmed") === "Confirmed" &&
+          (allNums.get(r.assigned_room_id) ?? "").trim().toLowerCase() === cleanRoom,
+      );
+      if (targetConfirmed) {
+        throw new Error(
+          `${b.guest_name} (Room ${opts?.roomNumber}) was not checked in (still Confirmed). Please check in the room first or use Booking Detail to update.`,
+        );
+      }
+    }
+    if (hasConfirmed) {
+      throw new Error(
+        `${b.guest_name} has rooms that were not checked in (still Confirmed). Please check in the room(s) first or use Booking Detail to update.`,
+      );
+    }
+    throw new Error(`${b.guest_name} is not checked in.`);
+  }
+  const nums = allNums;
   const v = await validateCheckout(bookingId);
   const over = v.blockers.find((x) => x.code === "overpayment");
   return {
