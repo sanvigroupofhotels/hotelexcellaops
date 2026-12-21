@@ -1,15 +1,20 @@
 import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
+import { assertIsolatedTestSupabaseEnv } from "@/test/helpers/test-db-preflight";
 import { handleVoiceInboundWebhook } from "@/lib/voice-inbound-server";
 
-// Opt-in database-backed integration test for real PostgreSQL UNIQUE(provider_key, provider_event_id) concurrency.
-const url = process.env.SUPABASE_URL;
-const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+// Opt-in database-backed integration tests.
+// Requires RUN_VOICE_AI_DB_TESTS=1 plus explicit isolated test Supabase env vars.
+const runDbTests = process.env.RUN_VOICE_AI_DB_TESTS === "1";
 
-describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idempotency", () => {
+function getIsolatedTestDb() {
+  const { url, serviceRoleKey } = assertIsolatedTestSupabaseEnv();
+  return createClient(url, serviceRoleKey, { auth: { persistSession: false } });
+}
+
+describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempotency", () => {
   it("processes exactly one webhook event when two identical requests arrive simultaneously", async () => {
-    if (!url || !key) throw new Error("Missing Supabase test environment");
-    const db = createClient(url, key, { auth: { persistSession: false } });
+    const db = getIsolatedTestDb();
     const eventId = `test-concurrent-evt-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const callId = `test-concurrent-call-${Date.now()}`;
 
@@ -52,8 +57,7 @@ describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idemp
   }, 30000);
 
   it("enforces atomic max 5 booking verification attempts across 8 simultaneous RPC calls", async () => {
-    if (!url || !key) throw new Error("Missing Supabase test environment");
-    const db = createClient(url, key, { auth: { persistSession: false } });
+    const db = getIsolatedTestDb();
 
     const { data: property, error: propErr } = await db
       .from("properties")
@@ -156,8 +160,7 @@ describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idemp
   }, 30000);
 
   it("enforces UNIQUE(idempotency_key) on voice_actions under simultaneous service-request claims", async () => {
-    if (!url || !key) throw new Error("Missing Supabase test environment");
-    const db = createClient(url, key, { auth: { persistSession: false } });
+    const db = getIsolatedTestDb();
     const { data: property, error: propErr } = await db
       .from("properties")
       .select("id")
@@ -360,4 +363,131 @@ describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idemp
       if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
     }
   }, 30000);
+
+  it.skipIf(process.env.VOICE_AI_TEST_LEGACY_SCHEMA !== "1")(
+    "exercises create_fenced_voice_service_ticket 42703 fallback when optional columns are genuinely absent",
+    async () => {
+      const db = getIsolatedTestDb();
+      const { error: colCheckErr } = await db.from("hk_restock_requests").select("sla_minutes").limit(0);
+      expect(colCheckErr?.code).toBe("42703");
+
+      const { data: property } = await db.from("properties").select("id").limit(1).maybeSingle();
+      if (!property) throw new Error("Database integration test requires a property fixture.");
+      const { data: roomRow } = await db
+        .from("rooms")
+        .select("id")
+        .eq("property_id", property.id)
+        .limit(1)
+        .maybeSingle();
+      if (!roomRow) throw new Error("Database integration test requires a room fixture.");
+
+      const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      let agentId: string | null = null;
+      let configId: string | null = null;
+      let numberId: string | null = null;
+      let callId: string | null = null;
+      let createdTicketId: string | null = null;
+
+      try {
+        const { data: agent, error: agentErr } = await db
+          .from("voice_agents")
+          .insert({ property_id: property.id, name: `Test Legacy Agent ${suffix}`, enabled: true, provider_key: "exotel" })
+          .select("id")
+          .single();
+        if (agentErr || !agent) throw agentErr ?? new Error("Could not create voice_agents fixture.");
+        agentId = agent.id;
+
+        const { data: config, error: cfgErr } = await db
+          .from("voice_agent_configs")
+          .insert({ agent_id: agentId, property_id: property.id, version: 1 })
+          .select("id")
+          .single();
+        if (cfgErr || !config) throw cfgErr ?? new Error("Could not create voice_agent_configs fixture.");
+        configId = config.id;
+
+        const { data: number, error: numErr } = await db
+          .from("voice_phone_numbers")
+          .insert({ property_id: property.id, agent_id: agentId, did_e164: `+91997${suffix.slice(-7)}`, provider_key: "exotel", active: false })
+          .select("id")
+          .single();
+        if (numErr || !number) throw numErr ?? new Error("Could not create voice_phone_numbers fixture.");
+        numberId = number.id;
+
+        const { data: callRow, error: callErr } = await db
+          .from("voice_calls")
+          .insert({
+            property_id: property.id,
+            agent_id: agentId,
+            config_id: configId,
+            number_id: numberId,
+            provider_key: "exotel",
+            provider_call_id: `test-legacy-call-${suffix}`,
+            direction: "inbound",
+            status: "in_progress",
+          })
+          .select("id")
+          .single();
+        if (callErr || !callRow) throw callErr ?? new Error("Could not create voice_calls fixture.");
+        callId = callRow.id;
+
+        const lease = `lease:legacy_${suffix}`;
+        const { data: claimRow, error: claimErr } = await db
+          .from("voice_actions")
+          .insert({
+            call_id: callId,
+            property_id: property.id,
+            action_type: "create_guest_service_request",
+            status: "pending",
+            error_code: lease,
+            idempotency_key: `legacy_fenced_${callId}_${suffix}`,
+          })
+          .select("id")
+          .single();
+        if (claimErr || !claimRow) throw claimErr ?? new Error("Could not create fenced claim fixture.");
+
+        const rpcRes = await db.rpc("create_fenced_voice_service_ticket", {
+          p_claim_id: claimRow.id,
+          p_call_id: callId,
+          p_property_id: property.id,
+          p_lease_token: lease,
+          p_service_table: "hk_restock_requests",
+          p_room_id: roomRow.id,
+          p_item_name: "Extra Water Bottles",
+          p_quantity: 1,
+          p_requested_by_name: "Test Legacy Voice",
+          p_description: `[Guest Voice] [Claim:${claimRow.id}]`,
+          p_sla_minutes: 15,
+          p_sla_due_at: new Date().toISOString(),
+          p_request_source: "guest_voice",
+        });
+        expect(rpcRes.error).toBeNull();
+        expect(rpcRes.data).toMatchObject({ ok: true, service_table: "hk_restock_requests" });
+        createdTicketId = (rpcRes.data as any).ticket_id as string;
+        expect(typeof createdTicketId).toBe("string");
+
+        const { data: finalClaim, error: finalClaimErr } = await db
+          .from("voice_actions")
+          .select("status,entity_type,entity_id,error_code")
+          .eq("id", claimRow.id)
+          .single();
+        expect(finalClaimErr).toBeNull();
+        expect(finalClaim).toEqual({
+          status: "succeeded",
+          entity_type: "hk_restock_requests",
+          entity_id: createdTicketId,
+          error_code: null,
+        });
+      } finally {
+        if (createdTicketId) await db.from("hk_restock_requests").delete().eq("id", createdTicketId);
+        if (callId) {
+          await db.from("voice_actions").delete().eq("call_id", callId);
+          await db.from("voice_calls").delete().eq("id", callId);
+        }
+        if (numberId) await db.from("voice_phone_numbers").delete().eq("id", numberId);
+        if (configId) await db.from("voice_agent_configs").delete().eq("id", configId);
+        if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
+      }
+    },
+    30000,
+  );
 });
