@@ -123,39 +123,39 @@ export function BookingStepCheckout({
           </div>
 
           <div className="flex justify-between gap-2">
-            <span>
+            <span className="break-words">
               Base room tariff · {roomsReq} {roomsReq === 1 ? "room" : "rooms"}
             </span>
-            <span className="font-medium tabular-nums">{fmtINR(estimate.pricing.mainStayCharges)}</span>
+            <span className="font-medium tabular-nums shrink-0">{fmtINR(estimate.pricing.mainStayCharges)}</span>
           </div>
 
           {estimate.pricing.additionalLineItems.map((line) => (
             <div key={line.label} className="flex justify-between gap-3">
-              <span>{line.label}</span>
+              <span className="break-words">{line.label}</span>
               <span className="shrink-0 tabular-nums">{fmtINR(line.value)}</span>
             </div>
           ))}
 
-          <div className="flex justify-between text-[#1C1B18]/65 text-xs">
-            <span>Taxable base tariff</span>
-            <span className="tabular-nums">{fmtINR(estimate.pricing.subtotal)}</span>
+          <div className="flex justify-between gap-2 text-[#1C1B18]/65 text-xs">
+            <span className="break-words">Taxable base tariff</span>
+            <span className="tabular-nums shrink-0">{fmtINR(estimate.pricing.subtotal)}</span>
           </div>
 
-          <div className="flex justify-between text-[#1C1B18]/65 text-xs">
-            <span>GST ({Math.round(estimate.pricing.taxRate * 100)}%) included</span>
-            <span className="tabular-nums">{fmtINR(estimate.pricing.taxes)}</span>
+          <div className="flex justify-between gap-2 text-[#1C1B18]/65 text-xs">
+            <span className="break-words">GST ({Math.round(estimate.pricing.taxRate * 100)}%) included</span>
+            <span className="tabular-nums shrink-0">{fmtINR(estimate.pricing.taxes)}</span>
           </div>
 
           {estimate.pricing.securityDeposit > 0 && (
-            <div className="flex justify-between text-[#1C1B18]/65 text-xs">
-              <span>Security deposit (refundable, 0% GST)</span>
-              <span className="tabular-nums">{fmtINR(estimate.pricing.securityDeposit)}</span>
+            <div className="flex justify-between gap-2 text-[#1C1B18]/65 text-xs">
+              <span className="break-words">Security deposit (refundable, 0% GST)</span>
+              <span className="tabular-nums shrink-0">{fmtINR(estimate.pricing.securityDeposit)}</span>
             </div>
           )}
 
-          <div className="pt-2 border-t border-[#e3d7be] flex justify-between text-base font-semibold text-[#1C1B18]">
-            <span>Total payable (incl. GST)</span>
-            <span className="tabular-nums">{fmtINR(estimate.pricing.grandTotal)}</span>
+          <div className="pt-2 border-t border-[#e3d7be] flex justify-between gap-2 text-base font-semibold text-[#1C1B18]">
+            <span className="break-words">Total payable (incl. GST)</span>
+            <span className="tabular-nums shrink-0">{fmtINR(estimate.pricing.grandTotal)}</span>
           </div>
 
           {/* Reviewable WhatsApp Message Preview */}
@@ -196,10 +196,10 @@ export function BookingStepCheckout({
             type="button"
             onClick={onPayOnline}
             disabled={busy || loading || !estimate || !showPrice}
-            className="w-full min-h-[50px] rounded-xl bg-[#1C1B18] hover:bg-[#312f2a] text-[#FBF9F6] text-sm font-semibold shadow-md transition-colors"
+            className="w-full h-auto min-h-[50px] py-3 px-4 rounded-xl bg-[#1C1B18] hover:bg-[#312f2a] text-[#FBF9F6] text-sm font-semibold shadow-md transition-colors whitespace-normal text-center leading-snug break-words"
           >
-            <CreditCard className="h-4 w-4 mr-2 text-[#CFA459]" />
-            {busyMode === "pay" ? "Preparing secure checkout\u2026" : "Pay Online & Confirm Instantly"}
+            <CreditCard className="h-4 w-4 mr-2 shrink-0 text-[#CFA459]" />
+            <span>{busyMode === "pay" ? "Preparing secure checkout\u2026" : "Pay Online & Confirm Instantly"}</span>
           </Button>
         )}
 
@@ -210,14 +210,19 @@ export function BookingStepCheckout({
           variant={onlinePayEnabled ? "outline" : "default"}
           className={
             onlinePayEnabled
-              ? "w-full min-h-[48px] rounded-xl border-[#0F7A53] text-[#0F7A53] bg-white hover:bg-[#0F7A53] hover:text-white text-sm font-semibold transition-colors"
-              : "w-full min-h-[50px] rounded-xl bg-[#0F7A53] hover:bg-[#0c6343] text-white text-sm font-semibold shadow-md transition-colors"
+              ? "w-full h-auto min-h-[48px] py-3 px-4 rounded-xl border-[#0F7A53] text-[#0F7A53] bg-white hover:bg-[#0F7A53] hover:text-white text-sm font-semibold transition-colors whitespace-normal text-center leading-snug break-words shadow-sm"
+              : "w-full h-auto min-h-[50px] py-3 px-4 rounded-xl bg-[#0F7A53] hover:bg-[#0c6343] text-white text-sm font-semibold shadow-md transition-colors whitespace-normal text-center leading-snug break-words"
           }
         >
-          <MessageCircle className="h-4 w-4 mr-2" />
-          {busyMode === "whatsapp"
-            ? "Opening WhatsApp\u2026"
-            : "Need Best Price or Assistance? Chat on WhatsApp"}
+          <MessageCircle className="h-4 w-4 mr-2 shrink-0 inline" />
+          {busyMode === "whatsapp" ? (
+            <span>Opening WhatsApp{"\u2026"}</span>
+          ) : (
+            <span>
+              <span className="block sm:inline">Need Best Price or Assistance?</span>{" "}
+              <span className="block sm:inline font-bold">Chat on WhatsApp</span>
+            </span>
+          )}
         </Button>
 
         <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#1C1B18]/60 text-center">

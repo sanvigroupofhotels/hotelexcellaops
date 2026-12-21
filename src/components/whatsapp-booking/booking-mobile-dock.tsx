@@ -42,7 +42,7 @@ export function BookingMobileDock({
           type="button"
           onClick={onPrimaryClick}
           disabled={primaryDisabled}
-          className="w-full min-h-[46px] rounded-xl bg-[#0F7A53] hover:bg-[#0c6343] text-white text-sm font-semibold shadow-sm"
+          className="w-full h-auto min-h-[46px] py-2.5 px-4 rounded-xl bg-[#0F7A53] hover:bg-[#0c6343] text-white text-sm font-semibold shadow-sm whitespace-normal text-center leading-snug"
         >
           <span>{primaryLabel}</span>
           <ArrowRight className="h-4 w-4 ml-1.5" />

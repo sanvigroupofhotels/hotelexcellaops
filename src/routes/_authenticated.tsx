@@ -84,7 +84,7 @@ const requestHostname = createIsomorphicFn()
 
 export const Route = createFileRoute("/_authenticated")({
   beforeLoad: async ({ location }) => {
-    if (location.pathname !== "/") return;
+    if (location.pathname !== "/" && location.pathname !== "") return;
     const hostname = await requestHostname().catch(() => "");
     if (isBookingHost(hostname)) {
       const search = buildBookingEngineRedirectSearch((location.search ?? {}) as Record<string, unknown>);

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { BedDouble, Maximize2, PlayCircle, Users, X } from "lucide-react";
+import { BedDouble, ExternalLink, Maximize2, PlayCircle, Users, X } from "lucide-react";
 import type { CategoryPresentation } from "@/lib/booking-engine-catalog";
 
 export function RoomTourDialog({
@@ -27,8 +27,8 @@ export function RoomTourDialog({
       aria-modal="true"
       aria-label={`${roomName} photos and tour`}
     >
-      <div className="w-full max-w-2xl rounded-2xl border border-[#CFA459]/40 bg-[#FBF9F6] text-[#1C1B18] shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between gap-3 border-b border-[#eae6df] bg-white px-5 py-3.5">
+      <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-[#CFA459]/40 bg-[#FBF9F6] text-[#1C1B18] shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between gap-3 border-b border-[#eae6df] bg-white px-5 py-3.5 shrink-0">
           <div>
             <h3 className="font-serif text-xl font-medium text-[#1C1B18]">{roomName}</h3>
             <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs text-[#1C1B18]/70">
@@ -49,14 +49,14 @@ export function RoomTourDialog({
             type="button"
             onClick={onClose}
             aria-label="Close room tour"
-            className="grid h-9 w-9 place-items-center rounded-full border border-[#d8d1c5] bg-white text-[#1C1B18] hover:bg-[#1C1B18] hover:text-white"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-[#d8d1c5] bg-white text-[#1C1B18] hover:bg-[#1C1B18] hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {(meta.photos.length > 0 || meta.tourEmbedUrl) && (
-          <div className="flex items-center gap-2 border-b border-[#eae6df] bg-white px-5 py-2">
+          <div className="flex items-center gap-2 border-b border-[#eae6df] bg-white px-5 py-2 shrink-0">
             {meta.photos.length > 0 && (
               <button
                 type="button"
@@ -82,16 +82,32 @@ export function RoomTourDialog({
           </div>
         )}
 
-        <div className="p-4 sm:p-5 space-y-3">
+        <div className="p-4 sm:p-5 space-y-3 overflow-y-auto">
           {tab === "video" && meta.tourEmbedUrl ? (
-            <div className="aspect-video w-full overflow-hidden rounded-xl border border-[#eae6df] bg-black">
-              <iframe
-                src={meta.tourEmbedUrl}
-                title={`${roomName} Video Tour`}
-                className="h-full w-full"
-                allow="autoplay; fullscreen"
-                loading="lazy"
-              />
+            <div className="space-y-2">
+              <div className="relative w-full min-h-[280px] sm:min-h-[380px] max-h-[60vh] aspect-[4/3] sm:aspect-video overflow-hidden rounded-xl border border-[#eae6df] bg-black">
+                <iframe
+                  src={meta.tourEmbedUrl}
+                  title={`${roomName} Video Tour`}
+                  className="h-full w-full min-h-[280px] sm:min-h-[380px] border-0"
+                  allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+                  loading="lazy"
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                <span className="text-[#1C1B18]/65 text-[11px]">Having trouble viewing inline?</span>
+                {meta.tourExternalUrl && (
+                  <a
+                    href={meta.tourExternalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-[#7A5814] hover:underline text-[11px]"
+                  >
+                    <span>Open in Full Screen</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                )}
+              </div>
             </div>
           ) : activePhoto ? (
             <div className="space-y-2.5">
