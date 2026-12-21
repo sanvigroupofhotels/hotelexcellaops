@@ -29,6 +29,9 @@ describe("Unified Booking Engine Redesign", () => {
     expect(excellaOak.bedType).toBe("Queen Bed");
     expect(excellaOak.photos.length).toBeGreaterThan(0);
     expect(excellaOak.tourEmbedUrl).toContain("youtube-nocookie.com/embed/Tq4PM9PP_T4");
+    expect(excellaOak.maxGuestsLabel).toContain("2 Children");
+    const excellaMaple = resolveCategoryPresentation("Mapple Room", true);
+    expect(excellaMaple.maxGuestsLabel).toMatch(/\b(1 Child|2 Children)\b/);
 
     const sunriseDeluxe = resolveCategoryPresentation("Oak Room", false);
     expect(sunriseDeluxe.photos).toEqual([]);

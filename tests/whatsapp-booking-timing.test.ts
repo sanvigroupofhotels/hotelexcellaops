@@ -34,7 +34,7 @@ describe("WhatsApp booking timings", () => {
   });
   it("formats bracketed exact arrival/departure times ONLY for before-6 and after-4pm slots", () => {
     expect(bookingTimingLabels("before-6", "after-4pm", "04:30", "19:00")).toEqual({
-      checkIn: "Before 6:00 AM (4:30 AM)",
+      checkIn: "Before 6:00 AM · 4:30 AM",
       checkOut: "After 4:00 PM (7:00 PM)",
     });
     expect(bookingTimingLabels("10-13", "2-4pm", "04:30", "19:00")).toEqual({

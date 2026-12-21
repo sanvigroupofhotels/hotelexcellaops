@@ -26,7 +26,7 @@ export function bookingTimingLabels(
   let checkIn = early ? describeEarlySlot(early).label.replace(/\s*\(.*\)/, "") : "Standard (1:00 PM onwards)";
   if (early === "before-6" && exactArrival?.trim()) {
     const formatted = to12h(exactArrival);
-    if (formatted) checkIn = `Before 6:00 AM (${formatted})`;
+    if (formatted) checkIn = `Before 6:00 AM · ${formatted}`;
   }
 
   let checkOut = late ? describeLateSlot(late).label.replace(/\s*\(.*\)/, "") : "Standard (by 11:00 AM)";

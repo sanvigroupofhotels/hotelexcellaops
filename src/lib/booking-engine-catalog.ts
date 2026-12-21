@@ -44,8 +44,8 @@ export function resolveCategoryPresentation(
   const occ = getOccupancyConfig(categoryName);
   const maxGuestsLabel =
     occ.maxChildren > 0
-      ? `Up to ${occ.maxAdults} Adults + ${occ.maxChildren} Child`
-      : `Up to ${occ.maxAdults} Adults`;
+      ? `Up to ${occ.maxAdults} ${occ.maxAdults === 1 ? "Adult" : "Adults"} + ${occ.maxChildren} ${occ.maxChildren === 1 ? "Child" : "Children"}`
+      : `Up to ${occ.maxAdults} ${occ.maxAdults === 1 ? "Adult" : "Adults"}`;
 
   if (!isDefaultProperty) {
     return {

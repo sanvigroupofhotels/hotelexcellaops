@@ -299,11 +299,15 @@ function PublicOrderFoodPage() {
   const groupedByCategory = useMemo(() => {
     const map = new Map<string, PublicMenuItem[]>();
     for (const it of filteredItems) {
-      const arr = map.get(it.category) ?? [];
+      const cat = (it.category ?? "").trim();
+      if (!cat) continue;
+      const arr = map.get(cat) ?? [];
       arr.push(it);
-      map.set(it.category, arr);
+      map.set(cat, arr);
     }
-    const orderedKeys = sortDiningCategories(Array.from(map.keys()));
+    const orderedKeys = sortDiningCategories(
+      Array.from(map.keys()).filter((cat) => cat && cat.trim() !== "" && (map.get(cat)?.length ?? 0) > 0),
+    );
     return orderedKeys.map((cat) => [cat, map.get(cat) ?? []] as const);
   }, [filteredItems]);
 
