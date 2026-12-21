@@ -287,21 +287,67 @@ describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idemp
       expect(staleAttempt.error).toBeNull();
       expect(staleAttempt.data).toMatchObject({ ok: false, lease_lost: true });
 
-      const validAttempt = await db.rpc("create_fenced_voice_service_ticket", {
-        p_claim_id: claimRow.id,
-        p_call_id: callId,
-        p_property_id: property.id,
-        p_lease_token: leaseB,
-        p_service_table: "hk_restock_requests",
-        p_room_id: roomRow.id,
-        p_item_name: "Extra Water Bottles",
-        p_quantity: 1,
-        p_requested_by_name: "Test Fenced Voice",
-        p_description: `[Guest Voice] [Claim:${claimRow.id}]`,
+      const [validAttemptA, validAttemptB] = await Promise.all([
+        db.rpc("create_fenced_voice_service_ticket", {
+          p_claim_id: claimRow.id,
+          p_call_id: callId,
+          p_property_id: property.id,
+          p_lease_token: leaseB,
+          p_service_table: "hk_restock_requests",
+          p_room_id: roomRow.id,
+          p_item_name: "Extra Water Bottles",
+          p_quantity: 1,
+          p_requested_by_name: "Test Fenced Voice",
+          p_description: `[Guest Voice] [Claim:${claimRow.id}]`,
+        }),
+        db.rpc("create_fenced_voice_service_ticket", {
+          p_claim_id: claimRow.id,
+          p_call_id: callId,
+          p_property_id: property.id,
+          p_lease_token: leaseB,
+          p_service_table: "hk_restock_requests",
+          p_room_id: roomRow.id,
+          p_item_name: "Extra Water Bottles",
+          p_quantity: 1,
+          p_requested_by_name: "Test Fenced Voice",
+          p_description: `[Guest Voice] [Claim:${claimRow.id}]`,
+        }),
+      ]);
+
+      expect(validAttemptA.error).toBeNull();
+      expect(validAttemptB.error).toBeNull();
+      const rpcResults = [validAttemptA.data as any, validAttemptB.data as any];
+      const rpcWins = rpcResults.filter((d) => d?.ok === true);
+      const rpcLost = rpcResults.filter((d) => d?.ok === false && d?.lease_lost === true);
+      expect(rpcWins).toHaveLength(1);
+      expect(rpcLost).toHaveLength(1);
+
+      const createdTicketId = rpcWins[0].ticket_id as string;
+      expect(createdTicketId).toBeTruthy();
+
+      // Verify exactly 1 ticket exists in hk_restock_requests for this claim marker.
+      const { data: ticketRows, error: ticketQueryErr } = await db
+        .from("hk_restock_requests")
+        .select("id")
+        .ilike("notes", `%[Claim:${claimRow.id}]%`);
+      expect(ticketQueryErr).toBeNull();
+      expect(ticketRows).toHaveLength(1);
+      expect(ticketRows![0].id).toBe(createdTicketId);
+
+      // Verify final voice_actions claim state is succeeded with matching entity_type & entity_id.
+      const { data: finalClaim, error: finalClaimErr } = await db
+        .from("voice_actions")
+        .select("status,entity_type,entity_id,error_code")
+        .eq("id", claimRow.id)
+        .single();
+      expect(finalClaimErr).toBeNull();
+      expect(finalClaim).toEqual({
+        status: "succeeded",
+        entity_type: "hk_restock_requests",
+        entity_id: createdTicketId,
+        error_code: null,
       });
-      expect(validAttempt.error).toBeNull();
-      expect(validAttempt.data).toMatchObject({ ok: true, service_table: "hk_restock_requests" });
-      const createdTicketId = (validAttempt.data as any).ticket_id;
+
       if (createdTicketId) {
         await db.from("hk_restock_requests").delete().eq("id", createdTicketId);
       }
@@ -315,4 +361,125 @@ describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idemp
       if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
     }
   }, 30000);
+
+  it.skipIf(process.env.VOICE_AI_TEST_LEGACY_SCHEMA !== "1")(
+    "handles 42703 legacy-schema fallback inside create_fenced_voice_service_ticket against a test DB without optional columns",
+    async () => {
+      if (!url || !key) throw new Error("Missing Supabase test environment");
+      const db = createClient(url, key, { auth: { persistSession: false } });
+      const { data: property, error: propErr } = await db
+        .from("properties")
+        .select("id")
+        .limit(1)
+        .maybeSingle();
+      if (propErr) throw propErr;
+      if (!property) throw new Error("Legacy-schema test requires a property fixture.");
+
+      const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+      let agentId: string | null = null;
+      let configId: string | null = null;
+      let numberId: string | null = null;
+      let callId: string | null = null;
+      let createdTicketId: string | null = null;
+
+      try {
+        const { data: agent } = await db
+          .from("voice_agents")
+          .insert({ property_id: property.id, name: `Test Legacy Agent ${suffix}`, enabled: true, provider_key: "exotel" })
+          .select("id")
+          .single();
+        agentId = agent!.id;
+
+        const { data: config } = await db
+          .from("voice_agent_configs")
+          .insert({ agent_id: agentId, property_id: property.id, version: 1 })
+          .select("id")
+          .single();
+        configId = config!.id;
+
+        const { data: number } = await db
+          .from("voice_phone_numbers")
+          .insert({ property_id: property.id, agent_id: agentId, did_e164: `+91997${suffix.slice(-7)}`, provider_key: "exotel", active: false })
+          .select("id")
+          .single();
+        numberId = number!.id;
+
+        const { data: callRow } = await db
+          .from("voice_calls")
+          .insert({
+            property_id: property.id,
+            agent_id: agentId,
+            config_id: configId,
+            number_id: numberId,
+            provider_key: "exotel",
+            provider_call_id: `test-legacy-call-${suffix}`,
+            direction: "inbound",
+            status: "in_progress",
+          })
+          .select("id")
+          .single();
+        callId = callRow!.id;
+
+        const { data: roomRow } = await db
+          .from("rooms")
+          .select("id")
+          .eq("property_id", property.id)
+          .limit(1)
+          .maybeSingle();
+        if (!roomRow) throw new Error("Legacy-schema test requires a room fixture.");
+
+        const leaseToken = `lease:legacy_${suffix}`;
+        const { data: claimRow } = await db
+          .from("voice_actions")
+          .insert({
+            call_id: callId,
+            property_id: property.id,
+            action_type: "create_guest_service_request",
+            status: "pending",
+            error_code: leaseToken,
+            idempotency_key: `legacy_${callId}_${suffix}`,
+          })
+          .select("id")
+          .single();
+
+        const res = await db.rpc("create_fenced_voice_service_ticket", {
+          p_claim_id: claimRow!.id,
+          p_call_id: callId,
+          p_property_id: property.id,
+          p_lease_token: leaseToken,
+          p_service_table: "hk_restock_requests",
+          p_room_id: roomRow.id,
+          p_item_name: "Extra Water Bottles",
+          p_quantity: 1,
+          p_requested_by_name: "Test Legacy Voice",
+          p_description: `[Guest Voice] [Claim:${claimRow!.id}]`,
+        });
+        expect(res.error).toBeNull();
+        expect(res.data).toMatchObject({ ok: true, service_table: "hk_restock_requests" });
+        createdTicketId = (res.data as any).ticket_id;
+
+        const { data: finalClaim } = await db
+          .from("voice_actions")
+          .select("status,entity_type,entity_id,error_code")
+          .eq("id", claimRow!.id)
+          .single();
+        expect(finalClaim).toEqual({
+          status: "succeeded",
+          entity_type: "hk_restock_requests",
+          entity_id: createdTicketId,
+          error_code: null,
+        });
+      } finally {
+        if (createdTicketId) await db.from("hk_restock_requests").delete().eq("id", createdTicketId);
+        if (callId) {
+          await db.from("voice_actions").delete().eq("call_id", callId);
+          await db.from("voice_calls").delete().eq("id", callId);
+        }
+        if (numberId) await db.from("voice_phone_numbers").delete().eq("id", numberId);
+        if (configId) await db.from("voice_agent_configs").delete().eq("id", configId);
+        if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
+      }
+    },
+    30000,
+  );
 });
