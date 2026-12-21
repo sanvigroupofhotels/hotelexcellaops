@@ -861,6 +861,9 @@ export async function voiceToolCreateGuestServiceRequest(
       requestSource: "guest_voice",
       priority: input.priority,
       claimId: activeClaimId ?? undefined,
+      fencedClaim: activeClaimId
+        ? { claimId: activeClaimId, callId: session.id, leaseToken }
+        : undefined,
     });
   } catch (err) {
     if (activeClaimId) {
@@ -868,8 +871,10 @@ export async function voiceToolCreateGuestServiceRequest(
         await client
           .from("voice_actions")
           .update({ status: "failed", error_code: "ticket_create_failed" })
-          .eq("id", activeClaimId);
-      } catch { /* best-effort failure update */ }
+          .eq("id", activeClaimId)
+          .eq("status", "pending")
+          .eq("error_code", leaseToken);
+      } catch { /* best-effort fenced failure update */ }
     }
     return {
       created: false as const,
@@ -880,24 +885,13 @@ export async function voiceToolCreateGuestServiceRequest(
     };
   }
 
-  let auditWarning = false;
-  if (activeClaimId) {
-    try {
-      const { error: auditErr } = await client
-        .from("voice_actions")
-        .update({
-          status: "succeeded",
-          entity_type: ticket.serviceTable,
-          entity_id: ticket.id,
-          error_code: null,
-        })
-        .eq("id", activeClaimId)
-        .eq("status", "pending")
-        .eq("error_code", leaseToken);
-      if (auditErr) auditWarning = true;
-    } catch {
-      auditWarning = true;
-    }
+  if (!ticket.ok) {
+    return {
+      created: false as const,
+      inProgress: true as const,
+      leaseLost: true as const,
+      message: "Your service request is already being processed.",
+    };
   }
 
   return {
@@ -908,6 +902,5 @@ export async function voiceToolCreateGuestServiceRequest(
     department: ticket.department,
     slaMinutes: ticket.slaMinutes,
     slaDueAt: ticket.slaDueAt,
-    ...(auditWarning ? { auditWarning: true as const } : {}),
   };
 }

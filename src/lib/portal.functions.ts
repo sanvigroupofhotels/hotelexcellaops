@@ -1517,10 +1517,10 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
 
     return {
       ok: result.ok,
-      id: result.id,
-      label: result.label,
-      department: result.department,
-      slaMinutes: result.slaMinutes,
-      slaDueAt: result.slaDueAt,
+      id: result.ok ? result.id : null,
+      label: result.ok ? result.label : "",
+      department: result.ok ? result.department : "Front Desk",
+      slaMinutes: result.ok ? result.slaMinutes : 15,
+      slaDueAt: result.ok ? result.slaDueAt : "",
     };
   });

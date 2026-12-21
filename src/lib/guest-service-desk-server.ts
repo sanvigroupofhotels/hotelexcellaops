@@ -15,17 +15,27 @@ export interface CreatePropertyScopedServiceTicketInput {
   requestSource?: "guest_qr" | "guest_chat" | "guest_voice";
   priority?: "normal" | "high" | "urgent";
   claimId?: string;
+  fencedClaim?: {
+    claimId: string;
+    callId: string;
+    leaseToken: string;
+  };
 }
 
-export interface CreatePropertyScopedServiceTicketResult {
-  ok: true;
-  id: string | null;
-  serviceTable: "hk_restock_requests" | "housekeeping_tasks" | "complaints";
-  label: string;
-  department: "Housekeeping" | "Maintenance" | "Front Desk";
-  slaMinutes: number;
-  slaDueAt: string;
-}
+export type CreatePropertyScopedServiceTicketResult =
+  | {
+      ok: true;
+      id: string | null;
+      serviceTable: "hk_restock_requests" | "housekeeping_tasks" | "complaints";
+      label: string;
+      department: "Housekeeping" | "Maintenance" | "Front Desk";
+      slaMinutes: number;
+      slaDueAt: string;
+    }
+  | {
+      ok: false;
+      leaseLost: true;
+    };
 
 /**
  * Canonical server-side guest service ticket creation shared by the Guest Portal
@@ -61,9 +71,62 @@ export async function createPropertyScopedServiceTicket(
   const todayYmd = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
   let insertedId: string | null = null;
-  let serviceTable: "hk_restock_requests" | "housekeeping_tasks" | "complaints" = "hk_restock_requests";
+  let serviceTable: "hk_restock_requests" | "housekeeping_tasks" | "complaints" =
+    item.target === "hk_restock"
+      ? "hk_restock_requests"
+      : item.target === "hk_cleaning"
+        ? "housekeeping_tasks"
+        : "complaints";
 
-  if (item.target === "hk_restock") {
+  if (input.fencedClaim) {
+    let ownerUserId: string | null = booking?.user_id ?? null;
+    if (serviceTable === "complaints" && !ownerUserId) {
+      const { data: adminRole } = await db
+        .from("user_roles")
+        .select("user_id")
+        .in("role", ["admin", "owner", "fo_staff"])
+        .limit(1)
+        .maybeSingle();
+      ownerUserId = (adminRole as any)?.user_id ?? null;
+      if (!ownerUserId) throw new Error("Unable to route service request — please contact reception.");
+    }
+    const description =
+      serviceTable === "hk_restock_requests"
+        ? `[${sourceTag} · ${item.slaMinutes}m SLA] ${qtyPrefix}${item.label}${noteSuffix}${claimTag}`
+        : serviceTable === "housekeeping_tasks"
+          ? `[${sourceTag} · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}${claimTag}`
+          : `[Room ${roomNo} · ${sourceTag} · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}${claimTag}`;
+
+    const { data: rpcRes, error: rpcErr } = await db.rpc("create_fenced_voice_service_ticket", {
+      p_claim_id: input.fencedClaim.claimId,
+      p_call_id: input.fencedClaim.callId,
+      p_property_id: propertyId,
+      p_lease_token: input.fencedClaim.leaseToken,
+      p_service_table: serviceTable,
+      p_room_id: input.roomId,
+      p_booking_id: booking?.id ?? null,
+      p_customer_id: booking?.customer_id ?? null,
+      p_owner_user_id: ownerUserId,
+      p_item_name: item.label,
+      p_quantity: qty,
+      p_priority: priority,
+      p_requested_by_name: guestLabel,
+      p_description: description,
+      p_category: item.category,
+      p_business_date: todayYmd,
+      p_sla_minutes: item.slaMinutes,
+      p_sla_due_at: slaDueAt,
+      p_request_source: requestSource,
+    });
+    if (rpcErr) throw rpcErr;
+    if (!rpcRes || typeof rpcRes.ok !== "boolean") {
+      throw new Error("Fenced service ticket RPC returned an invalid response.");
+    }
+    if (!rpcRes.ok) {
+      return { ok: false, leaseLost: true };
+    }
+    insertedId = (rpcRes.ticket_id as string | null) ?? null;
+  } else if (item.target === "hk_restock") {
     serviceTable = "hk_restock_requests";
     const baseRow: Record<string, any> = {
       property_id: propertyId,
