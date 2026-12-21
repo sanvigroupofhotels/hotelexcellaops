@@ -33,8 +33,8 @@ describe("Multi-Module Enhancements, Super Admin Universal Bypass & Video Link F
   });
 
   it("2. Oak Room and Maple Room video tour links are distinct and dynamically mapped", () => {
-    expect(OAK_ROOM_TOUR_URL).toContain("1tTYxsBzShp8-a2RzuBhp-_MX7L90VDwf");
-    expect(MAPLE_ROOM_TOUR_URL).toContain("18KMWmFBZO2KnUArLgPYTsn0WICHBPi1h");
+    expect(OAK_ROOM_TOUR_URL).toContain("Tq4PM9PP_T4");
+    expect(MAPLE_ROOM_TOUR_URL).toContain("Sq-MgULcFHM");
     expect(roomTourUrlForCategory("Oak Room")).toBe(OAK_ROOM_TOUR_URL);
     expect(roomTourUrlForCategory("Maple Room")).toBe(MAPLE_ROOM_TOUR_URL);
     expect(roomTourUrlForCategory("Mapple Room")).toBe(MAPLE_ROOM_TOUR_URL);

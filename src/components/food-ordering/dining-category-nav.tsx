@@ -116,7 +116,7 @@ export function DiningCategoryNav({
         </div>
 
         {/* Horizontal Category Pills */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden">
           {categories.map((cat) => {
             const active = selectedCategory === cat;
             return (

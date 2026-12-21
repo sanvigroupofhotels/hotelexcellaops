@@ -28,7 +28,7 @@ describe("Unified Booking Engine Redesign", () => {
     expect(excellaOak.areaSqFt).toBe("180 sq. ft.");
     expect(excellaOak.bedType).toBe("Queen Bed");
     expect(excellaOak.photos.length).toBeGreaterThan(0);
-    expect(excellaOak.tourEmbedUrl).toContain("/preview");
+    expect(excellaOak.tourEmbedUrl).toContain("youtube-nocookie.com/embed/Tq4PM9PP_T4");
 
     const sunriseDeluxe = resolveCategoryPresentation("Oak Room", false);
     expect(sunriseDeluxe.photos).toEqual([]);
@@ -113,8 +113,8 @@ describe("Unified Booking Engine Redesign", () => {
   it("ensures mobile RoomTourDialog video sizing, fallback link, and checkout button wrapping", () => {
     const componentsRoot = path.resolve(__dirname, "../src/components/whatsapp-booking");
     const tourSrc = fs.readFileSync(path.join(componentsRoot, "room-tour-dialog.tsx"), "utf8");
-    expect(tourSrc).toContain("min-h-[280px]");
-    expect(tourSrc).toContain('allow="autoplay; fullscreen; picture-in-picture; encrypted-media"');
+    expect(tourSrc).toContain("aspect-[9/16]");
+    expect(tourSrc).toContain("allowFullScreen");
     expect(tourSrc).toContain("Open in Full Screen");
     expect(tourSrc).toContain("tourExternalUrl");
 

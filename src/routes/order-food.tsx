@@ -484,7 +484,7 @@ function PublicOrderFoodPage() {
   const deskPhone = prop?.phone || getPropertyDomainConfig(propertyId).defaultPhone || "";
 
   return (
-    <div className="min-h-screen bg-[#FBF9F6] text-[#1E1B19] pb-24 lg:pb-12 overflow-x-hidden">
+    <div className="min-h-screen bg-[#FBF9F6] text-[#1E1B19] pb-24 lg:pb-12 overflow-x-clip">
       <DiningHeader
         hotelName={hotelName}
         logoUrl={prop?.logoUrl}

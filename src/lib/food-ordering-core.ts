@@ -213,7 +213,7 @@ export function matchesDietFilter(
   if (dietFilter === "all") return true;
   const cls = classifyMenuItemDiet(dietaryType, name);
   if (dietFilter === "veg") return cls === "veg" || cls === "universal";
-  return cls === "non_veg" || cls === "universal";
+  return cls === "non_veg";
 }
 
 /** Compute true vendor cost after vendor GST (when vendor prices exclude tax). */

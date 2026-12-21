@@ -103,7 +103,8 @@ export function DiningHeader({
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[#D0A54E]/50 bg-white px-3 py-1 text-xs font-semibold text-[#1E1B19] hover:border-[#7B5802] transition-colors"
               title="Tap to change room or select walk-in"
             >
-              <span>{roomNumber ? `Room ${roomNumber}` : "Walk-in / Select Room"}</span>
+              <span className="sm:hidden">{roomNumber ? `Rm ${roomNumber}` : "Select Room"}</span>
+              <span className="hidden sm:inline">{roomNumber ? `Room ${roomNumber}` : "Walk-in / Select Room"}</span>
               <Pencil className="h-3 w-3 text-[#7B5802]" />
             </button>
           )}

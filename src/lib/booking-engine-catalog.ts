@@ -12,10 +12,20 @@ export interface CategoryPresentation {
   tourExternalUrl?: string;
 }
 
-export function toGoogleDrivePreviewUrl(url: string): string {
-  const m = url.match(/drive\.google\.com\/file\/d\/([^/]+)/i);
-  if (m?.[1]) return `https://drive.google.com/file/d/${m[1]}/preview`;
+export function toVideoEmbedUrl(url: string): string {
+  const ytMatch = url.match(
+    /(?:youtube\.com\/(?:shorts\/|watch\?v=|embed\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/i,
+  );
+  if (ytMatch?.[1]) {
+    return `https://www.youtube-nocookie.com/embed/${ytMatch[1]}?rel=0&modestbranding=1&playsinline=1`;
+  }
+  const gdMatch = url.match(/drive\.google\.com\/file\/d\/([^/]+)/i);
+  if (gdMatch?.[1]) return `https://drive.google.com/file/d/${gdMatch[1]}/preview`;
   return url;
+}
+
+export function toGoogleDrivePreviewUrl(url: string): string {
+  return toVideoEmbedUrl(url);
 }
 
 export function buildEnquiryRef(prefix?: string | null, seed?: string): string {
@@ -57,7 +67,7 @@ export function resolveCategoryPresentation(
       bedType: "King Bed",
       maxGuestsLabel,
       amenities: ["Free Wi-Fi", "Split AC", "Smart TV", "Mini Fridge", "Kettle"],
-      tourEmbedUrl: toGoogleDrivePreviewUrl(MAPLE_ROOM_TOUR_URL),
+      tourEmbedUrl: toVideoEmbedUrl(MAPLE_ROOM_TOUR_URL),
       tourExternalUrl: MAPLE_ROOM_TOUR_URL,
     };
   }
@@ -73,7 +83,7 @@ export function resolveCategoryPresentation(
       bedType: "Queen Bed",
       maxGuestsLabel,
       amenities: ["Free Wi-Fi", "Split AC", "Smart TV", "Tea Station", "Work Desk"],
-      tourEmbedUrl: toGoogleDrivePreviewUrl(OAK_ROOM_TOUR_URL),
+      tourEmbedUrl: toVideoEmbedUrl(OAK_ROOM_TOUR_URL),
       tourExternalUrl: OAK_ROOM_TOUR_URL,
     };
   }

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Expand, Minus, Plus, SlidersHorizontal } from "lucide-react";
+import { Expand, Minus, Plus, SlidersHorizontal, UtensilsCrossed } from "lucide-react";
 import { classifyMenuItemDiet, resolveMenuImageUrl, type MenuItemRow } from "@/lib/food-ordering-core";
 import { FssaiBadge } from "./dining-category-nav";
 import { DishPhotoDialog } from "./dish-photo-dialog";
@@ -63,7 +63,7 @@ export function DiningDishCard({
             {inr(Number(item.guest_price ?? 0))}
           </span>
 
-          {!imgUrl && (
+          {!imgUrl && !item.image_url && (
             <div className="flex items-center gap-2">
               <DishControls
                 itemName={item.name}
@@ -77,6 +77,22 @@ export function DiningDishCard({
           )}
         </div>
       </div>
+
+      {!imgUrl && item.image_url && (
+        <div className="flex flex-col items-center gap-2 shrink-0 w-24 sm:w-28">
+          <div className="grid h-20 w-24 sm:h-24 sm:w-28 place-items-center rounded-xl border border-[#EAE6DF] bg-[#FBF9F6] text-[#7B5802]/45">
+            <UtensilsCrossed className="h-6 w-6" />
+          </div>
+          <DishControls
+            itemName={item.name}
+            qty={qty}
+            outOfStock={outOfStock}
+            onInstantAdd={onInstantAdd}
+            onUpdateQty={onUpdateQty}
+            onCustomize={onCustomize}
+          />
+        </div>
+      )}
 
       {imgUrl && (
         <div className="flex flex-col items-center gap-2 shrink-0 w-24 sm:w-28">
@@ -115,7 +131,16 @@ export function DiningDishCard({
         </div>
       )}
 
-      <DishPhotoDialog item={item} open={photoOpen} onClose={() => setPhotoOpen(false)} />
+      <DishPhotoDialog
+        item={item}
+        open={photoOpen}
+        qty={qty}
+        outOfStock={outOfStock}
+        onClose={() => setPhotoOpen(false)}
+        onInstantAdd={onInstantAdd}
+        onUpdateQty={onUpdateQty}
+        onCustomize={onCustomize}
+      />
     </article>
   );
 }

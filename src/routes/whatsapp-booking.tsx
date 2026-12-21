@@ -759,7 +759,7 @@ function WhatsAppBooking() {
                       checkIn={checkIn}
                       checkOut={checkOut}
                       nights={nights}
-                      adults={adults}
+                      adults={effectiveAdults}
                       children={children}
                       earlySlot={earlySlot}
                       lateSlot={lateSlot}
@@ -778,7 +778,10 @@ function WhatsAppBooking() {
                         }
                       }}
                       onChangeCheckOut={setCheckOut}
-                      onChangeAdults={setAdults}
+                      onChangeAdults={(nextAdults) => {
+                        setAdults(nextAdults);
+                        if (hasPerRoomCounts) setGuestsPerRoom({});
+                      }}
                       onChangeChildren={setChildren}
                       onChangeEarlySlot={setEarlySlot}
                       onChangeLateSlot={setLateSlot}
@@ -787,7 +790,7 @@ function WhatsAppBooking() {
                     />
                   </div>
 
-                  <div className={currentStep === 2 ? "block lg:border-t lg:border-[#eae6df] lg:pt-6" : "hidden lg:block lg:border-t lg:border-[#eae6df] lg:pt-6"}>
+                  <div id="rooms" className={currentStep === 2 ? "block scroll-mt-24 lg:border-t lg:border-[#eae6df] lg:pt-6" : "hidden lg:block scroll-mt-24 lg:border-t lg:border-[#eae6df] lg:pt-6"}>
                     <BookingStepRooms
                       types={types}
                       counts={counts}
@@ -861,7 +864,7 @@ function WhatsAppBooking() {
                     <div className="flex justify-between">
                       <span className="text-[#1C1B18]/70">Guests</span>
                       <span className="font-medium">
-                        {effectiveAdults} Adults{children > 0 ? `, ${children} Children` : ""}
+                        {effectiveAdults} {effectiveAdults === 1 ? "Adult" : "Adults"}{children > 0 ? `, ${children} ${children === 1 ? "Child" : "Children"}` : ""}
                       </span>
                     </div>
                     <div className="flex justify-between">

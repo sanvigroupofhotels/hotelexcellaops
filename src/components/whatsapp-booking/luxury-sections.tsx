@@ -92,7 +92,7 @@ export function WhyBookDirectSection({ hotelName }: { hotelName: string }) {
   ];
 
   return (
-    <section className="py-16 md:py-20 border-t border-[#eae6df]">
+    <section id="amenities" className="py-16 md:py-20 border-t border-[#eae6df] scroll-mt-20">
       <div className="mx-auto max-w-6xl px-4 md:px-8">
         <div className="text-center max-w-2xl mx-auto">
           <h2 className="font-serif text-3xl md:text-4xl font-medium tracking-tight text-[#111111]">
@@ -137,7 +137,7 @@ export function RoomsShowcaseSection({
       tags: ["AC", "Free Wi-Fi", "Smart TV", "Daily Housekeeping"],
     },
     {
-      name: "Mapple Room",
+      name: "Maple Room",
       image: PHOTOS.mappleRoom,
       size: "210 sq. ft.",
       bed: "King Bed",
@@ -255,7 +255,7 @@ export function ExploreVizagSection({ isDefaultProperty }: { isDefaultProperty: 
   if (!isDefaultProperty) return null;
 
   return (
-    <section className="py-16 md:py-20 border-t border-[#eae6df]">
+    <section id="amenities" className="py-16 md:py-20 border-t border-[#eae6df] scroll-mt-20">
       <div className="mx-auto max-w-6xl px-4 md:px-8 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
         <div className="lg:col-span-6 space-y-5">
           <h2 className="font-serif text-3xl md:text-4xl font-medium tracking-tight text-[#111111]">
@@ -510,9 +510,11 @@ export function LuxuryFooter({
           <h3 className="font-serif text-lg font-medium text-white mb-4">Quick Links</h3>
           <ul className="space-y-2.5 text-xs text-white/75">
             <li><a href="#booking-engine" className="hover:text-[#c5a880]">Book Direct</a></li>
-            {isDefaultProperty && <li><a href="#rooms" className="hover:text-[#c5a880]">Rooms &amp; Tours</a></li>}
-            <li><a href="#amenities" className="hover:text-[#c5a880]">Amenities</a></li>
-            {isDefaultProperty && <li><a href="#gallery" className="hover:text-[#c5a880]">Gallery</a></li>}
+            <li><a href="#rooms" className="hover:text-[#c5a880]">Rooms &amp; Tours</a></li>
+            <li><a href="#amenities" className="hover:text-[#c5a880]">Why Book Direct</a></li>
+            {isDefaultProperty && (
+              <li><a href="https://hotelexcella.in/#gallery" target="_blank" rel="noreferrer" className="hover:text-[#c5a880]">Gallery</a></li>
+            )}
             <li><a href="#faqs" className="hover:text-[#c5a880]">FAQs</a></li>
           </ul>
         </div>
