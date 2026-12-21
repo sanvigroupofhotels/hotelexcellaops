@@ -91,7 +91,9 @@ export async function createIntegration(input: {
     .select()
     .single();
   if (error) throw error;
-  await ensureLeadSource(input.name).catch((e) => console.warn("lead source sync failed", e));
+  if (input.provider !== "custom" || normalizeLeadSource(input.name) !== "custom") {
+    await ensureLeadSource(input.name).catch((e) => console.warn("lead source sync failed", e));
+  }
   return data as unknown as IntegrationRow;
 }
 

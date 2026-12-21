@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
   computeSlaDueAt,
   formatSlaCountdown,
@@ -507,15 +508,40 @@ export function extractRoomNumbersFromText(text: string): string[] {
   return matches.map((m) => m[1]);
 }
 
+const ALLOWED_VOICE_TICKET_ROLES = new Set(["admin", "owner", "fo_staff", "reception", "housekeeping"]);
+
+async function verifyStaffVoiceCaller(supabaseAdmin: any, userId: string, propertyId: string) {
+  if (!userId) throw new Error("Unauthorized: Verified session required.");
+  const [{ data: roleRows, error: roleErr }, { data: profile }] = await Promise.all([
+    supabaseAdmin.from("user_roles").select("role").eq("user_id", userId),
+    supabaseAdmin.from("profiles").select("display_name, email, property_id").eq("id", userId).maybeSingle(),
+  ]);
+  if (roleErr) throw roleErr;
+  const roles = ((roleRows ?? []) as any[]).map((r) => String(r.role).toLowerCase());
+  const allowed = roles.some((r) => ALLOWED_VOICE_TICKET_ROLES.has(r));
+  if (!allowed || (roles.includes("kitchen") && roles.length === 1)) {
+    throw new Error("You are not authorized to submit staff voice tickets.");
+  }
+  const isGlobalRole = roles.includes("admin") || roles.includes("owner");
+  const assignedProperty = (profile as any)?.property_id ? String((profile as any).property_id).trim() : "";
+  if (!isGlobalRole && assignedProperty && assignedProperty !== propertyId) {
+    throw new Error("Unauthorized: You do not have access to this property.");
+  }
+  const actorName = String((profile as any)?.display_name || (profile as any)?.email || "Staff (Voice)").trim();
+  return { userId, actorName, roles };
+}
+
 export const parseStaffVoiceIntake = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
     z.object({
       propertyId: z.string().trim().min(1).max(120),
       transcript: z.string().trim().min(2).max(800),
     }).parse(input),
   )
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    await verifyStaffVoiceCaller(supabaseAdmin, context.userId, data.propertyId);
     const { data: rooms = [], error: rErr } = await supabaseAdmin
       .from("rooms" as any)
       .select("id, room_number, property_id, active")
@@ -573,11 +599,10 @@ export const parseStaffVoiceIntake = createServerFn({ method: "POST" })
   });
 
 export const submitStaffVoiceTickets = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
     z.object({
       propertyId: z.string().trim().min(1).max(120),
-      staffName: z.string().trim().max(120).optional(),
-      userId: z.string().uuid().optional(),
       items: z
         .array(
           z.object({
@@ -591,23 +616,12 @@ export const submitStaffVoiceTickets = createServerFn({ method: "POST" })
         .max(10),
     }).parse(input),
   )
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const actorName = data.staffName?.trim() || "Staff (Voice)";
+    const caller = await verifyStaffVoiceCaller(supabaseAdmin, context.userId, data.propertyId);
+    const actorName = caller.actorName;
+    const callerUserId = caller.userId;
     const todayYmd = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
-
-    // Verify caller role if userId is provided (block kitchen users)
-    if (data.userId) {
-      const { data: roleRows } = await supabaseAdmin
-        .from("user_roles")
-        .select("role")
-        .eq("user_id", data.userId);
-      const roles = ((roleRows ?? []) as any[]).map((r) => String(r.role).toLowerCase());
-      const allowed = roles.some((r) => ["admin", "owner", "fo_staff", "reception", "housekeeping"].includes(r));
-      if (!allowed || (roles.includes("kitchen") && roles.length === 1)) {
-        throw new Error("You are not authorized to submit staff voice tickets.");
-      }
-    }
 
     const created: { id: string | null; roomNumber: string; label: string }[] = [];
     for (const entry of data.items) {
@@ -638,7 +652,7 @@ export const submitStaffVoiceTickets = createServerFn({ method: "POST" })
           quantity: entry.quantity,
           priority: "normal",
           status: "pending",
-          requested_by_user_id: data.userId ?? null,
+          requested_by_user_id: callerUserId,
           requested_by_name: actorName,
           notes: `[Staff Voice · ${item.slaMinutes}m SLA] ${entry.quantity > 1 ? `${entry.quantity} × ` : ""}${item.label}${noteText}`,
         };
@@ -680,17 +694,7 @@ export const submitStaffVoiceTickets = createServerFn({ method: "POST" })
         }
       } else {
         serviceTable = "complaints";
-        let ownerId = data.userId ?? null;
-        if (!ownerId) {
-          const { data: adminRole } = await supabaseAdmin
-            .from("user_roles")
-            .select("user_id")
-            .in("role", ["admin", "owner", "fo_staff"])
-            .limit(1)
-            .maybeSingle();
-          ownerId = (adminRole as any)?.user_id ?? null;
-        }
-        if (!ownerId) throw new Error("Unable to attribute maintenance ticket.");
+        const ownerId = callerUserId;
 
         const baseRow: Record<string, any> = {
           user_id: ownerId,

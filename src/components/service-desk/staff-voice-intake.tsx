@@ -69,8 +69,6 @@ export function StaffVoiceIntakeButton({ onSubmitted }: { onSubmitted?: () => vo
       await submitFn({
         data: {
           propertyId,
-          userId: user?.id,
-          staffName: (user?.user_metadata as any)?.display_name || user?.email || "Staff (Voice)",
           items: previewItems.map((p) => ({
             roomId: p.roomId,
             itemKey: p.itemKey,

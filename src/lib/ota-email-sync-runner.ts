@@ -381,12 +381,14 @@ async function processIntegration(
   const days = cfg.lookback_days ?? 14;
   const customQuery: string | undefined = cfg.search_query;
   const rawLeadSource = typeof cfg.lead_source === "string" ? cfg.lead_source.trim() : "";
+  const effectiveLeadSource =
+    provider === "custom" && rawLeadSource.toLowerCase() === "custom" ? "" : rawLeadSource;
   const defaultLeadSource: string =
     provider === "fabhotels"
-      ? (!rawLeadSource || rawLeadSource.toLowerCase() === "direct" || rawLeadSource.toLowerCase() === "fabhotels"
+      ? (!effectiveLeadSource || effectiveLeadSource.toLowerCase() === "direct" || effectiveLeadSource.toLowerCase() === "fabhotels"
           ? "FabHotels"
-          : rawLeadSource)
-      : (rawLeadSource || (provider === "hotelzify" ? "Hotelzify" : provider === "custom" ? "OTA" : provider));
+          : effectiveLeadSource)
+      : (effectiveLeadSource || (provider === "hotelzify" ? "Hotelzify" : provider === "custom" ? "OTA" : provider));
   const blockedEmails: string[] = [cfg.inbox_email, cfg.hotel_email, cfg.property_email].filter((v): v is string => typeof v === "string" && !!v.trim());
   const targetBookingId = opts.targetBookingId?.trim() || undefined;
   const overridePhone = opts.overridePhone?.trim() || undefined;
