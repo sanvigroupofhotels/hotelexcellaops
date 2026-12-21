@@ -6909,6 +6909,30 @@ export type Database = {
         }
         Returns: Json
       }
+      create_fenced_voice_service_ticket: {
+        Args: {
+          p_booking_id?: string
+          p_business_date?: string
+          p_call_id: string
+          p_category?: string
+          p_claim_id: string
+          p_customer_id?: string
+          p_description?: string
+          p_item_name?: string
+          p_lease_token: string
+          p_owner_user_id?: string
+          p_priority?: string
+          p_property_id: string
+          p_quantity?: number
+          p_request_source?: string
+          p_requested_by_name?: string
+          p_room_id: string
+          p_service_table: string
+          p_sla_due_at?: string
+          p_sla_minutes?: number
+        }
+        Returns: Json
+      }
       create_laundry_batch: {
         Args: {
           p_business_date: string
