@@ -36,6 +36,8 @@ function sanitizeWebhookPayload(rawPayload: VoiceInboundPayload) {
 
 export interface VoiceWebhookOptions {
   isSimulation?: boolean;
+  /** Verified provider identity from route-level authentication (e.g. "exotel" | "openai_sip"). */
+  authenticatedProvider?: string;
 }
 
 export async function handleVoiceInboundWebhook(
@@ -46,6 +48,14 @@ export async function handleVoiceInboundWebhook(
   const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
 
   const providerKey = String(rawPayload.provider_key || "").trim().toLowerCase();
+  const authProvider = String(options?.authenticatedProvider || "").trim().toLowerCase();
+  if (authProvider && authProvider !== "generic" && (!providerKey || authProvider !== providerKey)) {
+    return {
+      status: 403,
+      body: { ok: false, action: "hangup", code: "provider_mismatch" },
+    };
+  }
+  const effectiveProviderKey = authProvider && authProvider !== "generic" ? authProvider : providerKey;
   const eventType = String(rawPayload.event_type || "call_initiated").trim().toLowerCase();
   const providerCallId = String(
     rawPayload.provider_call_id || rawPayload.CallSid || rawPayload.call_id || "",
@@ -57,7 +67,7 @@ export async function handleVoiceInboundWebhook(
       : ""
   );
 
-  if (!providerKey || !providerEventId || !providerCallId) {
+  if (!effectiveProviderKey || !providerEventId || !providerCallId) {
     return {
       status: 400,
       body: { ok: false, action: "reject", code: "missing_call_identifiers" },
@@ -68,7 +78,7 @@ export async function handleVoiceInboundWebhook(
   const { data: insertedEvent, error: evtErr } = await client
     .from("voice_webhook_events")
     .insert({
-      provider_key: providerKey,
+      provider_key: effectiveProviderKey,
       provider_event_id: providerEventId,
       event_type: eventType,
       payload: sanitizeWebhookPayload(rawPayload),
@@ -86,7 +96,7 @@ export async function handleVoiceInboundWebhook(
       const { data: existingEvent } = await client
         .from("voice_webhook_events")
         .select("id,property_id")
-        .eq("provider_key", providerKey)
+        .eq("provider_key", effectiveProviderKey)
         .eq("provider_event_id", providerEventId)
         .maybeSingle();
       return {
@@ -128,7 +138,7 @@ export async function handleVoiceInboundWebhook(
 
   if (
     number &&
-    String(number.provider_key ?? "").trim().toLowerCase() !== providerKey
+    String(number.provider_key ?? "").trim().toLowerCase() !== effectiveProviderKey
   ) {
     await client
       .from("voice_webhook_events")
@@ -164,7 +174,7 @@ export async function handleVoiceInboundWebhook(
     const { data: existingCall, error: callLookupErr } = await client
       .from("voice_calls")
       .select("id,property_id,number_id,status,ended_at")
-      .eq("provider_key", providerKey)
+      .eq("provider_key", effectiveProviderKey)
       .eq("provider_call_id", providerCallId)
       .eq("property_id", number.property_id)
       .maybeSingle();
@@ -272,7 +282,7 @@ export async function handleVoiceInboundWebhook(
       agent_id: resolved.route.agentId,
       config_id: resolved.route.configId,
       number_id: resolved.route.numberId,
-      provider_key: providerKey,
+      provider_key: effectiveProviderKey,
       provider_call_id: providerCallId,
       direction: "inbound",
       status: "initiated",
