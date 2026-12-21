@@ -49,7 +49,7 @@ export async function handleVoiceInboundWebhook(
 
   const providerKey = String(rawPayload.provider_key || "").trim().toLowerCase();
   const authProvider = String(options?.authenticatedProvider || "").trim().toLowerCase();
-  if (authProvider && authProvider !== "generic" && providerKey && authProvider !== providerKey) {
+  if (authProvider && authProvider !== "generic" && (!providerKey || authProvider !== providerKey)) {
     return {
       status: 403,
       body: { ok: false, action: "hangup", code: "provider_mismatch" },
@@ -282,7 +282,7 @@ export async function handleVoiceInboundWebhook(
       agent_id: resolved.route.agentId,
       config_id: resolved.route.configId,
       number_id: resolved.route.numberId,
-      provider_key: providerKey,
+      provider_key: effectiveProviderKey,
       provider_call_id: providerCallId,
       direction: "inbound",
       status: "initiated",

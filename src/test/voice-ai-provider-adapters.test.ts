@@ -317,9 +317,26 @@ describe("Phase 2 Milestone 1 — Route Boundary, Body Size, Provider Binding & 
     expect(mockHandler).not.toHaveBeenCalled();
   });
 
-  it("binds authenticated provider identity and rejects payload.provider_key mismatch (403)", async () => {
+  it("rejects authenticated Exotel requests with missing or spoofed payload.provider_key and persists effectiveProviderKey on valid requests", async () => {
     const db = createReplayMockDb();
-    const res = await handleVoiceInboundWebhook(
+
+    // Missing payload.provider_key
+    const missingRes = await handleVoiceInboundWebhook(
+      {
+        provider_event_id: "evt-missing-provider",
+        provider_call_id: "call-missing-provider",
+        To: "+918912345001",
+      },
+      db,
+      { authenticatedProvider: "exotel" },
+    );
+    expect(missingRes.status).toBe(403);
+    expect(missingRes.body.code).toBe("provider_mismatch");
+    expect(db.tables.voice_calls).toHaveLength(0);
+    expect(db.tables.voice_webhook_events).toHaveLength(0);
+
+    // Spoofed OpenAI provider
+    const spoofedRes = await handleVoiceInboundWebhook(
       {
         provider_key: "openai_sip",
         provider_event_id: "evt-spoof-1",
@@ -329,10 +346,27 @@ describe("Phase 2 Milestone 1 — Route Boundary, Body Size, Provider Binding & 
       db,
       { authenticatedProvider: "exotel" },
     );
-    expect(res.status).toBe(403);
-    expect(res.body.code).toBe("provider_mismatch");
+    expect(spoofedRes.status).toBe(403);
+    expect(spoofedRes.body.code).toBe("provider_mismatch");
     expect(db.tables.voice_calls).toHaveLength(0);
     expect(db.tables.voice_webhook_events).toHaveLength(0);
+
+    // Valid Exotel provider persists effectiveProviderKey === "exotel"
+    const validRes = await handleVoiceInboundWebhook(
+      {
+        provider_key: "exotel",
+        provider_event_id: "evt-valid-auth-1",
+        provider_call_id: "call-valid-auth-1",
+        To: "+918912345001",
+        From: "+919876543210",
+      },
+      db,
+      { authenticatedProvider: "exotel" },
+    );
+    expect(validRes.status).toBe(200);
+    expect(validRes.body.action).toBe("accept");
+    expect(db.tables.voice_calls).toHaveLength(1);
+    expect(db.tables.voice_calls[0].provider_key).toBe("exotel");
   });
 
   it("supports Exotel auth_token query param & Basic Auth, deduplicates repeated events, and isolates event IDs across providers", async () => {
