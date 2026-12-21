@@ -128,13 +128,13 @@ import { Route as ApiPublicCleanupDeletedBookingsRouteImport } from './routes/ap
 import { Route as ApiPublicCleanupGuestDocumentsRouteImport } from './routes/api/public/cleanup-guest-documents'
 import { Route as ApiPublicFoodMenuRouteImport } from './routes/api/public/food-menu'
 import { Route as ApiPublicFoodOrdersRouteImport } from './routes/api/public/food-orders'
-import { Route as ApiPublicWebsiteEnquiryRouteImport } from './routes/api/public/website-enquiry'
 import { Route as ApiPublicNightAuditRouteImport } from './routes/api/public/night-audit'
 import { Route as ApiPublicNightAuditRunRouteImport } from './routes/api/public/night-audit-run'
 import { Route as ApiPublicNotificationEmailDispatchRouteImport } from './routes/api/public/notification-email-dispatch'
 import { Route as ApiPublicOtaEmailSyncRouteImport } from './routes/api/public/ota-email-sync'
 import { Route as ApiPublicPushDispatchRouteImport } from './routes/api/public/push-dispatch'
 import { Route as ApiPublicRazorpayWebhookRouteImport } from './routes/api/public/razorpay-webhook'
+import { Route as ApiPublicWebsiteEnquiryRouteImport } from './routes/api/public/website-enquiry'
 import { Route as BookingEngineConfirmationRefRouteImport } from './routes/booking-engine.confirmation.$ref'
 import { Route as AuthenticatedBookingsIdEditRouteImport } from './routes/_authenticated/bookings_.$id_.edit'
 import { Route as AuthenticatedQuoteIdEditRouteImport } from './routes/_authenticated/quote.$id_.edit'
@@ -802,11 +802,6 @@ const ApiPublicFoodOrdersRoute = ApiPublicFoodOrdersRouteImport.update({
   path: '/api/public/food-orders',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiPublicWebsiteEnquiryRoute = ApiPublicWebsiteEnquiryRouteImport.update({
-  id: '/api/public/website-enquiry',
-  path: '/api/public/website-enquiry',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiPublicNightAuditRoute = ApiPublicNightAuditRouteImport.update({
   id: '/api/public/night-audit',
   path: '/api/public/night-audit',
@@ -839,6 +834,11 @@ const ApiPublicRazorpayWebhookRoute =
     path: '/api/public/razorpay-webhook',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicWebsiteEnquiryRoute = ApiPublicWebsiteEnquiryRouteImport.update({
+  id: '/api/public/website-enquiry',
+  path: '/api/public/website-enquiry',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const BookingEngineConfirmationRefRoute =
   BookingEngineConfirmationRefRouteImport.update({
     id: '/confirmation/$ref',
@@ -999,13 +999,13 @@ export interface FileRoutesByFullPath {
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
   '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
   '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
-  '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
   '/api/public/notification-email-dispatch': typeof ApiPublicNotificationEmailDispatchRoute
   '/api/public/ota-email-sync': typeof ApiPublicOtaEmailSyncRoute
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
+  '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
   '/night-audit/': typeof AuthenticatedNightAuditIndexRoute
   '/operations/': typeof AuthenticatedOperationsIndexRoute
@@ -1128,13 +1128,13 @@ export interface FileRoutesByTo {
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
   '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
   '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
-  '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
   '/api/public/notification-email-dispatch': typeof ApiPublicNotificationEmailDispatchRoute
   '/api/public/ota-email-sync': typeof ApiPublicOtaEmailSyncRoute
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
+  '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
   '/night-audit': typeof AuthenticatedNightAuditIndexRoute
   '/operations': typeof AuthenticatedOperationsIndexRoute
@@ -1264,13 +1264,13 @@ export interface FileRoutesById {
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
   '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
   '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
-  '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
   '/api/public/notification-email-dispatch': typeof ApiPublicNotificationEmailDispatchRoute
   '/api/public/ota-email-sync': typeof ApiPublicOtaEmailSyncRoute
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
+  '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
   '/_authenticated/night-audit/': typeof AuthenticatedNightAuditIndexRoute
   '/_authenticated/operations/': typeof AuthenticatedOperationsIndexRoute
@@ -1406,6 +1406,7 @@ export interface FileRouteTypes {
     | '/api/public/ota-email-sync'
     | '/api/public/push-dispatch'
     | '/api/public/razorpay-webhook'
+    | '/api/public/website-enquiry'
     | '/booking-engine/confirmation/$ref'
     | '/night-audit/'
     | '/operations/'
@@ -1534,6 +1535,7 @@ export interface FileRouteTypes {
     | '/api/public/ota-email-sync'
     | '/api/public/push-dispatch'
     | '/api/public/razorpay-webhook'
+    | '/api/public/website-enquiry'
     | '/booking-engine/confirmation/$ref'
     | '/night-audit'
     | '/operations'
@@ -1668,6 +1670,7 @@ export interface FileRouteTypes {
     | '/api/public/ota-email-sync'
     | '/api/public/push-dispatch'
     | '/api/public/razorpay-webhook'
+    | '/api/public/website-enquiry'
     | '/booking-engine/confirmation/$ref'
     | '/_authenticated/night-audit/'
     | '/_authenticated/operations/'
@@ -1702,13 +1705,13 @@ export interface RootRouteChildren {
   ApiPublicCleanupGuestDocumentsRoute: typeof ApiPublicCleanupGuestDocumentsRoute
   ApiPublicFoodMenuRoute: typeof ApiPublicFoodMenuRoute
   ApiPublicFoodOrdersRoute: typeof ApiPublicFoodOrdersRoute
-  ApiPublicWebsiteEnquiryRoute: typeof ApiPublicWebsiteEnquiryRoute
   ApiPublicNightAuditRoute: typeof ApiPublicNightAuditRoute
   ApiPublicNightAuditRunRoute: typeof ApiPublicNightAuditRunRoute
   ApiPublicNotificationEmailDispatchRoute: typeof ApiPublicNotificationEmailDispatchRoute
   ApiPublicOtaEmailSyncRoute: typeof ApiPublicOtaEmailSyncRoute
   ApiPublicPushDispatchRoute: typeof ApiPublicPushDispatchRoute
   ApiPublicRazorpayWebhookRoute: typeof ApiPublicRazorpayWebhookRoute
+  ApiPublicWebsiteEnquiryRoute: typeof ApiPublicWebsiteEnquiryRoute
   ApiPublicMulesoftOauthTokenRoute: typeof ApiPublicMulesoftOauthTokenRoute
   Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute: typeof Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute
 }
@@ -2548,13 +2551,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicFoodOrdersRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/public/website-enquiry': {
-      id: '/api/public/website-enquiry'
-      path: '/api/public/website-enquiry'
-      fullPath: '/api/public/website-enquiry'
-      preLoaderRoute: typeof ApiPublicWebsiteEnquiryRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/public/night-audit': {
       id: '/api/public/night-audit'
       path: '/api/public/night-audit'
@@ -2595,6 +2591,13 @@ declare module '@tanstack/react-router' {
       path: '/api/public/razorpay-webhook'
       fullPath: '/api/public/razorpay-webhook'
       preLoaderRoute: typeof ApiPublicRazorpayWebhookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/website-enquiry': {
+      id: '/api/public/website-enquiry'
+      path: '/api/public/website-enquiry'
+      fullPath: '/api/public/website-enquiry'
+      preLoaderRoute: typeof ApiPublicWebsiteEnquiryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/booking-engine/confirmation/$ref': {
@@ -3025,7 +3028,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicCleanupGuestDocumentsRoute: ApiPublicCleanupGuestDocumentsRoute,
   ApiPublicFoodMenuRoute: ApiPublicFoodMenuRoute,
   ApiPublicFoodOrdersRoute: ApiPublicFoodOrdersRoute,
-  ApiPublicWebsiteEnquiryRoute: ApiPublicWebsiteEnquiryRoute,
   ApiPublicNightAuditRoute: ApiPublicNightAuditRoute,
   ApiPublicNightAuditRunRoute: ApiPublicNightAuditRunRoute,
   ApiPublicNotificationEmailDispatchRoute:
@@ -3033,6 +3035,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicOtaEmailSyncRoute: ApiPublicOtaEmailSyncRoute,
   ApiPublicPushDispatchRoute: ApiPublicPushDispatchRoute,
   ApiPublicRazorpayWebhookRoute: ApiPublicRazorpayWebhookRoute,
+  ApiPublicWebsiteEnquiryRoute: ApiPublicWebsiteEnquiryRoute,
   ApiPublicMulesoftOauthTokenRoute: ApiPublicMulesoftOauthTokenRoute,
   Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute:
     Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute,
