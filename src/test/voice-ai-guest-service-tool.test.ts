@@ -7,6 +7,8 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
   failTicketInsert?: boolean;
   failSafetyNotification?: boolean;
   simulate42703?: boolean;
+  failClaimLookup?: boolean;
+  onFirstLeaseCheck?: () => Promise<void>;
 }) {
   const tables: Record<string, any[]> = {
     properties: [
@@ -113,6 +115,7 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
   };
 
   let seq = 1;
+  let leaseChecksSeen = 0;
 
   function makeBuilder(tableName: string) {
     const filters: Array<(r: any) => boolean> = [];
@@ -176,6 +179,17 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
         return { data: updated, error: null };
       }
 
+      if (
+        opts?.failClaimLookup &&
+        (tableName === "hk_restock_requests" ||
+          tableName === "housekeeping_tasks" ||
+          tableName === "complaints") &&
+        pendingInsert === null &&
+        pendingUpdate === null
+      ) {
+        return { data: null, error: new Error("simulated_claim_lookup_failure") };
+      }
+
       let matched = rows.filter((r) => filters.every((f) => f(r)));
       if (tableName === "booking_room_assignments") {
         matched = matched.map((a) => ({
@@ -220,6 +234,17 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
       order: () => api,
       limit: () => api,
       maybeSingle: async () => {
+        if (
+          opts?.onFirstLeaseCheck &&
+          tableName === "voice_actions" &&
+          pendingInsert === null &&
+          pendingUpdate === null &&
+          filters.length === 3 &&
+          leaseChecksSeen === 0
+        ) {
+          leaseChecksSeen += 1;
+          await opts.onFirstLeaseCheck();
+        }
         await new Promise((r) => setTimeout(r, 1));
         const res = executeSync();
         return { data: Array.isArray(res.data) ? (res.data[0] ?? null) : res.data, error: res.error };
@@ -644,5 +669,78 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
     expect(dbStale.tables.hk_restock_requests).toHaveLength(1);
     expect([r1, r2].filter((r) => r.created)).toHaveLength(1);
     expect([r1, r2].filter((r) => (r as any).inProgress)).toHaveLength(1);
+  });
+
+  it("11. fences off a slow original worker delayed past 30s so only one ticket is created", async () => {
+    let releaseWorkerA!: () => void;
+    const workerAGate = new Promise<void>((resolve) => {
+      releaseWorkerA = resolve;
+    });
+    let workerAStartedLeaseCheck!: () => void;
+    const workerAChecking = new Promise<void>((resolve) => {
+      workerAStartedLeaseCheck = resolve;
+    });
+
+    const db = createGuestServiceMockDb(undefined, {
+      onFirstLeaseCheck: async () => {
+        workerAStartedLeaseCheck();
+        await workerAGate;
+      },
+    });
+
+    // Start Worker A; it claims the slot and pauses at the pre-insert lease check.
+    const workerAPromise = voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+      db,
+    );
+    await workerAChecking;
+
+    // Age Worker A's pending claim past 30s to simulate Worker A stalling.
+    const claimRow = db.tables.voice_actions.find((a) => a.action_type === "create_guest_service_request");
+    claimRow.created_at = new Date(Date.now() - 60_000).toISOString();
+
+    // Worker B reclaims the stale claim with a new lease token and creates the ticket.
+    const workerBRes = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+      db,
+    );
+    expect(workerBRes).toMatchObject({ created: true });
+
+    // Resume Worker A: it must see its lease was fenced off and abort without creating a second ticket.
+    releaseWorkerA();
+    const workerARes = await workerAPromise;
+    expect(workerARes).toMatchObject({ created: false, inProgress: true, leaseLost: true });
+    expect(db.tables.hk_restock_requests).toHaveLength(1);
+  });
+
+  it("12. fails closed on [Claim:<id>] lookup database errors without reclaiming or creating a ticket", async () => {
+    const staleAt = new Date(Date.now() - 60_000).toISOString();
+    const db = createGuestServiceMockDb(
+      {
+        voice_actions: [
+          {
+            id: "va-stale-lookup-err",
+            call_id: "call-hex-1",
+            property_id: "hotel-excella",
+            action_type: "create_guest_service_request",
+            status: "pending",
+            idempotency_key: "svc_call-hex-1_rm-hex-201_water_bottles",
+            created_at: staleAt,
+          },
+        ],
+      },
+      { failClaimLookup: true },
+    );
+
+    const res = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+      db,
+    );
+    expect(res).toMatchObject({ created: false, inProgress: true, lookupError: true });
+    expect(db.tables.hk_restock_requests).toHaveLength(0);
+    expect(db.tables.voice_actions[0].status).toBe("pending");
   });
 });

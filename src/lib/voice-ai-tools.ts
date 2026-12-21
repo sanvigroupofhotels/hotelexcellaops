@@ -671,7 +671,8 @@ export async function voiceToolCreateGuestServiceRequest(
     ? `svc_${session.id}_${input.idempotencyKey.trim()}`
     : `svc_${session.id}_${roomRow.id}_${item.key}`;
 
-  // Atomic idempotency claim BEFORE creating any service ticket.
+  // Atomic idempotency claim BEFORE creating any service ticket, with a per-worker lease fencing token.
+  const leaseToken = `lease:${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   let activeClaimId: string | null = null;
   const { data: claimedAction, error: claimErr } = await client
     .from("voice_actions")
@@ -680,6 +681,7 @@ export async function voiceToolCreateGuestServiceRequest(
       property_id: session.property_id,
       action_type: "create_guest_service_request",
       status: "pending",
+      error_code: leaseToken,
       idempotency_key: idemKey,
     })
     .select("id")
@@ -725,12 +727,20 @@ export async function voiceToolCreateGuestServiceRequest(
           : targetTable === "housekeeping_tasks"
             ? "remarks"
             : "description";
-      const { data: found } = await client
+      const { data: found, error: findErr } = await client
         .from(targetTable)
         .select("id")
         .ilike(textColumn, `%${claimMarker}%`)
         .limit(1)
         .maybeSingle();
+      if (findErr) {
+        return {
+          created: false as const,
+          inProgress: true as const,
+          lookupError: true as const,
+          message: "Your service request is already being processed.",
+        };
+      }
       const existingTicketId = (found as any)?.id ?? null;
 
       if (existingTicketId) {
@@ -774,7 +784,7 @@ export async function voiceToolCreateGuestServiceRequest(
         .update({
           status: "pending",
           created_at: new Date().toISOString(),
-          error_code: null,
+          error_code: leaseToken,
         })
         .eq("id", existing.id)
         .eq("status", "pending")
@@ -793,7 +803,7 @@ export async function voiceToolCreateGuestServiceRequest(
     } else if (existing?.status === "failed") {
       const { data: reclaimed, error: reclaimErr } = await client
         .from("voice_actions")
-        .update({ status: "pending", error_code: null })
+        .update({ status: "pending", error_code: leaseToken })
         .eq("id", existing.id)
         .eq("status", "failed")
         .select("id")
@@ -816,6 +826,25 @@ export async function voiceToolCreateGuestServiceRequest(
     }
   } else {
     activeClaimId = claimedAction.id;
+  }
+
+  // Fencing check: verify this worker still holds the active lease before creating the ticket.
+  if (activeClaimId) {
+    const { data: leaseRow, error: leaseErr } = await client
+      .from("voice_actions")
+      .select("id")
+      .eq("id", activeClaimId)
+      .eq("status", "pending")
+      .eq("error_code", leaseToken)
+      .maybeSingle();
+    if (leaseErr || !leaseRow) {
+      return {
+        created: false as const,
+        inProgress: true as const,
+        leaseLost: true as const,
+        message: "Your service request is already being processed.",
+      };
+    }
   }
 
   const { createPropertyScopedServiceTicket } = await import("@/lib/guest-service-desk-server");
@@ -860,8 +889,11 @@ export async function voiceToolCreateGuestServiceRequest(
           status: "succeeded",
           entity_type: ticket.serviceTable,
           entity_id: ticket.id,
+          error_code: null,
         })
-        .eq("id", activeClaimId);
+        .eq("id", activeClaimId)
+        .eq("status", "pending")
+        .eq("error_code", leaseToken);
       if (auditErr) auditWarning = true;
     } catch {
       auditWarning = true;
