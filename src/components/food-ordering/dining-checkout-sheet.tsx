@@ -1,4 +1,6 @@
+import { useEffect } from "react";
 import { Loader2, Minus, Plus, Receipt, X } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -52,6 +54,10 @@ export function DiningCheckoutSheet({
   onSubmit: (e: React.FormEvent) => void;
   onClose: () => void;
 }) {
+  useEffect(() => {
+    if (open) toast.dismiss();
+  }, [open]);
+
   if (!open) return null;
 
   return (

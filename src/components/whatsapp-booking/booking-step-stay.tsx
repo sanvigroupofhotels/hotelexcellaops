@@ -231,7 +231,7 @@ export function BookingStepStay({
                 {earlySlot === "before-6" && (
                   <div className="space-y-1.5 pt-1 pl-2 border-l-2 border-[#CFA459]">
                     <Label htmlFor="exact-arrival-time" className="text-xs font-medium text-[#1C1B18]">
-                      Expected arrival time (Before 6:00 AM)
+                      Expected arrival: Before 6:00 AM
                     </Label>
                     <Input
                       id="exact-arrival-time"

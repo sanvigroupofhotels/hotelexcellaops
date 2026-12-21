@@ -37,6 +37,24 @@ describe("In-Room Dining Dish Photo Lightbox & Smoke Test Polish", () => {
     expect(customSrc).toContain('initialQty > 0 ? "Update Dish in Cart" : "Add to Order"');
   });
 
+  it("guards against empty categories, dismisses toasts on checkout open, and renders spice badges", () => {
+    const pageSrc = readFileSync(path.resolve(root, "src/routes/order-food.tsx"), "utf8");
+    expect(pageSrc).toContain('cat && cat.trim() !== "" && (map.get(cat)?.length ?? 0) > 0');
+
+    const checkoutSrc = readFileSync(
+      path.resolve(root, "src/components/food-ordering/dining-checkout-sheet.tsx"),
+      "utf8",
+    );
+    expect(checkoutSrc).toContain("toast.dismiss()");
+
+    const cardSrc = readFileSync(
+      path.resolve(root, "src/components/food-ordering/dining-dish-card.tsx"),
+      "utf8",
+    );
+    expect(cardSrc).toContain("isSpicyDish");
+    expect(cardSrc).toContain("🌶️ Spicy");
+  });
+
   it("wires clickable dish image thumbnail in DiningDishCard independently of + ADD controls", () => {
     const cardSrc = readFileSync(
       path.resolve(root, "src/components/food-ordering/dining-dish-card.tsx"),

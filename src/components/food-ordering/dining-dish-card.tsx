@@ -6,6 +6,14 @@ import { DishPhotoDialog } from "./dish-photo-dialog";
 
 export type PublicMenuItem = Omit<MenuItemRow, "vendor_price">;
 
+const SPICY_PATTERN =
+  /\b(spicy|hot|chili|chilli|pepper|peppery|mirchi|peri\s*peri|schezwan|szechuan|vindaloo|madras|gongura|andhra|chettinad|guntur|65)\b/i;
+
+export function isSpicyDish(item: Pick<PublicMenuItem, "name" | "description" | "category">): boolean {
+  const hay = `${item.name ?? ""} ${item.description ?? ""} ${item.category ?? ""}`;
+  return SPICY_PATTERN.test(hay);
+}
+
 function inr(n: number) {
   return `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
 }
@@ -47,6 +55,14 @@ export function DiningDishCard({
             <h3 className="font-serif text-base sm:text-lg font-semibold leading-snug text-[#1E1B19]">
               {item.name}
             </h3>
+            {isSpicyDish(item) && (
+              <span
+                title="Spicy"
+                className="mt-0.5 inline-flex items-center gap-0.5 rounded-full border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700 shrink-0"
+              >
+                🌶️ Spicy
+              </span>
+            )}
           </div>
           {item.description && (
             <p className="text-xs leading-relaxed text-[#1E1B19]/65 line-clamp-2">{item.description}</p>
