@@ -54,28 +54,80 @@ describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idemp
   it("enforces atomic max 5 booking verification attempts across 8 simultaneous RPC calls", async () => {
     if (!url || !key) throw new Error("Missing Supabase test environment");
     const db = createClient(url, key, { auth: { persistSession: false } });
-    const { data: agent } = await db
-      .from("voice_agents")
-      .select("id,property_id")
+
+    const { data: property, error: propErr } = await db
+      .from("properties")
+      .select("id")
       .limit(1)
       .maybeSingle();
-    if (!agent) return;
+    if (propErr) throw propErr;
+    if (!property) {
+      throw new Error("Database integration test requires a property fixture.");
+    }
 
-    const { data: callRow, error: callErr } = await db
-      .from("voice_calls")
-      .insert({
-        property_id: agent.property_id,
-        agent_id: agent.id,
-        provider_key: "exotel",
-        provider_call_id: `test-rl-call-${Date.now()}`,
-        direction: "inbound",
-        status: "in_progress",
-      })
-      .select("id,property_id")
-      .single();
-    if (callErr || !callRow) throw callErr ?? new Error("Could not create test call fixture");
+    const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+    let agentId: string | null = null;
+    let configId: string | null = null;
+    let numberId: string | null = null;
+    let callId: string | null = null;
 
     try {
+      const { data: agent, error: agentErr } = await db
+        .from("voice_agents")
+        .insert({
+          property_id: property.id,
+          name: `Test RL Agent ${suffix}`,
+          enabled: true,
+          provider_key: "exotel",
+        })
+        .select("id")
+        .single();
+      if (agentErr || !agent) throw agentErr ?? new Error("Could not create voice_agents test fixture.");
+      agentId = agent.id;
+
+      const { data: config, error: cfgErr } = await db
+        .from("voice_agent_configs")
+        .insert({
+          agent_id: agentId,
+          property_id: property.id,
+          version: 1,
+        })
+        .select("id")
+        .single();
+      if (cfgErr || !config) throw cfgErr ?? new Error("Could not create voice_agent_configs test fixture.");
+      configId = config.id;
+
+      const { data: number, error: numErr } = await db
+        .from("voice_phone_numbers")
+        .insert({
+          property_id: property.id,
+          agent_id: agentId,
+          did_e164: `+91999${suffix.slice(-7)}`,
+          provider_key: "exotel",
+          active: false,
+        })
+        .select("id")
+        .single();
+      if (numErr || !number) throw numErr ?? new Error("Could not create voice_phone_numbers test fixture.");
+      numberId = number.id;
+
+      const { data: callRow, error: callErr } = await db
+        .from("voice_calls")
+        .insert({
+          property_id: property.id,
+          agent_id: agentId,
+          config_id: configId,
+          number_id: numberId,
+          provider_key: "exotel",
+          provider_call_id: `test-rl-call-${suffix}`,
+          direction: "inbound",
+          status: "in_progress",
+        })
+        .select("id,property_id")
+        .single();
+      if (callErr || !callRow) throw callErr ?? new Error("Could not create voice_calls test fixture.");
+      callId = callRow.id;
+
       const results = await Promise.all(
         Array.from({ length: 8 }, () =>
           db.rpc("consume_voice_booking_verification_attempt", {
@@ -93,8 +145,13 @@ describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idemp
       expect(allowed).toHaveLength(5);
       expect(blocked).toHaveLength(3);
     } finally {
-      await db.from("voice_actions").delete().eq("call_id", callRow.id);
-      await db.from("voice_calls").delete().eq("id", callRow.id);
+      if (callId) {
+        await db.from("voice_actions").delete().eq("call_id", callId);
+        await db.from("voice_calls").delete().eq("id", callId);
+      }
+      if (numberId) await db.from("voice_phone_numbers").delete().eq("id", numberId);
+      if (configId) await db.from("voice_agent_configs").delete().eq("id", configId);
+      if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
     }
   }, 30000);
 });
