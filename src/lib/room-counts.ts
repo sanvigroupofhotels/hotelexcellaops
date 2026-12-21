@@ -246,49 +246,79 @@ export function buildStayMaps(
 }
 
 export interface DailyOccupancyInfo {
-  pct: number;
-  confirmed: number;
-  total: number;
+  pct: number;           // Hotel occupancy %: Math.round((totalBooked / totalSellable) * 100)
+  paidConfirmed: number; // Rooms with advance_paid > 0 or status in CONFIRMED_ADVANCE_STATUSES
+  totalBooked: number;   // Total committed rooms covering that date (unpaid + paid)
+  extraAdults: number;   // Total extra adults across active bookings covering that date
+  confirmed: number;     // Backwards-compatible alias to paidConfirmed
+  total: number;         // Backwards-compatible alias to totalBooked
 }
 
 const CONFIRMED_ADVANCE_STATUSES = new Set(["Advance Paid", "Full Paid", "Checked-In"]);
 
 /**
- * Computes `{ pct, confirmed, total }` per day key:
- * - `pct`: rounded occupancy % using `sumCommittedRoomsOnDate`
- * - `confirmed`: count of sellable rooms committed to bookings with `advance_paid > 0`
- *   or status in `["Advance Paid", "Full Paid", "Checked-In"]`
- * - `total`: total active sellable rooms
+ * Computes `{ pct, paidConfirmed, totalBooked, extraAdults, confirmed, total }` per day key:
+ * - `pct`: rounded hotel occupancy % using `sumCommittedRoomsOnDate / totalSellable`
+ * - `paidConfirmed` (`confirmed`): rooms covering `dk` with `advance_paid > 0` or status in `CONFIRMED_ADVANCE_STATUSES`
+ * - `totalBooked` (`total`): total committed rooms covering `dk`
+ * - `extraAdults`: sum of extra adults across non-terminal bookings covering `dk`
  */
 export function computeDailyOccupancyInfoMap(
-  bookings: Array<StayLike & { advance_paid?: number | null }>,
+  bookings: Array<StayLike & { advance_paid?: number | null; extra_adults?: number | null }>,
   itemsByBooking: Map<string, StayItemLike[]>,
   rooms: Array<{ id: string; active?: boolean | null }>,
   dayKeys: readonly string[],
 ): Map<string, DailyOccupancyInfo> {
   const map = new Map<string, DailyOccupancyInfo>();
-  const total = rooms.filter((r) => r.active !== false).length || rooms.length;
+  const totalSellable = rooms.filter((r) => r.active !== false).length || rooms.length;
   for (const dk of dayKeys) {
-    if (!total) {
-      map.set(dk, { pct: 0, confirmed: 0, total: 0 });
-      continue;
-    }
-    const committed = sumCommittedRoomsOnDate(bookings, itemsByBooking, dk);
-    let confirmed = 0;
+    const totalBooked = sumCommittedRoomsOnDate(bookings, itemsByBooking, dk);
+    const pct = totalSellable > 0 ? Math.round((totalBooked / totalSellable) * 100) : 0;
+    let paidConfirmed = 0;
+    let extraAdults = 0;
+
     for (const b of bookings) {
       const status = String(b.status ?? "");
-      if (status === "Cancelled" || status === "No-Show" || status === "Checked-Out" || status === "Stay Completed") continue;
-      const isConfirmed = CONFIRMED_ADVANCE_STATUSES.has(status) || Number(b.advance_paid ?? 0) > 0;
-      if (!isConfirmed) continue;
-      const slots = expandStaySlots(b, itemsByBooking.get(b.id) ?? []);
-      for (const slot of slots) {
-        if (segmentCoversDate(slot, dk)) confirmed += 1;
+      if (status === "Cancelled" || status === "No-Show" || status === "Checked-Out" || status === "Stay Completed") {
+        continue;
+      }
+      const rawItems = itemsByBooking.get(b.id) ?? [];
+      const slots = expandStaySlots(b, rawItems);
+      const coveringSlots = slots.filter((slot) => segmentCoversDate(slot, dk));
+      if (coveringSlots.length === 0) continue;
+
+      const isPaid = CONFIRMED_ADVANCE_STATUSES.has(status) || Number(b.advance_paid ?? 0) > 0;
+      if (isPaid) {
+        paidConfirmed += coveringSlots.length;
+      }
+
+      const itemExtra = rawItems.reduce((sum, it: any) => {
+        if (!it || it.removed_at) return sum;
+        const itStatus = String(it.item_status ?? "");
+        if (itStatus === "Removed" || itStatus === "Cancelled" || itStatus === "No-Show") return sum;
+        const ci = String(it.check_in ?? b.check_in ?? "").slice(0, 10);
+        const co = String(it.check_out ?? b.check_out ?? "").slice(0, 10);
+        if (!ci || !co || dk < ci || dk >= co) return sum;
+        const explicitExtra = Number(it.extra_adults ?? 0);
+        if (explicitExtra > 0) return sum + explicitExtra;
+        const perRoomExtra = Number(it.extra_adults_per_room ?? 0);
+        if (perRoomExtra > 0) return sum + perRoomExtra * Math.max(1, Number(it.rooms ?? 1));
+        return sum;
+      }, 0);
+      if (itemExtra > 0) {
+        extraAdults += itemExtra;
+      } else if (rawItems.length === 0 && Number((b as any).extra_adults ?? 0) > 0) {
+        extraAdults += Number((b as any).extra_adults ?? 0);
       }
     }
+
     map.set(dk, {
-      pct: Math.round((committed / total) * 100),
-      confirmed,
-      total,
+      pct,
+      paidConfirmed,
+      totalBooked,
+      extraAdults,
+      confirmed: paidConfirmed,
+      total: totalBooked,
     });
   }
   return map;

@@ -915,6 +915,8 @@ function HouseView() {
   );
 
 
+  const extraBedsToday = occupancyInfoByDay.get(todayKey)?.extraAdults ?? 0;
+
   const adultsInHouse = inHouseBookings.reduce((s, b: any) => s + (Number(b.adults) || 0), 0);
   const childrenInHouse = inHouseBookings.reduce((s, b: any) => s + (Number(b.children) || 0), 0);
 
@@ -1163,7 +1165,7 @@ function HouseView() {
                   {days.map((d, i) => {
                     const dk = dayKeys[i];
                     const isToday = dk === todayKey;
-                    const info = occupancyInfoByDay.get(dk) ?? { pct: occupancyByDay.get(dk) ?? 0, confirmed: 0, total: totalRooms };
+                    const info = occupancyInfoByDay.get(dk) ?? { pct: occupancyByDay.get(dk) ?? 0, paidConfirmed: 0, totalBooked: 0, extraAdults: 0, confirmed: 0, total: 0 };
                     const isLast = i === days.length - 1;
                     return (
                       <th key={d.toISOString()}
@@ -1175,8 +1177,17 @@ function HouseView() {
                           {d.getDate()} {d.toLocaleDateString("en-IN", { weekday: "short" })}
                         </div>
                         <div className={cn("text-[10px] font-medium tabular-nums leading-none mt-0.5", isToday ? "text-current opacity-90" : "text-muted-foreground")}>
-                          {info.pct}% ({info.confirmed}/{info.total})
+                          {info.pct}% ({info.paidConfirmed ?? info.confirmed}/{info.totalBooked ?? info.total})
                         </div>
+                        {(info.extraAdults ?? 0) > 0 && (
+                          <div
+                            className="mt-1 inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700 dark:text-amber-400 leading-none"
+                            title={`${info.extraAdults} extra adult(s) requiring extra beds`}
+                          >
+                            <span className="text-[10px] leading-none">🛏️</span>
+                            <span>{info.extraAdults} Extra</span>
+                          </div>
+                        )}
                       </th>
                     );
                   })}
@@ -1569,12 +1580,13 @@ function HouseView() {
               <h3 className="font-display text-xl flex items-center gap-2"><Hotel className="h-5 w-5 text-gold" /> House Overview</h3>
               <button onClick={() => setStatsOpen(false)} className="p-1 text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
               <Stat label="Occupied" value={occupiedRooms.size} />
               <Stat label="Vacant" value={vacant} />
               <Stat label="Arrivals Today" value={arrivalsToday} />
               <Stat label="Departures Today" value={departuresToday} />
               <Stat label="Occupancy" value={`${occPct}%`} />
+              <Stat label="Extra Beds Today" value={extraBedsToday} />
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <MetricCard
