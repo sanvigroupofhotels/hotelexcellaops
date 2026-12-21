@@ -6900,6 +6900,15 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      consume_voice_booking_verification_attempt: {
+        Args: {
+          p_call_id: string
+          p_max_attempts?: number
+          p_property_id: string
+          p_window_minutes?: number
+        }
+        Returns: Json
+      }
       create_laundry_batch: {
         Args: {
           p_business_date: string
