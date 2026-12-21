@@ -6,6 +6,7 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
   failAuditUpdate?: boolean;
   failTicketInsert?: boolean;
   failSafetyNotification?: boolean;
+  simulate42703?: boolean;
 }) {
   const tables: Record<string, any[]> = {
     properties: [
@@ -133,6 +134,15 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
           return { data: null, error: new Error("simulated_ticket_insert_failure") };
         }
         const items = Array.isArray(pendingInsert) ? pendingInsert : [pendingInsert];
+        if (
+          opts?.simulate42703 &&
+          (tableName === "hk_restock_requests" ||
+            tableName === "housekeeping_tasks" ||
+            tableName === "complaints") &&
+          items.some((i) => "request_source" in i)
+        ) {
+          return { data: null, error: { code: "42703", message: 'column "request_source" does not exist' } };
+        }
         if (tableName === "voice_actions") {
           for (const item of items) {
             if (item.idempotency_key && rows.some((r) => r.idempotency_key === item.idempotency_key)) {
@@ -196,6 +206,11 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
       },
       in: (col: string, vals: any[]) => {
         filters.push((r) => vals.includes(r?.[col]));
+        return api;
+      },
+      ilike: (col: string, pattern: string) => {
+        const needle = pattern.replace(/^%|%$/g, "").toLowerCase();
+        filters.push((r) => String(r?.[col] ?? "").toLowerCase().includes(needle));
         return api;
       },
       order: () => api,
@@ -478,5 +493,94 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
     });
     expect(db.tables.hk_restock_requests[0].request_source).toBe("guest_qr");
     expect(db.tables.notifications).toHaveLength(1);
+  });
+
+  it("8. dry-run simulation validates stay & safety without writing tickets, alerts, or notifications", async () => {
+    const db = createGuestServiceMockDb();
+    const dryRes = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "extra_towels", quantity: 2 },
+      db,
+      { dryRun: true },
+    );
+    expect(dryRes).toMatchObject({
+      dryRun: true,
+      created: false,
+      simulatedCreated: true,
+      serviceTable: "hk_restock_requests",
+    });
+
+    const drySafety = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", itemKey: "service_recovery", notes: "Smoke in room" },
+      db,
+      { dryRun: true },
+    );
+    expect(drySafety).toMatchObject({
+      dryRun: true,
+      created: false,
+      escalated: true,
+      staffAlertSent: false,
+      transferStatus: "simulated_target_identified",
+    });
+
+    expect(db.tables.hk_restock_requests).toHaveLength(0);
+    expect(db.tables.housekeeping_tasks).toHaveLength(0);
+    expect(db.tables.complaints).toHaveLength(0);
+    expect(db.tables.notifications).toHaveLength(0);
+    expect(db.tables.voice_transfer_logs).toHaveLength(0);
+    expect(db.tables.voice_actions).toHaveLength(0);
+  });
+
+  it("9. reclaims failed claims atomically across concurrent retries and recovers under 42703 fallback", async () => {
+    const opts = { failTicketInsert: true, failAuditUpdate: false, simulate42703: true };
+    const db = createGuestServiceMockDb(undefined, opts);
+
+    // First attempt fails at ticket creation -> claim is marked status='failed'.
+    const first = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+      db,
+    );
+    expect(first).toMatchObject({ created: false, error: true });
+    expect(db.tables.hk_restock_requests).toHaveLength(0);
+    expect(db.tables.voice_actions.some((a) => a.status === "failed")).toBe(true);
+
+    // Ticket insert now succeeds, but audit update fails (with 42703 omitting request_source!).
+    opts.failTicketInsert = false;
+    opts.failAuditUpdate = true;
+
+    const [retry1, retry2] = await Promise.all([
+      voiceToolCreateGuestServiceRequest(
+        "call-hex-1",
+        { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+        db,
+      ),
+      voiceToolCreateGuestServiceRequest(
+        "call-hex-1",
+        { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+        db,
+      ),
+    ]);
+
+    // Exactly one ticket created despite two concurrent retries.
+    expect(db.tables.hk_restock_requests).toHaveLength(1);
+    expect(db.tables.hk_restock_requests[0].request_source).toBeUndefined();
+    expect([retry1, retry2].filter((r) => r.created)).toHaveLength(1);
+    expect([retry1, retry2].filter((r) => (r as any).inProgress)).toHaveLength(1);
+
+    // Subsequent retry recovers the exact ticket via [Claim:<id>] even without request_source.
+    const recovered = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+      db,
+    );
+    expect(recovered).toMatchObject({
+      created: true,
+      deduplicated: true,
+      recovered: true,
+      ticketId: db.tables.hk_restock_requests[0].id,
+    });
+    expect(db.tables.hk_restock_requests).toHaveLength(1);
   });
 });

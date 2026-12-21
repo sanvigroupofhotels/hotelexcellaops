@@ -417,4 +417,41 @@ describe("Phase 1.5 Voice AI server functions", () => {
       getVoiceCallDetails({ data: { call_id: "11111111-1111-4111-8111-111111111111" } }),
     ).rejects.toThrow("You do not have access to this property's voice call details.");
   });
+
+  it("saveVoiceAgentConfig persists create_guest_service_request only when explicitly enabled", async () => {
+    const { saveVoiceAgentConfig } = await import("@/lib/voice-ai.functions");
+    (mockContext.supabase as any).from = (tableName: string) => mockDb.from(tableName);
+    const agentUuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    mockDb.tables.voice_agents.push({
+      id: agentUuid,
+      property_id: "hotel-excella",
+      name: "Test Config Agent",
+      enabled: true,
+      active_config_id: null,
+    });
+
+    const disabledRes = await saveVoiceAgentConfig({
+      data: {
+        agent_id: agentUuid,
+        property_id: "hotel-excella",
+        version: 1,
+        languages: ["en-IN"],
+        fallback_language: "en-IN",
+        enable_guest_service_requests: false,
+      },
+    });
+    expect(disabledRes.enabled_tools).not.toContain("create_guest_service_request");
+
+    const enabledRes = await saveVoiceAgentConfig({
+      data: {
+        agent_id: agentUuid,
+        property_id: "hotel-excella",
+        version: 2,
+        languages: ["en-IN"],
+        fallback_language: "en-IN",
+        enable_guest_service_requests: true,
+      },
+    });
+    expect(enabledRes.enabled_tools).toContain("create_guest_service_request");
+  });
 });

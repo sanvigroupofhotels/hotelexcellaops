@@ -14,6 +14,7 @@ export interface CreatePropertyScopedServiceTicketInput {
   notes?: string;
   requestSource?: "guest_qr" | "guest_chat" | "guest_voice";
   priority?: "normal" | "high" | "urgent";
+  claimId?: string;
 }
 
 export interface CreatePropertyScopedServiceTicketResult {
@@ -55,6 +56,7 @@ export async function createPropertyScopedServiceTicket(
   const guestLabel = `Room ${roomNo} (${sourceTag})`;
   const qtyPrefix = qty > 1 ? `${qty} × ` : "";
   const noteSuffix = input.notes?.trim() ? ` — ${input.notes.trim()}` : "";
+  const claimTag = input.claimId ? ` [Claim:${input.claimId}]` : "";
   const slaDueAt = computeSlaDueAt(item.slaMinutes);
   const todayYmd = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
 
@@ -71,7 +73,7 @@ export async function createPropertyScopedServiceTicket(
       priority: "normal",
       status: "pending",
       requested_by_name: guestLabel,
-      notes: `[${sourceTag} · ${item.slaMinutes}m SLA] ${qtyPrefix}${item.label}${noteSuffix}`,
+      notes: `[${sourceTag} · ${item.slaMinutes}m SLA] ${qtyPrefix}${item.label}${noteSuffix}${claimTag}`,
     };
     const res = await db
       .from("hk_restock_requests" as any)
@@ -94,7 +96,7 @@ export async function createPropertyScopedServiceTicket(
       business_date: todayYmd,
       type: "continue_service",
       state: "open",
-      remarks: `[${sourceTag} · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}`,
+      remarks: `[${sourceTag} · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}${claimTag}`,
     };
     const res = await db
       .from("housekeeping_tasks" as any)
@@ -135,7 +137,7 @@ export async function createPropertyScopedServiceTicket(
       priority: complaintPriority,
       status: "Open",
       entered_by_name: guestLabel,
-      description: `[Room ${roomNo} · ${sourceTag} · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}`,
+      description: `[Room ${roomNo} · ${sourceTag} · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}${claimTag}`,
       issue_type: "Guest Complaint",
       guest_impacted: true,
     };

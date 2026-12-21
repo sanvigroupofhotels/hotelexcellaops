@@ -118,6 +118,20 @@ export const saveVoiceAgent = createServerFn({ method: "POST" })
     return saved;
   });
 
+const DEFAULT_VOICE_READ_TOOLS = [
+  "get_property_info",
+  "get_room_types",
+  "check_availability",
+  "get_room_rates",
+] as const;
+
+const CONFIGURABLE_VOICE_TOOLS = [
+  ...DEFAULT_VOICE_READ_TOOLS,
+  "search_booking",
+  "get_transfer_target",
+  "create_guest_service_request",
+] as const;
+
 export const saveVoiceAgentConfig = createServerFn({ method: "POST" })
   .inputValidator((input) => z.object({
     agent_id: z.string().uuid(),
@@ -128,6 +142,8 @@ export const saveVoiceAgentConfig = createServerFn({ method: "POST" })
     voice: z.string().trim().max(80).default(""),
     greeting: z.string().trim().max(2000).default(""),
     max_call_seconds: z.number().int().min(60).max(3600).default(900),
+    enable_guest_service_requests: z.boolean().optional().default(false),
+    enabled_tools: z.array(z.enum(CONFIGURABLE_VOICE_TOOLS)).optional(),
   }).parse(input))
   .middleware([requireSupabaseAuth])
   .handler(async ({ data, context }) => {
@@ -135,6 +151,11 @@ export const saveVoiceAgentConfig = createServerFn({ method: "POST" })
     const { data: agent, error: agentError } = await context.supabase.from("voice_agents").select("id,property_id").eq("id", data.agent_id).maybeSingle();
     if (agentError) throw agentError;
     if (!agent || agent.property_id !== data.property_id) throw new Error("The agent does not belong to the selected property.");
+    const enabledTools = data.enabled_tools
+      ? Array.from(new Set(data.enabled_tools))
+      : data.enable_guest_service_requests
+        ? [...DEFAULT_VOICE_READ_TOOLS, "create_guest_service_request"]
+        : [...DEFAULT_VOICE_READ_TOOLS];
     const { data: config, error } = await context.supabase.from("voice_agent_configs").insert({
       agent_id: data.agent_id,
       property_id: data.property_id,
@@ -144,12 +165,12 @@ export const saveVoiceAgentConfig = createServerFn({ method: "POST" })
       voice: data.voice,
       greeting: data.greeting,
       max_call_seconds: data.max_call_seconds,
-      enabled_tools: ["get_property_info", "get_room_types", "check_availability", "get_room_rates"],
+      enabled_tools: enabledTools,
       booking_enabled: false,
       outbound_enabled: false,
       recording_enabled: false,
       created_by: context.userId,
-    }).select("id,agent_id,property_id,version").single();
+    }).select("id,agent_id,property_id,version,enabled_tools").single();
     if (error) throw error;
     const { error: activateError } = await context.supabase.from("voice_agents").update({ active_config_id: config.id, updated_at: new Date().toISOString() }).eq("id", data.agent_id);
     if (activateError) throw activateError;
@@ -417,6 +438,7 @@ export const executeVoiceToolSimulation = createServerFn({ method: "POST" })
           idempotencyKey: args.idempotencyKey ? String(args.idempotencyKey) : undefined,
         },
         supabaseAdmin,
+        { dryRun: true },
       );
     }
 
