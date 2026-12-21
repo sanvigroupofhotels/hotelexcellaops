@@ -159,26 +159,26 @@ function leadHumanSummary(l: any): string {
 //   - Otherwise         → update fields, refresh last_activity_at
 // Triggers an email notification on every new lead OR reopened lead.
 // ---------------------------------------------------------------------------
-export const upsertLeadFromBookingEngine = createServerFn({ method: "POST" })
-  .inputValidator((input) =>
-    z.object({
-      guest_name: z.string().trim().min(2).max(120),
-      phone: z.string().trim().min(8).max(20),
-      email: z.string().trim().email().max(255).optional().or(z.literal("")),
-      check_in: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      check_out: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-      adults: z.number().int().min(0).max(60).optional(),
-      children: z.number().int().min(0).max(40).optional(),
-      rooms: z.number().int().min(1).max(20).optional(),
-      room_type_name: z.string().trim().max(500).optional(),
-      estimated_total: z.number().nonnegative().optional(),
-      notes: z.string().max(2000).optional(),
-      source_channel: z.enum(["BookingEngine", "WhatsApp"]).optional(),
-      booking_id: z.string().uuid().optional(),
-      property_id: z.string().trim().min(1).max(80).optional(),
-    }).parse(input),
-  )
-  .handler(async ({ data }) => {
+export const publicLeadInputSchema = z.object({
+  guest_name: z.string().trim().min(2).max(120),
+  phone: z.string().trim().min(8).max(20),
+  email: z.string().trim().email().max(255).optional().or(z.literal("")),
+  check_in: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  check_out: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  adults: z.number().int().min(0).max(60).optional(),
+  children: z.number().int().min(0).max(40).optional(),
+  rooms: z.number().int().min(1).max(20).optional(),
+  room_type_name: z.string().trim().max(500).optional(),
+  estimated_total: z.number().nonnegative().optional(),
+  notes: z.string().max(2000).optional(),
+  source_channel: z.enum(["BookingEngine", "WhatsApp", "Website"]).optional(),
+  booking_id: z.string().uuid().optional(),
+  property_id: z.string().trim().min(1).max(80).optional(),
+});
+
+export type PublicLeadInput = z.infer<typeof publicLeadInputSchema>;
+
+export async function upsertPublicLeadServer(data: PublicLeadInput) {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const phone = normalizeOrThrow(data.phone);
     const propertyId = resolveLeadPropertyId(data.property_id, data.room_type_name);
@@ -302,7 +302,11 @@ export const upsertLeadFromBookingEngine = createServerFn({ method: "POST" })
       property_id: propertyId,
       whatsapp_dispatch_url: whatsappDispatchUrl,
     };
-  });
+}
+
+export const upsertLeadFromBookingEngine = createServerFn({ method: "POST" })
+  .inputValidator((input) => publicLeadInputSchema.parse(input))
+  .handler(async ({ data }) => upsertPublicLeadServer(data));
 
 // ---------------------------------------------------------------------------
 // touchLead  (PUBLIC) — refresh last_activity_at on existing lead
