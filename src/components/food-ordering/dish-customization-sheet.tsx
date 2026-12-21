@@ -152,7 +152,7 @@ export function DishCustomizationSheet({
             onClick={() => onSave(qty, formatDishNoteWithSpice(spice, note))}
             className="flex-1 min-h-[44px] rounded-xl bg-[#1E1B19] hover:bg-[#312d2a] text-[#FBF9F6] text-sm font-semibold"
           >
-            Update Dish in Cart · {inr(unitPrice * qty)}
+            {initialQty > 0 ? "Update Dish in Cart" : "Add to Order"} · {inr(unitPrice * qty)}
           </Button>
         </div>
       </div>

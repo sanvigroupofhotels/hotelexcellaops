@@ -85,12 +85,13 @@ export function RoomTourDialog({
         <div className="p-4 sm:p-5 space-y-3 overflow-y-auto">
           {tab === "video" && meta.tourEmbedUrl ? (
             <div className="space-y-2">
-              <div className="relative w-full min-h-[280px] sm:min-h-[380px] max-h-[60vh] aspect-[4/3] sm:aspect-video overflow-hidden rounded-xl border border-[#eae6df] bg-black">
+              <div className="relative w-full aspect-[9/16] max-h-[60vh] max-w-[340px] mx-auto overflow-hidden rounded-xl border border-[#eae6df] bg-black">
                 <iframe
                   src={meta.tourEmbedUrl}
                   title={`${roomName} Video Tour`}
-                  className="h-full w-full min-h-[280px] sm:min-h-[380px] border-0"
-                  allow="autoplay; fullscreen; picture-in-picture; encrypted-media"
+                  className="h-full w-full border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+                  allowFullScreen
                   loading="lazy"
                 />
               </div>

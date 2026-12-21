@@ -8,9 +8,9 @@ import {
 export const WHATSAPP_BOOKING_URL = "https://book.hotelexcella.in";
 export const RECEPTION_WA = "919985908131";
 export const OAK_ROOM_TOUR_URL =
-  "https://drive.google.com/file/d/1tTYxsBzShp8-a2RzuBhp-_MX7L90VDwf/view?usp=drivesdk";
+  "https://youtube.com/shorts/Tq4PM9PP_T4";
 export const MAPLE_ROOM_TOUR_URL =
-  "https://drive.google.com/file/d/18KMWmFBZO2KnUArLgPYTsn0WICHBPi1h/view?usp=drivesdk";
+  "https://youtube.com/shorts/Sq-MgULcFHM";
 
 export function roomTourUrlForCategory(categoryName: string): string {
   return /map+le/i.test(categoryName) ? MAPLE_ROOM_TOUR_URL : OAK_ROOM_TOUR_URL;
@@ -64,10 +64,10 @@ https://maps.app.goo.gl/kkWfTf4Hj6AjwRnL6
 https://drive.google.com/drive/folders/1K-yBziTV9Z33aTyYqtt6x3VNVybSlH44
 
 *Oak room Tour:*
-https://drive.google.com/file/d/1tTYxsBzShp8-a2RzuBhp-_MX7L90VDwf/view?usp=drivesdk
+${OAK_ROOM_TOUR_URL}
 
 *Maple room Tour:*
-https://drive.google.com/file/d/18KMWmFBZO2KnUArLgPYTsn0WICHBPi1h/view?usp=drivesdk
+${MAPLE_ROOM_TOUR_URL}
 
 *Benefits:*
 - Hotel Excella is 200 mts walkable to the beach

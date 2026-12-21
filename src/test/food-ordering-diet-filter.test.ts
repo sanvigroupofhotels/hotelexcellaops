@@ -8,7 +8,7 @@ import {
 } from "@/lib/food-ordering-core";
 
 describe("menu dietary classification & Veg/Non-Veg/All filtering", () => {
-  it("shows Breads, Beverages, Plain Curd, and Green Salad under All, Veg, and Non-Veg", () => {
+  it("shows Breads, Beverages, Plain Curd, and Green Salad under All and Veg, without leaking into Non-Veg", () => {
     const universalDishes = [
       ["General", "Butter Naan"],
       ["General", "Garlic Naan"],
@@ -25,7 +25,7 @@ describe("menu dietary classification & Veg/Non-Veg/All filtering", () => {
       expect(classifyMenuItemDiet(diet, name)).toBe("universal");
       expect(matchesDietFilter("all", diet, name)).toBe(true);
       expect(matchesDietFilter("veg", diet, name)).toBe(true);
-      expect(matchesDietFilter("non_veg", diet, name)).toBe(true);
+      expect(matchesDietFilter("non_veg", diet, name)).toBe(false);
     }
   });
 
@@ -61,7 +61,7 @@ describe("menu dietary classification & Veg/Non-Veg/All filtering", () => {
     for (const b of breads) {
       expect(matchesDietFilter("all", b.dietary_type, b.name)).toBe(true);
       expect(matchesDietFilter("veg", b.dietary_type, b.name)).toBe(true);
-      expect(matchesDietFilter("non_veg", b.dietary_type, b.name)).toBe(true);
+      expect(matchesDietFilter("non_veg", b.dietary_type, b.name)).toBe(false);
     }
 
     const eggs = parsed.filter((r) => /egg|omelette/i.test(r.name));
