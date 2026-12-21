@@ -589,6 +589,13 @@
       "when": 1797876989594,
       "tag": "0083_voice_booking_verification_rate_limit_rpc",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1797877602780,
+      "tag": "0084_restrict_voice_booking_verification_rpc_execute",
+      "breakpoints": true
     }
   ]
 }
