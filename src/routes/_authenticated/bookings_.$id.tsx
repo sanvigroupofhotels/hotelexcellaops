@@ -1,6 +1,8 @@
 import { openCopilot } from "@/components/copilot/copilot-drawer";
 import { bookingLabel } from "@/lib/copilot-update";
 import { BotMessageSquare, Building2 } from "lucide-react";
+import { buildWhatsAppReviewRequestUrl, resolveFeedbackRouting } from "@/components/portal/guest-stay-feedback";
+import { getPropertyDisplayName } from "@/lib/property-domain";
 import { confirmEarlyCheckout, nightsRemaining } from "@/lib/early-checkout";
 import { reactivateCancelledBooking } from "@/lib/booking-status";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
@@ -1134,6 +1136,28 @@ function BookingDetail() {
                         {(b as any).checkout_override_reason ? ` — ${(b as any).checkout_override_reason}` : ""}
                       </div>
                     )}
+                    {b.status === "Checked-Out" && balance <= 0 && !Boolean((b as any).deleted_at) && (() => {
+                      const routing = resolveFeedbackRouting(5, { propertyId: b.property_id });
+                      if (routing.mode !== "google_review" || !routing.googleReviewUrl) return null;
+                      const waReviewUrl = buildWhatsAppReviewRequestUrl({
+                        phone: b.phone,
+                        guestName: b.guest_name,
+                        propertyName: getPropertyDisplayName(b.property_id),
+                        reviewUrl: routing.googleReviewUrl,
+                      });
+                      if (!waReviewUrl) return null;
+                      return (
+                        <a
+                          href={waReviewUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-md border border-gold/40 bg-gold-soft/20 px-3 py-1.5 text-[11px] font-medium text-gold hover:bg-gold-soft/35 transition"
+                        >
+                          <Star className="h-3.5 w-3.5 fill-gold text-gold" />
+                          Send Google Review Request (WhatsApp)
+                        </a>
+                      );
+                    })()}
                     <p className="text-[10px] text-muted-foreground pt-1">
                       Payment status (Pending / Advance Paid / Full Paid) is set automatically from collected payments.
                     </p>

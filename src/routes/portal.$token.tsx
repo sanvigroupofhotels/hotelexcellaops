@@ -34,6 +34,7 @@ import {
 } from "@/lib/portal.functions";
 import { getPortalFoodOrdersFn } from "@/lib/food-ordering.functions";
 import { PortalPaymentOptions, type PortalPaymentChoice } from "@/components/portal/payment-options";
+import { isReviewBoosterEligible, resolveFeedbackRouting } from "@/components/portal/guest-stay-feedback";
 import { GuestDocumentsDialog } from "@/components/guest-documents-dialog";
 import { InvoiceDialog } from "@/components/invoice-dialog";
 import { PropertyStartupSplash } from "@/components/startup-splash";
@@ -160,6 +161,12 @@ function GuestPortal() {
   const docsQ = useQuery({
     queryKey: ["guest-documents", "portal", token],
     queryFn: () => fetchDocs({ data: { token } }),
+    enabled: !!q.data,
+  });
+  const fetchComplaints = useServerFn(listPortalComplaints);
+  const complaintsQ = useQuery({
+    queryKey: ["portal-complaints", token],
+    queryFn: () => fetchComplaints({ data: { token } }),
     enabled: !!q.data,
   });
 
@@ -452,6 +459,50 @@ function GuestPortal() {
             </p>
           </section>
         )}
+
+        {/* 1-Tap Google Review Booster (zero open complaints & settled folio) */}
+        {(() => {
+          const complaintsList = (complaintsQ.data ?? []) as any[];
+          const hasOpenComplaints = complaintsList.some(
+            (c) => !["Resolved", "Closed", "resolved", "closed"].includes(String(c.status ?? "")),
+          );
+          const eligible =
+            !isCancelled &&
+            complaintsQ.isFetched &&
+            isReviewBoosterEligible({
+              hasOpenComplaints,
+              balanceDue: Number(b.balanceDue ?? 0),
+              status: b.status,
+            });
+          const reviewRouting = resolveFeedbackRouting(5, {
+            propertyId: bookingPropertyId,
+            configuredReviewUrl: (b as any).property?.externalReviewUrl ?? null,
+          });
+          if (!eligible || reviewRouting.mode !== "google_review" || !reviewRouting.googleReviewUrl) {
+            return null;
+          }
+          return (
+            <div className="luxe-card rounded-xl border border-gold/40 bg-gold-soft/20 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+                  <Star className="h-4 w-4 fill-gold text-gold shrink-0" />
+                  <span>Enjoying your stay at {propertyName}?</span>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Your folio is settled — share a quick 1-tap Google Review!
+                </p>
+              </div>
+              <a
+                href={reviewRouting.googleReviewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg gold-gradient px-3.5 py-2 text-xs font-semibold text-charcoal shrink-0 hover:opacity-95 transition"
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> Review on Google
+              </a>
+            </div>
+          );
+        })()}
 
         {/* Post-payment sequence — UAT-041 */}
         {/* 1. Order Food (Website dining link when configured, otherwise WhatsApp room dining request) */}

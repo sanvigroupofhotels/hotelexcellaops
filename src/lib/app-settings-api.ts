@@ -77,6 +77,7 @@ export interface OpsSettings {
   timezone: string;
   tax_rate_percent: number;
   food_tax_rate_percent?: number;
+  enable_kot_dispatch?: boolean;
   early_check_in_rates?: EarlyCheckInRatesConfig;
   late_check_out_rates?: LateCheckOutRatesConfig;
 }
@@ -95,6 +96,7 @@ export const DEFAULT_OPS: OpsSettings = {
   timezone: "Asia/Kolkata",
   tax_rate_percent: 5,
   food_tax_rate_percent: 5,
+  enable_kot_dispatch: false,
   early_check_in_rates: {
     "10-13": 500,
     "8-10": 750,
