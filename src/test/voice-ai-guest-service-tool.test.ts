@@ -5,6 +5,7 @@ import { voiceToolCreateGuestServiceRequest } from "@/lib/voice-ai-tools";
 function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: {
   failAuditUpdate?: boolean;
   failTicketInsert?: boolean;
+  failSafetyNotification?: boolean;
 }) {
   const tables: Record<string, any[]> = {
     properties: [
@@ -120,6 +121,9 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
     const executeSync = () => {
       const rows = tables[tableName] ?? (tables[tableName] = []);
       if (pendingInsert !== null) {
+        if (opts?.failSafetyNotification && tableName === "notifications") {
+          return { data: null, error: new Error("simulated_notification_failure") };
+        }
         if (
           opts?.failTicketInsert &&
           (tableName === "hk_restock_requests" ||
@@ -267,7 +271,7 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
 
     const cleaning = await voiceToolCreateGuestServiceRequest(
       "call-hex-1",
-      { roomNumber: "201", bookingRef: "HEXB-201AA", itemKey: "room_cleaning" },
+      { roomNumber: "201", guestPhone: "9833311075", bookingRef: "HEXB-201AA", itemKey: "room_cleaning" },
       db,
     );
     expect(cleaning).toMatchObject({ created: true, serviceTable: "housekeeping_tasks" });
@@ -298,6 +302,13 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
       db,
     );
     expect(roomPlusSurnameOnly).toMatchObject({ created: false, verified: false });
+
+    const bookingRefOnly = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", bookingRef: "HEXB-201AA", itemKey: "water_bottles" },
+      db,
+    );
+    expect(bookingRefOnly).toMatchObject({ created: false, verified: false, escalateToReception: true });
 
     const wrongPhone = await voiceToolCreateGuestServiceRequest(
       "call-hex-1",
@@ -366,7 +377,7 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
     expect(db.tables.hk_restock_requests).toHaveLength(1);
   });
 
-  it("5. handles post-create audit failure without duplicating and handles ticket creation failure without false confirmation", async () => {
+  it("5. recovers existing ticket on retry after post-create audit failure and handles ticket creation failure", async () => {
     const dbAuditFail = createGuestServiceMockDb(undefined, { failAuditUpdate: true });
     const auditWarnRes = await voiceToolCreateGuestServiceRequest(
       "call-hex-1",
@@ -374,6 +385,20 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
       dbAuditFail,
     );
     expect(auditWarnRes).toMatchObject({ created: true, auditWarning: true });
+    expect(dbAuditFail.tables.hk_restock_requests).toHaveLength(1);
+
+    // Retry must recover the existing ticket instead of remaining stuck or duplicating.
+    const recovered = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "extra_towels" },
+      dbAuditFail,
+    );
+    expect(recovered).toMatchObject({
+      created: true,
+      deduplicated: true,
+      recovered: true,
+      ticketId: dbAuditFail.tables.hk_restock_requests[0].id,
+    });
     expect(dbAuditFail.tables.hk_restock_requests).toHaveLength(1);
 
     const dbTicketFail = createGuestServiceMockDb(undefined, { failTicketInsert: true });
@@ -386,7 +411,7 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
     expect(dbTicketFail.tables.hk_restock_requests).toHaveLength(0);
   });
 
-  it("6. bypasses ticket creation for medical/safety emergencies and logs target_identified without claiming connected", async () => {
+  it("6. bypasses ticket creation for medical/safety emergencies, sends urgent staff alert, and falls back honestly if alert fails", async () => {
     const db = createGuestServiceMockDb();
     const res = await voiceToolCreateGuestServiceRequest(
       "call-hex-1",
@@ -401,13 +426,35 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
     expect(res).toMatchObject({
       created: false,
       escalated: true,
+      staffAlertSent: true,
       reason: "safety_or_medical_escalation",
       transferStatus: "target_identified",
     });
     expect(db.tables.complaints).toHaveLength(0);
     expect(db.tables.hk_restock_requests).toHaveLength(0);
+    expect(db.tables.notifications).toHaveLength(1);
+    expect(db.tables.notifications[0].priority).toBe("urgent");
     expect(db.tables.voice_transfer_logs[0].status).toBe("target_identified");
     expect(db.tables.voice_actions.some((a) => a.action_type === "safety_escalation")).toBe(true);
+
+    // If staff notification fails, must NOT claim staff were notified.
+    const dbAlertFail = createGuestServiceMockDb(undefined, { failSafetyNotification: true });
+    const alertFailRes = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      {
+        roomNumber: "201",
+        itemKey: "service_recovery",
+        notes: "Fire and smoke in room",
+      },
+      dbAlertFail,
+    );
+    expect(alertFailRes).toMatchObject({
+      created: false,
+      escalated: true,
+      staffAlertSent: false,
+    });
+    expect(alertFailRes.message).toContain("could not send an automated alert");
+    expect(dbAlertFail.tables.complaints).toHaveLength(0);
   });
 
   it("7. preserves canonical portal behavior via createPropertyScopedServiceTicket (regression)", async () => {

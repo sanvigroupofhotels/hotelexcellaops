@@ -154,4 +154,96 @@ describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idemp
       if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
     }
   }, 30000);
+
+  it("enforces UNIQUE(idempotency_key) on voice_actions under simultaneous service-request claims", async () => {
+    if (!url || !key) throw new Error("Missing Supabase test environment");
+    const db = createClient(url, key, { auth: { persistSession: false } });
+    const { data: property, error: propErr } = await db
+      .from("properties")
+      .select("id")
+      .limit(1)
+      .maybeSingle();
+    if (propErr) throw propErr;
+    if (!property) throw new Error("Database integration test requires a property fixture.");
+
+    const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+    let agentId: string | null = null;
+    let configId: string | null = null;
+    let numberId: string | null = null;
+    let callId: string | null = null;
+
+    try {
+      const { data: agent, error: agentErr } = await db
+        .from("voice_agents")
+        .insert({ property_id: property.id, name: `Test SVC Agent ${suffix}`, enabled: true, provider_key: "exotel" })
+        .select("id")
+        .single();
+      if (agentErr || !agent) throw agentErr ?? new Error("Could not create voice_agents fixture.");
+      agentId = agent.id;
+
+      const { data: config, error: cfgErr } = await db
+        .from("voice_agent_configs")
+        .insert({ agent_id: agentId, property_id: property.id, version: 1 })
+        .select("id")
+        .single();
+      if (cfgErr || !config) throw cfgErr ?? new Error("Could not create voice_agent_configs fixture.");
+      configId = config.id;
+
+      const { data: number, error: numErr } = await db
+        .from("voice_phone_numbers")
+        .insert({ property_id: property.id, agent_id: agentId, did_e164: `+91998${suffix.slice(-7)}`, provider_key: "exotel", active: false })
+        .select("id")
+        .single();
+      if (numErr || !number) throw numErr ?? new Error("Could not create voice_phone_numbers fixture.");
+      numberId = number.id;
+
+      const { data: callRow, error: callErr } = await db
+        .from("voice_calls")
+        .insert({
+          property_id: property.id,
+          agent_id: agentId,
+          config_id: configId,
+          number_id: numberId,
+          provider_key: "exotel",
+          provider_call_id: `test-svc-call-${suffix}`,
+          direction: "inbound",
+          status: "in_progress",
+        })
+        .select("id,property_id")
+        .single();
+      if (callErr || !callRow) throw callErr ?? new Error("Could not create voice_calls fixture.");
+      callId = callRow.id;
+
+      const idemKey = `svc_test_${callId}_${suffix}`;
+      const [c1, c2] = await Promise.all([
+        db.from("voice_actions").insert({
+          call_id: callId,
+          property_id: property.id,
+          action_type: "create_guest_service_request",
+          status: "pending",
+          idempotency_key: idemKey,
+        }).select("id").single(),
+        db.from("voice_actions").insert({
+          call_id: callId,
+          property_id: property.id,
+          action_type: "create_guest_service_request",
+          status: "pending",
+          idempotency_key: idemKey,
+        }).select("id").single(),
+      ]);
+
+      const successes = [c1, c2].filter((r) => !r.error && r.data?.id);
+      const dupErrors = [c1, c2].filter((r) => (r.error as any)?.code === "23505");
+      expect(successes).toHaveLength(1);
+      expect(dupErrors).toHaveLength(1);
+    } finally {
+      if (callId) {
+        await db.from("voice_actions").delete().eq("call_id", callId);
+        await db.from("voice_calls").delete().eq("id", callId);
+      }
+      if (numberId) await db.from("voice_phone_numbers").delete().eq("id", numberId);
+      if (configId) await db.from("voice_agent_configs").delete().eq("id", configId);
+      if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
+    }
+  }, 30000);
 });

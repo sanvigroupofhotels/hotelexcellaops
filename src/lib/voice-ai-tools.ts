@@ -467,12 +467,38 @@ export async function voiceToolCreateGuestServiceRequest(
       { department: "Front Desk" },
       client,
     );
+
+    let staffAlertSent = false;
+    try {
+      const { error: notifErr } = await client.from("notifications").insert({
+        type: "safety_escalation",
+        title: "URGENT: Voice AI Safety / Medical Escalation",
+        body: `Active voice call ${session.id} reported an urgent safety or medical concern. Immediate Front Desk attention required.`,
+        entity_type: "voice_call",
+        entity_id: session.id,
+        entity_reference: session.id,
+        priority: "urgent",
+        audience_role: "fo_staff",
+        user_id: null,
+        property_id: session.property_id,
+        status: "unread",
+        metadata: {
+          call_id: session.id,
+          property_id: session.property_id,
+          transfer_target_id: transfer.contactId ?? null,
+        },
+      });
+      staffAlertSent = !notifErr;
+    } catch {
+      staffAlertSent = false;
+    }
+
     try {
       await client.from("voice_actions").insert({
         call_id: session.id,
         property_id: session.property_id,
         action_type: "safety_escalation",
-        status: "escalated",
+        status: staffAlertSent ? "escalated" : "escalation_alert_failed",
         idempotency_key: `safety_${session.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       });
     } catch { /* non-blocking audit */ }
@@ -481,10 +507,12 @@ export async function voiceToolCreateGuestServiceRequest(
       created: false as const,
       escalated: true as const,
       reason: "safety_or_medical_escalation",
+      staffAlertSent,
       transferStatus: transfer.targetIdentified ? ("target_identified" as const) : ("no_contact" as const),
       transferTarget: transfer,
-      message:
-        "This requires immediate Front Desk assistance. Please hold while we request a Reception transfer.",
+      message: staffAlertSent
+        ? "Front Desk staff have been alerted urgently. Please hold while we request a Reception transfer, or dial local emergency services if this is life-threatening."
+        : "I could not send an automated alert right now. Please contact Reception or local emergency services immediately.",
     };
   }
 
@@ -493,8 +521,9 @@ export async function voiceToolCreateGuestServiceRequest(
   const bookingRef = String(input.bookingRef ?? "").trim().toUpperCase();
   const hasFullPhone = phoneDigits.length >= 10;
 
-  // Room number alone is never sufficient; require full 10-digit phone or exact bookingRef.
-  if (!roomNo || (!hasFullPhone && !bookingRef)) {
+  // Room number + bookingRef alone are insufficient; require full 10-digit registered guest phone
+  // (never trust masked caller_masked on voice_calls).
+  if (!roomNo || !hasFullPhone) {
     return {
       created: false as const,
       verified: false as const,
@@ -559,10 +588,10 @@ export async function voiceToolCreateGuestServiceRequest(
     for (const a of (assignments ?? []) as any[]) {
       const b = a.bookings;
       if (!b || b.status !== "Checked-In" || b.property_id !== session.property_id) continue;
-      const refMatches = bookingRef && String(b.booking_reference ?? "").trim().toUpperCase() === bookingRef;
       const rowDigits = normalizeDigits(b.phone);
-      const phoneMatches = hasFullPhone && rowDigits.length >= 10 && rowDigits.slice(-10) === targetLast10;
-      if (refMatches || phoneMatches) {
+      const phoneMatches = rowDigits.length >= 10 && rowDigits.slice(-10) === targetLast10;
+      const refMatches = !bookingRef || String(b.booking_reference ?? "").trim().toUpperCase() === bookingRef;
+      if (phoneMatches && refMatches) {
         matchedBooking = b;
         break;
       }
@@ -625,7 +654,7 @@ export async function voiceToolCreateGuestServiceRequest(
 
     const { data: existing, error: existErr } = await client
       .from("voice_actions")
-      .select("id,status,entity_type,entity_id")
+      .select("id,status,entity_type,entity_id,created_at")
       .eq("idempotency_key", idemKey)
       .maybeSingle();
     if (existErr) throw existErr;
@@ -641,6 +670,74 @@ export async function voiceToolCreateGuestServiceRequest(
         slaMinutes: item.slaMinutes,
       };
     }
+
+    // Reconcile pending claims where the ticket may have been created but the audit update failed.
+    if (existing?.status === "pending") {
+      const targetTable: "hk_restock_requests" | "housekeeping_tasks" | "complaints" =
+        item.target === "hk_restock"
+          ? "hk_restock_requests"
+          : item.target === "hk_cleaning"
+            ? "housekeeping_tasks"
+            : "complaints";
+      let existingTicketId: string | null = null;
+      if (targetTable === "hk_restock_requests") {
+        const { data: found } = await client
+          .from("hk_restock_requests")
+          .select("id")
+          .eq("property_id", session.property_id)
+          .eq("room_id", roomRow.id)
+          .eq("item_name", item.label)
+          .eq("request_source", "guest_voice")
+          .limit(1)
+          .maybeSingle();
+        existingTicketId = (found as any)?.id ?? null;
+      } else if (targetTable === "housekeeping_tasks") {
+        const { data: found } = await client
+          .from("housekeeping_tasks")
+          .select("id")
+          .eq("room_id", roomRow.id)
+          .eq("booking_id", matchedBooking.id)
+          .eq("request_source", "guest_voice")
+          .limit(1)
+          .maybeSingle();
+        existingTicketId = (found as any)?.id ?? null;
+      } else {
+        const { data: found } = await client
+          .from("complaints")
+          .select("id")
+          .eq("property_id", session.property_id)
+          .eq("booking_id", matchedBooking.id)
+          .eq("category", item.category)
+          .eq("request_source", "guest_voice")
+          .limit(1)
+          .maybeSingle();
+        existingTicketId = (found as any)?.id ?? null;
+      }
+
+      if (existingTicketId) {
+        try {
+          await client
+            .from("voice_actions")
+            .update({
+              status: "succeeded",
+              entity_type: targetTable,
+              entity_id: existingTicketId,
+            })
+            .eq("id", existing.id);
+        } catch { /* best-effort reconciliation */ }
+        return {
+          created: true as const,
+          deduplicated: true as const,
+          recovered: true as const,
+          ticketId: existingTicketId,
+          serviceTable: targetTable,
+          label: item.label,
+          department: item.department,
+          slaMinutes: item.slaMinutes,
+        };
+      }
+    }
+
     return {
       created: false as const,
       inProgress: true as const,
