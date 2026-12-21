@@ -622,7 +622,7 @@ function WhatsAppBooking() {
           : "Chat on WhatsApp";
 
   return (
-    <div className="min-h-dvh bg-[#FBF9F6] text-[#1C1B18] overflow-x-clip pb-28 lg:pb-0">
+    <div className="min-h-dvh bg-[#FBF9F6] text-[#1C1B18] overflow-x-hidden pb-28 lg:pb-0">
       {/* 1. Top Gold Announcement Ribbon */}
       <div className="bg-[#1C1B18] text-[#e7d6b3] border-b border-[#CFA459]/30 px-4 py-2 text-center text-[11px] sm:text-xs font-medium tracking-wide">
         Official Direct Booking Engine · Zero middleman fees · Instant confirmation or WhatsApp quote

@@ -109,4 +109,25 @@ describe("Unified Booking Engine Redesign", () => {
     const authSrc = fs.readFileSync(path.join(root, "_authenticated.tsx"), "utf8");
     expect(authSrc).toContain("isBookingHost(hostname)");
   });
+
+  it("ensures mobile RoomTourDialog video sizing, fallback link, and checkout button wrapping", () => {
+    const componentsRoot = path.resolve(__dirname, "../src/components/whatsapp-booking");
+    const tourSrc = fs.readFileSync(path.join(componentsRoot, "room-tour-dialog.tsx"), "utf8");
+    expect(tourSrc).toContain("min-h-[280px]");
+    expect(tourSrc).toContain('allow="autoplay; fullscreen; picture-in-picture; encrypted-media"');
+    expect(tourSrc).toContain("Open in Full Screen");
+    expect(tourSrc).toContain("tourExternalUrl");
+
+    const checkoutSrc = fs.readFileSync(path.join(componentsRoot, "booking-step-checkout.tsx"), "utf8");
+    expect(checkoutSrc).toContain("whitespace-normal");
+    expect(checkoutSrc).toContain("break-words");
+    expect(checkoutSrc).toContain("Need Best Price or Assistance?");
+    expect(checkoutSrc).toContain("Chat on WhatsApp");
+
+    const dockSrc = fs.readFileSync(path.join(componentsRoot, "booking-mobile-dock.tsx"), "utf8");
+    expect(dockSrc).toContain("whitespace-normal");
+
+    const wbSrc = fs.readFileSync(path.resolve(__dirname, "../src/routes/whatsapp-booking.tsx"), "utf8");
+    expect(wbSrc).toContain("overflow-x-hidden");
+  });
 });
