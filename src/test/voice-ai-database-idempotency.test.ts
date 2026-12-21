@@ -287,21 +287,66 @@ describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idemp
       expect(staleAttempt.error).toBeNull();
       expect(staleAttempt.data).toMatchObject({ ok: false, lease_lost: true });
 
-      const validAttempt = await db.rpc("create_fenced_voice_service_ticket", {
-        p_claim_id: claimRow.id,
-        p_call_id: callId,
-        p_property_id: property.id,
-        p_lease_token: leaseB,
-        p_service_table: "hk_restock_requests",
-        p_room_id: roomRow.id,
-        p_item_name: "Extra Water Bottles",
-        p_quantity: 1,
-        p_requested_by_name: "Test Fenced Voice",
-        p_description: `[Guest Voice] [Claim:${claimRow.id}]`,
+      const [validAttemptA, validAttemptB] = await Promise.all([
+        db.rpc("create_fenced_voice_service_ticket", {
+          p_claim_id: claimRow.id,
+          p_call_id: callId,
+          p_property_id: property.id,
+          p_lease_token: leaseB,
+          p_service_table: "hk_restock_requests",
+          p_room_id: roomRow.id,
+          p_item_name: "Extra Water Bottles",
+          p_quantity: 1,
+          p_requested_by_name: "Test Fenced Voice",
+          p_description: `[Guest Voice] [Claim:${claimRow.id}]`,
+        }),
+        db.rpc("create_fenced_voice_service_ticket", {
+          p_claim_id: claimRow.id,
+          p_call_id: callId,
+          p_property_id: property.id,
+          p_lease_token: leaseB,
+          p_service_table: "hk_restock_requests",
+          p_room_id: roomRow.id,
+          p_item_name: "Extra Water Bottles",
+          p_quantity: 1,
+          p_requested_by_name: "Test Fenced Voice",
+          p_description: `[Guest Voice] [Claim:${claimRow.id}]`,
+        }),
+      ]);
+      expect(validAttemptA.error).toBeNull();
+      expect(validAttemptB.error).toBeNull();
+
+      const validResults = [validAttemptA.data as any, validAttemptB.data as any];
+      const winners = validResults.filter((r) => r?.ok === true);
+      const losers = validResults.filter((r) => r?.ok === false && r?.lease_lost === true);
+      expect(winners).toHaveLength(1);
+      expect(losers).toHaveLength(1);
+      expect(winners[0]).toMatchObject({ ok: true, service_table: "hk_restock_requests" });
+      const createdTicketId = winners[0].ticket_id as string;
+      expect(typeof createdTicketId).toBe("string");
+
+      const { data: createdTickets, error: ticketsErr } = await db
+        .from("hk_restock_requests")
+        .select("id")
+        .eq("property_id", property.id)
+        .ilike("notes", `%[Claim:${claimRow.id}]%`);
+      expect(ticketsErr).toBeNull();
+      expect(createdTickets).toHaveLength(1);
+      expect(createdTickets?.[0]?.id).toBe(createdTicketId);
+
+      const { data: finalClaim, error: finalClaimErr } = await db
+        .from("voice_actions")
+        .select("status,entity_type,entity_id,error_code")
+        .eq("id", claimRow.id)
+        .single();
+      expect(finalClaimErr).toBeNull();
+      expect(finalClaim).toEqual({
+        status: "succeeded",
+        entity_type: "hk_restock_requests",
+        entity_id: createdTicketId,
+        error_code: null,
       });
-      expect(validAttempt.error).toBeNull();
-      expect(validAttempt.data).toMatchObject({ ok: true, service_table: "hk_restock_requests" });
-      const createdTicketId = (validAttempt.data as any).ticket_id;
+
       if (createdTicketId) {
         await db.from("hk_restock_requests").delete().eq("id", createdTicketId);
       }
