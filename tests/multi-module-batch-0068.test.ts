@@ -43,8 +43,9 @@ describe("Multi-Module Enhancements, Super Admin Universal Bypass & Video Link F
     expect(pitch).toContain(OAK_ROOM_TOUR_URL);
     expect(pitch).toContain(MAPLE_ROOM_TOUR_URL);
 
-    const waBookingSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/whatsapp-booking.tsx"), "utf8");
-    expect(waBookingSrc).toContain("roomTourUrlForCategory(t.type)");
+    const catalogSrc = fs.readFileSync(path.join(REPO_ROOT, "src/lib/booking-engine-catalog.ts"), "utf8");
+    expect(catalogSrc).toContain("OAK_ROOM_TOUR_URL");
+    expect(catalogSrc).toContain("MAPLE_ROOM_TOUR_URL");
   });
 
   it("3. Face Kiosk mobile full-screen portrait scanner, Portal 3-part balance & Copilot voice append are wired", () => {
