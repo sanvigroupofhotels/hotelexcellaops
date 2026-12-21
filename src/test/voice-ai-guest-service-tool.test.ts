@@ -834,4 +834,67 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
     expect(db.tables.hk_restock_requests).toHaveLength(0);
     expect(db.tables.voice_actions[0].status).toBe("pending");
   });
+
+  it("13. recovers from PostgreSQL 42703 undefined_column error by retrying with legacy columns", async () => {
+    const baseDb = createGuestServiceMockDb();
+    let insertCalls = 0;
+    const db = {
+      ...baseDb,
+      from(tableName: string) {
+        if (tableName !== "hk_restock_requests") {
+          return baseDb.from(tableName);
+        }
+        const origChain = baseDb.from(tableName);
+        return {
+          ...origChain,
+          insert(payload: Record<string, any>) {
+            insertCalls += 1;
+            if ("sla_minutes" in payload || "sla_due_at" in payload || "request_source" in payload) {
+              const errResult = {
+                data: null,
+                error: {
+                  code: "42703",
+                  message: 'column "sla_minutes" of relation "hk_restock_requests" does not exist',
+                },
+              };
+              return {
+                select: () => ({ single: async () => errResult }),
+              };
+            }
+            return origChain.insert(payload);
+          },
+        };
+      },
+    };
+
+    const res = await createPropertyScopedServiceTicket(db as any, {
+      propertyId: "hotel-excella",
+      roomId: "rm-hex-201",
+      roomNumber: "201",
+      booking: { id: "bk-hex-201", user_id: "staff-1", customer_id: "cust-1" },
+      itemKey: "water_bottles",
+      quantity: 2,
+      requestSource: "guest_voice",
+    });
+
+    expect(res).toMatchObject({
+      ok: true,
+      serviceTable: "hk_restock_requests",
+      label: "2 × Extra Water Bottles",
+      department: "Housekeeping",
+    });
+    expect(res.ok && res.id).toBeTruthy();
+    expect(insertCalls).toBe(2);
+    expect(baseDb.tables.hk_restock_requests).toHaveLength(1);
+    expect(baseDb.tables.hk_restock_requests[0]).not.toHaveProperty("sla_minutes");
+    expect(baseDb.tables.hk_restock_requests[0]).not.toHaveProperty("sla_due_at");
+    expect(baseDb.tables.hk_restock_requests[0]).not.toHaveProperty("request_source");
+    expect(baseDb.tables.hk_restock_requests[0]).toMatchObject({
+      property_id: "hotel-excella",
+      room_id: "rm-hex-201",
+      item_name: "Extra Water Bottles",
+      quantity: 2,
+      status: "pending",
+    });
+  });
 });
