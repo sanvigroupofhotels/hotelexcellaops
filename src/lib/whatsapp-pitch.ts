@@ -5,7 +5,7 @@ import {
 } from "@/lib/property-domain";
 
 /** Front-desk WhatsApp welcome pitch — greeting depends on the signed-in login and active property. */
-export const WHATSAPP_BOOKING_URL = "https://book.hotelexcella.in/whatsapp-booking";
+export const WHATSAPP_BOOKING_URL = "https://book.hotelexcella.in";
 export const RECEPTION_WA = "919985908131";
 export const OAK_ROOM_TOUR_URL =
   "https://drive.google.com/file/d/1tTYxsBzShp8-a2RzuBhp-_MX7L90VDwf/view?usp=drivesdk";

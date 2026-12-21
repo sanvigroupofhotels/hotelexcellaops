@@ -8,6 +8,7 @@ import {
   resolveCategoryPresentation,
   toGoogleDrivePreviewUrl,
 } from "../src/lib/booking-engine-catalog";
+import { isBookingHost } from "../src/lib/property-domain";
 
 describe("Unified Booking Engine Redesign", () => {
   it("generates property-prefixed Enquiry Reference IDs", () => {
@@ -101,5 +102,11 @@ describe("Unified Booking Engine Redesign", () => {
     expect(wb).not.toContain("ExploreVizagSection");
     expect(wb).not.toContain("CuratedGallerySection");
     expect(wb).not.toContain("RoomsShowcaseSection");
+
+    expect(isBookingHost("book.hotelexcella.in")).toBe(true);
+    expect(isBookingHost("book.thesunriseinn.in")).toBe(true);
+    expect(isBookingHost("ops.hotelexcella.in")).toBe(false);
+    const authSrc = fs.readFileSync(path.join(root, "_authenticated.tsx"), "utf8");
+    expect(authSrc).toContain("isBookingHost(hostname)");
   });
 });

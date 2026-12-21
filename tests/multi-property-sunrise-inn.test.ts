@@ -33,12 +33,12 @@ describe("Task 5: property hostname resolution & domain link helpers", () => {
   });
 
   it("generates property-specific public booking and guest portal URLs", () => {
-    expect(getPublicBookingUrl("hotel-excella")).toBe("https://book.hotelexcella.in/whatsapp-booking");
+    expect(getPublicBookingUrl("hotel-excella")).toBe("https://book.hotelexcella.in");
     expect(getPublicBookingUrl("hotel-the-sunrise-inn")).toBe(
-      "https://book.hotelexcella.in/whatsapp-booking?property=hotel-the-sunrise-inn",
+      "https://book.hotelexcella.in?property=hotel-the-sunrise-inn",
     );
     expect(getPublicBookingUrl("hotel-the-sunrise-inn", { useCustomDomain: true })).toBe(
-      "https://book.thesunriseinn.in/whatsapp-booking",
+      "https://book.thesunriseinn.in",
     );
     expect(getGuestPortalUrl("hotel-excella", "HEXB-123456")).toBe(
       "https://guest.hotelexcella.in/portal/HEXB-123456",
@@ -100,7 +100,7 @@ describe("Task 5: property hostname resolution & domain link helpers", () => {
       propertyName: "Hotel The Sunrise Inn",
     });
     expect(pitch).toContain("I am Manager, Hotel The Sunrise Inn, Vizag");
-    expect(pitch).toContain("https://book.hotelexcella.in/whatsapp-booking?property=hotel-the-sunrise-inn");
+    expect(pitch).toContain("https://book.hotelexcella.in?property=hotel-the-sunrise-inn");
     expect(pitch).not.toContain("Oak room Tour");
   });
 });

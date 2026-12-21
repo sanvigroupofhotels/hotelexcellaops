@@ -51,8 +51,8 @@ export const PROPERTY_DOMAINS: Record<string, PropertyDomainConfig> = {
     customDomainActive: true,
     websiteUrl: "https://hotelexcella.in",
     defaultPhone: DEFAULT_RECEPTION_PHONE,
-    publicBookingUrl: "https://book.hotelexcella.in/whatsapp-booking",
-    customBookingUrl: "https://book.hotelexcella.in/whatsapp-booking",
+    publicBookingUrl: "https://book.hotelexcella.in",
+    customBookingUrl: "https://book.hotelexcella.in",
     guestPortalOrigin: "https://guest.hotelexcella.in",
   },
   [SUNRISE_INN_PROPERTY_ID]: {
@@ -66,8 +66,8 @@ export const PROPERTY_DOMAINS: Record<string, PropertyDomainConfig> = {
     customDomainActive: false,
     websiteUrl: "",
     defaultPhone: "",
-    publicBookingUrl: "https://book.hotelexcella.in/whatsapp-booking?property=hotel-the-sunrise-inn",
-    customBookingUrl: "https://book.thesunriseinn.in/whatsapp-booking",
+    publicBookingUrl: "https://book.hotelexcella.in?property=hotel-the-sunrise-inn",
+    customBookingUrl: "https://book.thesunriseinn.in",
     guestPortalOrigin: "https://guest.hotelexcella.in",
   },
 };
@@ -124,8 +124,8 @@ export function buildPropertyDomainConfig(property: PropertyRecordLike): Propert
     customDomainActive: false,
     websiteUrl: "",
     defaultPhone: property.phone?.trim() || "",
-    publicBookingUrl: `https://book.hotelexcella.in/whatsapp-booking?property=${encodeURIComponent(id)}`,
-    customBookingUrl: `https://book.${domainSlug}.in/whatsapp-booking`,
+    publicBookingUrl: `https://book.hotelexcella.in?property=${encodeURIComponent(id)}`,
+    customBookingUrl: `https://book.${domainSlug}.in`,
     guestPortalOrigin: "https://guest.hotelexcella.in",
   };
 }
@@ -349,4 +349,12 @@ export function formatPhoneForWa(phone?: string | null, defaultFallback = DEFAUL
   if (!digits) return "";
   if (digits.length === 10) return `91${digits}`;
   return digits;
+}
+
+export function isBookingHost(hostname?: string | null): boolean {
+  const clean = (hostname ?? "").trim().toLowerCase().split(":")[0];
+  if (!clean) return false;
+  const allow = EXACT_HOST_ALLOWLIST.get(clean);
+  if (allow) return allow.kind === "booking";
+  return clean.startsWith("book.");
 }
