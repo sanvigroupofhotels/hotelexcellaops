@@ -233,4 +233,45 @@ describe("inbox booking prefill", () => {
     expect(quoteWithUpi).not.toContain("/portal/");
     expect(quoteWithUpi).toContain("UPI for advance: excella@okicici");
   });
+
+  it("10. uses live roomRates and rateOverrides instead of static mock-data tariffs", () => {
+    const quote = buildWhatsAppInboxTemplates(
+      {
+        guest_name: "Priya",
+        property_id: "hotel-the-sunrise-inn",
+        check_in: "2026-12-22", // Tuesday (weekday)
+        check_out: "2026-12-24", // 2 nights (Tue, Wed)
+        adults: 2,
+        rooms: 2,
+        room_type_name: "Deluxe Double",
+        estimated_total: 8800,
+      },
+      null,
+      {
+        roomRates: [
+          {
+            id: "r1",
+            property_id: "hotel-the-sunrise-inn",
+            room_type: "Deluxe Double",
+            default_rate: 2000,
+            weekday_rate: 2100,
+            weekend_rate: 2500,
+          } as any,
+        ],
+        rateOverrides: [
+          {
+            id: "ov1",
+            property_id: "hotel-the-sunrise-inn",
+            room_type: "Deluxe Double",
+            date: "2026-12-23",
+            rate: 2300,
+          } as any,
+        ],
+      },
+    )[0].text;
+
+    // Average of 2100 (Dec 22) and 2300 (Dec 23) = 2200/night × 2 rooms × 2 nights = 8,800
+    expect(quote).toContain("2 nights × 2 Deluxe Double × 2,200: ₹8,800");
+    expect(quote).toContain("Total Price: ₹8,800 incl. taxes");
+  });
 });

@@ -1,6 +1,9 @@
 import { emptyLine, type LineItem } from "@/components/line-items-editor";
 import { allocateGuestsToLines } from "@/lib/guest-allocation";
 import { describeEarlySlot, describeLateSlot } from "@/lib/expected-times";
+import { resolveAverageRate } from "@/lib/rates";
+import type { RateOverrideRow, RoomRateRow } from "@/lib/rates-api";
+import { normalizeRoomTypeKey } from "@/lib/room-type-availability-core";
 import {
   EXTRA_ADULT_RATE,
   getRoomRate,
@@ -292,6 +295,31 @@ export interface WhatsAppTemplateContext {
   advanceAmount?: string | number | null;
   upiId?: string | null;
   paymentLinkUrl?: string | null;
+  roomRates?: RoomRateRow[];
+  rateOverrides?: RateOverrideRow[];
+}
+
+function resolveNightlyTariff(
+  roomType: string,
+  checkIn?: string | null,
+  checkOut?: string | null,
+  ctx?: WhatsAppTemplateContext,
+): number {
+  const rates = ctx?.roomRates ?? [];
+  const overrides = ctx?.rateOverrides ?? [];
+  if (rates.length > 0) {
+    if (checkIn && checkOut) {
+      const avg = resolveAverageRate(roomType, checkIn, checkOut, rates, overrides);
+      if (avg != null && avg > 0) return avg;
+    }
+    const key = normalizeRoomTypeKey(roomType);
+    const cfg = rates.find((r) => normalizeRoomTypeKey(r.room_type) === key);
+    if (cfg) {
+      const fallback = Number(cfg.default_rate ?? cfg.weekday_rate ?? cfg.weekend_rate ?? 0);
+      if (fallback > 0) return fallback;
+    }
+  }
+  return getRoomRate(roomType, false);
 }
 
 /** Build WhatsApp Inbox quick-reply templates with scannable native WhatsApp formatting. */
@@ -400,14 +428,14 @@ export function buildWhatsAppInboxTemplates(
   let hasCanonicalRoomRates = nights > 0 && lines.some((ln) => Boolean(ln.room_type));
   if (hasCanonicalRoomRates) {
     for (const ln of lines) {
-      const rate = getRoomRate(ln.room_type, false);
+      const rate = resolveNightlyTariff(ln.room_type, ln.check_in || l.check_in, ln.check_out || l.check_out, ctx);
       if (rate > 0) baseRoomTotal += rate * (Number(ln.rooms) || 1) * nights;
       else hasCanonicalRoomRates = false;
     }
   }
   if (hasCanonicalRoomRates && baseRoomTotal > 0) {
     for (const ln of lines) {
-      const rate = getRoomRate(ln.room_type, false);
+      const rate = resolveNightlyTariff(ln.room_type, ln.check_in || l.check_in, ln.check_out || l.check_out, ctx);
       const lnRooms = Number(ln.rooms) || 1;
       const lineTotal = rate * lnRooms * nights;
       tariffLines.push(
@@ -416,7 +444,9 @@ export function buildWhatsAppInboxTemplates(
     }
   }
   if (earlyLabel) {
-    const unitRate = lines[0]?.room_type ? getRoomRate(lines[0].room_type, false) : 0;
+    const unitRate = lines[0]?.room_type
+      ? resolveNightlyTariff(lines[0].room_type, lines[0].check_in || l.check_in, lines[0].check_out || l.check_out, ctx)
+      : 0;
     const fee = earlyLabel.fee != null ? earlyLabel.fee * totalRooms : (unitRate > 0 ? unitRate * totalRooms : 0);
     if (fee > 0) {
       tariffLines.push(`• Early check-in (${earlyLabel.label}): ${formatInr(fee)}`);
@@ -425,7 +455,9 @@ export function buildWhatsAppInboxTemplates(
     }
   }
   if (lateLabel) {
-    const unitRate = lines[0]?.room_type ? getRoomRate(lines[0].room_type, false) : 0;
+    const unitRate = lines[0]?.room_type
+      ? resolveNightlyTariff(lines[0].room_type, lines[0].check_in || l.check_in, lines[0].check_out || l.check_out, ctx)
+      : 0;
     const fee = lateLabel.fee != null ? lateLabel.fee * totalRooms : (unitRate > 0 ? unitRate * totalRooms : 0);
     if (fee > 0) {
       tariffLines.push(`• Late checkout (${lateLabel.label}): ${formatInr(fee)}`);
