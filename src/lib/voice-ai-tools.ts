@@ -1,4 +1,5 @@
 import { loadBookingEngineAvailability } from "@/lib/booking-engine-availability-core";
+import { validateCheckout } from "@/lib/checkout-validation";
 import { getOccupancyConfig } from "@/lib/guest-allocation";
 import { resolvePropertyBranding } from "@/lib/branding";
 import { DEFAULT_PROPERTY_ID, scopedSettingKey } from "@/lib/property-domain";
@@ -16,10 +17,13 @@ export interface VerifiedVoiceCallSession {
   agent_id: string;
   config_id: string;
   status: string;
+  ended_at?: string | null;
 }
 
+const ACTIVE_SESSION_STATUSES = new Set(["initiated", "ringing", "in_progress", "active"]);
+
 /**
- * Resolve property scope strictly from the verified call session in `voice_calls`.
+ * Resolve property scope strictly from the verified, active call session in `voice_calls`.
  * Never accepts `property_id` from caller speech or LLM tool arguments.
  */
 async function loadVerifiedCallSession(callSessionId: string, db?: any): Promise<VerifiedVoiceCallSession> {
@@ -28,12 +32,41 @@ async function loadVerifiedCallSession(callSessionId: string, db?: any): Promise
   if (!id) throw new Error("Missing callSessionId.");
   const { data, error } = await client
     .from("voice_calls")
-    .select("id,property_id,agent_id,config_id,status")
+    .select("id,property_id,agent_id,config_id,status,ended_at")
     .eq("id", id)
     .maybeSingle();
   if (error) throw error;
   if (!data || !data.property_id) {
     throw new Error("Call session not found.");
+  }
+  const status = String(data.status ?? "").trim().toLowerCase();
+  if (data.ended_at || !ACTIVE_SESSION_STATUSES.has(status) || !data.agent_id || !data.config_id) {
+    throw new Error("Call session is closed or inactive.");
+  }
+  const [{ data: agent, error: agentErr }, { data: config, error: cfgErr }] = await Promise.all([
+    client
+      .from("voice_agents")
+      .select("id,property_id,enabled,active_config_id")
+      .eq("id", data.agent_id)
+      .maybeSingle(),
+    client
+      .from("voice_agent_configs")
+      .select("id,property_id,agent_id")
+      .eq("id", data.config_id)
+      .maybeSingle(),
+  ]);
+  if (agentErr) throw agentErr;
+  if (cfgErr) throw cfgErr;
+  if (
+    !agent ||
+    !agent.enabled ||
+    agent.property_id !== data.property_id ||
+    !config ||
+    config.property_id !== data.property_id ||
+    config.agent_id !== agent.id ||
+    agent.active_config_id !== config.id
+  ) {
+    throw new Error("Call session is closed or inactive.");
   }
   return data as VerifiedVoiceCallSession;
 }
@@ -74,8 +107,8 @@ export async function voiceToolGetPropertyInfo(callSessionId: string, db?: any) 
     address: prop?.address || branding.address || "",
     phone: prop?.phone || branding.phone || "",
     email: prop?.email || branding.email || "",
-    checkInTime: formatHotelTime(String(ops.check_in_time || "13:00")),
-    checkOutTime: formatHotelTime(String(ops.check_out_time || "11:00")),
+    checkInTime: ops.check_in_time ? formatHotelTime(String(ops.check_in_time)) : null,
+    checkOutTime: ops.check_out_time ? formatHotelTime(String(ops.check_out_time)) : null,
     knowledgeSources: (knowledgeRows ?? []) as Array<{
       id: string;
       title: string;
@@ -201,25 +234,29 @@ export async function voiceToolGetTransferTarget(
     call_id: session.id,
     property_id: propertyId,
     contact_id: matched?.id ?? null,
-    status: matched ? "initiated" : "no_contact",
+    status: matched ? "target_identified" : "no_contact",
   });
 
   if (!matched) {
     return {
       propertyId,
+      targetIdentified: false,
       contactId: null,
       label: null,
       destinationE164: null,
+      status: "no_contact" as const,
       instructions: "No active transfer contact is configured for this property.",
     };
   }
 
   return {
     propertyId,
+    targetIdentified: true,
     contactId: matched.id,
     label: matched.label,
     destinationE164: matched.destination_e164,
-    instructions: `Transfer caller to ${matched.label} at ${matched.destination_e164}.`,
+    status: "target_identified" as const,
+    instructions: `Transfer target identified: ${matched.label} (${matched.destination_e164}). No actual call transfer performed.`,
   };
 }
 
@@ -230,28 +267,31 @@ export interface VoiceBookingSearchInput {
 }
 
 const NOT_FOUND_BOOKING_MESSAGE =
-  "No matching reservation found for this property with the provided verification details.";
+  "No verified reservation found matching the provided details.";
+const RATE_LIMITED_BOOKING_MESSAGE =
+  "Too many failed verification attempts for this call session. Please transfer to reception.";
+const MAX_FAILED_BOOKING_VERIFICATIONS = 5;
+const RATE_LIMIT_WINDOW_MINUTES = 15;
 
 function normalizeDigits(value: string | null | undefined): string {
   return String(value ?? "").replace(/\D/g, "");
+}
+
+function isValidCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
 }
 
 function firstNameOnly(fullName: string | null | undefined): string {
   const trimmed = String(fullName ?? "").trim();
   if (!trimmed) return "Guest";
   return trimmed.split(/\s+/)[0] || "Guest";
-}
-
-function computeVoiceBalanceDue(row: {
-  amount?: number | null;
-  advance_paid?: number | null;
-  status?: string | null;
-  deleted_at?: string | null;
-}): number {
-  if (row.deleted_at) return 0;
-  const st = String(row.status ?? "").toLowerCase();
-  if (st === "cancelled" || st === "no-show" || st === "no show") return 0;
-  return Math.max(0, Number(row.amount ?? 0) - Number(row.advance_paid ?? 0));
 }
 
 export async function voiceToolSearchGuestBooking(
@@ -263,11 +303,35 @@ export async function voiceToolSearchGuestBooking(
   const session = await loadVerifiedCallSession(callSessionId, client);
   const propertyId = session.property_id;
 
+  const { data: rateRes, error: rateErr } = await client.rpc(
+    "consume_voice_booking_verification_attempt",
+    {
+      p_call_id: session.id,
+      p_property_id: propertyId,
+      p_window_minutes: RATE_LIMIT_WINDOW_MINUTES,
+      p_max_attempts: MAX_FAILED_BOOKING_VERIFICATIONS,
+    },
+  );
+  if (rateErr) throw rateErr;
+  if (!rateRes || typeof rateRes.allowed !== "boolean") {
+    throw new Error("Rate limit check failed.");
+  }
+  if (!rateRes.allowed) {
+    return {
+      verified: false as const,
+      rateLimited: true as const,
+      message: RATE_LIMITED_BOOKING_MESSAGE,
+    };
+  }
+
   const bookingRef = (input.bookingRef ?? "").trim().toUpperCase();
   const phoneDigits = normalizeDigits(input.guestPhone);
   const checkInDate = (input.checkInDate ?? "").trim();
+  const hasFullPhone = phoneDigits.length >= 10;
+  const hasValidDate = isValidCalendarDate(checkInDate);
 
   type BookingRow = {
+    id: string;
     booking_reference: string;
     guest_name: string | null;
     phone: string | null;
@@ -275,30 +339,35 @@ export async function voiceToolSearchGuestBooking(
     check_out: string;
     room_details: string | null;
     status: string | null;
-    amount: number | null;
-    advance_paid: number | null;
     deleted_at: string | null;
   };
 
   let matched: BookingRow | null = null;
 
-  if (bookingRef) {
+  if (bookingRef && hasFullPhone) {
     const { data, error } = await client
       .from("bookings")
       .select(
-        "booking_reference,guest_name,phone,check_in,check_out,room_details,status,amount,advance_paid,deleted_at",
+        "id,booking_reference,guest_name,phone,check_in,check_out,room_details,status,deleted_at",
       )
       .eq("property_id", propertyId)
       .is("deleted_at", null)
       .ilike("booking_reference", bookingRef)
       .maybeSingle();
     if (error) throw error;
-    matched = (data as BookingRow | null) ?? null;
-  } else if (phoneDigits.length >= 4 && /^\d{4}-\d{2}-\d{2}$/.test(checkInDate)) {
+    const candidate = (data as BookingRow | null) ?? null;
+    if (candidate) {
+      const targetLast10 = phoneDigits.slice(-10);
+      const rowDigits = normalizeDigits(candidate.phone);
+      if (rowDigits.length >= 10 && rowDigits.slice(-10) === targetLast10) {
+        matched = candidate;
+      }
+    }
+  } else if (!bookingRef && hasFullPhone && hasValidDate) {
     const { data, error } = await client
       .from("bookings")
       .select(
-        "booking_reference,guest_name,phone,check_in,check_out,room_details,status,amount,advance_paid,deleted_at",
+        "id,booking_reference,guest_name,phone,check_in,check_out,room_details,status,deleted_at",
       )
       .eq("property_id", propertyId)
       .is("deleted_at", null)
@@ -306,12 +375,11 @@ export async function voiceToolSearchGuestBooking(
       .order("created_at", { ascending: false })
       .limit(50);
     if (error) throw error;
-    const suffixLen = Math.min(10, phoneDigits.length);
-    const targetSuffix = phoneDigits.slice(-suffixLen);
+    const targetLast10 = phoneDigits.slice(-10);
     matched =
       ((data ?? []) as BookingRow[]).find((row) => {
         const rowDigits = normalizeDigits(row.phone);
-        return rowDigits.length >= suffixLen && rowDigits.slice(-suffixLen) === targetSuffix;
+        return rowDigits.length >= 10 && rowDigits.slice(-10) === targetLast10;
       }) ?? null;
   }
 
@@ -322,6 +390,27 @@ export async function voiceToolSearchGuestBooking(
     };
   }
 
+  if (rateRes.action_id) {
+    const { error: markErr } = await client
+      .from("voice_actions")
+      .update({
+        action_type: "booking_verification_succeeded",
+        status: "succeeded",
+      })
+      .eq("id", rateRes.action_id);
+    if (markErr) throw markErr;
+  }
+
+  let balanceDue: number | null = null;
+  let balanceUnavailable = false;
+  try {
+    const folio = await validateCheckout(matched.id, client);
+    balanceDue = Math.max(0, Number(folio.balance));
+  } catch {
+    balanceDue = null;
+    balanceUnavailable = true;
+  }
+
   return {
     verified: true as const,
     bookingReference: matched.booking_reference,
@@ -330,6 +419,7 @@ export async function voiceToolSearchGuestBooking(
     checkOut: matched.check_out,
     roomType: matched.room_details ?? "",
     status: matched.status ?? "Confirmed",
-    balanceDue: computeVoiceBalanceDue(matched),
+    balanceDue,
+    ...(balanceUnavailable ? { balanceUnavailable: true, escalateToReception: true } : {}),
   };
 }

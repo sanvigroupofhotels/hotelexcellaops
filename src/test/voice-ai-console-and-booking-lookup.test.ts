@@ -12,8 +12,8 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
       { id: "ag-tsi", property_id: "hotel-the-sunrise-inn", name: "Sunrise AI", enabled: true, active_config_id: "cfg-tsi" },
     ],
     voice_agent_configs: [
-      { id: "cfg-hex", property_id: "hotel-excella" },
-      { id: "cfg-tsi", property_id: "hotel-the-sunrise-inn" },
+      { id: "cfg-hex", property_id: "hotel-excella", agent_id: "ag-hex" },
+      { id: "cfg-tsi", property_id: "hotel-the-sunrise-inn", agent_id: "ag-tsi" },
     ],
     voice_phone_numbers: [
       { id: "num-hex", property_id: "hotel-excella", agent_id: "ag-hex", did_e164: "+918912345001", provider_key: "exotel", active: true },
@@ -116,6 +116,7 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
         deleted_at: "2026-12-20T12:00:00Z",
       },
     ],
+    booking_charges: [],
     ...seed,
   };
 
@@ -179,6 +180,10 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
         filters.push((r) => r[col] === val);
         return builder;
       },
+      gte: (col: string, val: any) => {
+        filters.push((r) => String(r[col] ?? "") >= String(val));
+        return builder;
+      },
       is: (col: string, val: any) => {
         filters.push((r) => r[col] === val);
         return builder;
@@ -212,16 +217,45 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
 
   return {
     from: (tableName: string) => makeBuilder(tableName),
+    rpc: async (fnName: string, args: Record<string, any>) => {
+      if (fnName === "consume_voice_booking_verification_attempt") {
+        const actions = (tables.voice_actions ??= []);
+        const windowMins = Number(args.p_window_minutes ?? 15);
+        const maxAttempts = Number(args.p_max_attempts ?? 5);
+        const windowStart = new Date(Date.now() - windowMins * 60 * 1000).toISOString();
+        const count = actions.filter(
+          (a) =>
+            a.call_id === args.p_call_id &&
+            a.property_id === args.p_property_id &&
+            a.action_type === "booking_verification_attempt" &&
+            String(a.created_at ?? "") >= windowStart,
+        ).length;
+        if (count >= maxAttempts) {
+          return { data: { allowed: false, attempts: count, max_attempts: maxAttempts }, error: null };
+        }
+        const id = `va-${++seq}`;
+        actions.push({
+          id,
+          call_id: args.p_call_id,
+          property_id: args.p_property_id,
+          action_type: "booking_verification_attempt",
+          status: "failed",
+          created_at: new Date().toISOString(),
+        });
+        return { data: { allowed: true, attempts: count + 1, max_attempts: maxAttempts, action_id: id }, error: null };
+      }
+      return { data: null, error: null };
+    },
     tables,
   };
 }
 
 describe("voiceToolSearchGuestBooking", () => {
-  it("returns minimal disclosure for a verified bookingRef in the call session property", async () => {
+  it("returns minimal disclosure for a verified bookingRef + full phone in the call session property", async () => {
     const db = createMockDb();
     const res = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
-      { bookingRef: "hexb-1010aa" },
+      { bookingRef: "hexb-1010aa", guestPhone: "9833311075" },
       db,
     );
 
@@ -244,28 +278,35 @@ describe("voiceToolSearchGuestBooking", () => {
     const db = createMockDb();
     const res = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
-      { bookingRef: "TSI-2020BB" },
+      { bookingRef: "TSI-2020BB", guestPhone: "9885827725" },
       db,
     );
 
     expect(res).toEqual({
       verified: false,
-      message: "No matching reservation found for this property with the provided verification details.",
+      message: "No verified reservation found matching the provided details.",
     });
   });
 
-  it("verifies by last 4+ phone digits AND checkInDate, but rejects phone without checkInDate", async () => {
+  it("verifies by full 10-digit phone AND checkInDate, but rejects partial phone or missing checkInDate", async () => {
     const db = createMockDb();
     const withoutDate = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
-      { guestPhone: "1075" },
+      { guestPhone: "9833311075" },
       db,
     );
     expect(withoutDate.verified).toBe(false);
 
-    const withDate = await voiceToolSearchGuestBooking(
+    const partialPhone = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
       { guestPhone: "1075", checkInDate: "2026-12-24" },
+      db,
+    );
+    expect(partialPhone.verified).toBe(false);
+
+    const withDate = await voiceToolSearchGuestBooking(
+      "11111111-1111-4111-8111-111111111111",
+      { guestPhone: "9833311075", checkInDate: "2026-12-24" },
       db,
     );
     expect(withDate).toMatchObject({
@@ -279,7 +320,7 @@ describe("voiceToolSearchGuestBooking", () => {
     const db = createMockDb();
     const res = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
-      { bookingRef: "HEXB-DEL999" },
+      { bookingRef: "HEXB-DEL999", guestPhone: "9999988888" },
       db,
     );
     expect(res.verified).toBe(false);
