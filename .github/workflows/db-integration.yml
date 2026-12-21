@@ -1,0 +1,73 @@
+name: DB Integration Tests (Isolated Test Supabase)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_legacy_schema_test:
+        description: "Run opt-in SQL RPC 42703 test against a test schema missing optional columns"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  voice-ai-db-integration:
+    name: Voice AI PostgreSQL Integration Tests
+    runs-on: ubuntu-latest
+    environment: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Preflight check for dedicated test Supabase environment
+        env:
+          SUPABASE_URL: ${{ secrets.TEST_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.TEST_SUPABASE_SERVICE_ROLE_KEY }}
+          TEST_SUPABASE_PROJECT_REF: ${{ secrets.TEST_SUPABASE_PROJECT_REF }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ] || [ -z "$TEST_SUPABASE_PROJECT_REF" ]; then
+            echo "ERROR: Missing required 'test' environment secrets (TEST_SUPABASE_URL, TEST_SUPABASE_SERVICE_ROLE_KEY, TEST_SUPABASE_PROJECT_REF)."
+            exit 1
+          fi
+          case "$SUPABASE_URL" in
+            "https://${TEST_SUPABASE_PROJECT_REF}.supabase.co"*)
+              echo "Preflight OK: target matches dedicated test project ref."
+              ;;
+            *)
+              echo "ERROR: TEST_SUPABASE_URL does not match TEST_SUPABASE_PROJECT_REF."
+              exit 1
+              ;;
+          esac
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run Voice AI PostgreSQL integration tests
+        env:
+          RUN_VOICE_AI_DB_TESTS: "1"
+          HEOS_ISOLATED_TEST_DB: "true"
+          SUPABASE_URL: ${{ secrets.TEST_SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.TEST_SUPABASE_SERVICE_ROLE_KEY }}
+          TEST_SUPABASE_PROJECT_REF: ${{ secrets.TEST_SUPABASE_PROJECT_REF }}
+          VOICE_AI_TEST_LEGACY_SCHEMA: ${{ inputs.run_legacy_schema_test && '1' || '0' }}
+        run: |
+          set -o pipefail
+          bunx vitest run src/test/voice-ai-database-idempotency.test.ts --maxWorkers=2 | tee db-integration-output.txt
+
+      - name: Upload DB integration test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-ai-db-integration-output
+          path: db-integration-output.txt
+          retention-days: 14
