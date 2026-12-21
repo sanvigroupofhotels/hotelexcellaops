@@ -185,9 +185,8 @@ describe("Kitchen Batch 4B: Guest Tracking, Room Shift Sync, Vendor Payouts Tab 
     const orderFoodSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/order-food.tsx"), "utf8");
     expect(orderFoodSrc).toContain("excella_food_last_order_");
     expect(orderFoodSrc).toContain("reconcileCartWithLiveMenu");
-    expect(orderFoodSrc).toContain("Estimated Prep Time");
-    expect(orderFoodSrc).toContain("WhatsApp Reception");
-    expect(orderFoodSrc).toContain("Call Reception");
+    expect(orderFoodSrc).toContain("DiningOrderTracking");
+    expect(orderFoodSrc).toContain("DiningHeader");
 
     const blockerSrc = fs.readFileSync(
       path.join(REPO_ROOT, "src/components/kitchen/food-order-checkout-blocker-dialog.tsx"),
@@ -213,11 +212,9 @@ describe("Kitchen Batch 4B: Guest Tracking, Room Shift Sync, Vendor Payouts Tab 
   it("calls all React hooks unconditionally before any early return in PublicOrderFoodPage (prevents React #310)", () => {
     const orderFoodSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/order-food.tsx"), "utf8");
     const pageStart = orderFoodSrc.indexOf("function PublicOrderFoodPage()");
-    const nextHelperStart = orderFoodSrc.indexOf("function DietaryBadge(");
     expect(pageStart).toBeGreaterThan(-1);
-    expect(nextHelperStart).toBeGreaterThan(pageStart);
 
-    const pageBody = orderFoodSrc.slice(pageStart, nextHelperStart);
+    const pageBody = orderFoodSrc.slice(pageStart);
     const firstEarlyReturnIdx = pageBody.indexOf("if (menuQ.isLoading)");
     expect(firstEarlyReturnIdx).toBeGreaterThan(-1);
 

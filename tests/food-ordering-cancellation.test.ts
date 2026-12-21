@@ -491,7 +491,12 @@ describe("Kitchen Completion — Role-Scoped Kitchen Adjustments & Sunrise Menu 
     const kitchenSrc = readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/kitchen.tsx"), "utf8");
 
     expect(menuSrc).toContain("Copy Menu from Hotel Excella");
-    expect(orderFoodSrc).toContain("Cancellation window closed (2 mins). Please call Reception for order modifications.");
+    const trackingSrc = readFileSync(
+      path.join(REPO_ROOT, "src/components/food-ordering/dining-order-tracking.tsx"),
+      "utf8",
+    );
+    expect(trackingSrc).toContain("Grace cancellation window:");
+    expect(orderFoodSrc).toContain("getGuestCancelRemainingSeconds");
     expect(opsSrc).toContain("Cancel Food Order");
     expect(opsSrc).not.toContain("adjustKotItemsFn");
     expect(kitchenSrc).toContain("adjustKotItemsFn");

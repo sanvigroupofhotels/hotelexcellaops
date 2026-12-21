@@ -472,7 +472,7 @@ export const guestConciergeTurn = createServerFn({ method: "POST" })
           `You can browse our live kitchen menu and order directly to Room ${roomNumber} using the menu button below.`,
         statuses: [],
         pendingConfirmation: null,
-        foodMenuUrl: `/order-food?property=${encodeURIComponent(propertyId)}&room=${encodeURIComponent(roomNumber)}&source=room_qr`,
+        foodMenuUrl: `https://foodmenu.hotelexcella.in?property=${encodeURIComponent(propertyId)}&room=${encodeURIComponent(roomNumber)}&source=room_qr`,
       };
     }
 
