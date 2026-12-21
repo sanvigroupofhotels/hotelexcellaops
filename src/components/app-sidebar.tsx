@@ -1,4 +1,4 @@
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Users, Menu, X, BedDouble, Wallet,
@@ -6,7 +6,7 @@ import {
   Home, FileBarChart, UserCog, Settings as SettingsIcon, ChevronDown,
   Cog, Palette, ShieldCheck, Plug, Building2 as Building2Alt,
   BarChart3, IndianRupee, Receipt, UsersRound, CreditCard, KeyRound, Moon, AlertTriangle, TrendingUp, CalendarDays,
-  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat, FileSpreadsheet, Landmark, Bot, PhoneCall,
+  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat, FileSpreadsheet, Landmark, Bot, PhoneCall, Search,
 } from "lucide-react";
 import { useNightAuditStatus } from "@/hooks/use-night-audit-status";
 
@@ -21,6 +21,11 @@ import { NotificationBell as MobileNotificationBell } from "@/components/notific
 import { WhatsAppPitchButton } from "@/components/whatsapp-pitch-button";
 import { PropertySwitcher } from "@/components/property-switcher";
 import { usePropertyBranding } from "@/hooks/use-property-branding";
+import {
+  filterSidebarSearchItems,
+  SIDEBAR_FEATURE_KEYWORDS,
+  type SearchableSidebarItem,
+} from "@/lib/sidebar-search";
 
 type NavItem = { to: string; label: string; icon: any; adminOnly?: boolean; managerOnly?: boolean; permission?: string; anyOf?: string[] };
 
@@ -272,9 +277,17 @@ function ExpandableGroup({
   );
 }
 
-function NavItems({ onNavigate }: { onNavigate?: () => void }) {
+function NavItems({
+  onNavigate,
+  searchQuery = "",
+  onClearSearch,
+}: {
+  onNavigate?: () => void;
+  searchQuery?: string;
+  onClearSearch?: () => void;
+}) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { isAdmin, isOwner, canManage, isHousekeeping, isKitchen } = useUserRole();
+  const { role, isAdmin, isOwner, canManage, isHousekeeping, isKitchen } = useUserRole();
   const { has, hasAny, isLoading } = usePermissions();
   const naStatus = useNightAuditStatus();
   const liveLeadsQ = useQuery({
@@ -294,9 +307,17 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
       { to: "/kitchen", label: "Kitchen Queue", icon: ChefHat },
       { to: "/menu", label: "Menu Items", icon: UtensilsCrossed },
     ];
+    const filteredKitchen = searchQuery.trim()
+      ? filterSidebarSearchItems(
+          kitchenNav.map((k) => ({ ...k, keywords: SIDEBAR_FEATURE_KEYWORDS[k.to] })),
+          searchQuery,
+        )
+      : kitchenNav;
     return (
       <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
-        {kitchenNav.map((item) => {
+        {filteredKitchen.length === 0 ? (
+          <div className="px-3 py-4 text-xs text-muted-foreground text-center">No matching menu or feature.</div>
+        ) : filteredKitchen.map((item) => {
           const active = pathname === item.to || pathname.startsWith(item.to + "/");
           const Icon = item.icon;
           return (
@@ -390,6 +411,92 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
     if (n.anyOf && !hasAny(n.anyOf)) return false;
     return true;
   });
+
+  const cleanSearch = searchQuery.trim();
+  if (cleanSearch) {
+    const groupCtx = { isAdmin, isLoading, has, hasAny, role };
+    const searchable: SearchableSidebarItem[] = [];
+    for (const item of visible) {
+      searchable.push({
+        to: item.to,
+        label: item.label,
+        icon: item.icon,
+        keywords: SIDEBAR_FEATURE_KEYWORDS[item.to],
+      });
+    }
+    const groups: Array<{ label: string; children: ReadonlyArray<SidebarGroupChild> }> = [
+      ...(isAdmin ? [{ label: "Rooms & Rates", children: roomsRatesChildren }] : []),
+      { label: "End of Day", children: endOfDayChildren },
+      { label: "Housekeeping", children: housekeepingChildren },
+      { label: "Inventory", children: inventoryChildren },
+      { label: "Food & Kitchen", children: foodKitchenChildren },
+      { label: "Utilities", children: utilitiesChildren },
+      { label: "Reporting", children: reportingChildren },
+      { label: "Finance", children: financeChildren },
+      { label: "Logs History", children: logsHistoryChildren },
+      { label: "Users", children: usersChildren },
+      { label: "Settings", children: settingsChildren },
+    ];
+    for (const g of groups) {
+      for (const c of getVisibleGroupItems(g.children, groupCtx)) {
+        searchable.push({
+          to: c.to,
+          label: c.label,
+          group: g.label,
+          icon: c.icon,
+          keywords: SIDEBAR_FEATURE_KEYWORDS[c.to],
+        });
+      }
+    }
+    if (isAdmin || isOwner || has("laundry.view") || has("laundry.manage")) {
+      searchable.push({
+        to: "/laundry",
+        label: "Laundry",
+        icon: Truck,
+        keywords: SIDEBAR_FEATURE_KEYWORDS["/laundry"],
+      });
+    }
+    const matches = filterSidebarSearchItems(searchable, cleanSearch);
+    return (
+      <nav className="flex-1 px-3 space-y-1 overflow-y-auto" aria-label="Sidebar search results">
+        {matches.length === 0 ? (
+          <div className="px-3 py-4 text-xs text-muted-foreground text-center">
+            No matching menu or feature.
+          </div>
+        ) : (
+          matches.map((m) => {
+            const active = pathname === m.to || (m.to !== "/" && pathname.startsWith(m.to + "/"));
+            const Icon = m.icon;
+            return (
+              <Link
+                key={`${m.group ?? "root"}::${m.to}`}
+                to={m.to}
+                onClick={() => {
+                  onClearSearch?.();
+                  onNavigate?.();
+                }}
+                className={cn(
+                  "flex items-center gap-2.5 rounded-md px-3 py-2 text-xs transition",
+                  active
+                    ? "text-gold bg-gold-soft/60 border border-gold/30"
+                    : "text-muted-foreground hover:text-foreground hover:bg-sidebar-accent/50",
+                )}
+              >
+                <Icon className={cn("h-3.5 w-3.5 shrink-0", active && "text-gold")} />
+                <span className="min-w-0 flex-1 truncate font-medium text-foreground">{m.label}</span>
+                {m.group && (
+                  <span className="shrink-0 text-[10px] text-muted-foreground truncate max-w-[90px]">
+                    {m.group}
+                  </span>
+                )}
+              </Link>
+            );
+          })
+        )}
+      </nav>
+    );
+  }
+
   return (
     <nav className="flex-1 px-3 space-y-1 overflow-y-auto">
       {visible.map((item, i) => {
@@ -506,16 +613,110 @@ function NavItems({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const navigate = useNavigate();
+  const { isAdmin, isOwner, isHousekeeping, isKitchen, role } = useUserRole();
+  const { has, hasAny, isLoading } = usePermissions();
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Escape") {
+      setSearchQuery("");
+      return;
+    }
+    if (e.key === "Enter" && searchQuery.trim()) {
+      const groupCtx = { isAdmin, isLoading, has, hasAny, role };
+      const items: SearchableSidebarItem[] = [];
+      if (isKitchen) {
+        items.push(
+          { to: "/kitchen", label: "Kitchen Queue", icon: ChefHat },
+          { to: "/menu", label: "Menu Items", icon: UtensilsCrossed },
+        );
+      } else if (isHousekeeping) {
+        items.push({ to: "/housekeeping", label: "Today's Tasks", icon: ListChecks });
+        if (has("laundry.view") || has("laundry.manage")) {
+          items.push({ to: "/laundry", label: "Laundry", icon: Layers });
+        }
+        if (has("staff.self_service")) {
+          items.push({ to: "/my-hr", label: "My HR & Payslips", icon: UserCheck });
+        }
+      } else {
+        for (const n of nav) {
+          if (isLoading) continue;
+          if (n.adminOnly && !isAdmin) continue;
+          if (n.managerOnly && !(role === "admin" || role === "owner")) continue;
+          if (n.permission && !has(n.permission)) continue;
+          if (n.anyOf && !hasAny(n.anyOf)) continue;
+          items.push({ to: n.to, label: n.label, icon: n.icon });
+        }
+        const sidebarGroups: Array<{ label: string; children: ReadonlyArray<SidebarGroupChild> }> = [
+          ...(isAdmin ? [{ label: "Rooms & Rates", children: roomsRatesChildren }] : []),
+          { label: "End of Day", children: endOfDayChildren },
+          { label: "Housekeeping", children: housekeepingChildren },
+          { label: "Inventory", children: inventoryChildren },
+          { label: "Food & Kitchen", children: foodKitchenChildren },
+          { label: "Utilities", children: utilitiesChildren },
+          { label: "Reporting", children: reportingChildren },
+          { label: "Finance", children: financeChildren },
+          { label: "Logs History", children: logsHistoryChildren },
+          { label: "Users", children: usersChildren },
+          { label: "Settings", children: settingsChildren },
+        ];
+        for (const g of sidebarGroups) {
+          for (const c of getVisibleGroupItems(g.children, groupCtx)) {
+            items.push({ to: c.to, label: c.label, group: g.label, icon: c.icon });
+          }
+        }
+        if (isAdmin || isOwner || has("laundry.view") || has("laundry.manage")) {
+          items.push({ to: "/laundry", label: "Laundry", icon: Truck });
+        }
+      }
+      const first = filterSidebarSearchItems(items, searchQuery)[0];
+      if (first) {
+        setSearchQuery("");
+        onNavigate?.();
+        void navigate({ to: first.to as any });
+      }
+    }
+  };
+
   return (
     <div className="flex h-full flex-col">
       <div className="px-4 py-6 pr-12 flex items-center justify-between gap-2">
         <BrandHeader />
       </div>
-      <div className="px-4 pb-4">
+      <div className="px-4 pb-3">
         <PropertySwitcher />
       </div>
-      <div className="luxe-divider mx-4 mb-4" />
-      <NavItems onNavigate={onNavigate} />
+      <div className="px-4 pb-3">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={handleSearchKeyDown}
+            placeholder="Search menu or feature…"
+            aria-label="Search sidebar"
+            className="w-full rounded-md border border-border bg-input/60 pl-8 pr-7 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-gold/40 focus:border-gold/50"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear sidebar search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="luxe-divider mx-4 mb-3" />
+      <NavItems
+        onNavigate={onNavigate}
+        searchQuery={searchQuery}
+        onClearSearch={() => setSearchQuery("")}
+      />
       <div className="hidden md:flex items-center justify-between gap-2 px-3 py-3 border-t border-border/50">
         <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Account</span>
         <UserMenu />
