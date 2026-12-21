@@ -77,3 +77,11 @@ jobs:
 
       - name: Production build
         run: bun run build
+
+      - name: Verify server-only Voice AI module is excluded from client bundle
+        run: |
+          if grep -rnE "executeSimulateVoiceInboundCall|executeGetVoiceCallDetails|executeSaveVoiceAgentConfig|voice-ai-server|handleVoiceInboundWebhook|supabaseAdmin" dist/client; then
+            echo "ERROR: Server-only Voice AI symbols leaked into dist/client!"
+            exit 1
+          fi
+          echo "Verified: zero server-only Voice AI symbols in dist/client."

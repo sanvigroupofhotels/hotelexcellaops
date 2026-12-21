@@ -366,7 +366,7 @@ describe("Phase 1.5 Voice AI server functions", () => {
     const {
       executeSimulateVoiceInboundCall,
       simulateVoiceInboundCallInputSchema,
-    } = await import("@/lib/voice-ai.functions");
+    } = await import("@/lib/voice-ai-server");
 
     const okRes = await executeSimulateVoiceInboundCall({
       data: simulateVoiceInboundCallInputSchema.parse({
@@ -396,7 +396,7 @@ describe("Phase 1.5 Voice AI server functions", () => {
     const {
       executeGetVoiceCallDetails,
       getVoiceCallDetailsInputSchema,
-    } = await import("@/lib/voice-ai.functions");
+    } = await import("@/lib/voice-ai-server");
 
     const adminView = await executeGetVoiceCallDetails({
       data: getVoiceCallDetailsInputSchema.parse({ call_id: "11111111-1111-4111-8111-111111111111" }),
@@ -424,7 +424,7 @@ describe("Phase 1.5 Voice AI server functions", () => {
     const {
       executeSaveVoiceAgentConfig,
       saveVoiceAgentConfigInputSchema,
-    } = await import("@/lib/voice-ai.functions");
+    } = await import("@/lib/voice-ai-server");
     (mockContext.supabase as any).from = (tableName: string) => mockDb.from(tableName);
     const agentUuid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     mockDb.tables.voice_agents.push({
