@@ -755,15 +755,42 @@ export async function voiceToolCreateGuestServiceRequest(
           slaMinutes: item.slaMinutes,
         };
       }
-      return {
-        created: false as const,
-        inProgress: true as const,
-        message: "Your service request is already being processed.",
-      };
-    }
 
-    // Atomic CAS reclaim for previously failed claims (only one concurrent retry can win status='failed').
-    if (existing?.status === "failed") {
+      // Only reclaim a pending claim if it is stale (>= 30s old) via atomic CAS on created_at.
+      const STALE_PENDING_CLAIM_MS = 30_000;
+      const createdMs = Date.parse(String(existing.created_at ?? ""));
+      const isStalePending = Number.isFinite(createdMs) && Date.now() - createdMs >= STALE_PENDING_CLAIM_MS;
+      if (!isStalePending) {
+        return {
+          created: false as const,
+          inProgress: true as const,
+          message: "Your service request is already being processed.",
+        };
+      }
+
+      const staleBeforeIso = new Date(Date.now() - STALE_PENDING_CLAIM_MS).toISOString();
+      const { data: reclaimedPending, error: reclaimPendingErr } = await client
+        .from("voice_actions")
+        .update({
+          status: "pending",
+          created_at: new Date().toISOString(),
+          error_code: null,
+        })
+        .eq("id", existing.id)
+        .eq("status", "pending")
+        .lte("created_at", staleBeforeIso)
+        .select("id")
+        .maybeSingle();
+      if (reclaimPendingErr) throw reclaimPendingErr;
+      if (!reclaimedPending) {
+        return {
+          created: false as const,
+          inProgress: true as const,
+          message: "Your service request is already being processed.",
+        };
+      }
+      activeClaimId = reclaimedPending.id;
+    } else if (existing?.status === "failed") {
       const { data: reclaimed, error: reclaimErr } = await client
         .from("voice_actions")
         .update({ status: "pending", error_code: null })

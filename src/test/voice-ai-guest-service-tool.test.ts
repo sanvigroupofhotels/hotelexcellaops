@@ -208,6 +208,10 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
         filters.push((r) => vals.includes(r?.[col]));
         return api;
       },
+      lte: (col: string, val: any) => {
+        filters.push((r) => String(r?.[col] ?? "") <= String(val));
+        return api;
+      },
       ilike: (col: string, pattern: string) => {
         const needle = pattern.replace(/^%|%$/g, "").toLowerCase();
         filters.push((r) => String(r?.[col] ?? "").toLowerCase().includes(needle));
@@ -582,5 +586,63 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
       ticketId: db.tables.hk_restock_requests[0].id,
     });
     expect(db.tables.hk_restock_requests).toHaveLength(1);
+  });
+
+  it("10. blocks fresh pending claims as inProgress and atomically reclaims stale (>30s) pending claims across concurrent retries", async () => {
+    const freshAt = new Date(Date.now() - 2_000).toISOString();
+    const dbFresh = createGuestServiceMockDb({
+      voice_actions: [
+        {
+          id: "va-fresh-1",
+          call_id: "call-hex-1",
+          property_id: "hotel-excella",
+          action_type: "create_guest_service_request",
+          status: "pending",
+          idempotency_key: "svc_call-hex-1_rm-hex-201_water_bottles",
+          created_at: freshAt,
+        },
+      ],
+    });
+
+    const freshRes = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+      dbFresh,
+    );
+    expect(freshRes).toMatchObject({ created: false, inProgress: true });
+    expect(dbFresh.tables.hk_restock_requests).toHaveLength(0);
+
+    // Stale pending claim (60s old, no ticket created due to prior crash)
+    const staleAt = new Date(Date.now() - 60_000).toISOString();
+    const dbStale = createGuestServiceMockDb({
+      voice_actions: [
+        {
+          id: "va-stale-1",
+          call_id: "call-hex-1",
+          property_id: "hotel-excella",
+          action_type: "create_guest_service_request",
+          status: "pending",
+          idempotency_key: "svc_call-hex-1_rm-hex-201_water_bottles",
+          created_at: staleAt,
+        },
+      ],
+    });
+
+    const [r1, r2] = await Promise.all([
+      voiceToolCreateGuestServiceRequest(
+        "call-hex-1",
+        { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+        dbStale,
+      ),
+      voiceToolCreateGuestServiceRequest(
+        "call-hex-1",
+        { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+        dbStale,
+      ),
+    ]);
+
+    expect(dbStale.tables.hk_restock_requests).toHaveLength(1);
+    expect([r1, r2].filter((r) => r.created)).toHaveLength(1);
+    expect([r1, r2].filter((r) => (r as any).inProgress)).toHaveLength(1);
   });
 });
