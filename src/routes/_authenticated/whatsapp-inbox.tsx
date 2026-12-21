@@ -25,6 +25,7 @@ import { checkBookingDuplicates } from "@/lib/booking-duplicates-api";
 import { waLink } from "@/lib/whatsapp-pitch";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { getBrandingSettings, getPaymentSettings, type BrandingSettings } from "@/lib/app-settings-api";
+import { listRateOverrides, listRoomRates, type RateOverrideRow, type RoomRateRow } from "@/lib/rates-api";
 import { getGuestPortalUrl, getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
 
@@ -70,6 +71,8 @@ function templates(
     upiId?: string | null;
     advanceAmount?: string | number | null;
     paymentLinkUrl?: string | null;
+    roomRates?: RoomRateRow[];
+    rateOverrides?: RateOverrideRow[];
   },
 ) {
   return buildWhatsAppInboxTemplates(l, offer, {
@@ -80,6 +83,8 @@ function templates(
     upiId: ctx?.upiId ?? null,
     advanceAmount: ctx?.advanceAmount,
     paymentLinkUrl: ctx?.paymentLinkUrl ?? null,
+    roomRates: ctx?.roomRates,
+    rateOverrides: ctx?.rateOverrides,
   });
 }
 
@@ -198,12 +203,40 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
   const paymentLinkUrl = convertedBookingQuery.data
     ? getGuestPortalUrl(convertedBookingQuery.data.property_id, convertedBookingQuery.data.booking_reference)
     : null;
+  const leadPropertyId = lead.property_id || tplCtx.propertyId;
+  const { data: roomRates = [] } = useQuery({
+    queryKey: ["room-rates", leadPropertyId],
+    queryFn: () => listRoomRates(leadPropertyId),
+    staleTime: 60_000,
+  });
+  const { data: rateOverrides = [] } = useQuery({
+    queryKey: ["rate-overrides", leadPropertyId, lead.check_in, lead.check_out],
+    enabled: Boolean(lead.check_in && lead.check_out),
+    queryFn: () =>
+      listRateOverrides({
+        from: lead.check_in!,
+        to: lead.check_out!,
+        propertyId: leadPropertyId,
+      }),
+    staleTime: 60_000,
+  });
   const effectiveTplCtx = useMemo(
-    () => ({ ...tplCtx, advanceAmount: advanceInput, paymentLinkUrl }),
-    [tplCtx, advanceInput, paymentLinkUrl],
+    () => ({ ...tplCtx, advanceAmount: advanceInput, paymentLinkUrl, roomRates, rateOverrides }),
+    [tplCtx, advanceInput, paymentLinkUrl, roomRates, rateOverrides],
   );
   const tpls = templates(lead, offer, effectiveTplCtx);
   const [text, setText] = useState(tpls[0]?.text ?? "");
+  const [isDirty, setIsDirty] = useState(false);
+
+  useEffect(() => {
+    setIsDirty(false);
+  }, [lead.id]);
+
+  useEffect(() => {
+    if (isDirty) return;
+    const match = tpls.find((t) => t.key === activeTemplate) ?? tpls[0];
+    if (match) setText(match.text);
+  }, [activeTemplate, isDirty, tpls]);
   const [note, setNote] = useState("");
   const history = useQuery({ queryKey: ["lead-activities", lead.id], queryFn: () => listLeadActivities({ data: { lead_id: lead.id } }) });
   const activity = useMutation({
@@ -273,7 +306,7 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
             key={t.key}
             size="sm"
             variant={activeTemplate === t.key ? "default" : "outline"}
-            onClick={() => { setActiveTemplate(t.key as "quote" | "location" | "custom"); setText(t.text); }}
+            onClick={() => { setIsDirty(false); setActiveTemplate(t.key as "quote" | "location" | "custom"); setText(t.text); }}
           >
             {t.label}
           </Button>
@@ -294,6 +327,7 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
                 const nextOfferRaw = e.target.value;
                 setOfferInput(nextOfferRaw);
                 const nextOffer = directOfferAmount(nextOfferRaw);
+                setIsDirty(false);
                 setActiveTemplate("quote");
                 setText(templates(lead, nextOffer, effectiveTplCtx)[0]?.text ?? "");
               }}
@@ -315,6 +349,7 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
             onChange={(e) => {
               const nextAdv = e.target.value;
               setAdvanceInput(nextAdv);
+              setIsDirty(false);
               setActiveTemplate("quote");
               setText(templates(lead, offer, { ...effectiveTplCtx, advanceAmount: nextAdv })[0]?.text ?? "");
             }}
@@ -326,7 +361,7 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
       </div>
       <div className="space-y-1.5">
         <div className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Guest WhatsApp Reply</div>
-        <Textarea aria-label="WhatsApp message" rows={10} value={text} onChange={(e) => setText(e.target.value)} />
+        <Textarea aria-label="WhatsApp message" rows={10} value={text} onChange={(e) => { setIsDirty(true); setText(e.target.value); }} />
       </div>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" size="icon" title="Copy message" aria-label="Copy message" onClick={async () => { try { await navigator.clipboard.writeText(text); toast.success("Message copied"); } catch { toast.error("Could not copy message"); } }}><Copy className="h-4 w-4" /></Button>
