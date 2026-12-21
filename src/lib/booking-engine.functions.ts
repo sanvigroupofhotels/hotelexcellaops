@@ -27,11 +27,6 @@ import {
 const DRAFT_TTL_MIN = 15;
 const SOURCE = "BookingEngine";
 
-function isWeekendISO(iso: string): boolean {
-  const d = new Date(iso + "T00:00:00").getDay();
-  return d === 5 || d === 6;
-}
-
 function genReference(bookingPrefix?: string | null, propertyId?: string | null): string {
   // BE-YYMMDD-XXXX for default Excella; <booking_prefix>YYMMDD-XXXX (e.g. TSIB-YYMMDD-XXXX) for secondary properties
   const d = new Date();
