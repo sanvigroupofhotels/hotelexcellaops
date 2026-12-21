@@ -183,7 +183,7 @@ export function BookingStepCheckout({
         </p>
       )}
 
-      {/* Dual Action Buttons */}
+      {/* Primary Checkout Action */}
       <div className="space-y-2.5 pt-1">
         {!receptionWa && !loading && (
           <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
@@ -191,7 +191,7 @@ export function BookingStepCheckout({
           </p>
         )}
 
-        {onlinePayEnabled && (
+        {onlinePayEnabled ? (
           <Button
             type="button"
             onClick={onPayOnline}
@@ -201,34 +201,44 @@ export function BookingStepCheckout({
             <CreditCard className="h-4 w-4 mr-2 shrink-0 text-[#CFA459]" />
             <span>{busyMode === "pay" ? "Preparing secure checkout\u2026" : "Pay Online & Confirm Instantly"}</span>
           </Button>
+        ) : (
+          <Button
+            type="button"
+            onClick={onWhatsAppQuote}
+            disabled={busy || loading || !estimate || !receptionWa}
+            className="w-full h-auto min-h-[50px] py-3 px-4 rounded-xl bg-[#0F7A53] hover:bg-[#0c6343] text-white text-sm font-semibold shadow-md transition-colors whitespace-normal text-center leading-snug break-words"
+          >
+            <MessageCircle className="h-4 w-4 mr-2 shrink-0 inline" />
+            {busyMode === "whatsapp" ? (
+              <span>Opening WhatsApp{"\u2026"}</span>
+            ) : (
+              <span>Confirm Booking on WhatsApp</span>
+            )}
+          </Button>
         )}
-
-        <Button
-          type="button"
-          onClick={onWhatsAppQuote}
-          disabled={busy || loading || !estimate || !receptionWa}
-          variant={onlinePayEnabled ? "outline" : "default"}
-          className={
-            onlinePayEnabled
-              ? "w-full h-auto min-h-[48px] py-3 px-4 rounded-xl border-[#0F7A53] text-[#0F7A53] bg-white hover:bg-[#0F7A53] hover:text-white text-sm font-semibold transition-colors whitespace-normal text-center leading-snug break-words shadow-sm"
-              : "w-full h-auto min-h-[50px] py-3 px-4 rounded-xl bg-[#0F7A53] hover:bg-[#0c6343] text-white text-sm font-semibold shadow-md transition-colors whitespace-normal text-center leading-snug break-words"
-          }
-        >
-          <MessageCircle className="h-4 w-4 mr-2 shrink-0 inline" />
-          {busyMode === "whatsapp" ? (
-            <span>Opening WhatsApp{"\u2026"}</span>
-          ) : (
-            <span>
-              <span className="block sm:inline">Need Best Price or Assistance?</span>{" "}
-              <span className="block sm:inline font-bold">Chat on WhatsApp</span>
-            </span>
-          )}
-        </Button>
 
         <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#1C1B18]/60 text-center">
           <ShieldCheck className="h-3.5 w-3.5 text-[#7A5814] shrink-0" />
-          <span>Zero middleman fees · Instant confirmation on payment or custom quote on WhatsApp</span>
+          <span>Zero middleman fees · Instant confirmation on payment</span>
         </p>
+
+        {onlinePayEnabled && receptionWa && (
+          <div className="pt-0.5 text-center">
+            <button
+              type="button"
+              onClick={onWhatsAppQuote}
+              disabled={busy || loading || !estimate}
+              className="inline-flex items-center justify-center gap-1.5 text-xs text-[#1C1B18]/65 hover:text-[#0F7A53] underline-offset-4 hover:underline transition-colors disabled:opacity-50"
+            >
+              <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {busyMode === "whatsapp"
+                  ? "Opening WhatsApp\u2026"
+                  : "Have a question about your stay? Chat on WhatsApp"}
+              </span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
