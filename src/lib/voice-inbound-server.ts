@@ -16,6 +16,22 @@ export interface VoiceInboundPayload {
   duration?: number | string;
   duration_seconds?: number | string;
   resolution?: string;
+  simulation?: boolean;
+}
+
+function sanitizeWebhookPayload(rawPayload: VoiceInboundPayload) {
+  const rawFrom = String(rawPayload.From ?? rawPayload.Caller ?? rawPayload.from ?? "");
+  return {
+    provider_key: rawPayload.provider_key ?? null,
+    provider_event_id: rawPayload.provider_event_id ?? null,
+    event_type: rawPayload.event_type ?? null,
+    provider_call_id: rawPayload.provider_call_id ?? rawPayload.CallSid ?? rawPayload.call_id ?? null,
+    to: rawPayload.To ?? rawPayload.Called ?? rawPayload.to ?? null,
+    from_masked: rawFrom ? maskVoicePhone(rawFrom) : null,
+    duration_seconds: rawPayload.duration_seconds ?? rawPayload.duration ?? null,
+    resolution: rawPayload.resolution ?? null,
+    simulation: Boolean(rawPayload.simulation),
+  };
 }
 
 export async function handleVoiceInboundWebhook(rawPayload: VoiceInboundPayload, db?: any) {
@@ -37,37 +53,43 @@ export async function handleVoiceInboundWebhook(rawPayload: VoiceInboundPayload,
     };
   }
 
-  // 1. Event Deduplication via voice_webhook_events (provider_key, provider_event_id)
-  const { data: existingEvent } = await client
-    .from("voice_webhook_events")
-    .select("id,property_id,processed_at")
-    .eq("provider_key", providerKey)
-    .eq("provider_event_id", providerEventId)
-    .maybeSingle();
-
-  if (existingEvent) {
-    return {
-      status: 200,
-      body: {
-        ok: true,
-        deduplicated: true,
-        event_id: existingEvent.id,
-        property_id: existingEvent.property_id ?? null,
-      },
-    };
-  }
-
+  // 1. Atomic Event Deduplication via voice_webhook_events UNIQUE(provider_key, provider_event_id)
   const { data: insertedEvent, error: evtErr } = await client
     .from("voice_webhook_events")
     .insert({
       provider_key: providerKey,
       provider_event_id: providerEventId,
       event_type: eventType,
-      payload: rawPayload,
+      payload: sanitizeWebhookPayload(rawPayload),
     })
     .select("id")
     .single();
-  if (evtErr) throw evtErr;
+
+  if (evtErr) {
+    const isDuplicate =
+      (evtErr as { code?: string }).code === "23505" ||
+      String((evtErr as { message?: string }).message ?? "")
+        .toLowerCase()
+        .includes("duplicate key");
+    if (isDuplicate) {
+      const { data: existingEvent } = await client
+        .from("voice_webhook_events")
+        .select("id,property_id")
+        .eq("provider_key", providerKey)
+        .eq("provider_event_id", providerEventId)
+        .maybeSingle();
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          deduplicated: true,
+          event_id: existingEvent?.id ?? null,
+          property_id: existingEvent?.property_id ?? null,
+        },
+      };
+    }
+    throw evtErr;
+  }
   const webhookEventId = insertedEvent.id;
 
   // 2. Call Status / Teardown Events
@@ -129,6 +151,24 @@ export async function handleVoiceInboundWebhook(rawPayload: VoiceInboundPayload,
     .eq("did_e164", did)
     .maybeSingle();
   if (numErr) throw numErr;
+
+  if (
+    number &&
+    String(number.provider_key ?? "").trim().toLowerCase() !== providerKey
+  ) {
+    await client
+      .from("voice_webhook_events")
+      .update({
+        property_id: number.property_id ?? null,
+        processing_error: "provider_mismatch",
+        processed_at: new Date().toISOString(),
+      })
+      .eq("id", webhookEventId);
+    return {
+      status: 403,
+      body: { ok: false, action: "hangup", code: "provider_mismatch" },
+    };
+  }
 
   const [{ data: agent }, { data: property }] = number
     ? await Promise.all([

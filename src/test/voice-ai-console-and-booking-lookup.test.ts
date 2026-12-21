@@ -116,6 +116,7 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
         deleted_at: "2026-12-20T12:00:00Z",
       },
     ],
+    booking_charges: [],
     ...seed,
   };
 
@@ -217,11 +218,11 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
 }
 
 describe("voiceToolSearchGuestBooking", () => {
-  it("returns minimal disclosure for a verified bookingRef in the call session property", async () => {
+  it("returns minimal disclosure for a verified bookingRef + second factor in the call session property", async () => {
     const db = createMockDb();
     const res = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
-      { bookingRef: "hexb-1010aa" },
+      { bookingRef: "hexb-1010aa", checkInDate: "2026-12-24" },
       db,
     );
 
@@ -244,28 +245,35 @@ describe("voiceToolSearchGuestBooking", () => {
     const db = createMockDb();
     const res = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
-      { bookingRef: "TSI-2020BB" },
+      { bookingRef: "TSI-2020BB", checkInDate: "2026-12-24" },
       db,
     );
 
     expect(res).toEqual({
       verified: false,
-      message: "No matching reservation found for this property with the provided verification details.",
+      message: "No verified reservation found matching the provided details.",
     });
   });
 
-  it("verifies by last 4+ phone digits AND checkInDate, but rejects phone without checkInDate", async () => {
+  it("verifies by full 10-digit phone AND checkInDate, but rejects partial phone or missing checkInDate", async () => {
     const db = createMockDb();
     const withoutDate = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
-      { guestPhone: "1075" },
+      { guestPhone: "9833311075" },
       db,
     );
     expect(withoutDate.verified).toBe(false);
 
-    const withDate = await voiceToolSearchGuestBooking(
+    const partialPhone = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
       { guestPhone: "1075", checkInDate: "2026-12-24" },
+      db,
+    );
+    expect(partialPhone.verified).toBe(false);
+
+    const withDate = await voiceToolSearchGuestBooking(
+      "11111111-1111-4111-8111-111111111111",
+      { guestPhone: "9833311075", checkInDate: "2026-12-24" },
       db,
     );
     expect(withDate).toMatchObject({
@@ -279,7 +287,7 @@ describe("voiceToolSearchGuestBooking", () => {
     const db = createMockDb();
     const res = await voiceToolSearchGuestBooking(
       "11111111-1111-4111-8111-111111111111",
-      { bookingRef: "HEXB-DEL999" },
+      { bookingRef: "HEXB-DEL999", checkInDate: "2026-12-25" },
       db,
     );
     expect(res.verified).toBe(false);

@@ -64,6 +64,22 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
       const rows = tables[tableName] ?? (tables[tableName] = []);
       if (pendingInsert !== null) {
         const items = Array.isArray(pendingInsert) ? pendingInsert : [pendingInsert];
+        if (tableName === "voice_webhook_events") {
+          for (const item of items) {
+            if (
+              rows.some(
+                (r) =>
+                  r.provider_key === item.provider_key &&
+                  r.provider_event_id === item.provider_event_id,
+              )
+            ) {
+              return {
+                data: null,
+                error: { code: "23505", message: "duplicate key value violates unique constraint" },
+              };
+            }
+          }
+        }
         const inserted = items.map((item) => {
           const row = { id: item.id ?? `${tableName}-${seq++}`, ...item };
           rows.push(row);
