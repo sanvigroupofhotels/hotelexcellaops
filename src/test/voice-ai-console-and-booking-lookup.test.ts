@@ -217,6 +217,35 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
 
   return {
     from: (tableName: string) => makeBuilder(tableName),
+    rpc: async (fnName: string, args: Record<string, any>) => {
+      if (fnName === "consume_voice_booking_verification_attempt") {
+        const actions = (tables.voice_actions ??= []);
+        const windowMins = Number(args.p_window_minutes ?? 15);
+        const maxAttempts = Number(args.p_max_attempts ?? 5);
+        const windowStart = new Date(Date.now() - windowMins * 60 * 1000).toISOString();
+        const count = actions.filter(
+          (a) =>
+            a.call_id === args.p_call_id &&
+            a.property_id === args.p_property_id &&
+            a.action_type === "booking_verification_attempt" &&
+            String(a.created_at ?? "") >= windowStart,
+        ).length;
+        if (count >= maxAttempts) {
+          return { data: { allowed: false, attempts: count, max_attempts: maxAttempts }, error: null };
+        }
+        const id = `va-${++seq}`;
+        actions.push({
+          id,
+          call_id: args.p_call_id,
+          property_id: args.p_property_id,
+          action_type: "booking_verification_attempt",
+          status: "failed",
+          created_at: new Date().toISOString(),
+        });
+        return { data: { allowed: true, attempts: count + 1, max_attempts: maxAttempts, action_id: id }, error: null };
+      }
+      return { data: null, error: null };
+    },
     tables,
   };
 }

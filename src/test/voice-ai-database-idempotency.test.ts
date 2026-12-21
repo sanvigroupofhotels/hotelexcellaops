@@ -50,4 +50,51 @@ describe.skipIf(!url || !key)("Voice AI database-backed concurrent webhook idemp
         .eq("provider_event_id", eventId);
     }
   }, 30000);
+
+  it("enforces atomic max 5 booking verification attempts across 8 simultaneous RPC calls", async () => {
+    if (!url || !key) throw new Error("Missing Supabase test environment");
+    const db = createClient(url, key, { auth: { persistSession: false } });
+    const { data: agent } = await db
+      .from("voice_agents")
+      .select("id,property_id")
+      .limit(1)
+      .maybeSingle();
+    if (!agent) return;
+
+    const { data: callRow, error: callErr } = await db
+      .from("voice_calls")
+      .insert({
+        property_id: agent.property_id,
+        agent_id: agent.id,
+        provider_key: "exotel",
+        provider_call_id: `test-rl-call-${Date.now()}`,
+        direction: "inbound",
+        status: "in_progress",
+      })
+      .select("id,property_id")
+      .single();
+    if (callErr || !callRow) throw callErr ?? new Error("Could not create test call fixture");
+
+    try {
+      const results = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          db.rpc("consume_voice_booking_verification_attempt", {
+            p_call_id: callRow.id,
+            p_property_id: callRow.property_id,
+            p_window_minutes: 15,
+            p_max_attempts: 5,
+          }),
+        ),
+      );
+
+      for (const r of results) expect(r.error).toBeNull();
+      const allowed = results.filter((r) => (r.data as any)?.allowed === true);
+      const blocked = results.filter((r) => (r.data as any)?.allowed === false);
+      expect(allowed).toHaveLength(5);
+      expect(blocked).toHaveLength(3);
+    } finally {
+      await db.from("voice_actions").delete().eq("call_id", callRow.id);
+      await db.from("voice_calls").delete().eq("id", callRow.id);
+    }
+  }, 30000);
 });

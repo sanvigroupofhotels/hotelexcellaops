@@ -46,6 +46,17 @@ function createSecurityMockDb(seed?: Partial<Record<string, any[]>>) {
         ended_at: null,
       },
       {
+        id: "call-active-2",
+        property_id: "hotel-excella",
+        agent_id: "ag-hex",
+        config_id: "cfg-hex",
+        number_id: "num-hex",
+        provider_key: "exotel",
+        provider_call_id: "call-hex-live-2",
+        status: "in_progress",
+        ended_at: null,
+      },
+      {
         id: "call-completed",
         property_id: "hotel-excella",
         agent_id: "ag-hex",
@@ -233,6 +244,38 @@ function createSecurityMockDb(seed?: Partial<Record<string, any[]>>) {
 
   return {
     from: (t: string) => makeBuilder(t),
+    rpc: async (fnName: string, args: Record<string, any>) => {
+      if (fnName === "consume_voice_booking_verification_attempt") {
+        // Atomic synchronous check + insert before yielding, matching Postgres pg_advisory_xact_lock serialization.
+        const actions = (tables.voice_actions ??= []);
+        const windowMins = Number(args.p_window_minutes ?? 15);
+        const maxAttempts = Number(args.p_max_attempts ?? 5);
+        const windowStart = new Date(Date.now() - windowMins * 60 * 1000).toISOString();
+        const count = actions.filter(
+          (a) =>
+            a.call_id === args.p_call_id &&
+            a.property_id === args.p_property_id &&
+            a.action_type === "booking_verification_attempt" &&
+            String(a.created_at ?? "") >= windowStart,
+        ).length;
+        if (count >= maxAttempts) {
+          await new Promise((r) => setTimeout(r, 2));
+          return { data: { allowed: false, attempts: count, max_attempts: maxAttempts }, error: null };
+        }
+        const id = `va-${seq++}`;
+        actions.push({
+          id,
+          call_id: args.p_call_id,
+          property_id: args.p_property_id,
+          action_type: "booking_verification_attempt",
+          status: "failed",
+          created_at: new Date().toISOString(),
+        });
+        await new Promise((r) => setTimeout(r, 2));
+        return { data: { allowed: true, attempts: count + 1, max_attempts: maxAttempts, action_id: id }, error: null };
+      }
+      return { data: null, error: null };
+    },
     tables,
   };
 }
@@ -416,23 +459,21 @@ describe("HEOS Voice AI Phase 1.6 Security & Financial Hardening", () => {
     ).toBe(false);
   });
 
-  it("8. voiceToolSearchGuestBooking persists failed attempts in voice_actions across concurrent calls and expires old failures", async () => {
+  it("8. Atomic RPC rate limiter caps 8 simultaneous failed attempts at 5, expires after 15m, isolates sessions, and fails closed on DB error", async () => {
     const expiredAt = new Date(Date.now() - 20 * 60 * 1000).toISOString();
     const db = createSecurityMockDb({
-      voice_actions: [
-        {
-          id: "old-fail-1",
-          call_id: "call-active",
-          property_id: "hotel-excella",
-          action_type: "booking_verification_failed",
-          status: "failed",
-          created_at: expiredAt,
-        },
-      ],
+      voice_actions: Array.from({ length: 5 }, (_, i) => ({
+        id: `old-fail-${i}`,
+        call_id: "call-active",
+        property_id: "hotel-excella",
+        action_type: "booking_verification_attempt",
+        status: "failed",
+        created_at: expiredAt,
+      })),
     });
 
-    const concurrentFailures = await Promise.all(
-      Array.from({ length: 5 }, () =>
+    const concurrent8 = await Promise.all(
+      Array.from({ length: 8 }, () =>
         voiceToolSearchGuestBooking(
           "call-active",
           { bookingRef: "HEXB-5555AA", guestPhone: "9000000000" },
@@ -440,18 +481,31 @@ describe("HEOS Voice AI Phase 1.6 Security & Financial Hardening", () => {
         ),
       ),
     );
-    expect(concurrentFailures.every((r) => r.verified === false)).toBe(true);
-    expect(
-      db.tables.voice_actions.filter((a) => a.action_type === "booking_verification_failed"),
-    ).toHaveLength(6); // 1 expired + 5 active
+    const rateLimitedCount = concurrent8.filter((r) => (r as any).rateLimited === true).length;
+    const allowedCount = concurrent8.filter((r) => (r as any).rateLimited !== true).length;
+    expect(allowedCount).toBe(5);
+    expect(rateLimitedCount).toBe(3);
 
-    const blocked = await voiceToolSearchGuestBooking(
-      "call-active",
+    // Different call session remains completely isolated and can verify immediately.
+    const otherSession = await voiceToolSearchGuestBooking(
+      "call-active-2",
       { bookingRef: "HEXB-5555AA", guestPhone: "9833311075" },
       db,
     );
-    expect(blocked.verified).toBe(false);
-    expect((blocked as any).rateLimited).toBe(true);
+    expect(otherSession.verified).toBe(true);
+
+    // Fail closed if rate-limit RPC returns a database error.
+    const failingDb = {
+      ...db,
+      rpc: async () => ({ data: null, error: new Error("rate_limit_rpc_unavailable") }),
+    };
+    await expect(
+      voiceToolSearchGuestBooking(
+        "call-active-2",
+        { bookingRef: "HEXB-5555AA", guestPhone: "9833311075" },
+        failingDb,
+      ),
+    ).rejects.toThrow("rate_limit_rpc_unavailable");
   });
 
   it("9. voiceToolGetPropertyInfo returns null check-in/check-out times when absent in app_settings", async () => {
