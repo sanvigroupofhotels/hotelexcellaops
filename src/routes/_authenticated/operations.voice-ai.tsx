@@ -79,7 +79,7 @@ function VoiceAiPage() {
   const [configAgentId, setConfigAgentId] = useState("");
   const [numberAgentId, setNumberAgentId] = useState("");
   const [agentForm, setAgentForm] = useState({ name: "", persona: "", provider_key: "unselected" });
-  const [configForm, setConfigForm] = useState({ version: 1, languages: ["en-IN", "te-IN", "hi-IN"], fallback_language: "en-IN", voice: "", greeting: "", max_call_seconds: 900 });
+  const [configForm, setConfigForm] = useState({ version: 1, languages: ["en-IN", "te-IN", "hi-IN"], fallback_language: "en-IN", voice: "", greeting: "", max_call_seconds: 900, enable_guest_service_requests: false });
   const [numberForm, setNumberForm] = useState({ did_e164: "", provider_key: "exotel", provider_number_ref: "", active: false });
   const [knowledgeForm, setKnowledgeForm] = useState({ title: "", content: "", language: "en-IN", status: "draft" as "draft" | "verified" | "disabled" });
   const [contactForm, setContactForm] = useState({ label: "", destination_e164: "", priority: 1, is_fallback: false });
@@ -259,6 +259,7 @@ function VoiceAiPage() {
                 <Field label="Voice identifier"><Input value={configForm.voice} onChange={(e) => setConfigForm({ ...configForm, voice: e.target.value })} placeholder="Set only after provider validation" /></Field>
                 <Field label="Maximum call duration (seconds)"><Input type="number" min={60} max={3600} value={configForm.max_call_seconds} onChange={(e) => setConfigForm({ ...configForm, max_call_seconds: Number(e.target.value) })} /></Field>
                 <div className="md:col-span-2"><Field label="Greeting"><Textarea value={configForm.greeting} onChange={(e) => setConfigForm({ ...configForm, greeting: e.target.value })} placeholder="Approved property greeting. Do not invent hotel policies here." rows={3} /></Field></div>
+                <div className="flex items-center justify-between rounded-md border border-input px-3 py-2 md:col-span-2"><div><p className="text-sm font-medium">Enable in-stay guest service requests</p><p className="text-xs text-muted-foreground">Allows verified in-house callers to raise Housekeeping / Maintenance tickets via create_guest_service_request.</p></div><Switch checked={configForm.enable_guest_service_requests} onCheckedChange={(checked) => setConfigForm({ ...configForm, enable_guest_service_requests: checked })} /></div>
                 <Button type="submit" disabled={saveMutation.isPending || !configAgentId || configForm.languages.length === 0}><Plus className="mr-2 h-4 w-4" />Publish version</Button>
               </form>
             </CardContent></Card>
