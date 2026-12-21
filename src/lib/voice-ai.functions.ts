@@ -4,7 +4,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { loadBookingEngineAvailability } from "@/lib/booking-engine-availability-core";
 import { normalizeVoiceDid, resolveVoiceRoute } from "@/lib/voice-routing";
 
-type VoiceContext = { supabase: any; userId: string };
+type VoiceContext = { supabase: import("@supabase/supabase-js").SupabaseClient<import("@/integrations/supabase/types").Database> };
 
 async function assertVoiceAdmin(context: VoiceContext): Promise<boolean> {
   const { data, error } = await context.supabase.rpc("is_admin");
@@ -40,8 +40,8 @@ async function resolveTrustedVoiceRoute(supabase: any, rawDid: string) {
 const propertyInput = z.object({ property_id: z.string().optional() });
 
 export const getVoiceAiOverview = createServerFn({ method: "GET" })
-  .middleware([requireSupabaseAuth])
   .inputValidator((input) => propertyInput.parse(input ?? {}))
+  .middleware([requireSupabaseAuth])
   .handler(async ({ data, context }) => {
     const { data: isAdmin, error: adminError } = await context.supabase.rpc("is_admin");
     if (adminError) throw adminError;
@@ -87,7 +87,6 @@ export const getVoiceAiOverview = createServerFn({ method: "GET" })
   });
 
 export const saveVoiceAgent = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({
     id: z.string().uuid().optional(),
     property_id: z.string().min(1),
@@ -96,6 +95,7 @@ export const saveVoiceAgent = createServerFn({ method: "POST" })
     provider_key: z.string().trim().min(2).max(60).default("unselected"),
     enabled: z.boolean().default(false),
   }).parse(input))
+  .middleware([requireSupabaseAuth])
   .handler(async ({ data, context }) => {
     await assertVoiceAdmin(context);
     if (data.enabled) {
@@ -119,7 +119,6 @@ export const saveVoiceAgent = createServerFn({ method: "POST" })
   });
 
 export const saveVoiceAgentConfig = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({
     agent_id: z.string().uuid(),
     property_id: z.string().min(1),
@@ -130,6 +129,7 @@ export const saveVoiceAgentConfig = createServerFn({ method: "POST" })
     greeting: z.string().trim().max(2000).default(""),
     max_call_seconds: z.number().int().min(60).max(3600).default(900),
   }).parse(input))
+  .middleware([requireSupabaseAuth])
   .handler(async ({ data, context }) => {
     await assertVoiceAdmin(context);
     const { data: agent, error: agentError } = await context.supabase.from("voice_agents").select("id,property_id").eq("id", data.agent_id).maybeSingle();
@@ -157,7 +157,6 @@ export const saveVoiceAgentConfig = createServerFn({ method: "POST" })
   });
 
 export const saveVoiceNumber = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({
     id: z.string().uuid().optional(),
     property_id: z.string().min(1),
@@ -167,6 +166,7 @@ export const saveVoiceNumber = createServerFn({ method: "POST" })
     provider_number_ref: z.string().trim().max(160).default(""),
     active: z.boolean().default(false),
   }).parse(input))
+  .middleware([requireSupabaseAuth])
   .handler(async ({ data, context }) => {
     await assertVoiceAdmin(context);
     const did = normalizeVoiceDid(data.did_e164);
@@ -194,7 +194,6 @@ export const saveVoiceNumber = createServerFn({ method: "POST" })
   });
 
 export const saveVoiceKnowledge = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({
     id: z.string().uuid().optional(),
     property_id: z.string().min(1),
@@ -203,6 +202,7 @@ export const saveVoiceKnowledge = createServerFn({ method: "POST" })
     language: z.string().trim().min(2).max(20).default("en-IN"),
     status: z.enum(["draft", "verified", "disabled"]).default("draft"),
   }).parse(input))
+  .middleware([requireSupabaseAuth])
   .handler(async ({ data, context }) => {
     await assertVoiceAdmin(context);
     const verified = data.status === "verified";
@@ -226,7 +226,6 @@ export const saveVoiceKnowledge = createServerFn({ method: "POST" })
   });
 
 export const saveVoiceTransferContact = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({
     id: z.string().uuid().optional(),
     property_id: z.string().min(1),
@@ -236,6 +235,7 @@ export const saveVoiceTransferContact = createServerFn({ method: "POST" })
     active: z.boolean().default(true),
     is_fallback: z.boolean().default(false),
   }).parse(input))
+  .middleware([requireSupabaseAuth])
   .handler(async ({ data, context }) => {
     await assertVoiceAdmin(context);
     const destination = normalizeVoiceDid(data.destination_e164);
@@ -259,20 +259,20 @@ export const saveVoiceTransferContact = createServerFn({ method: "POST" })
   });
 
 export const testVoiceRoute = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({ did_e164: z.string().trim().min(1).max(32) }).parse(input))
+  .middleware([requireSupabaseAuth])
   .handler(async ({ data, context }) => {
     await assertVoiceAdmin(context);
     return resolveTrustedVoiceRoute(context.supabase, data.did_e164);
   });
 
 export const getVoiceAvailabilityPreview = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({
     did_e164: z.string().trim().min(1).max(32),
     check_in: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
     check_out: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   }).parse(input))
+  .middleware([requireSupabaseAuth])
   .handler(async ({ data, context }) => {
     await assertVoiceAdmin(context);
     const resolved = await resolveTrustedVoiceRoute(context.supabase, data.did_e164);

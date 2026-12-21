@@ -22,7 +22,7 @@ export function nightsBetween(check_in: string, check_out: string): number {
   return Math.max(1, Math.round((b - a) / (1000 * 60 * 60 * 24)));
 }
 
-function isWeekendISO(iso: string): boolean {
+export function isWeekendISO(iso: string): boolean {
   const d = new Date(iso + "T00:00:00").getDay();
   return d === 5 || d === 6;
 }

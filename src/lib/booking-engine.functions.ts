@@ -10,7 +10,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { normalizeOrThrow } from "@/lib/phone";
-import { loadBookingEngineAvailability, nightsBetween, resolveTaxDecimal } from "@/lib/booking-engine-availability-core";
+import { isWeekendISO, loadBookingEngineAvailability, nightsBetween, resolveTaxDecimal } from "@/lib/booking-engine-availability-core";
 import { applyTaxes } from "@/lib/pricing";
 import { buildRoomTypeAvailability, normalizeRoomTypeKey } from "@/lib/room-type-availability-core";
 import { buildEngineRoomLines } from "@/lib/whatsapp-booking-timing";
