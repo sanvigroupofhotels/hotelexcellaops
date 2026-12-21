@@ -1473,10 +1473,7 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { computeSlaDueAt, getGuestServiceItem } = await import("@/lib/guest-service-desk");
-
-    const item = getGuestServiceItem(data.itemKey);
-    if (!item) throw new Error("Unknown service request item.");
+    const { createPropertyScopedServiceTicket } = await import("@/lib/guest-service-desk-server");
 
     const { data: roomRow, error: rErr } = await supabaseAdmin
       .from("rooms" as any)
@@ -1490,7 +1487,6 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
 
     const propertyId = String((roomRow as any).property_id);
     const roomNo = String((roomRow as any).room_number);
-    const qty = Math.max(1, Math.min(10, Math.round(data.quantity ?? 1)));
 
     // Resolve active Checked-In stay strictly server-side (never accept bookingId from browser).
     let booking: any = null;
@@ -1507,151 +1503,24 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
       }
     }
 
-    const sourceTag =
-      data.requestSource === "guest_voice"
-        ? "Guest Voice"
-        : data.requestSource === "guest_chat"
-          ? "Guest Chat"
-          : "Guest QR";
-    const guestLabel = `Room ${roomNo} (${sourceTag})`;
-    const qtyPrefix = qty > 1 ? `${qty} × ` : "";
-    const noteSuffix = data.notes?.trim() ? ` — ${data.notes.trim()}` : "";
-    const slaDueAt = computeSlaDueAt(item.slaMinutes);
-    const todayYmd = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date());
-
-    let insertedId: string | null = null;
-    let serviceTable: "hk_restock_requests" | "housekeeping_tasks" | "complaints" = "hk_restock_requests";
-
-    if (item.target === "hk_restock") {
-      serviceTable = "hk_restock_requests";
-      const baseRow: Record<string, any> = {
-        property_id: propertyId,
-        room_id: (roomRow as any).id,
-        item_name: item.label,
-        quantity: qty,
-        priority: "normal",
-        status: "pending",
-        requested_by_name: guestLabel,
-        notes: `[${sourceTag} · ${item.slaMinutes}m SLA] ${qtyPrefix}${item.label}${noteSuffix}`,
-      };
-      const res = await supabaseAdmin
-        .from("hk_restock_requests" as any)
-        .insert({ ...baseRow, sla_minutes: item.slaMinutes, sla_due_at: slaDueAt, request_source: data.requestSource } as any)
-        .select("id")
-        .single();
-      if (res.error && (res.error as any).code === "42703") {
-        const retry = await supabaseAdmin.from("hk_restock_requests" as any).insert(baseRow as any).select("id").single();
-        if (retry.error) throw retry.error;
-        insertedId = (retry.data as any)?.id ?? null;
-      } else {
-        if (res.error) throw res.error;
-        insertedId = (res.data as any)?.id ?? null;
-      }
-    } else if (item.target === "hk_cleaning") {
-      serviceTable = "housekeeping_tasks";
-      const baseRow: Record<string, any> = {
-        room_id: (roomRow as any).id,
-        booking_id: booking?.id ?? null,
-        business_date: todayYmd,
-        type: "continue_service",
-        state: "open",
-        remarks: `[${sourceTag} · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}`,
-      };
-      const res = await supabaseAdmin
-        .from("housekeeping_tasks" as any)
-        .insert({ ...baseRow, sla_minutes: item.slaMinutes, sla_due_at: slaDueAt, request_source: data.requestSource } as any)
-        .select("id")
-        .single();
-      if (res.error && (res.error as any).code === "42703") {
-        const retry = await supabaseAdmin.from("housekeeping_tasks" as any).insert(baseRow as any).select("id").single();
-        if (retry.error) throw retry.error;
-        insertedId = (retry.data as any)?.id ?? null;
-      } else {
-        if (res.error) throw res.error;
-        insertedId = (res.data as any)?.id ?? null;
-      }
-    } else {
-      serviceTable = "complaints";
-      let ownerUserId: string | null = booking?.user_id ?? null;
-      if (!ownerUserId) {
-        const { data: adminRole } = await supabaseAdmin
-          .from("user_roles")
-          .select("user_id")
-          .in("role", ["admin", "owner", "fo_staff"])
-          .limit(1)
-          .maybeSingle();
-        ownerUserId = (adminRole as any)?.user_id ?? null;
-      }
-      if (!ownerUserId) throw new Error("Unable to route service request — please contact reception.");
-
-      const complaintPriority =
-        data.priority === "urgent" ? "Urgent" : data.priority === "high" ? "High" : "Medium";
-      const baseRow: Record<string, any> = {
-        user_id: ownerUserId,
-        property_id: propertyId,
-        complaint_type: "General",
-        booking_id: booking?.id ?? null,
-        customer_id: booking?.customer_id ?? null,
-        category: item.category,
-        priority: complaintPriority,
-        status: "Open",
-        entered_by_name: guestLabel,
-        description: `[Room ${roomNo} · ${sourceTag} · ${item.slaMinutes}m SLA] ${item.label}${noteSuffix}`,
-        issue_type: "Guest Complaint",
-        guest_impacted: true,
-      };
-      const res = await supabaseAdmin
-        .from("complaints" as any)
-        .insert({ ...baseRow, sla_minutes: item.slaMinutes, sla_due_at: slaDueAt, request_source: data.requestSource } as any)
-        .select("id")
-        .single();
-      if (res.error && (res.error as any).code === "42703") {
-        const retry = await supabaseAdmin.from("complaints" as any).insert(baseRow as any).select("id").single();
-        if (retry.error) throw retry.error;
-        insertedId = (retry.data as any)?.id ?? null;
-      } else {
-        if (res.error) throw res.error;
-        insertedId = (res.data as any)?.id ?? null;
-      }
-    }
-
-    try {
-      const { buildServiceRequestNotificationPayload } = await import("@/lib/notification-engine");
-      const evt = buildServiceRequestNotificationPayload({
-        id: insertedId,
-        roomNumber: roomNo,
-        label: item.label,
-        quantity: qty,
-        department: item.department,
-        slaMinutes: item.slaMinutes,
-        slaDueAt,
-        requestSource: data.requestSource,
-        serviceTable,
-        propertyId,
-        priority: data.priority,
-      });
-      await supabaseAdmin.from("notifications" as any).insert({
-        type: evt.type,
-        title: evt.title,
-        body: evt.body,
-        entity_type: evt.entity_type,
-        entity_id: evt.entity_id,
-        entity_reference: evt.entity_reference,
-        priority: data.priority === "urgent" ? "urgent" : evt.priority,
-        audience_role: evt.audience_role,
-        user_id: null,
-        property_id: propertyId,
-        status: "unread",
-        metadata: evt.metadata,
-      });
-    } catch { /* non-blocking notification */ }
+    const result = await createPropertyScopedServiceTicket(supabaseAdmin, {
+      propertyId,
+      roomId: String((roomRow as any).id),
+      roomNumber: roomNo,
+      booking,
+      itemKey: data.itemKey,
+      quantity: data.quantity,
+      notes: data.notes,
+      requestSource: data.requestSource,
+      priority: data.priority,
+    });
 
     return {
-      ok: true,
-      id: insertedId,
-      label: `${qtyPrefix}${item.label}`,
-      department: item.department,
-      slaMinutes: item.slaMinutes,
-      slaDueAt,
+      ok: result.ok,
+      id: result.id,
+      label: result.label,
+      department: result.department,
+      slaMinutes: result.slaMinutes,
+      slaDueAt: result.slaDueAt,
     };
   });
