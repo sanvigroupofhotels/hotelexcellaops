@@ -13,6 +13,31 @@ import { submitRoomServiceRequest } from "@/lib/portal.functions";
 export const GOOGLE_REVIEW_URL =
   "https://search.google.com/local/writereview?placeid=ChIJH-C8eTZbOToRDi7ckoJipcQ";
 
+export function isReviewBoosterEligible(params: {
+  hasOpenComplaints: boolean;
+  balanceDue: number;
+  status?: string | null;
+}): boolean {
+  if (params.hasOpenComplaints) return false;
+  if (Number(params.balanceDue || 0) > 0) return false;
+  const st = String(params.status ?? "").trim();
+  return st === "Checked-In" || st === "Checked-Out";
+}
+
+export function buildWhatsAppReviewRequestUrl(params: {
+  phone?: string | null;
+  guestName?: string | null;
+  propertyName: string;
+  reviewUrl: string;
+}): string | null {
+  const digits = String(params.phone ?? "").replace(/\D/g, "");
+  if (digits.length < 10) return null;
+  const waDigits = digits.length === 10 ? `91${digits}` : digits;
+  const greeting = params.guestName?.trim() ? `Hi ${params.guestName.trim()}, ` : "Hello, ";
+  const msg = `${greeting}thank you for staying with ${params.propertyName}! If you enjoyed your stay, we'd love a quick 1-tap Google review:\n${params.reviewUrl}`;
+  return `https://wa.me/${waDigits}?text=${encodeURIComponent(msg)}`;
+}
+
 export function getRoomFeedbackStorageKey(roomToken: string): string {
   return `heos_room_rated_${roomToken}`;
 }
