@@ -7,10 +7,8 @@ const read = (rel: string) => readFileSync(path.resolve(root, rel), "utf8");
 
 describe("Batch F — Mobile Input Zoom, Sticky Headers & GST Label Consistency", () => {
   it("GU-C4: order-food inputs and textareas use text-base on mobile to prevent iOS Safari auto-zoom", () => {
-    const src = read("src/routes/order-food.tsx");
-    expect(src).toContain("pl-8 pr-8 py-2 text-base md:text-xs");
-    expect(src).toContain("px-3 py-2 text-base md:text-xs");
-    expect(src).toContain("px-3 py-2 text-base md:text-sm");
+    const nav = read("src/components/food-ordering/dining-category-nav.tsx");
+    expect(nav).toContain("text-base md:text-sm");
   });
 
   it("HK-H1 & RC-M4: mobile sticky headers offset below AppSidebar (top-[61px] z-20)", () => {

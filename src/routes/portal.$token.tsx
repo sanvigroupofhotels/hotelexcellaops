@@ -3,6 +3,7 @@
  * order food, raise complaints, give reviews, and self-cancel (when eligible).
  */
 import { createFileRoute } from "@tanstack/react-router";
+import { getPublicFoodMenuUrl } from "@/lib/property-domain";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -866,17 +867,15 @@ function OrderFoodCard({
   const normalizedRooms = (roomNumbers ?? []).map((r) => String(r).trim()).filter(Boolean);
   const primaryRoom = (roomNumber || normalizedRooms[0] || "").trim();
 
-  const params = new URLSearchParams();
-  params.set("property", propertyId || cfg.id);
-  params.set("source", "portal");
-  if (token) params.set("token", token);
-  if (bookingReference) params.set("ref", bookingReference);
-  if (guestName) params.set("name", guestName);
-  if (primaryRoom) params.set("room", primaryRoom);
-  if (normalizedRooms.length > 1) params.set("rooms", normalizedRooms.join(","));
-  if (phone) params.set("mobile", phone);
-  const qs = params.toString();
-  const href = `/order-food?${qs}`;
+  const href = getPublicFoodMenuUrl(propertyId || cfg.id, {
+    source: "portal",
+    token: token || undefined,
+    ref: bookingReference || undefined,
+    name: guestName || undefined,
+    room: primaryRoom || undefined,
+    rooms: normalizedRooms.length > 1 ? normalizedRooms.join(",") : undefined,
+    mobile: phone || undefined,
+  });
 
   const orders = (ordersQ.data ?? []) as Array<{
     id: string;

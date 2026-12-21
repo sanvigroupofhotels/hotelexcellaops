@@ -511,8 +511,7 @@ describe("Kitchen Batch 3: Resilience, Delivered-Only Settlement, SAC 996331 & M
     expect(orderFoodSrc).toContain("excella_food_cart_");
     expect(orderFoodSrc).toContain("external_order_id");
     expect(orderFoodSrc).toContain("submitLockRef");
-    expect(orderFoodSrc).toContain("Back to Guest Portal");
-    expect(orderFoodSrc).toContain("Retry Loading Menu");
+    expect(orderFoodSrc).toContain("DiningErrorState");
     expect(orderFoodSrc).toContain("menuQ.isError");
     expect(orderFoodSrc).not.toContain("window.open(");
   });

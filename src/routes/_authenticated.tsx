@@ -1,7 +1,7 @@
 import { createFileRoute, Outlet, redirect, useLocation, useNavigate } from "@tanstack/react-router";
 import { createIsomorphicFn } from "@tanstack/react-start";
 import { buildBookingEngineRedirectSearch } from "@/lib/booking-engine-catalog";
-import { isBookingHost } from "@/lib/property-domain";
+import { isBookingHost, isFoodMenuHost } from "@/lib/property-domain";
 import { useAuth } from "@/lib/auth";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Loader2 } from "lucide-react";
@@ -89,6 +89,14 @@ export const Route = createFileRoute("/_authenticated")({
     if (isBookingHost(hostname)) {
       const search = buildBookingEngineRedirectSearch((location.search ?? {}) as Record<string, unknown>);
       throw redirect({ to: "/whatsapp-booking", search: search as any, replace: true });
+    }
+    if (isFoodMenuHost(hostname)) {
+      const raw = (location.search ?? {}) as Record<string, unknown>;
+      const search: Record<string, string> = {};
+      for (const k of ["property", "room", "rooms", "ref", "name", "mobile", "source", "token"]) {
+        if (typeof raw[k] === "string" && raw[k].trim()) search[k] = raw[k].trim();
+      }
+      throw redirect({ to: "/order-food", search: search as any, replace: true });
     }
   },
   component: AuthenticatedLayout,

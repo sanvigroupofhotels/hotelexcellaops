@@ -27,6 +27,7 @@ export interface PropertyDomainConfig {
   bookingDomain: string;
   opsDomain: string;
   guestDomain: string;
+  foodMenuDomain: string;
   /** Whether dedicated custom domains (book/ops/guest) for this property are verified & live in DNS/Lovable. */
   customDomainActive: boolean;
   websiteUrl: string;
@@ -48,6 +49,7 @@ export const PROPERTY_DOMAINS: Record<string, PropertyDomainConfig> = {
     bookingDomain: "book.hotelexcella.in",
     opsDomain: "ops.hotelexcella.in",
     guestDomain: "guest.hotelexcella.in",
+    foodMenuDomain: "foodmenu.hotelexcella.in",
     customDomainActive: true,
     websiteUrl: "https://hotelexcella.in",
     defaultPhone: DEFAULT_RECEPTION_PHONE,
@@ -63,6 +65,7 @@ export const PROPERTY_DOMAINS: Record<string, PropertyDomainConfig> = {
     bookingDomain: "book.thesunriseinn.in",
     opsDomain: "ops.thesunriseinn.in",
     guestDomain: "guest.thesunriseinn.in",
+    foodMenuDomain: "foodmenu.thesunriseinn.in",
     customDomainActive: false,
     websiteUrl: "",
     defaultPhone: "",
@@ -75,12 +78,13 @@ export const PROPERTY_DOMAINS: Record<string, PropertyDomainConfig> = {
 const BUILTIN_PROPERTY_IDS = new Set([DEFAULT_PROPERTY_ID, SUNRISE_INN_PROPERTY_ID]);
 const DYNAMIC_PROPERTY_DOMAINS = new Map<string, PropertyDomainConfig>();
 
-type HostKind = "booking" | "ops" | "guest";
+type HostKind = "booking" | "ops" | "guest" | "foodmenu";
 const EXACT_HOST_ALLOWLIST = new Map<string, { propertyId: string; kind: HostKind; active: boolean }>();
 for (const cfg of Object.values(PROPERTY_DOMAINS)) {
   EXACT_HOST_ALLOWLIST.set(cfg.bookingDomain.toLowerCase(), { propertyId: cfg.id, kind: "booking", active: cfg.customDomainActive });
   EXACT_HOST_ALLOWLIST.set(cfg.opsDomain.toLowerCase(), { propertyId: cfg.id, kind: "ops", active: cfg.customDomainActive });
   EXACT_HOST_ALLOWLIST.set(cfg.guestDomain.toLowerCase(), { propertyId: cfg.id, kind: "guest", active: cfg.customDomainActive });
+  EXACT_HOST_ALLOWLIST.set(cfg.foodMenuDomain.toLowerCase(), { propertyId: cfg.id, kind: "foodmenu", active: cfg.customDomainActive });
 }
 
 export function humanizePropertySlug(propertyId: string): string {
@@ -121,6 +125,7 @@ export function buildPropertyDomainConfig(property: PropertyRecordLike): Propert
     bookingDomain: `book.${domainSlug}.in`,
     opsDomain: `ops.${domainSlug}.in`,
     guestDomain: `guest.${domainSlug}.in`,
+    foodMenuDomain: `foodmenu.${domainSlug}.in`,
     customDomainActive: false,
     websiteUrl: "",
     defaultPhone: property.phone?.trim() || "",
@@ -357,4 +362,30 @@ export function isBookingHost(hostname?: string | null): boolean {
   const allow = EXACT_HOST_ALLOWLIST.get(clean);
   if (allow) return allow.kind === "booking";
   return clean.startsWith("book.");
+}
+
+export function isFoodMenuHost(hostname?: string | null): boolean {
+  const clean = (hostname ?? "").trim().toLowerCase().split(":")[0];
+  if (!clean) return false;
+  const allow = EXACT_HOST_ALLOWLIST.get(clean);
+  if (allow) return allow.kind === "foodmenu";
+  return clean.startsWith("foodmenu.");
+}
+
+export function getPublicFoodMenuUrl(
+  propertyId?: string | null,
+  params?: Record<string, string | undefined | null>,
+): string {
+  const cfg = getPropertyDomainConfig(propertyId);
+  const origin =
+    cfg.customDomainActive && cfg.foodMenuDomain
+      ? `https://${cfg.foodMenuDomain}`
+      : "https://foodmenu.hotelexcella.in";
+  const qs = new URLSearchParams();
+  if (cfg.id !== DEFAULT_PROPERTY_ID) qs.set("property", cfg.id);
+  for (const [k, v] of Object.entries(params ?? {})) {
+    if (v && v.trim()) qs.set(k, v.trim());
+  }
+  const str = qs.toString();
+  return str ? `${origin}?${str}` : origin;
 }

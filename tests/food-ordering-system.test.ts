@@ -244,8 +244,8 @@ describe("Multi-Kitchen Food Ordering & Vendor Margin Engine", () => {
   });
 
   it("builds multi-property Room QR URLs and routes notifications cleanly", () => {
-    expect(buildRoomFoodQrUrl("hotel-excella", "204")).toBe("https://guest.hotelexcella.in/order-food?room=204");
-    expect(buildRoomFoodQrUrl("hotel-the-sunrise-inn", "101")).toContain("/order-food?property=hotel-the-sunrise-inn&room=101");
+    expect(buildRoomFoodQrUrl("hotel-excella", "204")).toBe("https://foodmenu.hotelexcella.in?room=204");
+    expect(buildRoomFoodQrUrl("hotel-the-sunrise-inn", "101")).toContain("?property=hotel-the-sunrise-inn&room=101");
 
     expect(notificationHref({ entity_type: "food_order", entity_id: "1" } as any)).toBe("/operations/food-orders");
     expect(notificationHref({ entity_type: "food_kot", entity_id: "1" } as any)).toBe("/kitchen");

@@ -286,9 +286,11 @@ describe("Batch 1: Copilot Food Order, KOT Status Rollup, Strict Checkout Gate &
     expect(opsSrc).toContain("Collect Cash / UPI");
     expect(opsSrc).toContain('paid_direct');
 
-    const orderFoodSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/order-food.tsx"), "utf8");
-    expect(orderFoodSrc).toContain("DietaryBadge dietaryType=");
-    expect(orderFoodSrc).toContain('title={dietaryType || "General"}');
+    const dishCardSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "src/components/food-ordering/dining-dish-card.tsx"),
+      "utf8",
+    );
+    expect(dishCardSrc).toContain("FssaiBadge");
 
     const chargesSrc = fs.readFileSync(path.join(REPO_ROOT, "src/components/in-house-charges-section.tsx"), "utf8");
     expect(chargesSrc).toContain("propertyId={propertyId}");

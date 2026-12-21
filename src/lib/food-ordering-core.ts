@@ -3,7 +3,7 @@
  * Room QR URL generation, and WhatsApp KOT formatting utilities (zero I/O).
  */
 import { applyTaxes } from "@/lib/pricing";
-import { getPropertyDomainConfig } from "@/lib/property-domain";
+import { getPropertyDomainConfig, getPublicFoodMenuUrl } from "@/lib/property-domain";
 import { phoneToWaDigits } from "@/lib/phone";
 
 export type KitchenType = "in_house" | "third_party";
@@ -667,15 +667,11 @@ export function buildGuestFoodWhatsAppMessage(input: {
     .join("\n");
 }
 
-/** Build printable Room QR URL using property's live guest origin. */
+/** Build printable Room QR URL using property's live foodmenu subdomain. */
 export function buildRoomFoodQrUrl(propertyId: string, roomNumber?: string | null): string {
-  const cfg = getPropertyDomainConfig(propertyId);
-  const origin = cfg.guestPortalOrigin.replace(/\/$/, "");
-  const params = new URLSearchParams();
-  if (propertyId && propertyId !== "hotel-excella") params.set("property", propertyId);
-  if (roomNumber?.trim()) params.set("room", roomNumber.trim());
-  const qs = params.toString();
-  return `${origin}/order-food${qs ? `?${qs}` : ""}`;
+  return getPublicFoodMenuUrl(propertyId, {
+    room: roomNumber?.trim() || undefined,
+  });
 }
 
 /**
