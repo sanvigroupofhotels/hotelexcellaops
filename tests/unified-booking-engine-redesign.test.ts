@@ -1,0 +1,105 @@
+import { describe, it, expect } from "vitest";
+import fs from "node:fs";
+import path from "node:path";
+import {
+  buildBookingEngineRedirectSearch,
+  buildEnquiryRef,
+  buildWhatsAppQuoteMessage,
+  resolveCategoryPresentation,
+  toGoogleDrivePreviewUrl,
+} from "../src/lib/booking-engine-catalog";
+
+describe("Unified Booking Engine Redesign", () => {
+  it("generates property-prefixed Enquiry Reference IDs", () => {
+    expect(buildEnquiryRef("HEX", "a4b2")).toBe("HEX-ENQ-A4B2");
+    expect(buildEnquiryRef("TSI", "99k1")).toBe("TSI-ENQ-99K1");
+    expect(buildEnquiryRef(null)).toMatch(/^HEX-ENQ-[A-Z0-9]{4}$/);
+  });
+
+  it("converts Google Drive view URLs to embeddable preview URLs", () => {
+    expect(
+      toGoogleDrivePreviewUrl("https://drive.google.com/file/d/1tTYxsBzShp8-a2RzuBhp-_MX7L90VDwf/view?usp=drivesdk"),
+    ).toBe("https://drive.google.com/file/d/1tTYxsBzShp8-a2RzuBhp-_MX7L90VDwf/preview");
+  });
+
+  it("resolves category presentation dynamically without leaking Excella assets to secondary properties", () => {
+    const excellaOak = resolveCategoryPresentation("Oak Room", true);
+    expect(excellaOak.areaSqFt).toBe("180 sq. ft.");
+    expect(excellaOak.bedType).toBe("Queen Bed");
+    expect(excellaOak.photos.length).toBeGreaterThan(0);
+    expect(excellaOak.tourEmbedUrl).toContain("/preview");
+
+    const sunriseDeluxe = resolveCategoryPresentation("Oak Room", false);
+    expect(sunriseDeluxe.photos).toEqual([]);
+    expect(sunriseDeluxe.tourEmbedUrl).toBeUndefined();
+    expect(sunriseDeluxe.tourExternalUrl).toBeUndefined();
+  });
+
+  it("formats WhatsApp quote message with Enquiry Ref and canonical timing windows", () => {
+    const msg = buildWhatsAppQuoteMessage({
+      hotelName: "Hotel Excella",
+      enquiryRef: "HEX-ENQ-A4B2",
+      guestName: "Ramesh",
+      phoneDigits: "9876543210",
+      checkIn: "2026-12-25",
+      checkOut: "2026-12-27",
+      roomSummary: "Oak Room × 1",
+      adults: 2,
+      children: 1,
+      extraAdults: 0,
+      grandTotal: 7000,
+      checkInTimingLabel: "Standard (1:00 PM onwards)",
+      checkOutTimingLabel: "Standard (by 11:00 AM)",
+    });
+
+    expect(msg).toContain("Enquiry Ref: HEX-ENQ-A4B2");
+    expect(msg).toContain("Stay: 2026-12-25 to 2026-12-27");
+    expect(msg).toContain("Room: Oak Room × 1");
+    expect(msg).toContain("₹7,000 (incl. GST)");
+    expect(msg).toContain("Check-in: Standard (1:00 PM onwards)");
+  });
+
+  it("preserves booking query parameters during legacy /be and /booking-engine redirects", () => {
+    expect(
+      buildBookingEngineRedirectSearch({
+        property: "hotel-the-sunrise-inn",
+        check_in: "2026-12-25",
+        check_out: "2026-12-26",
+        guests: 3,
+        room_type: "Oak",
+        ignored: null,
+      }),
+    ).toEqual({
+      property: "hotel-the-sunrise-inn",
+      check_in: "2026-12-25",
+      check_out: "2026-12-26",
+      guests: "3",
+      room: "Oak",
+    });
+  });
+
+  it("wires legacy booking routes to redirect to /whatsapp-booking and keeps unified hybrid actions", () => {
+    const root = path.resolve(__dirname, "../src/routes");
+    for (const file of [
+      "be.index.tsx",
+      "be.$.tsx",
+      "booking-engine.index.tsx",
+      "booking-engine.search.tsx",
+      "booking-engine.review.tsx",
+      "booking-engine.checkout.tsx",
+    ]) {
+      const src = fs.readFileSync(path.join(root, file), "utf8");
+      expect(src).toContain("/whatsapp-booking");
+    }
+
+    const wb = fs.readFileSync(path.join(root, "whatsapp-booking.tsx"), "utf8");
+    expect(wb).toContain("createWhatsAppDraft");
+    expect(wb).toContain("createBookingEngineOrder");
+    expect(wb).toContain("confirmBookingEnginePayment");
+    expect(wb).toContain("upsertLeadFromBookingEngine");
+    // Ensure duplicate website sections are not rendered in the booking engine
+    expect(wb).not.toContain("ExploreVizagSection");
+    expect(wb).not.toContain("CuratedGallerySection");
+    expect(wb).not.toContain("RoomsShowcaseSection");
+  });
+});
