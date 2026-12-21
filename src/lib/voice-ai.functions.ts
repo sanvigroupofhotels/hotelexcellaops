@@ -1,0 +1,288 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { loadBookingEngineAvailability } from "@/lib/booking-engine-availability-core";
+import { normalizeVoiceDid, resolveVoiceRoute } from "@/lib/voice-routing";
+
+type VoiceContext = Awaited<ReturnType<typeof requireSupabaseAuth>>;
+
+async function assertVoiceAdmin(context: VoiceContext): Promise<boolean> {
+  const { data, error } = await context.supabase.rpc("is_admin");
+  if (error) throw error;
+  if (!data) throw new Error("Voice AI configuration is restricted to central administrators.");
+  return true;
+}
+
+async function resolveTrustedVoiceRoute(supabase: any, rawDid: string) {
+  const did = normalizeVoiceDid(rawDid);
+  if (!did) return { ok: false as const, code: "invalid_did" as const };
+  const { data: number, error: numberError } = await supabase
+    .from("voice_phone_numbers")
+    .select("id,property_id,agent_id,did_e164,provider_key,active")
+    .eq("did_e164", did)
+    .maybeSingle();
+  if (numberError) throw numberError;
+  if (!number) return { ok: false as const, code: "unmapped_number" as const };
+
+  const [{ data: agent, error: agentError }, { data: property, error: propertyError }] = await Promise.all([
+    supabase.from("voice_agents").select("id,property_id,name,enabled,active_config_id").eq("id", number.agent_id).maybeSingle(),
+    supabase.from("properties").select("id,name,active").eq("id", number.property_id).maybeSingle(),
+  ]);
+  if (agentError) throw agentError;
+  if (propertyError) throw propertyError;
+  const { data: config, error: configError } = agent?.active_config_id
+    ? await supabase.from("voice_agent_configs").select("id,property_id").eq("id", agent.active_config_id).maybeSingle()
+    : { data: null, error: null };
+  if (configError) throw configError;
+  return resolveVoiceRoute({ number, agent, property, config });
+}
+
+const propertyInput = z.object({ property_id: z.string().optional() });
+
+export const getVoiceAiOverview = createServerFn({ method: "GET" })
+  .inputValidator((input) => propertyInput.parse(input ?? {}))
+  .handler(async ({ data }) => {
+    const context = await requireSupabaseAuth();
+    const { data: isAdmin, error: adminError } = await context.supabase.rpc("is_admin");
+    if (adminError) throw adminError;
+    const { data: assignedPropertyId } = await context.supabase.rpc("current_assigned_property_id");
+    const propertyId = isAdmin ? data.property_id : assignedPropertyId;
+    const scope = <T extends { eq: (column: string, value: string) => T }>(query: T) =>
+      propertyId ? query.eq("property_id", propertyId) : query;
+
+    const propertiesQuery = context.supabase.from("properties").select("id,name,active").eq("active", true).order("name");
+    if (!isAdmin && assignedPropertyId) propertiesQuery.eq("id", assignedPropertyId);
+
+    const [
+      { data: properties, error: propertiesError },
+      { data: agents, error: agentsError },
+      { data: configs, error: configsError },
+      { data: numbers, error: numbersError },
+      { data: knowledge, error: knowledgeError },
+      { data: contacts, error: contactsError },
+      { data: calls, error: callsError },
+    ] = await Promise.all([
+      propertiesQuery,
+      scope(context.supabase.from("voice_agents").select("id,property_id,name,persona,provider_key,enabled,active_config_id,created_at").order("created_at", { ascending: false })),
+      scope(context.supabase.from("voice_agent_configs").select("id,agent_id,property_id,version,languages,fallback_language,voice,greeting,max_call_seconds,recording_enabled,outbound_enabled,created_at").order("created_at", { ascending: false })),
+      scope(context.supabase.from("voice_phone_numbers").select("id,property_id,agent_id,did_e164,provider_key,active,provider_number_ref,created_at").order("created_at", { ascending: false })),
+      scope(context.supabase.from("voice_knowledge_sources").select("id,property_id,title,content,language,version,status,verified_at,updated_at").order("updated_at", { ascending: false })),
+      scope(context.supabase.from("voice_transfer_contacts").select("id,property_id,label,destination_e164,priority,active,is_fallback,updated_at").order("priority")),
+      scope(context.supabase.from("voice_calls").select("id,property_id,agent_id,direction,status,caller_masked,detected_language,resolution,summary,started_at,ended_at,duration_seconds").order("started_at", { ascending: false }).limit(100)),
+    ]);
+    for (const error of [propertiesError, agentsError, configsError, numbersError, knowledgeError, contactsError, callsError]) {
+      if (error) throw error;
+    }
+    return {
+      canManage: Boolean(isAdmin),
+      propertyId: propertyId ?? null,
+      properties: properties ?? [],
+      agents: agents ?? [],
+      configs: configs ?? [],
+      numbers: numbers ?? [],
+      knowledge: knowledge ?? [],
+      contacts: contacts ?? [],
+      calls: calls ?? [],
+    };
+  });
+
+export const saveVoiceAgent = createServerFn({ method: "POST" })
+  .inputValidator((input) => z.object({
+    id: z.string().uuid().optional(),
+    property_id: z.string().min(1),
+    name: z.string().trim().min(2).max(120),
+    persona: z.string().trim().max(2000).default(""),
+    provider_key: z.string().trim().min(2).max(60).default("unselected"),
+    enabled: z.boolean().default(false),
+  }).parse(input))
+  .handler(async ({ data }) => {
+    const context = await requireSupabaseAuth();
+    await assertVoiceAdmin(context);
+    if (data.enabled) {
+      const { data: existing } = await context.supabase.from("voice_agents").select("id,active_config_id").eq("id", data.id ?? "").maybeSingle();
+      if (!existing?.active_config_id) throw new Error("Publish an agent configuration before enabling it.");
+    }
+    const payload = {
+      property_id: data.property_id,
+      name: data.name,
+      persona: data.persona,
+      provider_key: data.provider_key,
+      enabled: data.enabled,
+      updated_at: new Date().toISOString(),
+    };
+    const query = data.id
+      ? context.supabase.from("voice_agents").update({ name: data.name, persona: data.persona, provider_key: data.provider_key, enabled: data.enabled, updated_at: payload.updated_at }).eq("id", data.id)
+      : context.supabase.from("voice_agents").insert(payload);
+    const { data: saved, error } = await query.select("id,property_id,name,enabled,active_config_id").single();
+    if (error) throw error;
+    return saved;
+  });
+
+export const saveVoiceAgentConfig = createServerFn({ method: "POST" })
+  .inputValidator((input) => z.object({
+    agent_id: z.string().uuid(),
+    property_id: z.string().min(1),
+    version: z.number().int().min(1).max(10000),
+    languages: z.array(z.string().trim().min(2).max(20)).min(1).max(12),
+    fallback_language: z.string().trim().min(2).max(20),
+    voice: z.string().trim().max(80).default(""),
+    greeting: z.string().trim().max(2000).default(""),
+    max_call_seconds: z.number().int().min(60).max(3600).default(900),
+  }).parse(input))
+  .handler(async ({ data }) => {
+    const context = await requireSupabaseAuth();
+    await assertVoiceAdmin(context);
+    const { data: agent, error: agentError } = await context.supabase.from("voice_agents").select("id,property_id").eq("id", data.agent_id).maybeSingle();
+    if (agentError) throw agentError;
+    if (!agent || agent.property_id !== data.property_id) throw new Error("The agent does not belong to the selected property.");
+    const { data: config, error } = await context.supabase.from("voice_agent_configs").insert({
+      agent_id: data.agent_id,
+      property_id: data.property_id,
+      version: data.version,
+      languages: data.languages,
+      fallback_language: data.fallback_language,
+      voice: data.voice,
+      greeting: data.greeting,
+      max_call_seconds: data.max_call_seconds,
+      enabled_tools: ["get_property_info", "get_room_types", "check_availability", "get_room_rates"],
+      booking_enabled: false,
+      outbound_enabled: false,
+      recording_enabled: false,
+      created_by: context.userId,
+    }).select("id,agent_id,property_id,version").single();
+    if (error) throw error;
+    const { error: activateError } = await context.supabase.from("voice_agents").update({ active_config_id: config.id, updated_at: new Date().toISOString() }).eq("id", data.agent_id);
+    if (activateError) throw activateError;
+    return config;
+  });
+
+export const saveVoiceNumber = createServerFn({ method: "POST" })
+  .inputValidator((input) => z.object({
+    id: z.string().uuid().optional(),
+    property_id: z.string().min(1),
+    agent_id: z.string().uuid(),
+    did_e164: z.string().trim().min(8).max(32),
+    provider_key: z.string().trim().min(2).max(60),
+    provider_number_ref: z.string().trim().max(160).default(""),
+    active: z.boolean().default(false),
+  }).parse(input))
+  .handler(async ({ data }) => {
+    const context = await requireSupabaseAuth();
+    await assertVoiceAdmin(context);
+    const did = normalizeVoiceDid(data.did_e164);
+    if (!did) throw new Error("Enter a full international number, for example +91 followed by the number.");
+    const { data: agent, error: agentError } = await context.supabase.from("voice_agents").select("id,property_id,active_config_id").eq("id", data.agent_id).maybeSingle();
+    if (agentError) throw agentError;
+    if (!agent || agent.property_id !== data.property_id) throw new Error("The agent does not belong to the selected property.");
+    if (data.active && !agent.active_config_id) throw new Error("Publish an agent configuration before activating its number.");
+    const payload = {
+      property_id: data.property_id,
+      agent_id: data.agent_id,
+      did_e164: did,
+      provider_key: data.provider_key,
+      provider_number_ref: data.provider_number_ref || null,
+      active: data.active,
+      routing_metadata: {},
+      updated_at: new Date().toISOString(),
+    };
+    const query = data.id
+      ? context.supabase.from("voice_phone_numbers").update(payload).eq("id", data.id)
+      : context.supabase.from("voice_phone_numbers").insert(payload);
+    const { data: saved, error } = await query.select("id,property_id,agent_id,did_e164,active").single();
+    if (error) throw error;
+    return saved;
+  });
+
+export const saveVoiceKnowledge = createServerFn({ method: "POST" })
+  .inputValidator((input) => z.object({
+    id: z.string().uuid().optional(),
+    property_id: z.string().min(1),
+    title: z.string().trim().min(2).max(200),
+    content: z.string().trim().min(2).max(20000),
+    language: z.string().trim().min(2).max(20).default("en-IN"),
+    status: z.enum(["draft", "verified", "disabled"]).default("draft"),
+  }).parse(input))
+  .handler(async ({ data }) => {
+    const context = await requireSupabaseAuth();
+    await assertVoiceAdmin(context);
+    const verified = data.status === "verified";
+    const payload = {
+      property_id: data.property_id,
+      source_type: "manual",
+      title: data.title,
+      content: data.content,
+      language: data.language,
+      status: data.status,
+      verified_by: verified ? context.userId : null,
+      verified_at: verified ? new Date().toISOString() : null,
+      updated_at: new Date().toISOString(),
+    };
+    const query = data.id
+      ? context.supabase.from("voice_knowledge_sources").update(payload).eq("id", data.id)
+      : context.supabase.from("voice_knowledge_sources").insert({ ...payload, version: 1 });
+    const { data: saved, error } = await query.select("id,property_id,title,status,version").single();
+    if (error) throw error;
+    return saved;
+  });
+
+export const saveVoiceTransferContact = createServerFn({ method: "POST" })
+  .inputValidator((input) => z.object({
+    id: z.string().uuid().optional(),
+    property_id: z.string().min(1),
+    label: z.string().trim().min(2).max(120),
+    destination_e164: z.string().trim().min(8).max(32),
+    priority: z.number().int().min(1).max(20).default(1),
+    active: z.boolean().default(true),
+    is_fallback: z.boolean().default(false),
+  }).parse(input))
+  .handler(async ({ data }) => {
+    const context = await requireSupabaseAuth();
+    await assertVoiceAdmin(context);
+    const destination = normalizeVoiceDid(data.destination_e164);
+    if (!destination) throw new Error("Enter a full international transfer number.");
+    const payload = {
+      property_id: data.property_id,
+      label: data.label,
+      destination_e164: destination,
+      priority: data.priority,
+      active: data.active,
+      is_fallback: data.is_fallback,
+      business_hours: {},
+      updated_at: new Date().toISOString(),
+    };
+    const query = data.id
+      ? context.supabase.from("voice_transfer_contacts").update(payload).eq("id", data.id)
+      : context.supabase.from("voice_transfer_contacts").insert(payload);
+    const { data: saved, error } = await query.select("id,property_id,label,destination_e164,active").single();
+    if (error) throw error;
+    return saved;
+  });
+
+export const testVoiceRoute = createServerFn({ method: "POST" })
+  .inputValidator((input) => z.object({ did_e164: z.string().trim().min(1).max(32) }).parse(input))
+  .handler(async ({ data }) => {
+    const context = await requireSupabaseAuth();
+    await assertVoiceAdmin(context);
+    return resolveTrustedVoiceRoute(context.supabase, data.did_e164);
+  });
+
+export const getVoiceAvailabilityPreview = createServerFn({ method: "POST" })
+  .inputValidator((input) => z.object({
+    did_e164: z.string().trim().min(1).max(32),
+    check_in: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    check_out: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  }).parse(input))
+  .handler(async ({ data }) => {
+    const context = await requireSupabaseAuth();
+    await assertVoiceAdmin(context);
+    const resolved = await resolveTrustedVoiceRoute(context.supabase, data.did_e164);
+    if (!resolved.ok) return resolved;
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const availability = await loadBookingEngineAvailability({
+      check_in: data.check_in,
+      check_out: data.check_out,
+      guests: 2,
+      property_id: resolved.route.propertyId,
+    }, supabaseAdmin);
+    return { ok: true as const, route: resolved.route, availability };
+  });

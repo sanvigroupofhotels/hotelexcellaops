@@ -568,6 +568,20 @@
       "when": 1797639151617,
       "tag": "0080_disable_stay_sweep_and_guard_room_splits",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1797870368956,
+      "tag": "0081_create_voice_ai_foundation",
+      "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1797870390831,
+      "tag": "0082_optimize_voice_ai_foundation",
+      "breakpoints": true
     }
   ]
 }

@@ -6099,6 +6099,737 @@ export type Database = {
         }
         Relationships: []
       }
+      voice_actions: {
+        Row: {
+          action_type: string
+          call_id: string
+          created_at: string
+          entity_id: string | null
+          entity_type: string | null
+          error_code: string | null
+          id: string
+          idempotency_key: string
+          property_id: string
+          request_payload: NonNullable<Json>
+          result_payload: NonNullable<Json>
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          action_type: string
+          call_id: string
+          created_at?: string
+          entity_id?: string | null
+          entity_type?: string | null
+          error_code?: string | null
+          id?: string
+          idempotency_key: string
+          property_id: string
+          request_payload?: NonNullable<Json>
+          result_payload?: NonNullable<Json>
+          status?: string
+        }
+        Update: {
+          action_type?: string
+          call_id?: string
+          created_at?: string
+          entity_id?: string | null
+          entity_type?: string | null
+          error_code?: string | null
+          id?: string
+          idempotency_key?: string
+          property_id?: string
+          request_payload?: NonNullable<Json>
+          result_payload?: NonNullable<Json>
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_actions_call_id_property_id_fkey"
+            columns: ["call_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_calls"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_actions_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      voice_agent_configs: {
+        Row: {
+          agent_id: string
+          booking_enabled: boolean
+          created_at: string
+          created_by: string | null
+          disclosure_text: string
+          enabled_tools: string[]
+          fallback_language: string
+          greeting: string
+          id: string
+          languages: string[]
+          max_call_seconds: number
+          outbound_enabled: boolean
+          prompt_policy: NonNullable<Json>
+          property_id: string
+          recording_enabled: boolean
+          version: number
+          voice: string
+        }
+        ComputedFields: never
+        Insert: {
+          agent_id: string
+          booking_enabled?: boolean
+          created_at?: string
+          created_by?: string | null
+          disclosure_text?: string
+          enabled_tools?: string[]
+          fallback_language?: string
+          greeting?: string
+          id?: string
+          languages?: string[]
+          max_call_seconds?: number
+          outbound_enabled?: boolean
+          prompt_policy?: NonNullable<Json>
+          property_id: string
+          recording_enabled?: boolean
+          version: number
+          voice?: string
+        }
+        Update: {
+          agent_id?: string
+          booking_enabled?: boolean
+          created_at?: string
+          created_by?: string | null
+          disclosure_text?: string
+          enabled_tools?: string[]
+          fallback_language?: string
+          greeting?: string
+          id?: string
+          languages?: string[]
+          max_call_seconds?: number
+          outbound_enabled?: boolean
+          prompt_policy?: NonNullable<Json>
+          property_id?: string
+          recording_enabled?: boolean
+          version?: number
+          voice?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_agent_configs_agent_id_property_id_fkey"
+            columns: ["agent_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_agents"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_agent_configs_created_by_fkey"
+            columns: ["created_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "voice_agent_configs_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      voice_agents: {
+        Row: {
+          active_config_id: string | null
+          created_at: string
+          enabled: boolean
+          id: string
+          name: string
+          persona: string
+          property_id: string
+          provider_key: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          active_config_id?: string | null
+          created_at?: string
+          enabled?: boolean
+          id?: string
+          name: string
+          persona?: string
+          property_id: string
+          provider_key?: string
+          updated_at?: string
+        }
+        Update: {
+          active_config_id?: string | null
+          created_at?: string
+          enabled?: boolean
+          id?: string
+          name?: string
+          persona?: string
+          property_id?: string
+          provider_key?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_agents_active_config_fk"
+            columns: ["active_config_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_agent_configs"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_agents_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: true
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      voice_call_artifacts: {
+        Row: {
+          call_id: string
+          consent_state: string
+          created_at: string
+          disclosure_state: string
+          expires_at: string | null
+          id: string
+          property_id: string
+          recording_path: string | null
+          transcript: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          call_id: string
+          consent_state?: string
+          created_at?: string
+          disclosure_state?: string
+          expires_at?: string | null
+          id?: string
+          property_id: string
+          recording_path?: string | null
+          transcript?: string | null
+          updated_at?: string
+        }
+        Update: {
+          call_id?: string
+          consent_state?: string
+          created_at?: string
+          disclosure_state?: string
+          expires_at?: string | null
+          id?: string
+          property_id?: string
+          recording_path?: string | null
+          transcript?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_call_artifacts_call_id_property_id_fkey"
+            columns: ["call_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_calls"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_call_artifacts_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      voice_call_private: {
+        Row: {
+          call_id: string
+          callee_e164: string | null
+          caller_e164: string | null
+          created_at: string
+          id: string
+          property_id: string
+          provider_metadata: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          call_id: string
+          callee_e164?: string | null
+          caller_e164?: string | null
+          created_at?: string
+          id?: string
+          property_id: string
+          provider_metadata?: NonNullable<Json>
+        }
+        Update: {
+          call_id?: string
+          callee_e164?: string | null
+          caller_e164?: string | null
+          created_at?: string
+          id?: string
+          property_id?: string
+          provider_metadata?: NonNullable<Json>
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_call_private_call_id_property_id_fkey"
+            columns: ["call_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_calls"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_call_private_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      voice_calls: {
+        Row: {
+          agent_id: string
+          answered_at: string | null
+          caller_masked: string | null
+          config_id: string
+          created_at: string
+          detected_language: string | null
+          direction: string
+          duration_seconds: number | null
+          ended_at: string | null
+          error_code: string | null
+          id: string
+          number_id: string
+          property_id: string
+          provider_call_id: string
+          provider_key: string
+          resolution: string | null
+          started_at: string
+          status: string
+          summary: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          agent_id: string
+          answered_at?: string | null
+          caller_masked?: string | null
+          config_id: string
+          created_at?: string
+          detected_language?: string | null
+          direction: string
+          duration_seconds?: number | null
+          ended_at?: string | null
+          error_code?: string | null
+          id?: string
+          number_id: string
+          property_id: string
+          provider_call_id: string
+          provider_key: string
+          resolution?: string | null
+          started_at?: string
+          status: string
+          summary?: string | null
+          updated_at?: string
+        }
+        Update: {
+          agent_id?: string
+          answered_at?: string | null
+          caller_masked?: string | null
+          config_id?: string
+          created_at?: string
+          detected_language?: string | null
+          direction?: string
+          duration_seconds?: number | null
+          ended_at?: string | null
+          error_code?: string | null
+          id?: string
+          number_id?: string
+          property_id?: string
+          provider_call_id?: string
+          provider_key?: string
+          resolution?: string | null
+          started_at?: string
+          status?: string
+          summary?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_calls_agent_id_property_id_fkey"
+            columns: ["agent_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_agents"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_calls_config_id_property_id_fkey"
+            columns: ["config_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_agent_configs"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_calls_number_id_property_id_fkey"
+            columns: ["number_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_phone_numbers"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_calls_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      voice_knowledge_sources: {
+        Row: {
+          content: string
+          content_hash: string | null
+          created_at: string
+          id: string
+          language: string
+          property_id: string
+          source_ref: string | null
+          source_type: string
+          status: string
+          title: string
+          updated_at: string
+          verified_at: string | null
+          verified_by: string | null
+          version: number
+        }
+        ComputedFields: never
+        Insert: {
+          content?: string
+          content_hash?: string | null
+          created_at?: string
+          id?: string
+          language?: string
+          property_id: string
+          source_ref?: string | null
+          source_type: string
+          status?: string
+          title: string
+          updated_at?: string
+          verified_at?: string | null
+          verified_by?: string | null
+          version?: number
+        }
+        Update: {
+          content?: string
+          content_hash?: string | null
+          created_at?: string
+          id?: string
+          language?: string
+          property_id?: string
+          source_ref?: string | null
+          source_type?: string
+          status?: string
+          title?: string
+          updated_at?: string
+          verified_at?: string | null
+          verified_by?: string | null
+          version?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_knowledge_sources_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "voice_knowledge_sources_verified_by_fkey"
+            columns: ["verified_by"]
+            isOneToOne: false
+            referencedRelation: "profiles"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      voice_phone_numbers: {
+        Row: {
+          active: boolean
+          agent_id: string
+          created_at: string
+          did_e164: string
+          id: string
+          property_id: string
+          provider_key: string
+          provider_number_ref: string | null
+          routing_metadata: NonNullable<Json>
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          agent_id: string
+          created_at?: string
+          did_e164: string
+          id?: string
+          property_id: string
+          provider_key: string
+          provider_number_ref?: string | null
+          routing_metadata?: NonNullable<Json>
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          agent_id?: string
+          created_at?: string
+          did_e164?: string
+          id?: string
+          property_id?: string
+          provider_key?: string
+          provider_number_ref?: string | null
+          routing_metadata?: NonNullable<Json>
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_phone_numbers_agent_id_property_id_fkey"
+            columns: ["agent_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_agents"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_phone_numbers_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      voice_transfer_contacts: {
+        Row: {
+          active: boolean
+          business_hours: NonNullable<Json>
+          created_at: string
+          destination_e164: string
+          id: string
+          is_fallback: boolean
+          label: string
+          priority: number
+          property_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          active?: boolean
+          business_hours?: NonNullable<Json>
+          created_at?: string
+          destination_e164: string
+          id?: string
+          is_fallback?: boolean
+          label: string
+          priority?: number
+          property_id: string
+          updated_at?: string
+        }
+        Update: {
+          active?: boolean
+          business_hours?: NonNullable<Json>
+          created_at?: string
+          destination_e164?: string
+          id?: string
+          is_fallback?: boolean
+          label?: string
+          priority?: number
+          property_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_transfer_contacts_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      voice_transfer_logs: {
+        Row: {
+          call_id: string
+          contact_id: string | null
+          created_at: string
+          ended_at: string | null
+          failure_reason: string | null
+          id: string
+          property_id: string
+          started_at: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          call_id: string
+          contact_id?: string | null
+          created_at?: string
+          ended_at?: string | null
+          failure_reason?: string | null
+          id?: string
+          property_id: string
+          started_at?: string
+          status: string
+        }
+        Update: {
+          call_id?: string
+          contact_id?: string | null
+          created_at?: string
+          ended_at?: string | null
+          failure_reason?: string | null
+          id?: string
+          property_id?: string
+          started_at?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_transfer_logs_call_id_property_id_fkey"
+            columns: ["call_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_calls"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_transfer_logs_contact_id_property_id_fkey"
+            columns: ["contact_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_transfer_contacts"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_transfer_logs_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      voice_usage: {
+        Row: {
+          call_id: string
+          created_at: string
+          currency: string
+          id: string
+          meter_type: string
+          property_id: string
+          provider_key: string
+          quantity: number
+          rate_card_version: string
+          total_cost: number | null
+          unit: string
+          unit_cost: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          call_id: string
+          created_at?: string
+          currency?: string
+          id?: string
+          meter_type: string
+          property_id: string
+          provider_key: string
+          quantity?: number
+          rate_card_version?: string
+          total_cost?: number | null
+          unit: string
+          unit_cost?: number | null
+        }
+        Update: {
+          call_id?: string
+          created_at?: string
+          currency?: string
+          id?: string
+          meter_type?: string
+          property_id?: string
+          provider_key?: string
+          quantity?: number
+          rate_card_version?: string
+          total_cost?: number | null
+          unit?: string
+          unit_cost?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_usage_call_id_property_id_fkey"
+            columns: ["call_id", "property_id"]
+            isOneToOne: false
+            referencedRelation: "voice_calls"
+            referencedColumns: ["id", "property_id"]
+          },
+          {
+            foreignKeyName: "voice_usage_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      voice_webhook_events: {
+        Row: {
+          created_at: string
+          event_type: string
+          id: string
+          payload: NonNullable<Json>
+          processed_at: string | null
+          processing_error: string | null
+          property_id: string | null
+          provider_event_id: string
+          provider_key: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          event_type: string
+          id?: string
+          payload?: NonNullable<Json>
+          processed_at?: string | null
+          processing_error?: string | null
+          property_id?: string | null
+          provider_event_id: string
+          provider_key: string
+        }
+        Update: {
+          created_at?: string
+          event_type?: string
+          id?: string
+          payload?: NonNullable<Json>
+          processed_at?: string | null
+          processing_error?: string | null
+          property_id?: string | null
+          provider_event_id?: string
+          provider_key?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "voice_webhook_events_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never

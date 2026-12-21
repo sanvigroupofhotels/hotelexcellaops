@@ -91,6 +91,7 @@ import { Route as AuthenticatedOperationsInventoryRouteImport } from './routes/_
 import { Route as AuthenticatedOperationsLinenTypesRouteImport } from './routes/_authenticated/operations.linen-types'
 import { Route as AuthenticatedOperationsServiceDeskRouteImport } from './routes/_authenticated/operations.service-desk'
 import { Route as AuthenticatedOperationsVendorsRouteImport } from './routes/_authenticated/operations.vendors'
+import { Route as AuthenticatedOperationsVoiceAiRouteImport } from './routes/_authenticated/operations.voice-ai'
 import { Route as AuthenticatedQuoteIdRouteImport } from './routes/_authenticated/quote.$id'
 import { Route as AuthenticatedReportingActivityRouteImport } from './routes/_authenticated/reporting.activity'
 import { Route as AuthenticatedReportingAnalyticsRouteImport } from './routes/_authenticated/reporting.analytics'
@@ -584,6 +585,12 @@ const AuthenticatedOperationsVendorsRoute =
     path: '/vendors',
     getParentRoute: () => AuthenticatedOperationsRoute,
   } as any)
+const AuthenticatedOperationsVoiceAiRoute =
+  AuthenticatedOperationsVoiceAiRouteImport.update({
+    id: '/voice-ai',
+    path: '/voice-ai',
+    getParentRoute: () => AuthenticatedOperationsRoute,
+  } as any)
 const AuthenticatedQuoteIdRoute = AuthenticatedQuoteIdRouteImport.update({
   id: '/quote/$id',
   path: '/quote/$id',
@@ -964,6 +971,7 @@ export interface FileRoutesByFullPath {
   '/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
   '/operations/service-desk': typeof AuthenticatedOperationsServiceDeskRoute
   '/operations/vendors': typeof AuthenticatedOperationsVendorsRoute
+  '/operations/voice-ai': typeof AuthenticatedOperationsVoiceAiRoute
   '/quote/$id': typeof AuthenticatedQuoteIdRoute
   '/reporting/activity': typeof AuthenticatedReportingActivityRoute
   '/reporting/analytics': typeof AuthenticatedReportingAnalyticsRoute
@@ -1093,6 +1101,7 @@ export interface FileRoutesByTo {
   '/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
   '/operations/service-desk': typeof AuthenticatedOperationsServiceDeskRoute
   '/operations/vendors': typeof AuthenticatedOperationsVendorsRoute
+  '/operations/voice-ai': typeof AuthenticatedOperationsVoiceAiRoute
   '/quote/$id': typeof AuthenticatedQuoteIdRoute
   '/reporting/activity': typeof AuthenticatedReportingActivityRoute
   '/reporting/analytics': typeof AuthenticatedReportingAnalyticsRoute
@@ -1229,6 +1238,7 @@ export interface FileRoutesById {
   '/_authenticated/operations/linen-types': typeof AuthenticatedOperationsLinenTypesRoute
   '/_authenticated/operations/service-desk': typeof AuthenticatedOperationsServiceDeskRoute
   '/_authenticated/operations/vendors': typeof AuthenticatedOperationsVendorsRoute
+  '/_authenticated/operations/voice-ai': typeof AuthenticatedOperationsVoiceAiRoute
   '/_authenticated/quote/$id': typeof AuthenticatedQuoteIdRoute
   '/_authenticated/reporting/activity': typeof AuthenticatedReportingActivityRoute
   '/_authenticated/reporting/analytics': typeof AuthenticatedReportingAnalyticsRoute
@@ -1365,6 +1375,7 @@ export interface FileRouteTypes {
     | '/operations/linen-types'
     | '/operations/service-desk'
     | '/operations/vendors'
+    | '/operations/voice-ai'
     | '/quote/$id'
     | '/reporting/activity'
     | '/reporting/analytics'
@@ -1494,6 +1505,7 @@ export interface FileRouteTypes {
     | '/operations/linen-types'
     | '/operations/service-desk'
     | '/operations/vendors'
+    | '/operations/voice-ai'
     | '/quote/$id'
     | '/reporting/activity'
     | '/reporting/analytics'
@@ -1629,6 +1641,7 @@ export interface FileRouteTypes {
     | '/_authenticated/operations/linen-types'
     | '/_authenticated/operations/service-desk'
     | '/_authenticated/operations/vendors'
+    | '/_authenticated/operations/voice-ai'
     | '/_authenticated/quote/$id'
     | '/_authenticated/reporting/activity'
     | '/_authenticated/reporting/analytics'
@@ -2292,6 +2305,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedOperationsVendorsRouteImport
       parentRoute: typeof AuthenticatedOperationsRoute
     }
+    '/_authenticated/operations/voice-ai': {
+      id: '/_authenticated/operations/voice-ai'
+      path: '/voice-ai'
+      fullPath: '/operations/voice-ai'
+      preLoaderRoute: typeof AuthenticatedOperationsVoiceAiRouteImport
+      parentRoute: typeof AuthenticatedOperationsRoute
+    }
     '/_authenticated/quote/$id': {
       id: '/_authenticated/quote/$id'
       path: '/quote/$id'
@@ -2698,6 +2718,7 @@ interface AuthenticatedOperationsRouteChildren {
   AuthenticatedOperationsLinenTypesRoute: typeof AuthenticatedOperationsLinenTypesRoute
   AuthenticatedOperationsServiceDeskRoute: typeof AuthenticatedOperationsServiceDeskRoute
   AuthenticatedOperationsVendorsRoute: typeof AuthenticatedOperationsVendorsRoute
+  AuthenticatedOperationsVoiceAiRoute: typeof AuthenticatedOperationsVoiceAiRoute
   AuthenticatedOperationsIndexRoute: typeof AuthenticatedOperationsIndexRoute
 }
 
@@ -2718,6 +2739,7 @@ const AuthenticatedOperationsRouteChildren: AuthenticatedOperationsRouteChildren
     AuthenticatedOperationsServiceDeskRoute:
       AuthenticatedOperationsServiceDeskRoute,
     AuthenticatedOperationsVendorsRoute: AuthenticatedOperationsVendorsRoute,
+    AuthenticatedOperationsVoiceAiRoute: AuthenticatedOperationsVoiceAiRoute,
     AuthenticatedOperationsIndexRoute: AuthenticatedOperationsIndexRoute,
   }
 
