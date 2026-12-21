@@ -271,12 +271,7 @@ const NOT_FOUND_BOOKING_MESSAGE =
 const RATE_LIMITED_BOOKING_MESSAGE =
   "Too many failed verification attempts for this call session. Please transfer to reception.";
 const MAX_FAILED_BOOKING_VERIFICATIONS = 5;
-const failedVerificationAttempts = new Map<string, number>();
-
-export function resetVoiceBookingVerificationRateLimit(callSessionId?: string) {
-  if (callSessionId) failedVerificationAttempts.delete(callSessionId);
-  else failedVerificationAttempts.clear();
-}
+const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 
 function normalizeDigits(value: string | null | undefined): string {
   return String(value ?? "").replace(/\D/g, "");
@@ -308,8 +303,16 @@ export async function voiceToolSearchGuestBooking(
   const session = await loadVerifiedCallSession(callSessionId, client);
   const propertyId = session.property_id;
 
-  const priorFailures = failedVerificationAttempts.get(session.id) ?? 0;
-  if (priorFailures >= MAX_FAILED_BOOKING_VERIFICATIONS) {
+  const windowStart = new Date(Date.now() - RATE_LIMIT_WINDOW_MS).toISOString();
+  const { data: priorFailureRows, error: rateCheckErr } = await client
+    .from("voice_actions")
+    .select("id")
+    .eq("call_id", session.id)
+    .eq("action_type", "booking_verification_failed")
+    .gte("created_at", windowStart);
+  if (rateCheckErr) throw rateCheckErr;
+
+  if ((priorFailureRows ?? []).length >= MAX_FAILED_BOOKING_VERIFICATIONS) {
     return {
       verified: false as const,
       rateLimited: true as const,
@@ -377,14 +380,19 @@ export async function voiceToolSearchGuestBooking(
   }
 
   if (!matched) {
-    failedVerificationAttempts.set(session.id, priorFailures + 1);
+    await client.from("voice_actions").insert({
+      call_id: session.id,
+      property_id: propertyId,
+      action_type: "booking_verification_failed",
+      status: "failed",
+      error_code: "verification_failed",
+      idempotency_key: `bk_fail_${session.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    });
     return {
       verified: false as const,
       message: NOT_FOUND_BOOKING_MESSAGE,
     };
   }
-
-  failedVerificationAttempts.delete(session.id);
 
   let balanceDue: number | null = null;
   let balanceUnavailable = false;

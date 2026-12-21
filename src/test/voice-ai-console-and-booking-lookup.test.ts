@@ -1,8 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  resetVoiceBookingVerificationRateLimit,
-  voiceToolSearchGuestBooking,
-} from "@/lib/voice-ai-tools";
+import { voiceToolSearchGuestBooking } from "@/lib/voice-ai-tools";
 
 function createMockDb(seed?: Partial<Record<string, any[]>>) {
   const tables: Record<string, any[]> = {
@@ -183,6 +180,10 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
         filters.push((r) => r[col] === val);
         return builder;
       },
+      gte: (col: string, val: any) => {
+        filters.push((r) => String(r[col] ?? "") >= String(val));
+        return builder;
+      },
       is: (col: string, val: any) => {
         filters.push((r) => r[col] === val);
         return builder;
@@ -221,10 +222,6 @@ function createMockDb(seed?: Partial<Record<string, any[]>>) {
 }
 
 describe("voiceToolSearchGuestBooking", () => {
-  beforeEach(() => {
-    resetVoiceBookingVerificationRateLimit();
-  });
-
   it("returns minimal disclosure for a verified bookingRef + full phone in the call session property", async () => {
     const db = createMockDb();
     const res = await voiceToolSearchGuestBooking(

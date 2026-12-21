@@ -1,7 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { handleVoiceInboundWebhook } from "@/lib/voice-inbound-server";
 import {
-  resetVoiceBookingVerificationRateLimit,
   voiceToolGetPropertyInfo,
   voiceToolGetTransferTarget,
   voiceToolSearchGuestBooking,
@@ -32,6 +31,7 @@ function createSecurityMockDb(seed?: Partial<Record<string, any[]>>) {
       { id: "tc-hex", property_id: "hotel-excella", label: "Excella Front Desk", destination_e164: "+919985908131", priority: 1, active: true, is_fallback: false },
     ],
     voice_transfer_logs: [],
+    voice_actions: [],
     voice_webhook_events: [],
     voice_calls: [
       {
@@ -159,7 +159,11 @@ function createSecurityMockDb(seed?: Partial<Record<string, any[]>>) {
           }
         }
         const inserted = items.map((item) => {
-          const row = { id: item.id ?? `${tableName}-${seq++}`, ...item };
+          const row = {
+            id: item.id ?? `${tableName}-${seq++}`,
+            created_at: item.created_at ?? new Date().toISOString(),
+            ...item,
+          };
           rows.push(row);
           return row;
         });
@@ -192,6 +196,10 @@ function createSecurityMockDb(seed?: Partial<Record<string, any[]>>) {
         filters.push((r) => r?.[col] === val);
         return api;
       },
+      gte: (col: string, val: any) => {
+        filters.push((r) => String(r?.[col] ?? "") >= String(val));
+        return api;
+      },
       is: (col: string, val: any) => {
         filters.push((r) => r?.[col] === val);
         return api;
@@ -208,14 +216,17 @@ function createSecurityMockDb(seed?: Partial<Record<string, any[]>>) {
       order: () => api,
       limit: () => api,
       maybeSingle: async () => {
+        await new Promise((r) => setTimeout(r, 2));
         const res = execute();
         return { data: Array.isArray(res.data) ? (res.data[0] ?? null) : res.data, error: res.error };
       },
       single: async () => {
+        await new Promise((r) => setTimeout(r, 2));
         const res = execute();
         return { data: Array.isArray(res.data) ? (res.data[0] ?? null) : res.data, error: res.error };
       },
-      then: (resolve: any, reject: any) => Promise.resolve(execute()).then(resolve, reject),
+      then: (resolve: any, reject: any) =>
+        new Promise((r) => setTimeout(r, 2)).then(() => execute()).then(resolve, reject),
     };
     return api;
   }
@@ -227,10 +238,6 @@ function createSecurityMockDb(seed?: Partial<Record<string, any[]>>) {
 }
 
 describe("HEOS Voice AI Phase 1.6 Security & Financial Hardening", () => {
-  beforeEach(() => {
-    resetVoiceBookingVerificationRateLimit();
-  });
-
   it("1. loadVerifiedCallSession rejects completed, ended, missing-agent, and mismatched-config sessions", async () => {
     const db = createSecurityMockDb();
 
@@ -409,18 +416,34 @@ describe("HEOS Voice AI Phase 1.6 Security & Financial Hardening", () => {
     ).toBe(false);
   });
 
-  it("8. voiceToolSearchGuestBooking rate-limits repeated failed verification attempts per call session", async () => {
-    const db = createSecurityMockDb();
+  it("8. voiceToolSearchGuestBooking persists failed attempts in voice_actions across concurrent calls and expires old failures", async () => {
+    const expiredAt = new Date(Date.now() - 20 * 60 * 1000).toISOString();
+    const db = createSecurityMockDb({
+      voice_actions: [
+        {
+          id: "old-fail-1",
+          call_id: "call-active",
+          property_id: "hotel-excella",
+          action_type: "booking_verification_failed",
+          status: "failed",
+          created_at: expiredAt,
+        },
+      ],
+    });
 
-    for (let i = 0; i < 5; i++) {
-      const fail = await voiceToolSearchGuestBooking(
-        "call-active",
-        { bookingRef: "HEXB-5555AA", guestPhone: "9000000000" },
-        db,
-      );
-      expect(fail.verified).toBe(false);
-      expect((fail as any).rateLimited).toBeUndefined();
-    }
+    const concurrentFailures = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        voiceToolSearchGuestBooking(
+          "call-active",
+          { bookingRef: "HEXB-5555AA", guestPhone: "9000000000" },
+          db,
+        ),
+      ),
+    );
+    expect(concurrentFailures.every((r) => r.verified === false)).toBe(true);
+    expect(
+      db.tables.voice_actions.filter((a) => a.action_type === "booking_verification_failed"),
+    ).toHaveLength(6); // 1 expired + 5 active
 
     const blocked = await voiceToolSearchGuestBooking(
       "call-active",
