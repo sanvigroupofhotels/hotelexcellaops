@@ -290,11 +290,12 @@ function NewBooking() {
     queryFn: () => getQuote(fromQuoteId!),
     enabled: !!fromQuoteId,
   });
-  const { data: qItems = [] } = useQuery({
+  const { data: qItems = [], isLoading: qItemsLoading } = useQuery({
     queryKey: ["quote-items", fromQuoteId],
     queryFn: () => listQuoteItems(fromQuoteId!),
     enabled: !!fromQuoteId,
   });
+  const quoteLoadingPending = Boolean(fromQuoteId) && qItemsLoading;
   useEffect(() => {
     if (!quote) return;
     setLinkedCustomerId((id) => id || quote.customer_id || null);
@@ -751,10 +752,10 @@ function NewBooking() {
                 return;
               }
               save.mutate({});
-            }} disabled={save.isPending || !stay.guest_name.trim() || !stay.phone.trim() || isZeroRestricted}
+            }} disabled={save.isPending || quoteLoadingPending || !stay.guest_name.trim() || !stay.phone.trim() || isZeroRestricted}
               className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-3 text-sm font-medium text-charcoal hover:shadow-[0_0_24px_oklch(0.82_0.13_82/0.35)] disabled:opacity-60">
-              {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-              <BedDouble className="h-4 w-4" /> Create Booking
+              {(save.isPending || quoteLoadingPending) && <Loader2 className="h-4 w-4 animate-spin" />}
+              <BedDouble className="h-4 w-4" /> {quoteLoadingPending ? "Loading quote items…" : "Create Booking"}
             </button>
             <p className="text-[10px] text-muted-foreground text-center">Customer is automatically created/linked from phone or email.</p>
           </div>
@@ -775,10 +776,10 @@ function NewBooking() {
                 return;
               }
               save.mutate({});
-            }} disabled={save.isPending || !stay.guest_name.trim() || !stay.phone.trim() || isZeroRestricted}
+            }} disabled={save.isPending || quoteLoadingPending || !stay.guest_name.trim() || !stay.phone.trim() || isZeroRestricted}
               className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal disabled:opacity-60">
-              {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-              Create Booking
+              {(save.isPending || quoteLoadingPending) && <Loader2 className="h-4 w-4 animate-spin" />}
+              {quoteLoadingPending ? "Loading quote items…" : "Create Booking"}
             </button>
           }
         />

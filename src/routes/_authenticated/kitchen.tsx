@@ -230,7 +230,7 @@ function KitchenQueuePage() {
   const effectiveKitchenId =
     isKitchen && assignedKitchenId ? assignedKitchenId : selectedKitchenId || undefined;
 
-  const kitchenReady = !roleLoading && (!isKitchen || (!kitchenIdLoading && Boolean(assignedKitchenId)));
+  const kitchenReady = !roleLoading && (!isKitchen || !kitchenIdLoading);
   const kitchensQ = useQuery({
     queryKey: ["kitchens", propertyId, isKitchen ? "vendor" : "staff"],
     queryFn: () => listKitchens(propertyId, { vendorSafe: isKitchen }),

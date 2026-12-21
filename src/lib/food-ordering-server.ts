@@ -189,16 +189,30 @@ export function extractMeaningfulNameTokens(name: string | null | undefined): st
     .filter((t) => t.length >= 3 && !HONORIFIC_TOKENS.has(t));
 }
 
+const COMMON_SURNAME_TOKENS = new Set([
+  "kumar", "kumari", "sharma", "singh", "verma", "gupta", "patel", "reddy",
+  "nair", "rao", "joshi", "mehta", "jain", "khan", "ali", "das", "devi", "roy",
+]);
+
 export function findOverlappingNameToken(
   guestNameA: string | null | undefined,
   guestNameB: string | null | undefined,
 ): string | null {
-  const tokensA = new Set(extractMeaningfulNameTokens(guestNameA));
-  if (tokensA.size === 0) return null;
-  for (const token of extractMeaningfulNameTokens(guestNameB)) {
-    if (tokensA.has(token)) return token;
+  const listA = extractMeaningfulNameTokens(guestNameA);
+  const listB = extractMeaningfulNameTokens(guestNameB);
+  if (listA.length === 0 || listB.length === 0) return null;
+  const setA = new Set(listA);
+  const overlapping = listB.filter((t) => setA.has(t));
+  if (overlapping.length === 0) return null;
+  // Require stronger evidence when both names have multiple tokens so two guests
+  // sharing only a common surname (e.g. "Rahul Kumar" vs "Amit Kumar") never match.
+  if (listA.length >= 2 && listB.length >= 2 && overlapping.length === 1) {
+    const only = overlapping[0];
+    if (COMMON_SURNAME_TOKENS.has(only) || (only !== listA[0] && only !== listB[0])) {
+      return null;
+    }
   }
-  return null;
+  return overlapping[0];
 }
 
 const NON_MATCHABLE_BOOKING_STATUSES = new Set([
@@ -1032,7 +1046,11 @@ export async function autoPostCheckedInOrderToFolioServer(
     .eq("id", order.id)
     .select()
     .single();
-  if (updErr) throw new Error(updErr.message);
+  if (updErr) {
+    // Compensate on failure so we never leave an orphaned booking_charges row
+    await db.from("booking_charges").delete().eq("id", insertedCharge.id);
+    throw new Error(updErr.message);
+  }
 
   try {
     const isPreCheckinMobileMatch =

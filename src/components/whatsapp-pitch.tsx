@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { MessageCircle, Copy, Send } from "lucide-react";
+import { Copy, Send } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
@@ -8,11 +8,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { useProperty } from "@/context/property-context";
 import { buildPitch, waLink } from "@/lib/whatsapp-pitch";
+import { WHATSAPP_PITCH_EVENT_NAME, WhatsAppPitchButton, openWhatsAppPitch } from "@/components/whatsapp-pitch-button";
 
-const EVT = "heos:open-pitch";
-export function openWhatsAppPitch() {
-  window.dispatchEvent(new CustomEvent(EVT));
-}
+export { openWhatsAppPitch, WhatsAppPitchButton };
 
 /** Mounted once (in the signed-in layout). Opens from anywhere via openWhatsAppPitch(). */
 export function WhatsAppPitchDialog() {
@@ -24,8 +22,8 @@ export function WhatsAppPitchDialog() {
 
   useEffect(() => {
     const h = () => setOpen(true);
-    window.addEventListener(EVT, h);
-    return () => window.removeEventListener(EVT, h);
+    window.addEventListener(WHATSAPP_PITCH_EVENT_NAME, h);
+    return () => window.removeEventListener(WHATSAPP_PITCH_EVENT_NAME, h);
   }, []);
   useEffect(() => {
     if (open) {
@@ -71,18 +69,5 @@ export function WhatsAppPitchDialog() {
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-export function WhatsAppPitchButton({ className = "" }: { className?: string }) {
-  return (
-    <button
-      onClick={openWhatsAppPitch}
-      aria-label="Share welcome pitch on WhatsApp"
-      title="Share welcome pitch"
-      className={`p-2 rounded-md text-muted-foreground hover:text-primary ${className}`}
-    >
-      <MessageCircle className="h-5 w-5" />
-    </button>
   );
 }

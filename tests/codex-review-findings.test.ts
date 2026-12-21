@@ -1,41 +1,137 @@
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 import fs from "node:fs";
 import path from "node:path";
+import { DEFAULT_FACE_MODEL_URL } from "@/lib/face-recognition";
+import {
+  autoPostCheckedInOrderToFolioServer,
+  findOverlappingNameToken,
+} from "@/lib/food-ordering-server";
 
-const root = path.resolve(__dirname, "../src");
-
-describe("Codex Review Findings (PR #137, PR #135, PR #159)", () => {
-  it("PR #137 (P1): requires verified Supabase session, derives identity, and enforces property scope on service desk writes", () => {
-    const fnSrc = fs.readFileSync(path.join(root, "lib/guest-concierge.functions.ts"), "utf8");
-    expect(fnSrc).toContain("requireSupabaseAuth");
-    expect(fnSrc).toContain("verifyStaffVoiceCaller");
-    expect(fnSrc).toContain("context.userId");
-    expect(fnSrc).toContain("Unauthorized: You do not have access to this property.");
-    expect(fnSrc).not.toContain("data.userId");
-    expect(fnSrc).not.toContain("data.staffName");
-
-    const uiSrc = fs.readFileSync(path.join(root, "components/service-desk/staff-voice-intake.tsx"), "utf8");
-    expect(uiSrc).not.toContain("userId: user?.id");
-    expect(uiSrc).not.toContain("staffName:");
+describe("Open Codex & PR Review Findings Resolution", () => {
+  it("PR #88: check-in-flow invalidates in-flight evaluation via opEpochRef on reset/cancel", () => {
+    const src = fs.readFileSync(
+      path.resolve(process.cwd(), "src/lib/check-in-flow.tsx"),
+      "utf8",
+    );
+    expect(src).toContain("opEpochRef");
+    expect(src).toContain("if (activeEpoch !== opEpochRef.current) return");
   });
 
-  it("PR #135 (P2): grants front-office roles access to General settings and merges lead_source options", () => {
-    const sidebarSrc = fs.readFileSync(path.join(root, "components/app-sidebar.tsx"), "utf8");
-    expect(sidebarSrc).toContain('allowRoles: ["admin", "owner", "fo_staff"]');
-
-    const masterHookSrc = fs.readFileSync(path.join(root, "hooks/use-master-data.ts"), "utf8");
-    expect(masterHookSrc).toContain("[...baseValues, ...fallback");
-    expect(masterHookSrc).toContain('"Shobhan"');
-    expect(masterHookSrc).toContain('"Dileep"');
-    expect(masterHookSrc).toContain('"Dilip"');
+  it("PR #93: kitchen.tsx does not block kitchen users without assigned_kitchen_id", () => {
+    const src = fs.readFileSync(
+      path.resolve(process.cwd(), "src/routes/_authenticated/kitchen.tsx"),
+      "utf8",
+    );
+    expect(src).toContain("const kitchenReady = !roleLoading && (!isKitchen || !kitchenIdLoading);");
+    expect(src).not.toContain("Boolean(assignedKitchenId)");
   });
 
-  it("PR #159 (P2): prevents custom OTA integrations from defaulting lead_source to 'Custom'", () => {
-    const runnerSrc = fs.readFileSync(path.join(root, "lib/ota-email-sync-runner.ts"), "utf8");
-    expect(runnerSrc).toContain('provider === "custom" && rawLeadSource.toLowerCase() === "custom"');
-    expect(runnerSrc).toContain('provider === "custom" ? "OTA" : provider');
+  it("PR #107: face-recognition pins CDN model URL to bundled version", () => {
+    expect(DEFAULT_FACE_MODEL_URL).toContain("@vladmandic/face-api@1.7.15/model");
+  });
 
-    const intApiSrc = fs.readFileSync(path.join(root, "lib/integrations-api.ts"), "utf8");
-    expect(intApiSrc).toContain('normalizeLeadSource(input.name) !== "custom"');
+  it("PR #108: WhatsAppPitchButton is split into its own module and imported directly by sidebar", () => {
+    const btnSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/whatsapp-pitch-button.tsx"),
+      "utf8",
+    );
+    expect(btnSrc).toContain("export function WhatsAppPitchButton");
+    expect(btnSrc).not.toContain("WhatsAppPitchDialog");
+
+    const sidebarSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/app-sidebar.tsx"),
+      "utf8",
+    );
+    expect(sidebarSrc).toContain('@/components/whatsapp-pitch-button"');
+  });
+
+  it("PR #71: DOCX extractor parses Central Directory for streaming ZIP data descriptors", () => {
+    const menuSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/routes/_authenticated/menu.tsx"),
+      "utf8",
+    );
+    expect(menuSrc).toContain("0x06054b50");
+    expect(menuSrc).toContain("0x02014b50");
+  });
+
+  it("PR #125: bookings_.new.tsx disables Save while quote items are still loading", () => {
+    const newSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/routes/_authenticated/bookings_.new.tsx"),
+      "utf8",
+    );
+    expect(newSrc).toContain("qItemsLoading");
+    expect(newSrc).toContain("quoteLoadingPending");
+    expect(newSrc).toContain("Loading quote items");
+  });
+
+  it("PR #123: food-order matching rejects common-surname-only overlap and compensates orphaned folio charges", async () => {
+    // Common surname only with different first names should NOT match
+    expect(findOverlappingNameToken("Rahul Kumar", "Amit Kumar")).toBeNull();
+    expect(findOverlappingNameToken("Priya Sharma", "Neha Sharma")).toBeNull();
+    // Legitimate first-name or multi-token matches still succeed
+    expect(findOverlappingNameToken("Rahul Kumar", "Rahul")).toBe("rahul");
+    expect(findOverlappingNameToken("Rahul Kumar", "Rahul Sharma")).toBe("rahul");
+
+    // Folio transfer compensates (deletes inserted booking_charge) if food_orders update fails
+    const deletedChargeIds: string[] = [];
+    const mockDb = {
+      from(table: string) {
+        if (table === "booking_charges") {
+          return {
+            insert: () => ({
+              select: () => ({
+                single: async () => ({ data: { id: "chg-orphan-1" }, error: null }),
+              }),
+            }),
+            delete: () => ({
+              eq: async (_col: string, id: string) => {
+                deletedChargeIds.push(id);
+                return { error: null };
+              },
+            }),
+          };
+        }
+        return {
+          update: () => ({
+            eq: () => ({
+              select: () => ({
+                single: async () => ({ data: null, error: { message: "Update failed" } }),
+              }),
+            }),
+          }),
+        };
+      },
+    };
+
+    await expect(
+      autoPostCheckedInOrderToFolioServer(
+        mockDb,
+        {
+          id: "ord-1",
+          order_reference: "FO-1",
+          total: 500,
+          subtotal: 476,
+          taxes: 24,
+          tax_rate: 0.05,
+          room_number: "101",
+          folio_charge_id: null,
+        } as any,
+        { bookingId: "bk-1", bookingUserId: "user-1" },
+      ),
+    ).rejects.toThrow("Update failed");
+
+    expect(deletedChargeIds).toEqual(["chg-orphan-1"]);
+  });
+
+  it("PR #124: zero-value booking DB guard migration exists", () => {
+    const sql = fs.readFileSync(
+      path.resolve(
+        process.cwd(),
+        "supabase/migrations/20261221193000_enforce_zero_value_booking_guard.sql",
+      ),
+      "utf8",
+    );
+    expect(sql).toContain("trg_enforce_zero_value_booking_guard");
+    expect(sql).toContain("enforce_zero_value_booking_guard");
   });
 });

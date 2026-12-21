@@ -18,7 +18,7 @@ import { useUserRole, type AppRole } from "@/hooks/use-role";
 import { usePermissions } from "@/hooks/use-permissions";
 import { UserMenu } from "@/components/user-menu";
 import { NotificationBell as MobileNotificationBell } from "@/components/notification-bell";
-import { WhatsAppPitchButton } from "@/components/whatsapp-pitch";
+import { WhatsAppPitchButton } from "@/components/whatsapp-pitch-button";
 import { PropertySwitcher } from "@/components/property-switcher";
 import { usePropertyBranding } from "@/hooks/use-property-branding";
 

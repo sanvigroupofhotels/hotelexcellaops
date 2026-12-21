@@ -168,7 +168,7 @@ async function getFaceApi() {
   return import("@vladmandic/face-api");
 }
 
-export const DEFAULT_FACE_MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api/model";
+export const DEFAULT_FACE_MODEL_URL = "https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.15/model";
 
 export async function ensureFaceModelsLoaded(modelBaseUrl = DEFAULT_FACE_MODEL_URL): Promise<void> {
   if (_modelsLoaded) return;

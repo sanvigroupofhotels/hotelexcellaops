@@ -258,8 +258,63 @@ function MenuMasterPage() {
     try {
       const buf = new Uint8Array(await file.arrayBuffer());
       const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-      let offset = 0;
       const dec = new TextDecoder("utf-8");
+
+      const decodeXmlEntry = async (compression: number, dataStart: number, compSize: number): Promise<string> => {
+        const dataEnd = dataStart + compSize;
+        if (dataEnd > buf.length || compSize <= 0) return "";
+        const slice = buf.subarray(dataStart, dataEnd);
+        let xml = "";
+        if (compression === 0) {
+          xml = dec.decode(slice);
+        } else if (compression === 8) {
+          const ds = new DecompressionStream("deflate-raw");
+          const stream = new Blob([slice]).stream().pipeThrough(ds);
+          xml = await new Response(stream).text();
+        }
+        return xml
+          .replace(/<\/w:p>/g, "\n")
+          .replace(/<\/w:tr>/g, "\n")
+          .replace(/<\/w:tc>/g, " | ")
+          .replace(/<[^>]+>/g, "")
+          .replace(/&amp;/g, "&")
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/[ \t]+/g, " ")
+          .replace(/\n{3,}/g, "\n\n")
+          .trim();
+      };
+
+      // 1) Central Directory lookup (handles streaming ZIPs with bit-3 data descriptors where local compSize === 0)
+      for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65558); i--) {
+        if (view.getUint32(i, true) === 0x06054b50) {
+          const cdOffset = view.getUint32(i + 16, true);
+          const cdSize = view.getUint32(i + 12, true);
+          let cdPos = cdOffset;
+          const cdEnd = Math.min(buf.length, cdOffset + cdSize);
+          while (cdPos + 46 <= cdEnd && view.getUint32(cdPos, true) === 0x02014b50) {
+            const compression = view.getUint16(cdPos + 10, true);
+            const compSize = view.getUint32(cdPos + 20, true);
+            const nameLen = view.getUint16(cdPos + 28, true);
+            const extraLen = view.getUint16(cdPos + 30, true);
+            const commentLen = view.getUint16(cdPos + 32, true);
+            const localHeaderOffset = view.getUint32(cdPos + 42, true);
+            const name = dec.decode(buf.subarray(cdPos + 46, cdPos + 46 + nameLen));
+            if (name === "word/document.xml" && compSize > 0 && localHeaderOffset + 30 < buf.length) {
+              const lNameLen = view.getUint16(localHeaderOffset + 26, true);
+              const lExtraLen = view.getUint16(localHeaderOffset + 28, true);
+              const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
+              const text = await decodeXmlEntry(compression, dataStart, compSize);
+              if (text) return text;
+            }
+            cdPos += 46 + nameLen + extraLen + commentLen;
+          }
+          break;
+        }
+      }
+
+      // 2) Fallback: sequential local file header scan
+      let offset = 0;
       while (offset + 30 < buf.length) {
         if (view.getUint32(offset, true) !== 0x04034b50) break;
         const compression = view.getUint16(offset + 8, true);
@@ -269,30 +324,11 @@ function MenuMasterPage() {
         const nameStart = offset + 30;
         const name = dec.decode(buf.subarray(nameStart, nameStart + nameLen));
         const dataStart = nameStart + nameLen + extraLen;
-        const dataEnd = compSize > 0 ? dataStart + compSize : buf.length;
-        if (name === "word/document.xml" && compSize > 0) {
-          const slice = buf.subarray(dataStart, dataEnd);
-          let xml = "";
-          if (compression === 0) {
-            xml = dec.decode(slice);
-          } else if (compression === 8) {
-            const ds = new DecompressionStream("deflate-raw");
-            const stream = new Blob([slice]).stream().pipeThrough(ds);
-            xml = await new Response(stream).text();
-          }
-          return xml
-            .replace(/<\/w:p>/g, "\n")
-            .replace(/<\/w:tr>/g, "\n")
-            .replace(/<\/w:tc>/g, " | ")
-            .replace(/<[^>]+>/g, "")
-            .replace(/&amp;/g, "&")
-            .replace(/&lt;/g, "<")
-            .replace(/&gt;/g, ">")
-            .replace(/[ \t]+/g, " ")
-            .replace(/\n{3,}/g, "\n\n")
-            .trim();
+        if (compSize === 0) break;
+        if (name === "word/document.xml") {
+          return await decodeXmlEntry(compression, dataStart, compSize);
         }
-        offset = dataEnd;
+        offset = dataStart + compSize;
       }
     } catch {
       // Fallback to server-side ASCII extraction

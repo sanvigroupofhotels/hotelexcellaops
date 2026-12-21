@@ -110,10 +110,12 @@ export function useCheckInController(
   const [docsForced, setDocsForced] = useState(false);
   const docsForcedRef = useRef(false);
   const forceSingleRoomModeRef = useRef(false);
+  const opEpochRef = useRef(0);
   const [forceReason, setForceReason] = useState<string>(FORCE_REASONS[0]);
   const [forceReasonOther, setForceReasonOther] = useState<string>("");
 
   const reset = () => {
+    opEpochRef.current += 1;
     setBookingId(null);
     setItemId(null);
     setStep("idle");
@@ -134,7 +136,10 @@ export function useCheckInController(
     prevStatus: string | null,
     targetItemId?: string | null,
     allowDocsOverride = docsForcedRef.current,
+    expectedEpoch?: number,
   ) => {
+    const activeEpoch = expectedEpoch ?? opEpochRef.current;
+    if (activeEpoch !== opEpochRef.current) return;
     setStep("committing");
     const effectiveForced = allowDocsOverride || docsForcedRef.current;
     try {
@@ -216,20 +221,23 @@ export function useCheckInController(
   /** Refetch state and advance to the next unmet gate (or commit). */
   const evaluate = async (
     id: string,
-    opts2?: { skipDocs?: boolean; itemId?: string | null; allowDocsOverride?: boolean },
+    opts2?: { skipDocs?: boolean; itemId?: string | null; allowDocsOverride?: boolean; epoch?: number },
   ) => {
+    const activeEpoch = opts2?.epoch ?? opEpochRef.current;
     try {
       const targetItemId = opts2?.itemId ?? itemId ?? null;
       // Repair only this live booking's unlinked room holds under caller RLS.
       // Never ask for another physical room while its existing room is reserved.
       const { error: linkError } = await supabase.rpc("reconcile_checkin_room_links", { p_booking_id: id });
       if (linkError) throw linkError;
+      if (activeEpoch !== opEpochRef.current) return;
       const [b, items, docs, assignments] = await Promise.all([
         getBooking(id),
         listBookingItems(id),
         listGuestDocuments(id),
         listAssignments(id),
       ]);
+      if (activeEpoch !== opEpochRef.current) return;
       if (!b) throw new Error("Booking not found");
 
       setFromStatus(b.status ?? null);
