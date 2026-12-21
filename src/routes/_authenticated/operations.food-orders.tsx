@@ -42,6 +42,7 @@ import {
   buildVendorSettlementWhatsAppMessage,
   FOOD_SAC_CODE,
   getKotElapsedSla,
+  type KotStatus,
   type VendorSettlementSummary,
 } from "@/lib/food-ordering-core";
 import {
@@ -53,9 +54,11 @@ import {
   markKotGuestNotified,
   markKotSentToKitchen,
   toggleMenuItemStock,
+  updateKotStatus,
   type FoodOrderWithKots,
   type KitchenKotWithItems,
 } from "@/lib/food-ordering-api";
+import { getOpsSettings } from "@/lib/app-settings-api";
 import { cancelFoodOrderFn } from "@/lib/food-ordering.functions";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { cn } from "@/lib/utils";
@@ -184,6 +187,33 @@ function FoodOrdersOperationsPage() {
     onError: (e: any) => toast.error(e?.message || "Could not update stock"),
   });
 
+  const opsSettingsQ = useQuery({
+    queryKey: ["ops-settings", propertyId],
+    enabled: propertyId !== "all",
+    staleTime: 60_000,
+    queryFn: () => getOpsSettings(propertyId),
+  });
+  const kotDispatchEnabled = Boolean(opsSettingsQ.data?.enable_kot_dispatch);
+
+  const statusMut = useMutation({
+    mutationFn: ({ kotId, nextStatus }: { kotId: string; nextStatus: KotStatus }) =>
+      updateKotStatus(kotId, nextStatus),
+    onSuccess: (_data, vars) => {
+      qc.invalidateQueries({ queryKey: ["food-orders"] });
+      qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
+      const label =
+        vars.nextStatus === "preparing"
+          ? "Order marked Preparing"
+          : vars.nextStatus === "ready"
+            ? "Order marked Ready for Delivery"
+            : vars.nextStatus === "delivered"
+              ? "Order marked Delivered"
+              : "Order status updated";
+      toast.success(label);
+    },
+    onError: (e: any) => toast.error(e?.message || "Could not update order status"),
+  });
+
   useEffect(() => {
     const channel = supabase
       .channel(`ops-food-orders-${propertyId}`)
@@ -294,7 +324,9 @@ function FoodOrdersOperationsPage() {
           <div>
             <h2 className="font-display text-2xl text-foreground">Food Orders &amp; Settlements</h2>
             <p className="text-xs text-muted-foreground">
-              Multi-Kitchen Digital Dispatch, WhatsApp KOTs &amp; Vendor Payouts
+              {kotDispatchEnabled
+                ? "Multi-Kitchen Digital Dispatch, WhatsApp KOTs & Vendor Payouts"
+                : "Multi-Kitchen Digital Dispatch & Vendor Payouts"}
             </p>
           </div>
         </div>
@@ -521,7 +553,9 @@ function FoodOrdersOperationsPage() {
                                 <div className="flex items-center gap-1.5 font-medium">
                                   <ChefHat className="h-3.5 w-3.5 text-gold" />
                                   <span>{k.kitchen?.name || "Kitchen"}</span>
-                                  <span className="font-mono text-[10px] text-muted-foreground">({k.kot_reference})</span>
+                                  {kotDispatchEnabled && (
+                                    <span className="font-mono text-[10px] text-muted-foreground">({k.kot_reference})</span>
+                                  )}
                                 </div>
                                 <div className="flex items-center gap-1.5 shrink-0">
                                   {k.status !== "delivered" && k.status !== "cancelled" && (() => {
@@ -616,26 +650,62 @@ function FoodOrdersOperationsPage() {
                                                 "_blank",
                                                 "noopener,noreferrer",
                                               );
-                                              toast.success(`Opened WhatsApp KOT for ${kName}`);
+                                              toast.success(kotDispatchEnabled ? `Opened WhatsApp KOT for ${kName}` : `Opened WhatsApp order for ${kName}`);
                                             } else {
                                               await navigator.clipboard?.writeText(kotText).catch(() => {});
-                                              toast.success(`Copied KOT (${kName} has no WhatsApp number set)`);
+                                              toast.success(
+                                                kotDispatchEnabled
+                                                  ? `Copied KOT (${kName} has no WhatsApp number set)`
+                                                  : `Copied order (${kName} has no WhatsApp number set)`,
+                                              );
                                             }
                                           }}
                                           className="inline-flex items-center gap-1 rounded gold-gradient px-2.5 py-1 text-[10px] font-semibold text-charcoal"
                                         >
                                           <Send className="h-3 w-3" /> Send to {kName} (WhatsApp)
                                         </button>
-                                        <button
-                                          type="button"
-                                          onClick={async () => {
-                                            await navigator.clipboard?.writeText(kotText).catch(() => {});
-                                            toast.success(`Copied KOT ${k.kot_reference}`);
-                                          }}
-                                          className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50"
-                                        >
-                                          <Copy className="h-3 w-3" /> Copy KOT
-                                        </button>
+                                        {kotDispatchEnabled && (
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              await navigator.clipboard?.writeText(kotText).catch(() => {});
+                                              toast.success(`Copied KOT ${k.kot_reference}`);
+                                            }}
+                                            className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50"
+                                          >
+                                            <Copy className="h-3 w-3" /> Copy KOT
+                                          </button>
+                                        )}
+                                        {(k.status === "new" || k.status === "sent_to_kitchen") && (
+                                          <button
+                                            type="button"
+                                            disabled={statusMut.isPending}
+                                            onClick={() => statusMut.mutate({ kotId: k.id, nextStatus: "preparing" })}
+                                            className="inline-flex items-center gap-1 rounded border border-orange-500/40 bg-orange-500/10 px-2 py-1 text-[10px] font-medium text-orange-400 hover:bg-orange-500/20 disabled:opacity-60"
+                                          >
+                                            Start Preparing
+                                          </button>
+                                        )}
+                                        {k.status === "preparing" && (
+                                          <button
+                                            type="button"
+                                            disabled={statusMut.isPending}
+                                            onClick={() => statusMut.mutate({ kotId: k.id, nextStatus: "ready" })}
+                                            className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-400 hover:bg-emerald-500/20 disabled:opacity-60"
+                                          >
+                                            Mark Ready
+                                          </button>
+                                        )}
+                                        {k.status === "ready" && (
+                                          <button
+                                            type="button"
+                                            disabled={statusMut.isPending}
+                                            onClick={() => statusMut.mutate({ kotId: k.id, nextStatus: "delivered" })}
+                                            className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-60"
+                                          >
+                                            <CheckCircle2 className="h-3 w-3" /> Mark Delivered
+                                          </button>
+                                        )}
                                         <button
                                           type="button"
                                           onClick={() => {

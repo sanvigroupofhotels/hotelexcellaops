@@ -170,6 +170,26 @@ function OpsPage() {
             </Field>
           </div>
         </div>
+
+        <div className="border-t border-border pt-4 flex items-start justify-between gap-4">
+          <div className="space-y-0.5">
+            <h4 className="font-display text-base">Kitchen Order Tickets (KOT) Dispatch</h4>
+            <p className="text-xs text-muted-foreground">
+              Disabled by default. Enable only if your property uses KOT ticket numbers, KOT WhatsApp slips, or KOT receipts.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 cursor-pointer shrink-0 pt-1">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-gold rounded border-border"
+              checked={Boolean(draft.enable_kot_dispatch)}
+              onChange={(e) => setDraft({ ...draft, enable_kot_dispatch: e.target.checked })}
+            />
+            <span className="text-xs font-medium text-foreground">
+              {draft.enable_kot_dispatch ? "Enabled" : "Disabled"}
+            </span>
+          </label>
+        </div>
         <div className="flex justify-end pt-2">
           <button onClick={() => save.mutate()} disabled={save.isPending}
             className="inline-flex items-center gap-1.5 gold-gradient text-charcoal rounded-md px-5 py-2 text-xs font-medium disabled:opacity-60">
