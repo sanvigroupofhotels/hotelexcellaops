@@ -222,3 +222,114 @@ export async function voiceToolGetTransferTarget(
     instructions: `Transfer caller to ${matched.label} at ${matched.destination_e164}.`,
   };
 }
+
+export interface VoiceBookingSearchInput {
+  bookingRef?: string;
+  guestPhone?: string;
+  checkInDate?: string;
+}
+
+const NOT_FOUND_BOOKING_MESSAGE =
+  "No matching reservation found for this property with the provided verification details.";
+
+function normalizeDigits(value: string | null | undefined): string {
+  return String(value ?? "").replace(/\D/g, "");
+}
+
+function firstNameOnly(fullName: string | null | undefined): string {
+  const trimmed = String(fullName ?? "").trim();
+  if (!trimmed) return "Guest";
+  return trimmed.split(/\s+/)[0] || "Guest";
+}
+
+function computeVoiceBalanceDue(row: {
+  amount?: number | null;
+  advance_paid?: number | null;
+  status?: string | null;
+  deleted_at?: string | null;
+}): number {
+  if (row.deleted_at) return 0;
+  const st = String(row.status ?? "").toLowerCase();
+  if (st === "cancelled" || st === "no-show" || st === "no show") return 0;
+  return Math.max(0, Number(row.amount ?? 0) - Number(row.advance_paid ?? 0));
+}
+
+export async function voiceToolSearchGuestBooking(
+  callSessionId: string,
+  input: VoiceBookingSearchInput,
+  db?: any,
+) {
+  const client = await getAdminDb(db);
+  const session = await loadVerifiedCallSession(callSessionId, client);
+  const propertyId = session.property_id;
+
+  const bookingRef = (input.bookingRef ?? "").trim().toUpperCase();
+  const phoneDigits = normalizeDigits(input.guestPhone);
+  const checkInDate = (input.checkInDate ?? "").trim();
+
+  type BookingRow = {
+    booking_reference: string;
+    guest_name: string | null;
+    phone: string | null;
+    check_in: string;
+    check_out: string;
+    room_details: string | null;
+    status: string | null;
+    amount: number | null;
+    advance_paid: number | null;
+    deleted_at: string | null;
+  };
+
+  let matched: BookingRow | null = null;
+
+  if (bookingRef) {
+    const { data, error } = await client
+      .from("bookings")
+      .select(
+        "booking_reference,guest_name,phone,check_in,check_out,room_details,status,amount,advance_paid,deleted_at",
+      )
+      .eq("property_id", propertyId)
+      .is("deleted_at", null)
+      .ilike("booking_reference", bookingRef)
+      .maybeSingle();
+    if (error) throw error;
+    matched = (data as BookingRow | null) ?? null;
+  } else if (phoneDigits.length >= 4 && /^\d{4}-\d{2}-\d{2}$/.test(checkInDate)) {
+    const { data, error } = await client
+      .from("bookings")
+      .select(
+        "booking_reference,guest_name,phone,check_in,check_out,room_details,status,amount,advance_paid,deleted_at",
+      )
+      .eq("property_id", propertyId)
+      .is("deleted_at", null)
+      .eq("check_in", checkInDate)
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (error) throw error;
+    const suffixLen = Math.min(10, phoneDigits.length);
+    const targetSuffix = phoneDigits.slice(-suffixLen);
+    matched =
+      ((data ?? []) as BookingRow[]).find((row) => {
+        const rowDigits = normalizeDigits(row.phone);
+        return rowDigits.length >= suffixLen && rowDigits.slice(-suffixLen) === targetSuffix;
+      }) ?? null;
+  }
+
+  if (!matched) {
+    return {
+      verified: false as const,
+      message: NOT_FOUND_BOOKING_MESSAGE,
+    };
+  }
+
+  return {
+    verified: true as const,
+    bookingReference: matched.booking_reference,
+    guestFirstName: firstNameOnly(matched.guest_name),
+    checkIn: matched.check_in,
+    checkOut: matched.check_out,
+    roomType: matched.room_details ?? "",
+    status: matched.status ?? "Confirmed",
+    balanceDue: computeVoiceBalanceDue(matched),
+  };
+}
