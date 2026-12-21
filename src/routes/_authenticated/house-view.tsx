@@ -245,14 +245,12 @@ function ymdDiffDays(a: string, b: string): number {
  * explicitly chosen Pay-at-Hotel and confirmed. Operationally these are
  * equivalent — room inventory is held and the guest has committed.
  */
-function blockClasses(b: { status: string; advance_paid?: number | null; pay_at_hotel?: boolean | null; _itemStatus?: string | null }): string {
+export function blockClasses(b: { status: string; advance_paid?: number | null; pay_at_hotel?: boolean | null; _itemStatus?: string | null }): string {
   // A multi-room booking is a collection of independent rooms: when THIS room's
-  // booking item has its own operational state (checked in / out), that wins
-  // over the parent booking status so the lane reflects reality per room.
-  const itemStatus = String(b._itemStatus ?? "");
-  const status = itemStatus === "Checked-In" ? "Checked-In"
-    : itemStatus === "Checked-Out" ? "Checked-Out"
-    : b.status;
+  // booking item has its own operational state, that wins over the parent
+  // booking status so an un-checked-in room is never painted green.
+  const itemStatus = String(b._itemStatus ?? "").trim();
+  const status = itemStatus || b.status;
   switch (status) {
     case "Checked-In":
       return "bg-green-500/85 text-white border-green-700";
@@ -267,9 +265,14 @@ function blockClasses(b: { status: string; advance_paid?: number | null; pay_at_
     case "No-Show":
       return "bg-destructive/60 text-white border-destructive line-through";
     case "Confirmed":
-      // Confirmed turns blue only once an advance is actually collected;
-      // Pay-at-Hotel with nothing paid stays white (unpaid).
-      if (Number(b.advance_paid || 0) > 0) {
+      // Confirmed turns blue once an advance is collected or the parent booking
+      // is already Advance Paid / Full Paid / Checked-In; otherwise stays white.
+      if (
+        Number(b.advance_paid || 0) > 0 ||
+        b.status === "Full Paid" ||
+        b.status === "Advance Paid" ||
+        b.status === "Checked-In"
+      ) {
         return "bg-blue-500/85 text-white border-blue-700";
       }
       return "bg-white text-gray-900 border-gray-500 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-400";

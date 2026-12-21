@@ -1000,8 +1000,17 @@ function BookingDetail() {
               {/* Operational transitions — staff cannot check out with balance due; admin can override */}
               {(() => {
                 const isDeleted = Boolean((b as any).deleted_at);
-                const canCheckIn = !isDeleted && ["Pending", "Confirmed", "Advance Paid", "Full Paid"].includes(b.status as any)
-                  && toLocalYMD() >= b.check_in;
+                const hasUncheckedInRooms = items.some(
+                  (it: any) =>
+                    (it.item_status ?? "Confirmed") === "Confirmed" &&
+                    !["Removed", "Cancelled"].includes(it.item_status ?? ""),
+                );
+                const isPartialCheckIn = b.status === "Checked-In" && hasUncheckedInRooms;
+                const canCheckIn =
+                  !isDeleted &&
+                  toLocalYMD() >= b.check_in &&
+                  (["Pending", "Confirmed", "Advance Paid", "Full Paid"].includes(b.status as any) ||
+                    isPartialCheckIn);
                 const canMarkNoShow = !isDeleted && ["Pending", "Confirmed", "Advance Paid", "Full Paid"].includes(b.status as any)
                   && !!businessDate && b.check_out < businessDate;
                 const canCheckOut = !isDeleted && b.status === "Checked-In";
@@ -1046,7 +1055,7 @@ function BookingDetail() {
                     {canCheckIn && (
                       <button onClick={handleCheckInClick}
                         className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-3 py-2.5 text-xs font-medium text-charcoal">
-                        <LogIn className="h-3.5 w-3.5" /> Check-In
+                        <LogIn className="h-3.5 w-3.5" /> {isPartialCheckIn ? "Check-In Remaining Room(s)" : "Check-In"}
                       </button>
                     )}
                     {canMarkNoShow && (

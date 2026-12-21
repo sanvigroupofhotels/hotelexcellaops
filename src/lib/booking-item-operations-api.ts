@@ -205,7 +205,20 @@ export async function checkOutBookingItem(itemId: string, opts: { allowOverride?
     .update({ assigned_room_id: null, item_status: "Checked-Out", checked_out_at: new Date().toISOString() } as any)
     .eq("id", itemId);
   if (error) throw error;
-  if (activeAssignment) await closeAssignmentSegment(activeAssignment, "item_check_out", businessDate);
+  if (activeAssignment) {
+    await closeAssignmentSegment(activeAssignment, "item_check_out", businessDate);
+  } else {
+    // Fallback for un-checked-in or date-shifted rooms: close any remaining open
+    // segment for this item so no orphaned open assignment blocks future inventory.
+    const { data: openSegs } = await supabase
+      .from("booking_room_assignments" as any)
+      .select("id, booking_id, room_id, item_id, start_date, end_date")
+      .eq("item_id", itemId)
+      .is("ended_reason", null);
+    for (const seg of (openSegs ?? []) as any[]) {
+      await closeAssignmentSegment(seg, "item_check_out", businessDate);
+    }
+  }
   try {
     const { onBookingItemCheckedOut } = await import("@/lib/hk-checkout-hook");
     await onBookingItemCheckedOut(item.booking_id, itemId, item.assigned_room_id);

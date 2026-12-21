@@ -93,7 +93,19 @@ export async function transitionBookingStatus(
     to = TARGET_STATUS[kind]!;
   }
 
-  if (from === to) {
+  let needsItemFanout = false;
+  if (to === "Checked-In" || to === "Checked-Out") {
+    const { data: pendingItems } = await supabase
+      .from("booking_items" as any)
+      .select("id, item_status")
+      .eq("booking_id", booking_id)
+      .not("item_status", "in", `(${to},Removed,Cancelled)`);
+    if (pendingItems && pendingItems.length > 0) {
+      needsItemFanout = true;
+    }
+  }
+
+  if (from === to && !needsItemFanout) {
     return { booking_id, from_status: from, to_status: to };
   }
 
