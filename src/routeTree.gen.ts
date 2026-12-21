@@ -136,6 +136,7 @@ import { Route as ApiPublicOtaEmailSyncRouteImport } from './routes/api/public/o
 import { Route as ApiPublicPushDispatchRouteImport } from './routes/api/public/push-dispatch'
 import { Route as ApiPublicRazorpayWebhookRouteImport } from './routes/api/public/razorpay-webhook'
 import { Route as ApiPublicWebsiteEnquiryRouteImport } from './routes/api/public/website-enquiry'
+import { Route as ApiPublicVoiceInboundRouteImport } from './routes/api/public/voice-inbound'
 import { Route as BookingEngineConfirmationRefRouteImport } from './routes/booking-engine.confirmation.$ref'
 import { Route as AuthenticatedBookingsIdEditRouteImport } from './routes/_authenticated/bookings_.$id_.edit'
 import { Route as AuthenticatedQuoteIdEditRouteImport } from './routes/_authenticated/quote.$id_.edit'
@@ -846,6 +847,11 @@ const ApiPublicWebsiteEnquiryRoute = ApiPublicWebsiteEnquiryRouteImport.update({
   path: '/api/public/website-enquiry',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicVoiceInboundRoute = ApiPublicVoiceInboundRouteImport.update({
+  id: '/api/public/voice-inbound',
+  path: '/api/public/voice-inbound',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const BookingEngineConfirmationRefRoute =
   BookingEngineConfirmationRefRouteImport.update({
     id: '/confirmation/$ref',
@@ -1014,6 +1020,7 @@ export interface FileRoutesByFullPath {
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
+  '/api/public/voice-inbound': typeof ApiPublicVoiceInboundRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
   '/night-audit/': typeof AuthenticatedNightAuditIndexRoute
   '/operations/': typeof AuthenticatedOperationsIndexRoute
@@ -1144,6 +1151,7 @@ export interface FileRoutesByTo {
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
+  '/api/public/voice-inbound': typeof ApiPublicVoiceInboundRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
   '/night-audit': typeof AuthenticatedNightAuditIndexRoute
   '/operations': typeof AuthenticatedOperationsIndexRoute
@@ -1281,6 +1289,7 @@ export interface FileRoutesById {
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
+  '/api/public/voice-inbound': typeof ApiPublicVoiceInboundRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
   '/_authenticated/night-audit/': typeof AuthenticatedNightAuditIndexRoute
   '/_authenticated/operations/': typeof AuthenticatedOperationsIndexRoute
@@ -1725,6 +1734,7 @@ export interface RootRouteChildren {
   ApiPublicPushDispatchRoute: typeof ApiPublicPushDispatchRoute
   ApiPublicRazorpayWebhookRoute: typeof ApiPublicRazorpayWebhookRoute
   ApiPublicWebsiteEnquiryRoute: typeof ApiPublicWebsiteEnquiryRoute
+  ApiPublicVoiceInboundRoute: typeof ApiPublicVoiceInboundRoute
   ApiPublicMulesoftOauthTokenRoute: typeof ApiPublicMulesoftOauthTokenRoute
   Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute: typeof Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute
 }
@@ -2620,6 +2630,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicWebsiteEnquiryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/voice-inbound': {
+      id: '/api/public/voice-inbound'
+      path: '/api/public/voice-inbound'
+      fullPath: '/api/public/voice-inbound'
+      preLoaderRoute: typeof ApiPublicVoiceInboundRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/booking-engine/confirmation/$ref': {
       id: '/booking-engine/confirmation/$ref'
       path: '/confirmation/$ref'
@@ -3058,6 +3075,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicPushDispatchRoute: ApiPublicPushDispatchRoute,
   ApiPublicRazorpayWebhookRoute: ApiPublicRazorpayWebhookRoute,
   ApiPublicWebsiteEnquiryRoute: ApiPublicWebsiteEnquiryRoute,
+  ApiPublicVoiceInboundRoute: ApiPublicVoiceInboundRoute,
   ApiPublicMulesoftOauthTokenRoute: ApiPublicMulesoftOauthTokenRoute,
   Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute:
     Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute,
