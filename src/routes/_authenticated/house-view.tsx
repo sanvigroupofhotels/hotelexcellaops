@@ -1717,7 +1717,7 @@ function HouseViewLegendContent() {
     <div className="flex items-center gap-1.5"><span className="rounded px-1 py-0 text-[9px] font-bold bg-slate-800 text-white border border-slate-900/20">3A, 2C</span> Room Guest Count (Adults, Children)</div>
     <div className="flex items-center gap-1.5 text-xs text-muted-foreground sm:col-span-2">
       <span>📊</span>
-      <span><strong>Header e.g. 20% (4/23):</strong> Occupancy % (Confirmed Rooms / Total Sellable Rooms)</span>
+      <span><strong>Header e.g. 20% (4/23):</strong> Occupancy % (Paid Confirmed Rooms / Total Booked Rooms)</span>
     </div>
   </div>;
 }
