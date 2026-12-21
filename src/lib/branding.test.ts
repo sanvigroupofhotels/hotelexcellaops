@@ -68,7 +68,7 @@ describe("Universal Property & Brand Parameterization", () => {
     expect(cfg.name).toBe("Hotel Sanvi Grand");
     expect(getPropertyDisplayName("hotel-sanvi-grand")).toBe("Hotel Sanvi Grand");
     expect(getPublicBookingUrl("hotel-sanvi-grand")).toBe(
-      "https://book.hotelexcella.in/whatsapp-booking?property=hotel-sanvi-grand",
+      "https://book.hotelexcella.in?property=hotel-sanvi-grand",
     );
     expect(resolvePropertyRequest("localhost", "hotel-sanvi-grand").propertyId).toBe("hotel-sanvi-grand");
     expect(scopedSettingKey("branding", "hotel-sanvi-grand")).toBe("branding:hotel-sanvi-grand");

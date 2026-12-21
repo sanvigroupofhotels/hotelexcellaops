@@ -1,4 +1,7 @@
-import { createFileRoute, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Outlet, redirect, useLocation, useNavigate } from "@tanstack/react-router";
+import { createIsomorphicFn } from "@tanstack/react-start";
+import { buildBookingEngineRedirectSearch } from "@/lib/booking-engine-catalog";
+import { isBookingHost } from "@/lib/property-domain";
 import { useAuth } from "@/lib/auth";
 import { AppSidebar } from "@/components/app-sidebar";
 import { Loader2 } from "lucide-react";
@@ -72,7 +75,22 @@ function HousekeepingRouteGuard({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+const requestHostname = createIsomorphicFn()
+  .server(async () => {
+    const { getRequestUrl } = await import("@tanstack/react-start/server");
+    return getRequestUrl().hostname;
+  })
+  .client(async () => window.location.hostname);
+
 export const Route = createFileRoute("/_authenticated")({
+  beforeLoad: async ({ location }) => {
+    if (location.pathname !== "/") return;
+    const hostname = await requestHostname().catch(() => "");
+    if (isBookingHost(hostname)) {
+      const search = buildBookingEngineRedirectSearch((location.search ?? {}) as Record<string, unknown>);
+      throw redirect({ to: "/whatsapp-booking", search: search as any, replace: true });
+    }
+  },
   component: AuthenticatedLayout,
 });
 

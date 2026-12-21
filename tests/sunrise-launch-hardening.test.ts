@@ -243,10 +243,10 @@ describe("Sunrise Inn launch hardening & multi-property isolation", () => {
 
     it("uses fallback Excella URLs while Sunrise custom domains are inactive, and switches when active", () => {
       expect(getPublicBookingUrl(SUNRISE_INN_PROPERTY_ID)).toBe(
-        "https://book.hotelexcella.in/whatsapp-booking?property=hotel-the-sunrise-inn",
+        "https://book.hotelexcella.in?property=hotel-the-sunrise-inn",
       );
       expect(getPublicBookingUrl(SUNRISE_INN_PROPERTY_ID, { useCustomDomain: true })).toBe(
-        "https://book.thesunriseinn.in/whatsapp-booking",
+        "https://book.thesunriseinn.in",
       );
       expect(getGuestPortalUrl(SUNRISE_INN_PROPERTY_ID, "TSIB-112233")).toBe(
         "https://guest.hotelexcella.in/portal/TSIB-112233",
