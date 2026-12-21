@@ -6,7 +6,7 @@ import {
   Home, FileBarChart, UserCog, Settings as SettingsIcon, ChevronDown,
   Cog, Palette, ShieldCheck, Plug, Building2 as Building2Alt,
   BarChart3, IndianRupee, Receipt, UsersRound, CreditCard, KeyRound, Moon, AlertTriangle, TrendingUp, CalendarDays,
-  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat, FileSpreadsheet, Landmark, Bot,
+  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat, FileSpreadsheet, Landmark, Bot, PhoneCall,
 } from "lucide-react";
 import { useNightAuditStatus } from "@/hooks/use-night-audit-status";
 
@@ -104,6 +104,7 @@ const reportingChildren = [
 const logsHistoryChildren = [
   { to: "/reporting/activity",        label: "Audit Log",           icon: ShieldCheck, adminOnly: true },
   { to: "/operations/copilot-log",    label: "Copilot Audit Log",   icon: Bot,         adminOnly: true },
+  { to: "/operations/voice-ai",       label: "Voice AI",            icon: PhoneCall,   permission: "voice_ai.manage" },
 ] as const;
 
 const usersChildren = [
