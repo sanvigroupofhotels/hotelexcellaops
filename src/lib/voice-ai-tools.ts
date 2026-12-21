@@ -18,6 +18,7 @@ export interface VerifiedVoiceCallSession {
   config_id: string;
   status: string;
   ended_at?: string | null;
+  enabled_tools?: string[];
 }
 
 const ACTIVE_SESSION_STATUSES = new Set(["initiated", "ringing", "in_progress", "active"]);
@@ -51,7 +52,7 @@ async function loadVerifiedCallSession(callSessionId: string, db?: any): Promise
       .maybeSingle(),
     client
       .from("voice_agent_configs")
-      .select("id,property_id,agent_id")
+      .select("id,property_id,agent_id,enabled_tools")
       .eq("id", data.config_id)
       .maybeSingle(),
   ]);
@@ -68,7 +69,12 @@ async function loadVerifiedCallSession(callSessionId: string, db?: any): Promise
   ) {
     throw new Error("Call session is closed or inactive.");
   }
-  return data as VerifiedVoiceCallSession;
+  return {
+    ...(data as VerifiedVoiceCallSession),
+    enabled_tools: Array.isArray((config as any).enabled_tools)
+      ? ((config as any).enabled_tools as string[])
+      : [],
+  };
 }
 
 export async function voiceToolGetPropertyInfo(callSessionId: string, db?: any) {
@@ -421,5 +427,280 @@ export async function voiceToolSearchGuestBooking(
     status: matched.status ?? "Confirmed",
     balanceDue,
     ...(balanceUnavailable ? { balanceUnavailable: true, escalateToReception: true } : {}),
+  };
+}
+
+export interface VoiceGuestServiceRequestInput {
+  roomNumber: string;
+  guestPhone?: string;
+  bookingRef?: string;
+  itemKey: string;
+  quantity?: number;
+  notes?: string;
+  priority?: "normal" | "high" | "urgent";
+  idempotencyKey?: string;
+  isSafetyOrMedicalEmergency?: boolean;
+}
+
+const SAFETY_OR_MEDICAL_EMERGENCY_PATTERN =
+  /\b(medical|doctor|ambulance|hospital|chest\s*pain|bleeding|unconscious|faint|seizure|breathing|fire|smoke|gas\s*leak|burning|spark|electrocution|violence|assault|intruder|break[\s-]*in|theft|stolen|weapon|threat|trapped|emergency)\b/i;
+
+export async function voiceToolCreateGuestServiceRequest(
+  callSessionId: string,
+  input: VoiceGuestServiceRequestInput,
+  db?: any,
+) {
+  const client = await getAdminDb(db);
+  const session = await loadVerifiedCallSession(callSessionId, client);
+
+  if (!(session.enabled_tools ?? []).includes("create_guest_service_request")) {
+    throw new Error("Guest service request tool is not enabled for this agent configuration.");
+  }
+
+  const combinedText = `${input.itemKey ?? ""} ${input.notes ?? ""}`;
+  if (
+    input.isSafetyOrMedicalEmergency === true ||
+    SAFETY_OR_MEDICAL_EMERGENCY_PATTERN.test(combinedText)
+  ) {
+    const transfer = await voiceToolGetTransferTarget(
+      callSessionId,
+      { department: "Front Desk" },
+      client,
+    );
+    try {
+      await client.from("voice_actions").insert({
+        call_id: session.id,
+        property_id: session.property_id,
+        action_type: "safety_escalation",
+        status: "escalated",
+        idempotency_key: `safety_${session.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      });
+    } catch { /* non-blocking audit */ }
+
+    return {
+      created: false as const,
+      escalated: true as const,
+      reason: "safety_or_medical_escalation",
+      transferStatus: transfer.targetIdentified ? ("target_identified" as const) : ("no_contact" as const),
+      transferTarget: transfer,
+      message:
+        "This requires immediate Front Desk assistance. Please hold while we request a Reception transfer.",
+    };
+  }
+
+  const roomNo = String(input.roomNumber ?? "").trim();
+  const phoneDigits = normalizeDigits(input.guestPhone);
+  const bookingRef = String(input.bookingRef ?? "").trim().toUpperCase();
+  const hasFullPhone = phoneDigits.length >= 10;
+
+  // Room number alone is never sufficient; require full 10-digit phone or exact bookingRef.
+  if (!roomNo || (!hasFullPhone && !bookingRef)) {
+    return {
+      created: false as const,
+      verified: false as const,
+      escalateToReception: true as const,
+      message:
+        "I could not verify an active in-house stay for that room. Would you like me to request a transfer to Reception?",
+    };
+  }
+
+  const { data: rateRes, error: rateErr } = await client.rpc(
+    "consume_voice_booking_verification_attempt",
+    {
+      p_call_id: session.id,
+      p_property_id: session.property_id,
+      p_window_minutes: RATE_LIMIT_WINDOW_MINUTES,
+      p_max_attempts: MAX_FAILED_BOOKING_VERIFICATIONS,
+    },
+  );
+  if (rateErr) throw rateErr;
+  if (!rateRes || typeof rateRes.allowed !== "boolean") {
+    throw new Error("Rate limit check failed.");
+  }
+  if (!rateRes.allowed) {
+    return {
+      created: false as const,
+      verified: false as const,
+      rateLimited: true as const,
+      escalateToReception: true as const,
+      message: RATE_LIMITED_BOOKING_MESSAGE,
+    };
+  }
+
+  const { data: roomRow, error: roomErr } = await client
+    .from("rooms")
+    .select("id,property_id,room_number,active")
+    .eq("property_id", session.property_id)
+    .eq("room_number", roomNo)
+    .eq("active", true)
+    .maybeSingle();
+  if (roomErr) throw roomErr;
+
+  let matchedBooking: {
+    id: string;
+    user_id?: string | null;
+    customer_id?: string | null;
+    booking_reference?: string | null;
+    phone?: string | null;
+    status?: string | null;
+    property_id?: string | null;
+  } | null = null;
+
+  if (roomRow) {
+    const { data: assignments, error: assignErr } = await client
+      .from("booking_room_assignments")
+      .select("booking_id, bookings!inner(id, user_id, customer_id, booking_reference, phone, status, property_id)")
+      .eq("room_id", roomRow.id)
+      .is("released_at", null)
+      .limit(10);
+    if (assignErr) throw assignErr;
+
+    const targetLast10 = phoneDigits.slice(-10);
+    for (const a of (assignments ?? []) as any[]) {
+      const b = a.bookings;
+      if (!b || b.status !== "Checked-In" || b.property_id !== session.property_id) continue;
+      const refMatches = bookingRef && String(b.booking_reference ?? "").trim().toUpperCase() === bookingRef;
+      const rowDigits = normalizeDigits(b.phone);
+      const phoneMatches = hasFullPhone && rowDigits.length >= 10 && rowDigits.slice(-10) === targetLast10;
+      if (refMatches || phoneMatches) {
+        matchedBooking = b;
+        break;
+      }
+    }
+  }
+
+  if (!roomRow || !matchedBooking) {
+    return {
+      created: false as const,
+      verified: false as const,
+      escalateToReception: true as const,
+      message:
+        "I could not verify an active in-house stay for that room. Would you like me to request a transfer to Reception?",
+    };
+  }
+
+  if (rateRes.action_id) {
+    const { error: markErr } = await client
+      .from("voice_actions")
+      .update({
+        action_type: "booking_verification_succeeded",
+        status: "succeeded",
+      })
+      .eq("id", rateRes.action_id);
+    if (markErr) throw markErr;
+  }
+
+  const { getGuestServiceItem } = await import("@/lib/guest-service-desk");
+  const item = getGuestServiceItem(input.itemKey);
+  if (!item) {
+    return {
+      created: false as const,
+      escalateToReception: true as const,
+      message: "That service item is not available in the catalog. Let me offer to connect you to Reception.",
+    };
+  }
+
+  const idemKey = input.idempotencyKey?.trim()
+    ? `svc_${session.id}_${input.idempotencyKey.trim()}`
+    : `svc_${session.id}_${roomRow.id}_${item.key}`;
+
+  // Atomic idempotency claim BEFORE creating any service ticket.
+  const { data: claimedAction, error: claimErr } = await client
+    .from("voice_actions")
+    .insert({
+      call_id: session.id,
+      property_id: session.property_id,
+      action_type: "create_guest_service_request",
+      status: "pending",
+      idempotency_key: idemKey,
+    })
+    .select("id")
+    .single();
+
+  if (claimErr) {
+    const isDuplicate =
+      (claimErr as { code?: string }).code === "23505" ||
+      String((claimErr as { message?: string }).message ?? "").toLowerCase().includes("duplicate key");
+    if (!isDuplicate) throw claimErr;
+
+    const { data: existing, error: existErr } = await client
+      .from("voice_actions")
+      .select("id,status,entity_type,entity_id")
+      .eq("idempotency_key", idemKey)
+      .maybeSingle();
+    if (existErr) throw existErr;
+
+    if (existing?.status === "succeeded" && existing.entity_id) {
+      return {
+        created: true as const,
+        deduplicated: true as const,
+        ticketId: existing.entity_id as string,
+        serviceTable: existing.entity_type as "hk_restock_requests" | "housekeeping_tasks" | "complaints",
+        label: item.label,
+        department: item.department,
+        slaMinutes: item.slaMinutes,
+      };
+    }
+    return {
+      created: false as const,
+      inProgress: true as const,
+      message: "Your service request is already being processed.",
+    };
+  }
+
+  const { createPropertyScopedServiceTicket } = await import("@/lib/guest-service-desk-server");
+  let ticket: Awaited<ReturnType<typeof createPropertyScopedServiceTicket>>;
+  try {
+    ticket = await createPropertyScopedServiceTicket(client, {
+      propertyId: session.property_id,
+      roomId: roomRow.id,
+      roomNumber: roomRow.room_number,
+      booking: matchedBooking,
+      itemKey: item.key,
+      quantity: input.quantity,
+      notes: input.notes,
+      requestSource: "guest_voice",
+      priority: input.priority,
+    });
+  } catch (err) {
+    try {
+      await client
+        .from("voice_actions")
+        .update({ status: "failed", error_code: "ticket_create_failed" })
+        .eq("id", claimedAction.id);
+    } catch { /* best-effort failure update */ }
+    return {
+      created: false as const,
+      error: true as const,
+      escalateToReception: true as const,
+      message:
+        "I could not complete that service request right now. Would you like me to request a transfer to Reception?",
+    };
+  }
+
+  let auditWarning = false;
+  try {
+    const { error: auditErr } = await client
+      .from("voice_actions")
+      .update({
+        status: "succeeded",
+        entity_type: ticket.serviceTable,
+        entity_id: ticket.id,
+      })
+      .eq("id", claimedAction.id);
+    if (auditErr) auditWarning = true;
+  } catch {
+    auditWarning = true;
+  }
+
+  return {
+    created: true as const,
+    ticketId: ticket.id,
+    serviceTable: ticket.serviceTable,
+    label: ticket.label,
+    department: ticket.department,
+    slaMinutes: ticket.slaMinutes,
+    slaDueAt: ticket.slaDueAt,
+    ...(auditWarning ? { auditWarning: true as const } : {}),
   };
 }

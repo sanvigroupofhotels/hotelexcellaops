@@ -1,0 +1,435 @@
+import { describe, expect, it } from "vitest";
+import { createPropertyScopedServiceTicket } from "@/lib/guest-service-desk-server";
+import { voiceToolCreateGuestServiceRequest } from "@/lib/voice-ai-tools";
+
+function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: {
+  failAuditUpdate?: boolean;
+  failTicketInsert?: boolean;
+}) {
+  const tables: Record<string, any[]> = {
+    properties: [
+      { id: "hotel-excella", name: "Hotel Excella", active: true },
+      { id: "hotel-the-sunrise-inn", name: "Hotel The Sunrise Inn", active: true },
+    ],
+    voice_agents: [
+      { id: "ag-hex", property_id: "hotel-excella", name: "Excella AI", enabled: true, active_config_id: "cfg-hex" },
+      { id: "ag-hex-no-tool", property_id: "hotel-excella", name: "Excella Info Only", enabled: true, active_config_id: "cfg-hex-no-tool" },
+    ],
+    voice_agent_configs: [
+      {
+        id: "cfg-hex",
+        property_id: "hotel-excella",
+        agent_id: "ag-hex",
+        enabled_tools: ["create_guest_service_request"],
+      },
+      {
+        id: "cfg-hex-no-tool",
+        property_id: "hotel-excella",
+        agent_id: "ag-hex-no-tool",
+        enabled_tools: ["get_property_info"],
+      },
+    ],
+    voice_calls: [
+      {
+        id: "call-hex-1",
+        property_id: "hotel-excella",
+        agent_id: "ag-hex",
+        config_id: "cfg-hex",
+        status: "in_progress",
+        ended_at: null,
+      },
+      {
+        id: "call-hex-no-tool",
+        property_id: "hotel-excella",
+        agent_id: "ag-hex-no-tool",
+        config_id: "cfg-hex-no-tool",
+        status: "in_progress",
+        ended_at: null,
+      },
+    ],
+    voice_transfer_contacts: [
+      {
+        id: "tc-hex",
+        property_id: "hotel-excella",
+        label: "Excella Front Desk",
+        destination_e164: "+919985908131",
+        priority: 1,
+        active: true,
+        is_fallback: false,
+      },
+    ],
+    voice_transfer_logs: [],
+    voice_actions: [],
+    rooms: [
+      { id: "rm-hex-201", property_id: "hotel-excella", room_number: "201", active: true },
+      { id: "rm-hex-202", property_id: "hotel-excella", room_number: "202", active: true },
+      { id: "rm-tsi-101", property_id: "hotel-the-sunrise-inn", room_number: "101", active: true },
+    ],
+    bookings: [
+      {
+        id: "bk-hex-201",
+        property_id: "hotel-excella",
+        user_id: "staff-1",
+        customer_id: "cust-1",
+        booking_reference: "HEXB-201AA",
+        guest_name: "Anand Thite",
+        phone: "+91 9833311075",
+        status: "Checked-In",
+      },
+      {
+        id: "bk-hex-202",
+        property_id: "hotel-excella",
+        user_id: "staff-1",
+        customer_id: "cust-2",
+        booking_reference: "HEXB-202BB",
+        guest_name: "Checked Out Guest",
+        phone: "+91 9848000000",
+        status: "Checked-Out",
+      },
+      {
+        id: "bk-tsi-101",
+        property_id: "hotel-the-sunrise-inn",
+        user_id: "staff-2",
+        customer_id: "cust-3",
+        booking_reference: "TSI-101CC",
+        guest_name: "Sunrise Guest",
+        phone: "+91 9885827725",
+        status: "Checked-In",
+      },
+    ],
+    booking_room_assignments: [
+      { id: "bra-1", room_id: "rm-hex-201", booking_id: "bk-hex-201", released_at: null },
+      { id: "bra-2", room_id: "rm-hex-202", booking_id: "bk-hex-202", released_at: null },
+      { id: "bra-3", room_id: "rm-tsi-101", booking_id: "bk-tsi-101", released_at: null },
+    ],
+    user_roles: [{ user_id: "staff-1", role: "admin" }],
+    hk_restock_requests: [],
+    housekeeping_tasks: [],
+    complaints: [],
+    notifications: [],
+    ...seed,
+  };
+
+  let seq = 1;
+
+  function makeBuilder(tableName: string) {
+    const filters: Array<(r: any) => boolean> = [];
+    let pendingInsert: any = null;
+    let pendingUpdate: any = null;
+
+    const executeSync = () => {
+      const rows = tables[tableName] ?? (tables[tableName] = []);
+      if (pendingInsert !== null) {
+        if (
+          opts?.failTicketInsert &&
+          (tableName === "hk_restock_requests" ||
+            tableName === "housekeeping_tasks" ||
+            tableName === "complaints")
+        ) {
+          return { data: null, error: new Error("simulated_ticket_insert_failure") };
+        }
+        const items = Array.isArray(pendingInsert) ? pendingInsert : [pendingInsert];
+        if (tableName === "voice_actions") {
+          for (const item of items) {
+            if (item.idempotency_key && rows.some((r) => r.idempotency_key === item.idempotency_key)) {
+              return { data: null, error: { code: "23505", message: "duplicate key value violates unique constraint" } };
+            }
+          }
+        }
+        const inserted = items.map((item) => {
+          const row = {
+            id: item.id ?? `${tableName}-${seq++}`,
+            created_at: item.created_at ?? new Date().toISOString(),
+            ...item,
+          };
+          rows.push(row);
+          return row;
+        });
+        return { data: Array.isArray(pendingInsert) ? inserted : inserted[0], error: null };
+      }
+
+      if (pendingUpdate !== null) {
+        if (opts?.failAuditUpdate && tableName === "voice_actions" && pendingUpdate.entity_id != null) {
+          return { data: null, error: new Error("simulated_audit_update_failure") };
+        }
+        const updated: any[] = [];
+        for (const r of rows) {
+          if (filters.every((f) => f(r))) {
+            Object.assign(r, pendingUpdate);
+            updated.push(r);
+          }
+        }
+        return { data: updated, error: null };
+      }
+
+      let matched = rows.filter((r) => filters.every((f) => f(r)));
+      if (tableName === "booking_room_assignments") {
+        matched = matched.map((a) => ({
+          ...a,
+          bookings: (tables.bookings ?? []).find((b) => b.id === a.booking_id) ?? null,
+        }));
+      }
+      return { data: matched, error: null };
+    };
+
+    const api: any = {
+      select: () => api,
+      insert: (p: any) => {
+        pendingInsert = p;
+        return api;
+      },
+      update: (p: any) => {
+        pendingUpdate = p;
+        return api;
+      },
+      eq: (col: string, val: any) => {
+        filters.push((r) => r?.[col] === val);
+        return api;
+      },
+      is: (col: string, val: any) => {
+        filters.push((r) => r?.[col] === val);
+        return api;
+      },
+      in: (col: string, vals: any[]) => {
+        filters.push((r) => vals.includes(r?.[col]));
+        return api;
+      },
+      order: () => api,
+      limit: () => api,
+      maybeSingle: async () => {
+        await new Promise((r) => setTimeout(r, 1));
+        const res = executeSync();
+        return { data: Array.isArray(res.data) ? (res.data[0] ?? null) : res.data, error: res.error };
+      },
+      single: async () => {
+        await new Promise((r) => setTimeout(r, 1));
+        const res = executeSync();
+        return { data: Array.isArray(res.data) ? (res.data[0] ?? null) : res.data, error: res.error };
+      },
+      then: (resolve: any, reject: any) =>
+        new Promise((r) => setTimeout(r, 1)).then(() => executeSync()).then(resolve, reject),
+    };
+    return api;
+  }
+
+  return {
+    from: (t: string) => makeBuilder(t),
+    rpc: async (fnName: string, args: Record<string, any>) => {
+      if (fnName === "consume_voice_booking_verification_attempt") {
+        const actions = (tables.voice_actions ??= []);
+        const windowMins = Number(args.p_window_minutes ?? 15);
+        const maxAttempts = Number(args.p_max_attempts ?? 5);
+        const windowStart = new Date(Date.now() - windowMins * 60 * 1000).toISOString();
+        const count = actions.filter(
+          (a) =>
+            a.call_id === args.p_call_id &&
+            a.property_id === args.p_property_id &&
+            a.action_type === "booking_verification_attempt" &&
+            String(a.created_at ?? "") >= windowStart,
+        ).length;
+        if (count >= maxAttempts) {
+          return { data: { allowed: false, attempts: count, max_attempts: maxAttempts }, error: null };
+        }
+        const id = `va-rl-${seq++}`;
+        actions.push({
+          id,
+          call_id: args.p_call_id,
+          property_id: args.p_property_id,
+          action_type: "booking_verification_attempt",
+          status: "failed",
+          created_at: new Date().toISOString(),
+        });
+        return { data: { allowed: true, attempts: count + 1, max_attempts: maxAttempts, action_id: id }, error: null };
+      }
+      return { data: null, error: null };
+    },
+    tables,
+  };
+}
+
+describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
+  it("1. creates restock, cleaning, and maintenance tickets in canonical HEOS tables for verified Checked-In stays", async () => {
+    const db = createGuestServiceMockDb();
+
+    const towels = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "extra_towels", quantity: 2 },
+      db,
+    );
+    expect(towels).toMatchObject({
+      created: true,
+      serviceTable: "hk_restock_requests",
+      label: "2 × Extra Towels",
+      department: "Housekeeping",
+    });
+    expect(db.tables.hk_restock_requests).toHaveLength(1);
+    expect(db.tables.notifications).toHaveLength(1);
+
+    const cleaning = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", bookingRef: "HEXB-201AA", itemKey: "room_cleaning" },
+      db,
+    );
+    expect(cleaning).toMatchObject({ created: true, serviceTable: "housekeeping_tasks" });
+    expect(db.tables.housekeeping_tasks).toHaveLength(1);
+
+    const ac = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "ac_issue", notes: "AC not cooling" },
+      db,
+    );
+    expect(ac).toMatchObject({ created: true, serviceTable: "complaints", department: "Maintenance" });
+    expect(db.tables.complaints).toHaveLength(1);
+  });
+
+  it("2. rejects room-number-only, surname-only, wrong credentials, checked-out rooms, and cross-property access", async () => {
+    const db = createGuestServiceMockDb();
+
+    const roomOnly = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", itemKey: "water_bottles" },
+      db,
+    );
+    expect(roomOnly).toMatchObject({ created: false, verified: false, escalateToReception: true });
+
+    const roomPlusSurnameOnly = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "Thite", itemKey: "water_bottles" },
+      db,
+    );
+    expect(roomPlusSurnameOnly).toMatchObject({ created: false, verified: false });
+
+    const wrongPhone = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9000000000", itemKey: "water_bottles" },
+      db,
+    );
+    expect(wrongPhone).toMatchObject({ created: false, verified: false });
+
+    const checkedOutRoom = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "202", guestPhone: "9848000000", itemKey: "water_bottles" },
+      db,
+    );
+    expect(checkedOutRoom).toMatchObject({ created: false, verified: false });
+
+    const crossProperty = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "101", guestPhone: "9885827725", itemKey: "water_bottles" },
+      db,
+    );
+    expect(crossProperty).toMatchObject({ created: false, verified: false });
+    expect(db.tables.hk_restock_requests).toHaveLength(0);
+  });
+
+  it("3. enforces enabled_tools permission gating in voice_agent_configs", async () => {
+    const db = createGuestServiceMockDb();
+    await expect(
+      voiceToolCreateGuestServiceRequest(
+        "call-hex-no-tool",
+        { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+        db,
+      ),
+    ).rejects.toThrow("Guest service request tool is not enabled for this agent configuration.");
+  });
+
+  it("4. enforces atomic idempotency across concurrent duplicate requests and sequential retries", async () => {
+    const db = createGuestServiceMockDb();
+
+    const [r1, r2] = await Promise.all([
+      voiceToolCreateGuestServiceRequest(
+        "call-hex-1",
+        { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+        db,
+      ),
+      voiceToolCreateGuestServiceRequest(
+        "call-hex-1",
+        { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+        db,
+      ),
+    ]);
+
+    expect(db.tables.hk_restock_requests).toHaveLength(1);
+    const createdOrInProgress = [r1, r2].filter((r) => r.created || (r as any).inProgress);
+    expect(createdOrInProgress).toHaveLength(2);
+
+    const retry = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "water_bottles" },
+      db,
+    );
+    expect(retry).toMatchObject({
+      created: true,
+      deduplicated: true,
+      ticketId: db.tables.hk_restock_requests[0].id,
+    });
+    expect(db.tables.hk_restock_requests).toHaveLength(1);
+  });
+
+  it("5. handles post-create audit failure without duplicating and handles ticket creation failure without false confirmation", async () => {
+    const dbAuditFail = createGuestServiceMockDb(undefined, { failAuditUpdate: true });
+    const auditWarnRes = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "extra_towels" },
+      dbAuditFail,
+    );
+    expect(auditWarnRes).toMatchObject({ created: true, auditWarning: true });
+    expect(dbAuditFail.tables.hk_restock_requests).toHaveLength(1);
+
+    const dbTicketFail = createGuestServiceMockDb(undefined, { failTicketInsert: true });
+    const failRes = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      { roomNumber: "201", guestPhone: "9833311075", itemKey: "extra_towels" },
+      dbTicketFail,
+    );
+    expect(failRes).toMatchObject({ created: false, error: true, escalateToReception: true });
+    expect(dbTicketFail.tables.hk_restock_requests).toHaveLength(0);
+  });
+
+  it("6. bypasses ticket creation for medical/safety emergencies and logs target_identified without claiming connected", async () => {
+    const db = createGuestServiceMockDb();
+    const res = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      {
+        roomNumber: "201",
+        itemKey: "service_recovery",
+        notes: "Guest has chest pain and needs a doctor urgently",
+      },
+      db,
+    );
+
+    expect(res).toMatchObject({
+      created: false,
+      escalated: true,
+      reason: "safety_or_medical_escalation",
+      transferStatus: "target_identified",
+    });
+    expect(db.tables.complaints).toHaveLength(0);
+    expect(db.tables.hk_restock_requests).toHaveLength(0);
+    expect(db.tables.voice_transfer_logs[0].status).toBe("target_identified");
+    expect(db.tables.voice_actions.some((a) => a.action_type === "safety_escalation")).toBe(true);
+  });
+
+  it("7. preserves canonical portal behavior via createPropertyScopedServiceTicket (regression)", async () => {
+    const db = createGuestServiceMockDb();
+    const res = await createPropertyScopedServiceTicket(db, {
+      propertyId: "hotel-excella",
+      roomId: "rm-hex-201",
+      roomNumber: "201",
+      booking: { id: "bk-hex-201", user_id: "staff-1", customer_id: "cust-1" },
+      itemKey: "water_bottles",
+      quantity: 2,
+      requestSource: "guest_qr",
+    });
+
+    expect(res).toMatchObject({
+      ok: true,
+      serviceTable: "hk_restock_requests",
+      label: "2 × Extra Water Bottles",
+      department: "Housekeeping",
+      slaMinutes: 15,
+    });
+    expect(db.tables.hk_restock_requests[0].request_source).toBe("guest_qr");
+    expect(db.tables.notifications).toHaveLength(1);
+  });
+});

@@ -352,6 +352,7 @@ export const executeVoiceToolSimulation = createServerFn({ method: "POST" })
         "check_availability",
         "get_transfer_target",
         "search_booking",
+        "create_guest_service_request",
       ]),
       toolArgs: z.record(z.string(), z.unknown()).optional(),
     }).parse(input),
@@ -366,6 +367,7 @@ export const executeVoiceToolSimulation = createServerFn({ method: "POST" })
       voiceToolCheckAvailabilityAndRates,
       voiceToolGetTransferTarget,
       voiceToolSearchGuestBooking,
+      voiceToolCreateGuestServiceRequest,
     } = await import("@/lib/voice-ai-tools");
     const args = data.toolArgs ?? {};
 
@@ -390,13 +392,29 @@ export const executeVoiceToolSimulation = createServerFn({ method: "POST" })
         { department: args.department ? String(args.department) : undefined },
         supabaseAdmin,
       );
-    } else {
+    } else if (data.toolName === "search_booking") {
       result = await voiceToolSearchGuestBooking(
         data.callSessionId,
         {
           bookingRef: args.bookingRef ? String(args.bookingRef) : undefined,
           guestPhone: args.guestPhone ? String(args.guestPhone) : undefined,
           checkInDate: args.checkInDate ? String(args.checkInDate) : undefined,
+        },
+        supabaseAdmin,
+      );
+    } else {
+      result = await voiceToolCreateGuestServiceRequest(
+        data.callSessionId,
+        {
+          roomNumber: String(args.roomNumber ?? ""),
+          guestPhone: args.guestPhone ? String(args.guestPhone) : undefined,
+          bookingRef: args.bookingRef ? String(args.bookingRef) : undefined,
+          itemKey: String(args.itemKey ?? ""),
+          quantity: args.quantity != null ? Number(args.quantity) : 1,
+          notes: args.notes ? String(args.notes) : undefined,
+          priority:
+            args.priority === "urgent" || args.priority === "high" ? args.priority : "normal",
+          idempotencyKey: args.idempotencyKey ? String(args.idempotencyKey) : undefined,
         },
         supabaseAdmin,
       );

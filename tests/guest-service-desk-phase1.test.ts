@@ -54,10 +54,12 @@ describe("Guest Service Desk Phase 1 (Room QR, Room Guide & Service Catalog)", (
     expect(portalIdx).toContain("InRoomServiceDesk");
 
     const portalFns = readFileSync(resolve(process.cwd(), "src/lib/portal.functions.ts"), "utf8");
+    const serviceDeskServer = readFileSync(resolve(process.cwd(), "src/lib/guest-service-desk-server.ts"), "utf8");
+    const combined = `${portalFns}\n${serviceDeskServer}`;
     expect(portalFns).toContain("export const resolveRoomPortalSession");
     expect(portalFns).toContain("export const submitRoomServiceRequest");
-    expect(portalFns).toContain("hk_restock_requests");
-    expect(portalFns).toContain("housekeeping_tasks");
-    expect(portalFns).toContain("complaints");
+    expect(combined).toContain("hk_restock_requests");
+    expect(combined).toContain("housekeeping_tasks");
+    expect(combined).toContain("complaints");
   });
 });
