@@ -66,6 +66,73 @@ type CreatedReceptionOrderState = {
 
 const inr = (n: number) => `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
 
+export function buildReceptionFoodBookingOptions(
+  bkRows: ReadonlyArray<any>,
+  itemRows: ReadonlyArray<any>,
+  assignmentRows: ReadonlyArray<any>,
+  roomRows: ReadonlyArray<any>,
+): CheckedInBookingOption[] {
+  const roomById = new Map<string, string>(
+    roomRows.map((r) => [r.id, String(r.room_number)]),
+  );
+  const excludedItemStatuses = new Set([
+    "Removed",
+    "Cancelled",
+    "No-Show",
+    "Checked-Out",
+    "Stay Completed",
+  ]);
+  const openAssignmentRoomByItem = new Map<string, string>();
+  const openAssignmentRoomsByBooking = new Map<string, Array<{ itemId: string; roomId: string }>>();
+  for (const a of assignmentRows) {
+    if (!a?.room_id || a.ended_reason) continue;
+    if (a.booking_item_id) openAssignmentRoomByItem.set(a.booking_item_id, a.room_id);
+    const list = openAssignmentRoomsByBooking.get(a.booking_id) ?? [];
+    list.push({ itemId: a.booking_item_id ?? a.id, roomId: a.room_id });
+    openAssignmentRoomsByBooking.set(a.booking_id, list);
+  }
+
+  const roomsByBooking = new Map<string, AssignedRoomSlot[]>();
+  for (const it of itemRows) {
+    if (it.item_status && excludedItemStatuses.has(String(it.item_status))) continue;
+    const resolvedRoomId = it.assigned_room_id || openAssignmentRoomByItem.get(it.id);
+    if (!resolvedRoomId) continue;
+    const rn = roomById.get(resolvedRoomId);
+    if (!rn) continue;
+    const list = roomsByBooking.get(it.booking_id) ?? [];
+    if (!list.some((x) => x.itemId === it.id)) {
+      list.push({ itemId: it.id, roomNumber: rn });
+      roomsByBooking.set(it.booking_id, list);
+    }
+  }
+
+  // Fallback for bookings that have open room assignments without item-level assigned_room_id
+  for (const [bookingId, assigns] of openAssignmentRoomsByBooking) {
+    const list = roomsByBooking.get(bookingId) ?? [];
+    for (const a of assigns) {
+      const rn = roomById.get(a.roomId);
+      if (!rn) continue;
+      if (!list.some((x) => x.roomNumber === rn)) {
+        list.push({ itemId: a.itemId, roomNumber: rn });
+      }
+    }
+    if (list.length > 0) roomsByBooking.set(bookingId, list);
+  }
+
+  return bkRows.map((b) => {
+    const rooms = roomsByBooking.get(b.id) ?? [];
+    return {
+      id: b.id,
+      booking_reference: b.booking_reference ?? b.id.slice(0, 8),
+      guest_name: b.guest_name ?? "Guest",
+      phone: b.phone ?? "",
+      room_number: rooms[0]?.roomNumber ?? null,
+      rooms,
+      status: b.status,
+    };
+  });
+}
+
 export function ReceptionFoodOrderDialog({
   open,
   onClose,
@@ -116,7 +183,7 @@ export function ReceptionFoodOrderDialog({
     enabled: open,
     queryFn: async (): Promise<CheckedInBookingOption[]> => {
       const todayYmd = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
-      const [{ data: checkedInRows }, { data: arrivalRows }, { data: itemRows }, { data: roomRows }] = await Promise.all([
+      const [{ data: checkedInRows }, { data: arrivalRows }, { data: roomRows }] = await Promise.all([
         supabase
           .from("bookings" as any)
           .select("id,booking_reference,guest_name,phone,status,check_in")
@@ -135,10 +202,6 @@ export function ReceptionFoodOrderDialog({
           .gte("check_out", todayYmd)
           .order("check_in", { ascending: true })
           .limit(60),
-        supabase
-          .from("booking_items" as any)
-          .select("id,booking_id,assigned_room_id,item_status")
-          .in("item_status", ["Checked-In", "Confirmed", "Advance Paid", "Full Paid", "Pending"]),
         supabase.from("rooms" as any).select("id,room_number").eq("property_id", propertyId),
       ]);
       const seenIds = new Set<string>();
@@ -148,32 +211,25 @@ export function ReceptionFoodOrderDialog({
         seenIds.add(b.id);
         bkRows.push(b);
       }
-      const roomById = new Map<string, string>(
-        ((roomRows ?? []) as any[]).map((r) => [r.id, String(r.room_number)]),
+      const bookingIds = bkRows.map((b) => b.id);
+      if (bookingIds.length === 0) return [];
+      const [{ data: itemRows }, { data: assignmentRows }] = await Promise.all([
+        supabase
+          .from("booking_items" as any)
+          .select("id,booking_id,assigned_room_id,item_status")
+          .in("booking_id", bookingIds),
+        supabase
+          .from("booking_room_assignments" as any)
+          .select("id,booking_id,booking_item_id,room_id,ended_reason")
+          .in("booking_id", bookingIds)
+          .is("ended_reason", null),
+      ]);
+      return buildReceptionFoodBookingOptions(
+        bkRows,
+        (itemRows ?? []) as any[],
+        (assignmentRows ?? []) as any[],
+        (roomRows ?? []) as any[],
       );
-      const roomsByBooking = new Map<string, AssignedRoomSlot[]>();
-      for (const it of (itemRows ?? []) as any[]) {
-        if (!it.assigned_room_id) continue;
-        const rn = roomById.get(it.assigned_room_id);
-        if (!rn) continue;
-        const list = roomsByBooking.get(it.booking_id) ?? [];
-        if (!list.some((x) => x.itemId === it.id)) {
-          list.push({ itemId: it.id, roomNumber: rn });
-          roomsByBooking.set(it.booking_id, list);
-        }
-      }
-      return ((bkRows ?? []) as any[]).map((b) => {
-        const rooms = roomsByBooking.get(b.id) ?? [];
-        return {
-          id: b.id,
-          booking_reference: b.booking_reference ?? b.id.slice(0, 8),
-          guest_name: b.guest_name ?? "Guest",
-          phone: b.phone ?? "",
-          room_number: rooms[0]?.roomNumber ?? null,
-          rooms,
-          status: b.status,
-        };
-      });
     },
   });
 
