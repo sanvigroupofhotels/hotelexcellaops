@@ -189,5 +189,12 @@ describe("FabHotels Rate Discrepancy & Price Adjustment", () => {
     expect(listSrc).toContain("Rate Discrepancy");
     expect(sidebarSrc).toContain("/rates/fabhotels");
     expect(sidebarSrc).toContain("FabHotel Rates");
+
+    const routeTreeSrc = fs.readFileSync(
+      path.join(root, "src/routeTree.gen.ts"),
+      "utf8",
+    );
+    expect(routeTreeSrc).toContain("id: '/rates_/fabhotels'");
+    expect(routeTreeSrc).not.toContain("AuthenticatedRatesRouteChildren");
   });
 });
