@@ -23,6 +23,15 @@ describe("Operational Release: FabHotels Actions, Dining KOT Gate & WhatsApp Inb
     const dropdownBlock = src.slice(dropdownStart, dropdownEnd);
     expect(dropdownBlock).not.toContain("Request Manual Check-in");
     expect(dropdownBlock).not.toContain("setManualCheckinOpen");
+    expect(dropdownBlock).toContain(">WhatsApp</DropdownMenuLabel>");
+    expect(dropdownBlock).toContain(">Email</DropdownMenuLabel>");
+    expect(dropdownBlock).toContain(">Booking Operations</DropdownMenuLabel>");
+    expect(dropdownBlock.indexOf(">WhatsApp</DropdownMenuLabel>")).toBeLessThan(
+      dropdownBlock.indexOf(">Email</DropdownMenuLabel>"),
+    );
+    expect(dropdownBlock.indexOf(">Email</DropdownMenuLabel>")).toBeLessThan(
+      dropdownBlock.indexOf(">Booking Operations</DropdownMenuLabel>"),
+    );
 
     // Top bar button next to Edit
     const editIdx = src.indexOf('<Link to="/bookings/$id/edit"');
