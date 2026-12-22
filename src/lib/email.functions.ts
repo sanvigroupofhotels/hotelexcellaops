@@ -156,3 +156,26 @@ export const sendInvoiceEmailFn = createServerFn({ method: "POST" })
 
     return { ...res, to: targetEmail };
   });
+
+export const sendFabHotelsManualCheckinEmailFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        booking_id: z.string().uuid(),
+        document_id: z.string().uuid(),
+        side: z.enum(["front", "back"]),
+        idempotency_key: z.string().trim().min(8).max(128),
+        resend_of_activity_id: z.string().uuid().optional().nullable(),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { executeSendFabHotelsManualCheckinEmail } = await import(
+      "@/lib/fabhotels-manual-checkin-server"
+    );
+    return executeSendFabHotelsManualCheckinEmail({
+      data,
+      context: { supabase: context.supabase, userId: context.userId },
+    });
+  });

@@ -1165,7 +1165,7 @@ function HouseView() {
                   {days.map((d, i) => {
                     const dk = dayKeys[i];
                     const isToday = dk === todayKey;
-                    const info = occupancyInfoByDay.get(dk) ?? { pct: occupancyByDay.get(dk) ?? 0, paidConfirmed: 0, totalBooked: 0, extraAdults: 0, confirmed: 0, total: 0 };
+                    const info = occupancyInfoByDay.get(dk) ?? { pct: occupancyByDay.get(dk) ?? 0, paidConfirmed: 0, totalBooked: 0, extraAdults: 0, breakfastCount: 0, confirmed: 0, total: 0 };
                     const isLast = i === days.length - 1;
                     return (
                       <th key={d.toISOString()}
@@ -1179,13 +1179,26 @@ function HouseView() {
                         <div className={cn("text-[10px] font-medium tabular-nums leading-none mt-0.5", isToday ? "text-current opacity-90" : "text-muted-foreground")}>
                           {info.pct}% ({info.paidConfirmed ?? info.confirmed}/{info.totalBooked ?? info.total})
                         </div>
-                        {(info.extraAdults ?? 0) > 0 && (
-                          <div
-                            className="mt-1 inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700 dark:text-amber-400 leading-none"
-                            title={`${info.extraAdults} extra adult(s) requiring extra beds`}
-                          >
-                            <span className="text-[10px] leading-none">🛏️</span>
-                            <span>{info.extraAdults} Extra</span>
+                        {((info.extraAdults ?? 0) > 0 || (info.breakfastCount ?? 0) > 0) && (
+                          <div className="mt-1 flex flex-wrap items-center justify-center gap-1">
+                            {(info.extraAdults ?? 0) > 0 && (
+                              <div
+                                className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 px-1.5 py-0.5 text-[9px] font-semibold text-amber-700 dark:text-amber-400 leading-none"
+                                title={`${info.extraAdults} extra adult(s) requiring extra beds`}
+                              >
+                                <span className="text-[10px] leading-none">🛏️</span>
+                                <span>{info.extraAdults} Extra</span>
+                              </div>
+                            )}
+                            {(info.breakfastCount ?? 0) > 0 && (
+                              <div
+                                className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-700 dark:text-emerald-400 leading-none"
+                                title={`${info.breakfastCount} breakfast(s) promised`}
+                              >
+                                <UtensilsCrossed className="h-2.5 w-2.5 shrink-0" />
+                                <span>{info.breakfastCount}</span>
+                              </div>
+                            )}
                           </div>
                         )}
                       </th>

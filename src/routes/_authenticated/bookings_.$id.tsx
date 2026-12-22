@@ -101,6 +101,9 @@ import { BookingItemTimeline } from "@/components/booking-item-timeline";
 import { RoomAssignmentDialog } from "@/components/room-assignment-dialog";
 import { BulkCheckInDialog } from "@/components/bulk-check-in-dialog";
 import { GuestDocumentsDialog } from "@/components/guest-documents-dialog";
+import { ManualCheckinRequestDialog } from "@/components/bookings/manual-checkin-request-dialog";
+import { isFabHotelsBooking } from "@/lib/fabhotels-manual-checkin";
+import { usePermissions } from "@/hooks/use-permissions";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { listGuestDocuments } from "@/lib/guest-documents-api";
 import { getDocumentsRetention } from "@/lib/app-settings-api";
@@ -454,6 +457,9 @@ function BookingDetail() {
   const [addPaymentForCheckoutOpen, setAddPaymentForCheckoutOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState(false);
   const [guestDocsOpen, setGuestDocsOpen] = useState(false);
+  const [manualCheckinOpen, setManualCheckinOpen] = useState(false);
+  const { has: hasPerm } = usePermissions();
+  const canEditBookings = hasPerm("bookings.edit");
   // Manage-mode only — Check-In flow's documents gate lives in useCheckInController.
   const [assignRoomOpen, setAssignRoomOpen] = useState(false);
   const [bulkCheckInOpen, setBulkCheckInOpen] = useState(false);
@@ -732,6 +738,11 @@ function BookingDetail() {
         <DropdownMenuItem disabled={emailConfirmMut.isPending} onClick={handleEmailConfirmation} className="cursor-pointer">
           <EmailActionIcon className="h-3.5 w-3.5 mr-2" /> Email Confirmation
         </DropdownMenuItem>
+        {isFabHotelsBooking(b) && canEditBookings && (
+          <DropdownMenuItem onClick={() => setManualCheckinOpen(true)} className="cursor-pointer">
+            <EmailActionIcon className="h-3.5 w-3.5 mr-2" /> Request Manual Check-in
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={() => navigate({ to: "/bookings/new", search: { fromBookingId: id } as any })}
@@ -1634,6 +1645,14 @@ function BookingDetail() {
         onClose={() => setGuestDocsOpen(false)}
         mode="manage"
       />
+      <ManualCheckinRequestDialog
+        open={manualCheckinOpen}
+        onClose={() => setManualCheckinOpen(false)}
+        onOpenManageDocuments={() => setGuestDocsOpen(true)}
+        booking={b}
+        guestDocs={guestDocs}
+        activities={bookingActivities}
+      />
 
       {/* Shared Check-In flow — OTA phone, documents, room assignment, commit. */}
       {checkIn.dialogs}
@@ -1665,6 +1684,14 @@ function formatActivity(a: any): string {
     case "room_unassigned": return "Room Unassigned";
     case "payment_added": return `Payment Added · ₹${Number(a.metadata?.amount || 0).toLocaleString("en-IN")}`;
     case "payment_refunded": return `Refund · ₹${Number(a.metadata?.amount || 0).toLocaleString("en-IN")}`;
+    case "document_uploaded": return "Document Uploaded";
+    case "fabhotels_manual_checkin_email": {
+      const st = String(a.metadata?.status ?? "").toLowerCase();
+      const ref = a.metadata?.external_ref ? ` (${a.metadata.external_ref})` : "";
+      if (st === "sent") return `FabHotels Manual Check-in Requested${ref}`;
+      if (st === "failed") return `FabHotels Manual Check-in Email Failed${ref}`;
+      return `FabHotels Manual Check-in Request${ref}`;
+    }
     case "status_changed": return a.summary ?? `Status → ${a.to_status ?? ""}`;
     default: return String(a.action).replace(/_/g, " ");
   }

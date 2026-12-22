@@ -43,6 +43,7 @@ export interface BookingRow {
   discount: number;
   lead_source: string | null;
   source_channel?: string | null;
+  external_ref?: string | null;
   checkout_override_at?: string | null;
   checkout_override_by?: string | null;
   checkout_override_balance?: number | null;
