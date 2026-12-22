@@ -6,7 +6,7 @@ const REPO_ROOT = path.resolve(__dirname, "..");
 
 describe("WhatsApp Booking Luxury UI & Backend Invariants", () => {
   it("preserves all strict PMS backend, SEO, lead capture, and timing invariants", () => {
-    const src = fs.readFileSync(path.join(REPO_ROOT, "src/routes/whatsapp-booking.tsx"), "utf8");
+    const src = fs.readFileSync(path.join(REPO_ROOT, "src/routes/booknow.tsx"), "utf8");
     const staySrc = fs.readFileSync(path.join(REPO_ROOT, "src/components/whatsapp-booking/booking-step-stay.tsx"), "utf8");
     const roomsSrc = fs.readFileSync(path.join(REPO_ROOT, "src/components/whatsapp-booking/booking-step-rooms.tsx"), "utf8");
     const catalogSrc = fs.readFileSync(path.join(REPO_ROOT, "src/lib/booking-engine-catalog.ts"), "utf8");
@@ -39,7 +39,7 @@ describe("WhatsApp Booking Luxury UI & Backend Invariants", () => {
   });
 
   it("uses focused booking engine layout without duplicating the main marketing website", () => {
-    const routeSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/whatsapp-booking.tsx"), "utf8");
+    const routeSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/booknow.tsx"), "utf8");
     expect(routeSrc).toContain("Zero middleman fees");
     expect(routeSrc).toContain("Best Direct Rate Assured");
     expect(routeSrc).toContain("WhyBookDirectSection");

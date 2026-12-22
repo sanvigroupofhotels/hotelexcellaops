@@ -4,6 +4,6 @@ import { buildBookingEngineRedirectSearch } from "@/lib/booking-engine-catalog";
 export const Route = createFileRoute("/booking-engine/search")({
   beforeLoad: ({ location }) => {
     const search = buildBookingEngineRedirectSearch((location.search ?? {}) as Record<string, unknown>);
-    throw redirect({ to: "/whatsapp-booking", search: search as any, replace: true, statusCode: 301 });
+    throw redirect({ to: "/booknow", search: search as any, replace: true, statusCode: 301 });
   },
 });

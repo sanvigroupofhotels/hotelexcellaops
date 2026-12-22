@@ -88,7 +88,7 @@ export const Route = createFileRoute("/_authenticated")({
     const hostname = await requestHostname().catch(() => "");
     if (isBookingHost(hostname)) {
       const search = buildBookingEngineRedirectSearch((location.search ?? {}) as Record<string, unknown>);
-      throw redirect({ to: "/whatsapp-booking", search: search as any, replace: true });
+      throw redirect({ to: "/booknow", search: search as any, replace: true });
     }
     if (isFoodMenuHost(hostname)) {
       const raw = (location.search ?? {}) as Record<string, unknown>;
