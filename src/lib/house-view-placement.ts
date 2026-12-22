@@ -159,6 +159,23 @@ export interface PlacementResult {
   pendingArrivals: PendingArrival[];
 }
 
+/**
+ * Resolve the Room label shown in BookingPopover.
+ * Virtual / unassigned chips carry the visual lane's `room_id` for rendering,
+ * so they MUST display "Unassigned" rather than the virtual lane's room number.
+ */
+export function resolveHouseViewChipRoomLabel(
+  chip: {
+    room_id?: string | null;
+    _virtual?: boolean;
+  },
+  rooms: ReadonlyArray<{ id: string; room_number?: string | number | null }>,
+): string {
+  if (chip._virtual) return "Unassigned";
+  const room = chip.room_id ? rooms.find((r) => r.id === chip.room_id) : null;
+  return room?.room_number != null ? `Room ${room.room_number}` : "Unassigned";
+}
+
 function stripLegacyRoom<T extends { room_id?: string | null }>(booking: T) {
   return { ...booking, room_id: null };
 }
@@ -247,73 +264,143 @@ export function placeHouseViewChips(input: PlacementInput): PlacementResult {
     }
   }
 
+  // Group consecutive unassigned slots of the same booking + room category into
+  // logical multi-day tracks so a fragmented multi-night stay (e.g. separate
+  // 1-night items) stays on the same physical room row across all nights.
+  interface VirtualTrack {
+    b: any;
+    assignedRoomIds: string[];
+    roomType: string | null;
+    slots: StaySlot[];
+    trackStart: string;
+    trackEnd: string;
+  }
 
-  virtualSlots.sort((a, b) =>
-    String(a.slot.check_in).localeCompare(String(b.slot.check_in))
-    || String(slotEndExclusive(a.slot)).localeCompare(String(slotEndExclusive(b.slot)))
-    || String(a.b.created_at ?? a.b.booking_reference ?? a.b.id).localeCompare(
+  const slotsByBookingCategory = new Map<string, Array<{ b: any; slot: StaySlot; assignedRoomIds: string[] }>>();
+  for (const entry of virtualSlots) {
+    const catKey = String(entry.slot.room_type ?? "").trim().toLowerCase();
+    const groupKey = `${entry.b.id}::${catKey}`;
+    const list = slotsByBookingCategory.get(groupKey) ?? [];
+    list.push(entry);
+    slotsByBookingCategory.set(groupKey, list);
+  }
+
+  const virtualTracks: VirtualTrack[] = [];
+  for (const group of slotsByBookingCategory.values()) {
+    group.sort(
+      (x, y) =>
+        String(x.slot.check_in).localeCompare(String(y.slot.check_in)) ||
+        String(slotEndExclusive(x.slot)).localeCompare(String(slotEndExclusive(y.slot))),
+    );
+    const tracksInGroup: VirtualTrack[] = [];
+    for (const { b, slot, assignedRoomIds } of group) {
+      const slotEnd = slotEndExclusive(slot);
+      const chainable = tracksInGroup.find((t) => t.trackEnd === slot.check_in);
+      if (chainable) {
+        chainable.slots.push(slot);
+        if (slotEnd > chainable.trackEnd) chainable.trackEnd = slotEnd;
+      } else {
+        tracksInGroup.push({
+          b,
+          assignedRoomIds,
+          roomType: slot.room_type ?? null,
+          slots: [slot],
+          trackStart: slot.check_in,
+          trackEnd: slotEnd,
+        });
+      }
+    }
+    virtualTracks.push(...tracksInGroup);
+  }
+
+  const spanNights = (t: VirtualTrack) =>
+    Math.max(1, Math.round((new Date(`${t.trackEnd}T00:00:00Z`).getTime() - new Date(`${t.trackStart}T00:00:00Z`).getTime()) / 86_400_000));
+
+  // Place longer multi-day unassigned tracks first so shorter 1-night stays
+  // automatically adjust into remaining gaps without fragmenting multi-night stays.
+  virtualTracks.sort((a, b) =>
+    spanNights(b) - spanNights(a) ||
+    String(a.trackStart).localeCompare(String(b.trackStart)) ||
+    String(a.b.created_at ?? a.b.booking_reference ?? a.b.id).localeCompare(
       String(b.b.created_at ?? b.b.booking_reference ?? b.b.id),
     ),
   );
 
-  for (const { b, slot, assignedRoomIds } of virtualSlots) {
-    const matching = rooms.filter((r) => (slot.room_type ? stayRoomTypesMatch(r.room_type, slot.room_type) : true));
-    const candidates = matching.length > 0 ? matching : rooms;
-    const hasIncomingLate = (rid: string) => (outMap.get(`${rid}|${slot.check_in}`) ?? 0) > 0;
+  const pushVirtualChip = (roomId: string, b: any, slot: StaySlot) => {
+    const arr = byRoom.get(roomId) ?? [];
+    arr.push({
+      ...b,
+      room_id: roomId,
+      check_in: slot.check_in,
+      check_out: slot.check_out,
+      _slotKey: slot.key,
+      _bookingCheckIn: b.check_in,
+      _bookingCheckOut: b.check_out,
+      _itemStatus: slot.item_status ?? null,
+      _itemCheckedOutAt: slot.checked_out_at ?? null,
+      _itemId: slot.item_id ?? null,
+      _occupantName: slot.occupant_name ?? null,
+      _adults: slot.adults ?? b.adults ?? null,
+      _children: slot.children ?? b.children ?? null,
+      _virtual: true,
+    });
+    byRoom.set(roomId, arr);
+    bumpOutgoing(b.id, roomId, slot);
+  };
 
-    let placed = false;
+  const pushPendingArrival = (candidates: StayRoomLike[], b: any, slot: StaySlot) => {
+    const turnoverRooms: TurnoverRoom[] = [];
+    for (const r of candidates) {
+      const chips = byRoom.get(r.id) ?? [];
+      const vacating = chips.find((c) => vacateDate(c, businessDate) === slot.check_in);
+      if (!vacating) continue;
+      turnoverRooms.push({
+        room_id: r.id,
+        room_number: r.room_number ?? null,
+        vacate_date: slot.check_in,
+      });
+    }
+    pendingArrivals.push({
+      key: slot.key,
+      booking: b,
+      room_type: slot.room_type ?? null,
+      check_in: slot.check_in,
+      check_out: slot.check_out,
+      turnoverRooms,
+    });
+  };
+
+  for (const track of virtualTracks) {
+    const { b, assignedRoomIds, roomType, slots, trackStart, trackEnd } = track;
+    const matching = rooms.filter((r) => (roomType ? stayRoomTypesMatch(r.room_type, roomType) : true));
+    const candidates = matching.length > 0 ? matching : rooms;
+    const hasIncomingLate = (rid: string, arrivalDate: string) => (outMap.get(`${rid}|${arrivalDate}`) ?? 0) > 0;
+
+    // First try to place the entire continuous multi-day track on a single room.
+    const fullSpanSlot = {
+      ...slots[0],
+      check_in: trackStart,
+      check_out: trackEnd,
+    } as StaySlot;
+
+    let placedTrack = false;
     for (const r of candidates) {
       if (assignedRoomIds.includes(r.id)) continue;
-      if (conflictsAt(r.id, slot)) continue;
-      if (blockedAt(r.id, slot)) continue;
-      if (hasIncomingLate(r.id)) continue;
-      const arr = byRoom.get(r.id) ?? [];
-      arr.push({
-        ...b,
-        room_id: r.id,
-        check_in: slot.check_in,
-        check_out: slot.check_out,
-        _slotKey: slot.key,
-        _bookingCheckIn: b.check_in,
-        _bookingCheckOut: b.check_out,
-        _itemStatus: slot.item_status ?? null,
-        _itemCheckedOutAt: slot.checked_out_at ?? null,
-        _itemId: slot.item_id ?? null,
-        _occupantName: slot.occupant_name ?? null,
-        _adults: slot.adults ?? b.adults ?? null,
-        _children: slot.children ?? b.children ?? null,
-        _virtual: true,
-      });
-      byRoom.set(r.id, arr);
-      bumpOutgoing(b.id, r.id, slot);
-      placed = true;
+      if (conflictsAt(r.id, fullSpanSlot)) continue;
+      if (blockedAt(r.id, fullSpanSlot)) continue;
+      if (hasIncomingLate(r.id, trackStart)) continue;
+      for (const slot of slots) {
+        pushVirtualChip(r.id, b, slot);
+      }
+      placedTrack = true;
       break;
     }
 
-    if (!placed) {
-      // No clean lane — surface it as a Room Pending arrival instead of
-      // dropping it off the board. Turnover hints = candidate rooms whose
-      // current occupancy ends exactly on the arrival date.
-      const turnoverRooms: TurnoverRoom[] = [];
-      for (const r of candidates) {
-        const chips = byRoom.get(r.id) ?? [];
-        const vacating = chips.find((c) => vacateDate(c, businessDate) === slot.check_in);
-        if (!vacating) continue;
-        turnoverRooms.push({
-          room_id: r.id,
-          room_number: r.room_number ?? null,
-          vacate_date: slot.check_in,
-        });
-      }
-      pendingArrivals.push({
-        key: slot.key,
-        booking: b,
-        room_type: slot.room_type ?? null,
-        check_in: slot.check_in,
-        check_out: slot.check_out,
-        turnoverRooms,
-      });
-    }
+    if (placedTrack) continue;
+
+    // Never split an unassigned multi-day track across different room rows on
+    // different dates — surface it as a Room Pending arrival instead.
+    pushPendingArrival(candidates, b, fullSpanSlot);
   }
 
   // Keep the outgoing-late map in sync for paired segments too.

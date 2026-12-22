@@ -44,7 +44,7 @@ import {
   segmentCoversDate, segmentOverlapsRange, segmentsOverlap, stayRoomTypesMatch, slotEndExclusive,
 } from "@/lib/stay-segments";
 import { countOccupiedRoomsOnDate, sumCommittedRoomsOnDate, computeDailyOccupancyInfoMap } from "@/lib/room-counts";
-import { placeHouseViewChips } from "@/lib/house-view-placement";
+import { placeHouseViewChips, resolveHouseViewChipRoomLabel } from "@/lib/house-view-placement";
 import { houseViewGroupLayout } from "@/lib/house-view-group-layout";
 import { BOOKING_CANCELLATION_DENIED } from "@/lib/booking-cancellation-access";
 import { useProperty } from "@/context/property-context";
@@ -1748,7 +1748,7 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
   const qc = useQueryClient();
   const { canManage } = useUserRole();
   const opsTimes = useOpsTimeLabels();
-  const room = rooms.find((r: any) => r.id === b.room_id);
+  const roomLabel = resolveHouseViewChipRoomLabel(b, rooms);
   const { data: chargesForBooking = [] } = useQuery({
     queryKey: ["booking-charges", b.id],
     queryFn: async () => {
@@ -1946,7 +1946,7 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
           </div>
         </div>
         <div className="grid grid-cols-2 gap-2 text-xs">
-          <Field label="Room" value={room ? `Room ${room.room_number}` : "Unassigned"} />
+          <Field label="Room" value={roomLabel} />
           <Field label="Status" value={b.status} />
           <Field label="Check-In" value={`${fmtFull(b.check_in)}, ${opsTimes.checkIn}`} />
           <Field label="Check-Out" value={`${fmtFull(b.check_out)}, ${opsTimes.checkOut}`} />
