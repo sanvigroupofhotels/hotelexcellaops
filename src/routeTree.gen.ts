@@ -93,6 +93,7 @@ import { Route as AuthenticatedOperationsServiceDeskRouteImport } from './routes
 import { Route as AuthenticatedOperationsVendorsRouteImport } from './routes/_authenticated/operations.vendors'
 import { Route as AuthenticatedOperationsVoiceAiRouteImport } from './routes/_authenticated/operations.voice-ai'
 import { Route as AuthenticatedQuoteIdRouteImport } from './routes/_authenticated/quote.$id'
+import { Route as AuthenticatedRatesFabhotelsRouteImport } from './routes/_authenticated/rates.fabhotels'
 import { Route as AuthenticatedReportingActivityRouteImport } from './routes/_authenticated/reporting.activity'
 import { Route as AuthenticatedReportingAnalyticsRouteImport } from './routes/_authenticated/reporting.analytics'
 import { Route as AuthenticatedReportingCrmAnalyticsRouteImport } from './routes/_authenticated/reporting.crm-analytics'
@@ -597,6 +598,12 @@ const AuthenticatedQuoteIdRoute = AuthenticatedQuoteIdRouteImport.update({
   path: '/quote/$id',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
+const AuthenticatedRatesFabhotelsRoute =
+  AuthenticatedRatesFabhotelsRouteImport.update({
+    id: '/fabhotels',
+    path: '/fabhotels',
+    getParentRoute: () => AuthenticatedRatesRoute,
+  } as any)
 const AuthenticatedReportingActivityRoute =
   AuthenticatedReportingActivityRouteImport.update({
     id: '/activity',
@@ -933,7 +940,7 @@ export interface FileRoutesByFullPath {
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/operations': typeof AuthenticatedOperationsRouteWithChildren
   '/payments-reports': typeof AuthenticatedPaymentsReportsRoute
-  '/rates': typeof AuthenticatedRatesRoute
+  '/rates': typeof AuthenticatedRatesRouteWithChildren
   '/reporting': typeof AuthenticatedReportingRouteWithChildren
   '/reports': typeof AuthenticatedReportsRoute
   '/rooms': typeof AuthenticatedRoomsRoute
@@ -979,6 +986,7 @@ export interface FileRoutesByFullPath {
   '/operations/vendors': typeof AuthenticatedOperationsVendorsRoute
   '/operations/voice-ai': typeof AuthenticatedOperationsVoiceAiRoute
   '/quote/$id': typeof AuthenticatedQuoteIdRoute
+  '/rates/fabhotels': typeof AuthenticatedRatesFabhotelsRoute
   '/reporting/activity': typeof AuthenticatedReportingActivityRoute
   '/reporting/analytics': typeof AuthenticatedReportingAnalyticsRoute
   '/reporting/crm-analytics': typeof AuthenticatedReportingCrmAnalyticsRoute
@@ -1064,7 +1072,7 @@ export interface FileRoutesByTo {
   '/my-hr': typeof AuthenticatedMyHrRoute
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/payments-reports': typeof AuthenticatedPaymentsReportsRoute
-  '/rates': typeof AuthenticatedRatesRoute
+  '/rates': typeof AuthenticatedRatesRouteWithChildren
   '/reporting': typeof AuthenticatedReportingRouteWithChildren
   '/reports': typeof AuthenticatedReportsRoute
   '/rooms': typeof AuthenticatedRoomsRoute
@@ -1110,6 +1118,7 @@ export interface FileRoutesByTo {
   '/operations/vendors': typeof AuthenticatedOperationsVendorsRoute
   '/operations/voice-ai': typeof AuthenticatedOperationsVoiceAiRoute
   '/quote/$id': typeof AuthenticatedQuoteIdRoute
+  '/rates/fabhotels': typeof AuthenticatedRatesFabhotelsRoute
   '/reporting/activity': typeof AuthenticatedReportingActivityRoute
   '/reporting/analytics': typeof AuthenticatedReportingAnalyticsRoute
   '/reporting/crm-analytics': typeof AuthenticatedReportingCrmAnalyticsRoute
@@ -1201,7 +1210,7 @@ export interface FileRoutesById {
   '/_authenticated/notifications': typeof AuthenticatedNotificationsRoute
   '/_authenticated/operations': typeof AuthenticatedOperationsRouteWithChildren
   '/_authenticated/payments-reports': typeof AuthenticatedPaymentsReportsRoute
-  '/_authenticated/rates': typeof AuthenticatedRatesRoute
+  '/_authenticated/rates': typeof AuthenticatedRatesRouteWithChildren
   '/_authenticated/reporting': typeof AuthenticatedReportingRouteWithChildren
   '/_authenticated/reports': typeof AuthenticatedReportsRoute
   '/_authenticated/rooms': typeof AuthenticatedRoomsRoute
@@ -1248,6 +1257,7 @@ export interface FileRoutesById {
   '/_authenticated/operations/vendors': typeof AuthenticatedOperationsVendorsRoute
   '/_authenticated/operations/voice-ai': typeof AuthenticatedOperationsVoiceAiRoute
   '/_authenticated/quote/$id': typeof AuthenticatedQuoteIdRoute
+  '/_authenticated/rates/fabhotels': typeof AuthenticatedRatesFabhotelsRoute
   '/_authenticated/reporting/activity': typeof AuthenticatedReportingActivityRoute
   '/_authenticated/reporting/analytics': typeof AuthenticatedReportingAnalyticsRoute
   '/_authenticated/reporting/crm-analytics': typeof AuthenticatedReportingCrmAnalyticsRoute
@@ -1386,6 +1396,7 @@ export interface FileRouteTypes {
     | '/operations/vendors'
     | '/operations/voice-ai'
     | '/quote/$id'
+    | '/rates/fabhotels'
     | '/reporting/activity'
     | '/reporting/analytics'
     | '/reporting/crm-analytics'
@@ -1517,6 +1528,7 @@ export interface FileRouteTypes {
     | '/operations/vendors'
     | '/operations/voice-ai'
     | '/quote/$id'
+    | '/rates/fabhotels'
     | '/reporting/activity'
     | '/reporting/analytics'
     | '/reporting/crm-analytics'
@@ -1654,6 +1666,7 @@ export interface FileRouteTypes {
     | '/_authenticated/operations/vendors'
     | '/_authenticated/operations/voice-ai'
     | '/_authenticated/quote/$id'
+    | '/_authenticated/rates/fabhotels'
     | '/_authenticated/reporting/activity'
     | '/_authenticated/reporting/analytics'
     | '/_authenticated/reporting/crm-analytics'
@@ -2332,6 +2345,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedQuoteIdRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/rates/fabhotels': {
+      id: '/_authenticated/rates/fabhotels'
+      path: '/fabhotels'
+      fullPath: '/rates/fabhotels'
+      preLoaderRoute: typeof AuthenticatedRatesFabhotelsRouteImport
+      parentRoute: typeof AuthenticatedRatesRoute
+    }
     '/_authenticated/reporting/activity': {
       id: '/_authenticated/reporting/activity'
       path: '/activity'
@@ -2768,6 +2788,17 @@ const AuthenticatedOperationsRouteWithChildren =
     AuthenticatedOperationsRouteChildren,
   )
 
+interface AuthenticatedRatesRouteChildren {
+  AuthenticatedRatesFabhotelsRoute: typeof AuthenticatedRatesFabhotelsRoute
+}
+
+const AuthenticatedRatesRouteChildren: AuthenticatedRatesRouteChildren = {
+  AuthenticatedRatesFabhotelsRoute: AuthenticatedRatesFabhotelsRoute,
+}
+
+const AuthenticatedRatesRouteWithChildren =
+  AuthenticatedRatesRoute._addFileChildren(AuthenticatedRatesRouteChildren)
+
 interface AuthenticatedReportingRouteChildren {
   AuthenticatedReportingActivityRoute: typeof AuthenticatedReportingActivityRoute
   AuthenticatedReportingAnalyticsRoute: typeof AuthenticatedReportingAnalyticsRoute
@@ -2902,7 +2933,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedNotificationsRoute: typeof AuthenticatedNotificationsRoute
   AuthenticatedOperationsRoute: typeof AuthenticatedOperationsRouteWithChildren
   AuthenticatedPaymentsReportsRoute: typeof AuthenticatedPaymentsReportsRoute
-  AuthenticatedRatesRoute: typeof AuthenticatedRatesRoute
+  AuthenticatedRatesRoute: typeof AuthenticatedRatesRouteWithChildren
   AuthenticatedReportingRoute: typeof AuthenticatedReportingRouteWithChildren
   AuthenticatedReportsRoute: typeof AuthenticatedReportsRoute
   AuthenticatedRoomsRoute: typeof AuthenticatedRoomsRoute
@@ -2959,7 +2990,7 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedNotificationsRoute: AuthenticatedNotificationsRoute,
   AuthenticatedOperationsRoute: AuthenticatedOperationsRouteWithChildren,
   AuthenticatedPaymentsReportsRoute: AuthenticatedPaymentsReportsRoute,
-  AuthenticatedRatesRoute: AuthenticatedRatesRoute,
+  AuthenticatedRatesRoute: AuthenticatedRatesRouteWithChildren,
   AuthenticatedReportingRoute: AuthenticatedReportingRouteWithChildren,
   AuthenticatedReportsRoute: AuthenticatedReportsRoute,
   AuthenticatedRoomsRoute: AuthenticatedRoomsRoute,
@@ -3086,13 +3117,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

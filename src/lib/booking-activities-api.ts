@@ -19,6 +19,8 @@ export type BookingActivityAction =
   | "payment_advisory"
   | "document_uploaded"
   | "fabhotels_manual_checkin_email"
+  | "fabhotels_price_adjustment_email"
+  | "fabhotels_price_adjustment_resolved"
   | "status_changed";
 
 export interface BookingActivityRow {

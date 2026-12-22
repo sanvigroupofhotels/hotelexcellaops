@@ -13,6 +13,7 @@ export const SIDEBAR_FEATURE_KEYWORDS: Record<string, readonly string[]> = {
   "/calendar": ["arrivals", "departures", "monthly", "schedule", "dates"],
   "/rooms": ["room master", "qr", "placard", "floor", "room guide", "categories"],
   "/rates": ["pricing", "tariff", "weekend", "weekday", "override", "bulk rates"],
+  "/rates/fabhotels": ["fabhotels", "ota", "contract", "discrepancy", "price adjustment", "seasonal tariff"],
   "/bookings": ["reservations", "invoice", "folio", "guest", "recycle bin", "search", "new booking", "quick booking"],
   "/whatsapp-inbox": ["leads", "enquiries", "quote", "reply template", "chat", "follow up"],
   "/night-audit": ["end of day", "eod", "business date", "close day", "night audit"],

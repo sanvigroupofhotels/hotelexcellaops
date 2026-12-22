@@ -31,7 +31,7 @@ export interface GmailSendResult {
   threadId?: string | null;
 }
 
-async function sendViaGmailGateway(
+export async function sendViaGmailGateway(
   rawBase64Url: string,
   gatewayKey: string,
   connectionKey: string,
@@ -72,7 +72,7 @@ function inferContentTypeAndExt(path: string, blobType?: string): { contentType:
   return { contentType: map[ext] || "image/jpeg", ext };
 }
 
-async function resolveCallerActor(callerSupabase: any, userId: string) {
+export async function resolveCallerActor(callerSupabase: any, userId: string) {
   const [{ data: prof }, { data: roles }] = await Promise.all([
     callerSupabase.from("profiles").select("display_name,email").eq("id", userId).maybeSingle(),
     callerSupabase.from("user_roles").select("role").eq("user_id", userId),

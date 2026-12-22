@@ -6,7 +6,7 @@ import {
   Home, FileBarChart, UserCog, Settings as SettingsIcon, ChevronDown,
   Cog, Palette, ShieldCheck, Plug, Building2 as Building2Alt,
   BarChart3, IndianRupee, Receipt, UsersRound, CreditCard, KeyRound, Moon, AlertTriangle, TrendingUp, CalendarDays,
-  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat, FileSpreadsheet, Landmark, Bot, PhoneCall, Search,
+  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat, FileSpreadsheet, Landmark, Bot, PhoneCall, Search, Tag,
 } from "lucide-react";
 import { useNightAuditStatus } from "@/hooks/use-night-audit-status";
 
@@ -52,6 +52,7 @@ const nav: NavItem[] = [
 export const roomsRatesChildren = [
   { to: "/rooms", label: "Room Master", icon: BedDouble, adminOnly: true, anyOf: ["master.rooms"] },
   { to: "/rates", label: "Rates & Pricing", icon: IndianRupee, adminOnly: true, anyOf: ["master.rates"] },
+  { to: "/rates/fabhotels", label: "FabHotel Rates", icon: Tag, adminOnly: true, anyOf: ["master.rates"] },
 ] as const;
 
 export const endOfDayChildren = [

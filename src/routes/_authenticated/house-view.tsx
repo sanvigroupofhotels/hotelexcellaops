@@ -11,7 +11,7 @@ import { listBookingItems } from "@/lib/booking-items-api";
 import { supabase } from "@/integrations/supabase/client";
 import { updateBookingStay } from "@/lib/booking-stay";
 import { listAvailableRoomsForStay, type AvailableRoomRow } from "@/lib/room-availability";
-import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble, Moon, Wallet } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble, Moon, Wallet, Mail, CheckCircle2 } from "lucide-react";
 import { NightAuditDialog } from "@/components/night-audit-dialog";
 import { useOpsTimeLabels } from "@/lib/check-times";
 import { cn, toLocalYMD, smartArrival } from "@/lib/utils";
@@ -49,6 +49,15 @@ import { houseViewGroupLayout } from "@/lib/house-view-group-layout";
 import { BOOKING_CANCELLATION_DENIED } from "@/lib/booking-cancellation-access";
 import { useProperty } from "@/context/property-context";
 import { formatGuestParty } from "@/lib/pricing";
+import { computeFabHotelsRateDiscrepancy } from "@/lib/fabhotels-rates";
+import { getFabHotelsRates } from "@/lib/app-settings-api";
+import { listBookingActivities } from "@/lib/booking-activities-api";
+import { listGuestDocuments } from "@/lib/guest-documents-api";
+import { ManualCheckinRequestDialog } from "@/components/bookings/manual-checkin-request-dialog";
+import {
+  FabHotelsPriceAdjustmentDialog,
+  FabHotelsResolveDiscrepancyDialog,
+} from "@/components/bookings/fabhotels-price-adjustment-dialog";
 
 
 
@@ -1763,6 +1772,25 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [chargeOpen, setChargeOpen] = useState(false);
   const [foodBlocker, setFoodBlocker] = useState<ActiveFoodOrderBlockerItem | null>(null);
+  const [manualCheckinOpen, setManualCheckinOpen] = useState(false);
+  const [priceAdjOpen, setPriceAdjOpen] = useState(false);
+  const [resolveDiscrepancyOpen, setResolveDiscrepancyOpen] = useState(false);
+  const isFabBooking = isFabHotelsBooking(b);
+  const { data: fabHotelRates = [] } = useQuery({
+    queryKey: ["fabhotels-rates", b.property_id ?? "default"],
+    queryFn: () => getFabHotelsRates(b.property_id),
+    enabled: isFabBooking,
+  });
+  const { data: bookingActivities = [] } = useQuery({
+    queryKey: ["booking-activities", b.id],
+    queryFn: () => listBookingActivities(b.id),
+    enabled: isFabBooking,
+  });
+  const { data: guestDocs = [] } = useQuery({
+    queryKey: ["guest-documents", b.id],
+    queryFn: () => listGuestDocuments(b.id),
+    enabled: isFabBooking && manualCheckinOpen,
+  });
   const issueToken = useServerFn(issueBookingToken);
   const { values: chargeCategories } = useChargeCategories();
   const isCheckedOut = status === "Checked-Out" || status === "Stay Completed";
@@ -1775,6 +1803,10 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
       return listBookingItems(b.id);
     },
   });
+  const fabDiscrepancy = useMemo(() => {
+    if (!isFabBooking) return null;
+    return computeFabHotelsRateDiscrepancy(b, itemsForBooking as any, fabHotelRates, bookingActivities as any);
+  }, [isFabBooking, b, itemsForBooking, fabHotelRates, bookingActivities]);
   const { data: assignmentsForBooking = [] } = useQuery({
     queryKey: ["booking-room-assignments", b.id],
     queryFn: async () => {
@@ -1975,8 +2007,56 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
             </button>
           </div>
         )}
+        {fabDiscrepancy &&
+          fabDiscrepancy.hasDiscrepancy &&
+          !fabDiscrepancy.isResolved &&
+          b.status !== "Cancelled" &&
+          b.status !== "No-Show" && (
+            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs space-y-2">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-amber-200">
+                    FabHotels Rate Discrepancy ({fabDiscrepancy.occupancyLabel})
+                  </div>
+                  <div className="text-[11px] text-foreground/90">
+                    Booked ₹{fabDiscrepancy.bookedRateInclGst.toLocaleString("en-IN")}/night vs Agreed ₹
+                    {fabDiscrepancy.agreedRateInclGst.toLocaleString("en-IN")}/night · Shortfall{" "}
+                    <strong className="text-amber-300">
+                      ₹{fabDiscrepancy.totalShortfallInclGst.toLocaleString("en-IN")} Incl. GST
+                    </strong>
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setPriceAdjOpen(true)}
+                  className="flex-1 inline-flex items-center justify-center gap-1 rounded-md gold-gradient text-charcoal px-2.5 py-1.5 text-[11px] font-semibold hover:opacity-95"
+                >
+                  <Mail className="h-3 w-3" /> Request Price Adjustment
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResolveDiscrepancyOpen(true)}
+                  className="inline-flex items-center justify-center gap-1 rounded-md border border-amber-500/40 bg-background/80 px-2.5 py-1.5 text-[11px] font-medium text-foreground hover:border-amber-400"
+                >
+                  <CheckCircle2 className="h-3 w-3 text-emerald-500" /> Mark Resolved
+                </button>
+              </div>
+            </div>
+          )}
         <div className="flex flex-wrap gap-2 pt-1">
           <Link to="/bookings/$id" params={{ id: b.id }} className="flex-1 text-center rounded-md border border-border bg-card px-3 py-2 text-xs hover:border-gold/40">View Booking</Link>
+          {isFabBooking && b.status === "Checked-In" && (
+            <button
+              type="button"
+              onClick={() => setManualCheckinOpen(true)}
+              className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md border border-gold/40 bg-card px-3 py-2 text-xs font-medium text-foreground hover:border-gold hover:bg-gold/5"
+            >
+              <Mail className="h-3 w-3 text-gold" /> Request Fab check-in
+            </button>
+          )}
           {isCheckedOut && (
             <button onClick={() => setInvoiceOpen(true)}
               className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-md border border-gold/40 bg-gold-soft text-gold px-3 py-2 text-xs font-medium hover:bg-gold/20">
@@ -2038,6 +2118,34 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
     />
 
     {checkIn.dialogs}
+    {isFabBooking && (
+      <ManualCheckinRequestDialog
+        open={manualCheckinOpen}
+        onClose={() => setManualCheckinOpen(false)}
+        onOpenManageDocuments={() => {
+          setManualCheckinOpen(false);
+          toast.info("Open Booking Detail to manage guest documents");
+        }}
+        booking={b}
+        guestDocs={guestDocs}
+        activities={bookingActivities}
+      />
+    )}
+    {fabDiscrepancy && (
+      <>
+        <FabHotelsPriceAdjustmentDialog
+          open={priceAdjOpen}
+          onClose={() => setPriceAdjOpen(false)}
+          booking={b}
+          discrepancy={fabDiscrepancy}
+        />
+        <FabHotelsResolveDiscrepancyDialog
+          open={resolveDiscrepancyOpen}
+          onClose={() => setResolveDiscrepancyOpen(false)}
+          bookingId={b.id}
+        />
+      </>
+    )}
     </>
   );
 }
