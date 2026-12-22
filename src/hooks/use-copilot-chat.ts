@@ -1,18 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { copilotParse, markCopilotInteractionBookingRef, type CopilotDraft, type CopilotActive, type CopilotUpdate, type CopilotOp } from "@/lib/copilot.functions";
 import {
+  COPILOT_ADMIN_REQUIRED_MESSAGE,
+  copilotParse,
+  isCopilotAdminOnlyOpKind,
+  markCopilotInteractionBookingRef,
+  type CopilotDraft,
+  type CopilotActive,
+  type CopilotUpdate,
+  type CopilotOp,
+} from "@/lib/copilot.functions";
+import {
+  buildBaseRateUpdatePreview,
   buildCancelPreview,
   buildCheckInPreview,
   buildCheckOutPreview,
+  buildDateRateOverridePreview,
   buildDepositOpPreview,
   buildDiscountPreview,
   buildExtendStayPreview,
+  buildFabHotelsRateUpdatePreview,
   buildFolioChargePreview,
   buildFoodOrderPreview,
+  buildForceCheckInPreview,
   buildGuestIdPreview,
   buildHousekeepingPreview,
+  buildOverrideCheckoutPreview,
   buildPaymentPreview,
+  buildRestoreBookingPreview,
+  buildRoomMaintenancePreview,
   buildRoomShiftPreview,
   buildWhatsAppSharePreview,
   dataUrlToFile,
@@ -28,6 +44,7 @@ import { resolveConcretePropertyId, useProperty } from "@/context/property-conte
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { cleanVoiceTranscript } from "@/lib/copilot-voice-cleanup";
 import { useAuth } from "@/lib/auth";
+import { useUserRole } from "@/hooks/use-role";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { extractPaymentDetails } from "@/lib/payment-ocr.functions";
 import {
@@ -193,6 +210,7 @@ export function useCopilotChat() {
   const lastInteractionIdRef = useRef<string | null>(null);
   const extractOcrFn = useServerFn(extractPaymentDetails);
   const { user: authUser } = useAuth();
+  const { canManage } = useUserRole();
   const { modes: permittedPaymentModes } = usePaymentModes({ purpose: "collection" });
   const [voiceOn, setVoiceOn] = useState(false);
   const langRef = useRef(lang); langRef.current = lang;
@@ -468,6 +486,27 @@ export function useCopilotChat() {
             propertyId: resolveConcretePropertyId(activePropertyId),
           });
           break;
+        case "fabhotels_rate_update":
+          op = await buildFabHotelsRateUpdatePreview(o, activePropertyId);
+          break;
+        case "base_rate_update":
+          op = await buildBaseRateUpdatePreview(o, activePropertyId);
+          break;
+        case "date_rate_override":
+          op = await buildDateRateOverridePreview(o, activePropertyId);
+          break;
+        case "restore_booking":
+          op = await buildRestoreBookingPreview(o.target ?? "", activePropertyId);
+          break;
+        case "room_maintenance":
+          op = await buildRoomMaintenancePreview(o, activePropertyId);
+          break;
+        case "force_check_in":
+          op = await buildForceCheckInPreview(id, o.reason);
+          break;
+        case "override_checkout":
+          op = await buildOverrideCheckoutPreview(id, o.reason);
+          break;
       }
       if (op.bookingId) {
         setActive({ id: op.bookingId, label: op.label });
@@ -478,7 +517,18 @@ export function useCopilotChat() {
 
   /** Resolve target booking (or room for housekeeping) before showing Action Preview Card. */
   const runOp = async (o: CopilotOp, reply?: string, imageData?: string | null) => {
-    if (o.kind === "housekeeping_status") {
+    if (isCopilotAdminOnlyOpKind(o.kind) && !canManage) {
+      push({ role: "assistant", text: COPILOT_ADMIN_REQUIRED_MESSAGE });
+      return;
+    }
+    if (
+      o.kind === "housekeeping_status" ||
+      o.kind === "fabhotels_rate_update" ||
+      o.kind === "base_rate_update" ||
+      o.kind === "date_rate_override" ||
+      o.kind === "restore_booking" ||
+      o.kind === "room_maintenance"
+    ) {
       await opPreview("", o, reply, imageData);
       return;
     }
@@ -561,6 +611,13 @@ export function useCopilotChat() {
       cancel_booking: s.kind === "cancel_booking" ? `${s.guest_name}'s booking marked ${s.isNoShow ? "No-Show" : "Cancelled"}.` : "Booking cancelled.",
       whatsapp_share: `Prepared WhatsApp dispatch for ${s.guest_name}.`,
       food_order: s.kind === "food_order" ? `Food order posted to folio for ${s.guest_name} (Room ${s.room_number || "—"}) · ₹${Math.round(s.total)}.` : "Food order posted.",
+      fabhotels_rate_update: s.kind === "fabhotels_rate_update" ? `Saved FabHotels tariff for ${s.room_type} (${s.start_date} → ${s.end_date}).` : "FabHotels tariff updated.",
+      base_rate_update: s.kind === "base_rate_update" ? `Updated base rates for ${s.room_type}.` : "Base rates updated.",
+      date_rate_override: s.kind === "date_rate_override" ? `Applied ₹${s.rate.toLocaleString("en-IN")} rate override for ${s.room_type}.` : "Date rate override applied.",
+      restore_booking: `Restored booking for ${s.guest_name} from Recycle Bin.`,
+      room_maintenance: s.kind === "room_maintenance" ? `Blocked Room ${s.roomNumber} (${s.start_date} → ${s.end_date}) for maintenance.` : "Room blocked for maintenance.",
+      force_check_in: `${s.guest_name} checked in (Force Check-In audited).`,
+      override_checkout: `${s.guest_name} checked out (Balance-due override audited).`,
     };
     push({ role: "assistant", text: summaryByKind[s.kind] });
   }, [messages, qc]);

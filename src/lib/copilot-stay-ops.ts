@@ -18,6 +18,7 @@ import {
   claimSecurityDepositIncidentals,
   getBooking,
   refundSecurityDeposit,
+  restoreBooking,
   setBookingStatus,
   updateBooking,
 } from "@/lib/bookings-api";
@@ -35,7 +36,13 @@ import { attachGuestDocumentSide, type GuestDocType } from "@/lib/guest-document
 import { createBookingCharge } from "@/lib/booking-charges-api";
 import { computePerNightRoomDemand, updateBookingStay } from "@/lib/booking-stay";
 import { getRoomTypeAvailability } from "@/lib/room-inventory";
-import { computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
+import { applyTaxes, computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
+import { isFabHotelsChannelBooking } from "@/lib/fabhotels-rates";
+import { getFabHotelsRates, setFabHotelsRates } from "@/lib/app-settings-api";
+import { bulkApplyOverrides, listRoomRates, upsertRoomRate } from "@/lib/rates-api";
+import { blockRoom } from "@/lib/blocks-api";
+import { logActivity } from "@/lib/activity-log";
+import { normalizeCopilotRoomType } from "@/lib/copilot.functions";
 import { setRoomHousekeepingStatus, mapDisplayHkStatus, type HousekeepingStatus } from "@/lib/hk-status";
 import { assertBookingCancellationAllowed } from "@/lib/booking-cancellation-access";
 import { logBookingActivity } from "@/lib/booking-activities-api";
@@ -82,7 +89,7 @@ export type CopilotStayItem = {
 };
 
 export type CopilotStayOp =
-  | { kind: "check_in"; bookingId: string; label: string; guest_name: string; items: CopilotStayItem[]; docsPending: boolean }
+  | { kind: "check_in"; bookingId: string; label: string; guest_name: string; items: CopilotStayItem[]; docsPending: boolean; isFabHotels: boolean }
   | { kind: "check_out"; bookingId: string; label: string; guest_name: string; itemIds: string[]; rooms: string[]; balance: number; blocker: string | null }
   | {
       kind: "payment";
@@ -233,6 +240,93 @@ export type CopilotStayOp =
       total: number;
       kotsCount: number;
       notes?: string | null;
+    }
+  | {
+      kind: "fabhotels_rate_update";
+      bookingId: null;
+      propertyId: string;
+      label: string;
+      guest_name: string;
+      start_date: string;
+      end_date: string;
+      room_type: string;
+      single_rate_incl_gst: number;
+      double_rate_incl_gst: number;
+      plus_taxes: boolean;
+      notes: string | null;
+      waMessage: string;
+      waUrl: string;
+    }
+  | {
+      kind: "base_rate_update";
+      bookingId: null;
+      propertyId: string;
+      label: string;
+      guest_name: string;
+      room_type: string;
+      oldDefault: number | null;
+      oldWeekday: number | null;
+      oldWeekend: number | null;
+      newDefault: number;
+      newWeekday: number | null;
+      newWeekend: number | null;
+    }
+  | {
+      kind: "date_rate_override";
+      bookingId: null;
+      propertyId: string;
+      label: string;
+      guest_name: string;
+      room_type: string;
+      from_date: string;
+      to_date: string;
+      nightsCount: number;
+      rate: number;
+      note: string | null;
+    }
+  | {
+      kind: "restore_booking";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      bookingReference: string | null;
+      checkIn: string;
+      checkOut: string;
+      deletedAt: string;
+      deletionReason: string | null;
+    }
+  | {
+      kind: "room_maintenance";
+      bookingId: null;
+      propertyId: string;
+      label: string;
+      guest_name: string;
+      roomId: string;
+      roomNumber: string;
+      start_date: string;
+      end_date: string;
+      reason: string;
+    }
+  | {
+      kind: "force_check_in";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      items: CopilotStayItem[];
+      docsPending: boolean;
+      isFabHotels: boolean;
+      reason: string;
+    }
+  | {
+      kind: "override_checkout";
+      bookingId: string;
+      label: string;
+      guest_name: string;
+      itemIds: string[];
+      rooms: string[];
+      balance: number;
+      reason: string;
+      hardBlocker: string | null;
     };
 
 const ymd = (v: any) => String(v ?? "").slice(0, 10);
@@ -300,7 +394,15 @@ export async function buildCheckInPreview(bookingId: string): Promise<CopilotSta
   }));
   const { listGuestDocuments } = await import("@/lib/guest-documents-api");
   const docs = await listGuestDocuments(bookingId);
-  return { kind: "check_in", bookingId, label: bookingLabel(b), guest_name: b.guest_name, items, docsPending: docs.length === 0 };
+  return {
+    kind: "check_in",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    items,
+    docsPending: docs.length === 0,
+    isFabHotels: isFabHotelsChannelBooking(b),
+  };
 }
 
 export async function buildCheckOutPreview(
@@ -947,6 +1049,258 @@ export async function buildFoodOrderPreview(
   };
 }
 
+export async function buildFabHotelsRateUpdatePreview(
+  input: {
+    start_date?: string | null;
+    end_date?: string | null;
+    room_type?: string | null;
+    single_rate?: number | null;
+    double_rate?: number | null;
+    plus_taxes?: boolean | null;
+    notes?: string | null;
+  },
+  propertyId: string,
+): Promise<CopilotStayOp> {
+  const pid = propertyId && propertyId !== "all" ? propertyId : getActivePropertyIdSnapshot();
+  const start = input.start_date && /^\d{4}-\d{2}-\d{2}$/.test(input.start_date) ? input.start_date : "";
+  const end = input.end_date && /^\d{4}-\d{2}-\d{2}$/.test(input.end_date) ? input.end_date : start;
+  if (!start || !end) throw new Error("Please specify the start and end dates for the FabHotels tariff update.");
+  if (end < start) throw new Error("End date must be on or after start date.");
+  const plusTaxes = input.plus_taxes !== false;
+  const rawSingle = Number(input.single_rate ?? input.double_rate ?? 0);
+  const rawDouble = Number(input.double_rate ?? input.single_rate ?? 0);
+  if (!(rawSingle > 0) && !(rawDouble > 0)) {
+    throw new Error("Please specify the Single and/or Double tariff amount.");
+  }
+  const singleIncl = plusTaxes ? applyTaxes(rawSingle).total : Math.round(rawSingle);
+  const doubleIncl = plusTaxes ? applyTaxes(rawDouble).total : Math.round(rawDouble);
+  const roomType = normalizeCopilotRoomType(input.room_type);
+  const propName = getPropertyDisplayName(pid);
+  const waMessage = [
+    `Hi Pratibha,`,
+    `Please update ${propName} FabHotels tariffs for ${start} to ${end}:`,
+    `• Category: ${roomType}`,
+    `• Single: ₹${singleIncl.toLocaleString("en-IN")} (incl. GST)`,
+    `• Double: ₹${doubleIncl.toLocaleString("en-IN")} (incl. GST)`,
+    input.notes ? `Note: ${input.notes}` : "",
+    `Regards, Shobhan`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return {
+    kind: "fabhotels_rate_update",
+    bookingId: null,
+    propertyId: pid,
+    label: `FabHotels Tariff · ${roomType}`,
+    guest_name: `${start} → ${end}`,
+    start_date: start,
+    end_date: end,
+    room_type: roomType,
+    single_rate_incl_gst: singleIncl,
+    double_rate_incl_gst: doubleIncl,
+    plus_taxes: plusTaxes,
+    notes: input.notes?.trim() || null,
+    waMessage,
+    waUrl: `https://wa.me/?text=${encodeURIComponent(waMessage)}`,
+  };
+}
+
+export async function buildBaseRateUpdatePreview(
+  input: {
+    room_type?: string | null;
+    default_rate?: number | null;
+    weekday_rate?: number | null;
+    weekend_rate?: number | null;
+  },
+  propertyId: string,
+): Promise<CopilotStayOp> {
+  const pid = propertyId && propertyId !== "all" ? propertyId : getActivePropertyIdSnapshot();
+  const roomType = normalizeCopilotRoomType(input.room_type);
+  const existing = (await listRoomRates(pid)).find(
+    (r) => r.room_type.trim().toLowerCase() === roomType.trim().toLowerCase(),
+  );
+  const newDefault =
+    Number(input.default_rate ?? input.weekday_rate ?? input.weekend_rate ?? existing?.default_rate ?? 0);
+  if (!(newDefault > 0)) throw new Error("Please specify a valid base rate amount.");
+  const newWeekday = input.weekday_rate != null ? Math.round(input.weekday_rate) : (existing?.weekday_rate ?? null);
+  const newWeekend = input.weekend_rate != null ? Math.round(input.weekend_rate) : (existing?.weekend_rate ?? null);
+  return {
+    kind: "base_rate_update",
+    bookingId: null,
+    propertyId: pid,
+    label: `Base Rates · ${roomType}`,
+    guest_name: roomType,
+    room_type: roomType,
+    oldDefault: existing?.default_rate ?? null,
+    oldWeekday: existing?.weekday_rate ?? null,
+    oldWeekend: existing?.weekend_rate ?? null,
+    newDefault: Math.round(newDefault),
+    newWeekday,
+    newWeekend,
+  };
+}
+
+export async function buildDateRateOverridePreview(
+  input: {
+    room_type?: string | null;
+    from_date?: string | null;
+    to_date?: string | null;
+    rate?: number | null;
+    note?: string | null;
+  },
+  propertyId: string,
+): Promise<CopilotStayOp> {
+  const pid = propertyId && propertyId !== "all" ? propertyId : getActivePropertyIdSnapshot();
+  const from = input.from_date && /^\d{4}-\d{2}-\d{2}$/.test(input.from_date) ? input.from_date : "";
+  const to = input.to_date && /^\d{4}-\d{2}-\d{2}$/.test(input.to_date) ? input.to_date : from;
+  if (!from || !to) throw new Error("Please specify the date range for the rate override.");
+  if (to < from) throw new Error("End date must be on or after start date.");
+  const rate = Math.round(Number(input.rate ?? 0));
+  if (!(rate > 0)) throw new Error("Please specify a valid override rate.");
+  const roomType = normalizeCopilotRoomType(input.room_type);
+  const nightsCount = Math.max(
+    1,
+    Math.round((new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) / 86_400_000) + 1,
+  );
+  return {
+    kind: "date_rate_override",
+    bookingId: null,
+    propertyId: pid,
+    label: `Date Override · ${roomType}`,
+    guest_name: `${from} → ${to}`,
+    room_type: roomType,
+    from_date: from,
+    to_date: to,
+    nightsCount,
+    rate,
+    note: input.note?.trim() || null,
+  };
+}
+
+export async function buildRestoreBookingPreview(
+  target: string,
+  propertyId: string,
+): Promise<CopilotStayOp> {
+  const pid = propertyId && propertyId !== "all" ? propertyId : undefined;
+  const q = target.trim();
+  if (!q) throw new Error("Please specify the deleted booking reference, guest name, or mobile number.");
+  let query = supabase
+    .from("bookings" as any)
+    .select("id, booking_reference, guest_name, phone, check_in, check_out, deleted_at, deletion_reason")
+    .not("deleted_at", "is", null)
+    .order("deleted_at", { ascending: false })
+    .limit(10);
+  if (pid) query = query.eq("property_id", pid);
+  const { data, error } = await query;
+  if (error) throw error;
+  const needle = q.toLowerCase();
+  const match = ((data ?? []) as any[]).find(
+    (b) =>
+      String(b.booking_reference ?? "").toLowerCase().includes(needle) ||
+      String(b.guest_name ?? "").toLowerCase().includes(needle) ||
+      String(b.phone ?? "").toLowerCase().includes(needle),
+  );
+  if (!match) {
+    throw new Error(`No deleted booking found in the Recycle Bin matching "${q}".`);
+  }
+  return {
+    kind: "restore_booking",
+    bookingId: match.id,
+    label: bookingLabel(match),
+    guest_name: match.guest_name,
+    bookingReference: match.booking_reference ?? null,
+    checkIn: ymd(match.check_in),
+    checkOut: ymd(match.check_out),
+    deletedAt: String(match.deleted_at ?? ""),
+    deletionReason: match.deletion_reason ?? null,
+  };
+}
+
+export async function buildRoomMaintenancePreview(
+  input: {
+    room_number?: string | null;
+    start_date?: string | null;
+    end_date?: string | null;
+    reason?: string | null;
+  },
+  propertyId: string,
+): Promise<CopilotStayOp> {
+  const pid = propertyId && propertyId !== "all" ? propertyId : getActivePropertyIdSnapshot();
+  const num = String(input.room_number ?? "").trim();
+  if (!num) throw new Error("Please specify which room number to put under maintenance.");
+  const start = input.start_date && /^\d{4}-\d{2}-\d{2}$/.test(input.start_date) ? input.start_date : ymd(new Date().toISOString());
+  const end = input.end_date && /^\d{4}-\d{2}-\d{2}$/.test(input.end_date) ? input.end_date : start;
+  if (end < start) throw new Error("End date must be on or after start date.");
+  const { data: room, error } = await supabase
+    .from("rooms" as any)
+    .select("id, room_number")
+    .eq("property_id", pid)
+    .ilike("room_number", num)
+    .maybeSingle();
+  if (error) throw error;
+  if (!room) throw new Error(`Room ${num} was not found.`);
+  return {
+    kind: "room_maintenance",
+    bookingId: null,
+    propertyId: pid,
+    label: `Room ${(room as any).room_number} · Maintenance`,
+    guest_name: `${start} → ${end}`,
+    roomId: (room as any).id,
+    roomNumber: (room as any).room_number,
+    start_date: start,
+    end_date: end,
+    reason: input.reason?.trim() || "Maintenance block",
+  };
+}
+
+export async function buildForceCheckInPreview(
+  bookingId: string,
+  reason?: string | null,
+): Promise<CopilotStayOp> {
+  const baseOp = await buildCheckInPreview(bookingId);
+  if (baseOp.kind !== "check_in") throw new Error("Invalid check-in state.");
+  if (baseOp.isFabHotels && baseOp.docsPending) {
+    throw new Error(
+      "FabHotels Policy: Guest ID document is mandatory for all FabHotels check-ins. Force Check-In is disabled even for Admin/Owner.",
+    );
+  }
+  return {
+    kind: "force_check_in",
+    bookingId: baseOp.bookingId,
+    label: baseOp.label,
+    guest_name: baseOp.guest_name,
+    items: baseOp.items,
+    docsPending: baseOp.docsPending,
+    isFabHotels: baseOp.isFabHotels,
+    reason: reason?.trim() || "",
+  };
+}
+
+export async function buildOverrideCheckoutPreview(
+  bookingId: string,
+  reason?: string | null,
+): Promise<CopilotStayOp> {
+  const { b, rows } = await base(bookingId);
+  const propertyId = String(b.property_id || getActivePropertyIdSnapshot());
+  const inHouse = rows.filter((r) => r.item_status === "Checked-In");
+  if (!inHouse.length) throw new Error(`${b.guest_name} is not checked in.`);
+  const nums = await roomNumbers(inHouse.map((r) => r.assigned_room_id).filter(Boolean), propertyId);
+  const v = await validateCheckout(bookingId);
+  const hard = v.blockers.find((x) => x.code !== "balance_due");
+  const due = v.blockers.find((x) => x.code === "balance_due");
+  return {
+    kind: "override_checkout",
+    bookingId,
+    label: bookingLabel(b),
+    guest_name: b.guest_name,
+    itemIds: inHouse.map((r) => r.id),
+    rooms: inHouse.map((r) => nums.get(r.assigned_room_id) ?? r.room_type),
+    balance: due?.amount ?? 0,
+    reason: reason?.trim() || "",
+    hardBlocker: hard?.message ?? null,
+  };
+}
+
 /** Executes through canonical engines; RLS and engine guards apply as the signed-in user. */
 export async function executeStayOp(
   op: CopilotStayOp,
@@ -978,12 +1332,155 @@ export async function executeStayOp(
   qc: QueryClient,
 ) {
   if (op.kind === "check_in") {
+    if (opts.overrideDocs && op.isFabHotels) {
+      throw new Error("FabHotels Policy: Guest ID document is mandatory for all FabHotels check-ins. Force Check-In is disabled.");
+    }
     for (const it of op.items) {
       const roomId = it.roomId ?? opts.rooms?.[it.id];
       if (!roomId) throw new Error(`Pick a room for the ${it.room_type}.`);
       if (!it.roomId) await addAssignment(op.bookingId, roomId, { item_id: it.id });
       await checkInBookingItem(it.id, { allowOverride: !!opts.overrideDocs });
     }
+  } else if (op.kind === "force_check_in") {
+    if (op.isFabHotels && op.docsPending) {
+      throw new Error("FabHotels Policy: Guest ID document is mandatory for all FabHotels check-ins. Force Check-In is disabled.");
+    }
+    const finalReason = (opts.reason ?? op.reason ?? "").trim();
+    if (!finalReason) {
+      throw new Error("A written reason is required for Force Check-In.");
+    }
+    for (const it of op.items) {
+      const roomId = it.roomId ?? opts.rooms?.[it.id];
+      if (!roomId) throw new Error(`Pick a room for the ${it.room_type}.`);
+      if (!it.roomId) await addAssignment(op.bookingId, roomId, { item_id: it.id });
+      await checkInBookingItem(it.id, { allowOverride: true });
+    }
+    await logActivity({
+      page: "Copilot",
+      action: "force_check_in",
+      entity_type: "booking",
+      entity_id: op.bookingId,
+      entity_reference: op.label,
+      summary: `Copilot Force Check-In without documents · ${finalReason}`,
+      metadata: { reason: finalReason },
+      source: "manual",
+    }).catch(() => {});
+    await logBookingActivity({
+      booking_id: op.bookingId,
+      action: "force_check_in" as any,
+      notes: `Forced via Copilot: ${finalReason}`,
+    }).catch(() => {});
+  } else if (op.kind === "override_checkout") {
+    if (op.hardBlocker) throw new Error(op.hardBlocker);
+    const finalReason = (opts.reason ?? op.reason ?? "").trim();
+    if (!finalReason) {
+      throw new Error("A written reason is required for Balance-Due Checkout Override.");
+    }
+    for (const id of op.itemIds) {
+      await checkOutBookingItem(id, { allowOverride: true, overrideReason: finalReason });
+    }
+    await logBookingActivity({
+      booking_id: op.bookingId,
+      action: "check_out",
+      notes: `Copilot Override with balance due ₹${op.balance.toLocaleString("en-IN")}: ${finalReason}`,
+      metadata: { override: true, balance_due: op.balance, reason: finalReason },
+    }).catch(() => {});
+  } else if (op.kind === "fabhotels_rate_update") {
+    const existing = await getFabHotelsRates(op.propertyId);
+    const newRule = {
+      id: `fab-${Date.now()}`,
+      start_date: op.start_date,
+      end_date: op.end_date,
+      room_type: op.room_type,
+      single_rate_incl_gst: op.single_rate_incl_gst,
+      double_rate_incl_gst: op.double_rate_incl_gst,
+      notes: op.notes,
+      active: true,
+    };
+    await setFabHotelsRates([...existing, newRule], op.propertyId);
+    await logActivity({
+      page: "Copilot",
+      action: "fabhotels_rate_update",
+      entity_type: "settings",
+      entity_id: op.propertyId,
+      summary: `Updated FabHotels tariff for ${op.room_type} (${op.start_date} → ${op.end_date}): Single ₹${op.single_rate_incl_gst}, Double ₹${op.double_rate_incl_gst}`,
+      property_id: op.propertyId,
+      source: "manual",
+    }).catch(() => {});
+    qc.invalidateQueries({ queryKey: ["fabhotels-rates"] });
+  } else if (op.kind === "base_rate_update") {
+    await upsertRoomRate(
+      {
+        room_type: op.room_type,
+        default_rate: op.newDefault,
+        weekday_rate: op.newWeekday,
+        weekend_rate: op.newWeekend,
+      },
+      op.propertyId,
+    );
+    await logActivity({
+      page: "Copilot",
+      action: "base_rate_update",
+      entity_type: "room_rates",
+      entity_id: op.room_type,
+      summary: `Updated ${op.room_type} base rates via Copilot (Default ₹${op.newDefault}${op.newWeekday ? `, Weekday ₹${op.newWeekday}` : ""}${op.newWeekend ? `, Weekend ₹${op.newWeekend}` : ""})`,
+      property_id: op.propertyId,
+      source: "manual",
+    }).catch(() => {});
+    qc.invalidateQueries({ queryKey: ["room-rates"] });
+  } else if (op.kind === "date_rate_override") {
+    await bulkApplyOverrides({
+      property_id: op.propertyId,
+      room_type: op.room_type,
+      from: op.from_date,
+      to: op.to_date,
+      rate: op.rate,
+      note: op.note ?? undefined,
+    });
+    await logActivity({
+      page: "Copilot",
+      action: "date_rate_override",
+      entity_type: "rate_overrides",
+      entity_id: op.room_type,
+      summary: `Applied ₹${op.rate} rate override on ${op.room_type} (${op.from_date} → ${op.to_date})`,
+      property_id: op.propertyId,
+      source: "manual",
+    }).catch(() => {});
+    qc.invalidateQueries({ queryKey: ["rate-overrides"] });
+  } else if (op.kind === "restore_booking") {
+    await restoreBooking(op.bookingId);
+    qc.invalidateQueries({ queryKey: ["bookings"] });
+    qc.invalidateQueries({ queryKey: ["deleted-bookings"] });
+  } else if (op.kind === "room_maintenance") {
+    const finalReason = (opts.reason ?? op.reason ?? "").trim() || "Maintenance block";
+    await blockRoom({
+      room_id: op.roomId,
+      start_date: op.start_date,
+      end_date: op.end_date,
+      reason: finalReason,
+    });
+    const todayYmd = ymd(new Date().toISOString());
+    if (op.start_date <= todayYmd && todayYmd <= op.end_date) {
+      await setRoomHousekeepingStatus({
+        roomId: op.roomId,
+        next: "out_of_service",
+        reason: finalReason,
+        actorName: opts.collectedBy,
+      }).catch(() => {});
+    }
+    await logActivity({
+      page: "Copilot",
+      action: "room_maintenance",
+      entity_type: "room",
+      entity_id: op.roomId,
+      entity_reference: op.roomNumber,
+      summary: `Blocked Room ${op.roomNumber} (${op.start_date} → ${op.end_date}): ${finalReason}`,
+      property_id: op.propertyId,
+      source: "manual",
+    }).catch(() => {});
+    qc.invalidateQueries({ queryKey: ["room-maintenance"] });
+    qc.invalidateQueries({ queryKey: ["rooms"] });
+    qc.invalidateQueries({ queryKey: ["house-view"] });
   } else if (op.kind === "check_out") {
     if (op.balance > 0) {
       if (!opts.settleMode) throw new Error(`Balance ₹${op.balance} is due. Pick a payment mode to settle.`);

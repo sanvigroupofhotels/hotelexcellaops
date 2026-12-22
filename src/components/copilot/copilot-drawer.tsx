@@ -22,6 +22,7 @@ import { markKotSentToKitchen } from "@/lib/food-ordering-api";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { formatCopilotDisallowedModeMessage } from "@/lib/copilot-payment-verification";
 import { useAuth } from "@/lib/auth";
+import { useUserRole } from "@/hooks/use-role";
 import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 
 const COPILOT_MAX_IMAGE_EDGE = 1280;
@@ -89,6 +90,7 @@ const DOC_TYPES = ["Aadhaar", "Passport", "Driving License", "PAN", "Other"] as 
 
 export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (o: StayOpts) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
   const op = m.stay!;
+  const { canManage } = useUserRole();
   const { modes: permittedModes, isLoading: modesLoading } = usePaymentModes({ purpose: "collection" });
   const [busy, setBusy] = useState(false);
   const [rooms, setRooms] = useState<Record<string, string>>({});
@@ -118,6 +120,11 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
   const [cancelReason, setCancelReason] = useState(op.kind === "cancel_booking" ? op.reason : "");
   const [foodRoomNumber, setFoodRoomNumber] = useState(op.kind === "food_order" ? op.room_number : "");
   const [foodItemId, setFoodItemId] = useState(op.kind === "food_order" ? (op.bookingItemId ?? "") : "");
+  const [adminReason, setAdminReason] = useState(
+    op.kind === "force_check_in" || op.kind === "override_checkout" || op.kind === "room_maintenance"
+      ? op.reason
+      : "",
+  );
   const run = async (o: StayOpts) => { setBusy(true); try { await onConfirm(o); } finally { setBusy(false); } };
   const done = m.status === "applied", gone = m.status === "dismissed";
   const titles: Record<typeof op.kind, string> = {
@@ -134,6 +141,13 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
     cancel_booking: op.kind === "cancel_booking" && op.isNoShow ? "Mark No-Show" : "Cancel Booking",
     whatsapp_share: "WhatsApp Dispatch",
     food_order: "Food Order",
+    fabhotels_rate_update: "FabHotels Tariff Update",
+    base_rate_update: "Base Room Rates",
+    date_rate_override: "Date Rate Override",
+    restore_booking: "Restore Deleted Booking",
+    room_maintenance: "Room Maintenance Block",
+    force_check_in: "Force Check-In (Admin)",
+    override_checkout: "Balance-Due Checkout Override",
   };
   const title = titles[op.kind];
   const selectedShift = op.kind === "room_shift" ? op.options.find((o) => o.id === shiftRoomId) : undefined;
@@ -157,8 +171,86 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
             )}
           </div>
         ))}
-        {op.docsPending && <div className="text-xs rounded-md bg-destructive/10 text-destructive px-2 py-1">Guest ID documents are not uploaded yet.</div>}
+        {op.docsPending && (
+          <div className="text-xs rounded-md bg-destructive/10 text-destructive px-2 py-1">
+            {op.isFabHotels
+              ? "FabHotels Policy: Guest ID Card is strictly mandatory before check-in. Force Check-In is disabled."
+              : !canManage
+                ? "Guest ID documents are not uploaded yet (Admin/Owner required to override)."
+                : "Guest ID documents are not uploaded yet."}
+          </div>
+        )}
       </>)}
+      {op.kind === "fabhotels_rate_update" && (
+        <div className="space-y-1 text-xs">
+          <div>Category: <b>{op.room_type}</b></div>
+          <div>Single: <b>{inr(op.single_rate_incl_gst)}</b> (incl. GST) · Double: <b>{inr(op.double_rate_incl_gst)}</b> (incl. GST)</div>
+          {op.notes && <div className="text-muted-foreground">Note: {op.notes}</div>}
+        </div>
+      )}
+      {op.kind === "base_rate_update" && (
+        <div className="space-y-1 text-xs">
+          <div>Default: {op.oldDefault != null ? inr(op.oldDefault) : "—"} → <b>{inr(op.newDefault)}</b></div>
+          {op.newWeekday != null && <div>Weekday: {op.oldWeekday != null ? inr(op.oldWeekday) : "—"} → <b>{inr(op.newWeekday)}</b></div>}
+          {op.newWeekend != null && <div>Weekend: {op.oldWeekend != null ? inr(op.oldWeekend) : "—"} → <b>{inr(op.newWeekend)}</b></div>}
+        </div>
+      )}
+      {op.kind === "date_rate_override" && (
+        <div className="space-y-1 text-xs">
+          <div>Rate: <b>{inr(op.rate)}</b>/night across <b>{op.nightsCount}</b> {op.nightsCount === 1 ? "day" : "days"}</div>
+          {op.note && <div className="text-muted-foreground">Note: {op.note}</div>}
+        </div>
+      )}
+      {op.kind === "restore_booking" && (
+        <div className="space-y-1 text-xs">
+          <div>Dates: <b>{op.checkIn} → {op.checkOut}</b></div>
+          {op.deletionReason && <div className="text-muted-foreground">Deletion reason: {op.deletionReason}</div>}
+        </div>
+      )}
+      {op.kind === "room_maintenance" && (
+        <div className="space-y-1.5 text-xs">
+          <div>Room <b>{op.roomNumber}</b> will be blocked ({op.start_date} → {op.end_date}).</div>
+          {!done ? (
+            <Input value={adminReason} onChange={(e) => setAdminReason(e.target.value)} placeholder="Maintenance reason" className="h-8 text-xs" />
+          ) : (
+            <div className="text-muted-foreground">Reason: {adminReason || op.reason}</div>
+          )}
+        </div>
+      )}
+      {op.kind === "force_check_in" && (
+        <div className="space-y-1.5 text-xs">
+          {op.items.map((it) => (
+            <div key={it.id}>
+              <div className="text-muted-foreground">{it.room_type}: {it.roomNumber ? <b className="text-foreground">Room {it.roomNumber}</b> : rooms[it.id] ? <b className="text-foreground">Room {it.options.find((o) => o.id === rooms[it.id])?.room_number}</b> : "pick a clean room"}</div>
+              {!it.roomId && !done && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {it.options.map((o) => (
+                    <button key={o.id} onClick={() => setRooms({ ...rooms, [it.id]: o.id })}
+                      className={`px-2.5 py-1 rounded-full border text-xs ${rooms[it.id] === o.id ? "bg-primary text-primary-foreground border-primary" : "border-border"}`}>{o.room_number}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+          {!done ? (
+            <Input value={adminReason} onChange={(e) => setAdminReason(e.target.value)} placeholder="Mandatory reason for Force Check-In" className="h-8 text-xs" />
+          ) : (
+            <div className="text-muted-foreground">Reason: {adminReason}</div>
+          )}
+        </div>
+      )}
+      {op.kind === "override_checkout" && (
+        <div className="space-y-1.5 text-xs">
+          <div>Rooms: {op.rooms.join(", ")}</div>
+          <div className={op.balance > 0 ? "font-semibold text-amber-600 dark:text-amber-400" : "text-muted-foreground"}>
+            {op.balance > 0 ? `Balance due ${inr(op.balance)} (override)` : "No balance due"}
+          </div>
+          {op.hardBlocker && <div className="text-destructive">{op.hardBlocker}</div>}
+          {!done && !op.hardBlocker && (
+            <Input value={adminReason} onChange={(e) => setAdminReason(e.target.value)} placeholder="Mandatory reason (e.g. Corporate / Bill to Company)" className="h-8 text-xs" />
+          )}
+        </div>
+      )}
       {op.kind === "check_out" && (<>
         <div>Rooms: {op.rooms.join(", ")}</div>
         <div className={op.balance > 0 ? "font-semibold text-destructive" : "text-muted-foreground"}>{op.balance > 0 ? `Balance due ${inr(op.balance)}` : "No balance due"}</div>
@@ -428,10 +520,12 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
       ) : (
         <div className="flex flex-wrap gap-2 pt-1">
           {op.kind === "check_in" && (() => {
-            const ready = op.items.every((it) => it.roomId || rooms[it.id]);
+            const roomsReady = op.items.every((it) => it.roomId || rooms[it.id]);
+            const docsBlocked = op.docsPending && (op.isFabHotels || !canManage);
             return (
-              <Button size="sm" disabled={busy || !ready} onClick={() => run({ rooms, overrideDocs: op.docsPending })}>
-                {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}{op.docsPending ? "Check In (skip ID)" : "Confirm Check-In"}
+              <Button size="sm" disabled={busy || !roomsReady || docsBlocked} onClick={() => run({ rooms, overrideDocs: op.docsPending && canManage && !op.isFabHotels })}>
+                {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+                {op.docsPending ? (op.isFabHotels ? "Upload Guest ID First" : "Check In (skip ID)") : "Confirm Check-In"}
               </Button>
             );
           })()}
@@ -504,6 +598,57 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
               })}
             >
               {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Confirm Food Order &amp; Post to Folio
+            </Button>
+          )}
+          {op.kind === "fabhotels_rate_update" && (
+            <>
+              <Button size="sm" disabled={busy} onClick={() => run({})}>
+                {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Save to PMS
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => {
+                  if (typeof window !== "undefined") window.open(op.waUrl, "_blank", "noopener");
+                }}
+              >
+                WhatsApp Pratibha
+              </Button>
+            </>
+          )}
+          {op.kind === "base_rate_update" && (
+            <Button size="sm" disabled={busy} onClick={() => run({})}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Update Base Rates
+            </Button>
+          )}
+          {op.kind === "date_rate_override" && (
+            <Button size="sm" disabled={busy} onClick={() => run({})}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Apply Date Overrides
+            </Button>
+          )}
+          {op.kind === "restore_booking" && (
+            <Button size="sm" disabled={busy} onClick={() => run({})}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Restore Booking
+            </Button>
+          )}
+          {op.kind === "room_maintenance" && (
+            <Button size="sm" disabled={busy || !adminReason.trim()} onClick={() => run({ reason: adminReason.trim() })}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Block Room
+            </Button>
+          )}
+          {op.kind === "force_check_in" && (() => {
+            const roomsReady = op.items.every((it) => it.roomId || rooms[it.id]);
+            const fabBlocked = op.isFabHotels && op.docsPending;
+            return (
+              <Button size="sm" disabled={busy || !roomsReady || fabBlocked || !adminReason.trim()} onClick={() => run({ rooms, reason: adminReason.trim() })}>
+                {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Force Check-In
+              </Button>
+            );
+          })()}
+          {op.kind === "override_checkout" && (
+            <Button size="sm" disabled={busy || Boolean(op.hardBlocker) || !adminReason.trim()} onClick={() => run({ reason: adminReason.trim() })}>
+              {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Override &amp; Check Out
             </Button>
           )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>Cancel</Button>
