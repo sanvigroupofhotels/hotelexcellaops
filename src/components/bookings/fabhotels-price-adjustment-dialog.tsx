@@ -23,12 +23,54 @@ import {
   sendFabHotelsPriceAdjustmentEmail,
 } from "@/lib/fabhotels-price-adjustment-server";
 
+export interface PriorPriceAdjustmentEmail {
+  created_at: string;
+  to: string | null;
+  subject: string | null;
+}
+
+export function findLatestPriceAdjustmentEmail(
+  activities: ReadonlyArray<{
+    action?: string | null;
+    created_at?: string | null;
+    metadata?: Record<string, any> | null;
+  }> = [],
+): PriorPriceAdjustmentEmail | null {
+  const matches = activities.filter(
+    (a) => a?.action === "fabhotels_price_adjustment_email" && Boolean(a.created_at),
+  );
+  if (matches.length === 0) return null;
+  const sorted = [...matches].sort(
+    (a, b) => new Date(String(b.created_at)).getTime() - new Date(String(a.created_at)).getTime(),
+  );
+  const latest = sorted[0];
+  return {
+    created_at: String(latest.created_at),
+    to: latest.metadata?.to ? String(latest.metadata.to) : null,
+    subject: latest.metadata?.subject ? String(latest.metadata.subject) : null,
+  };
+}
+
+export function canSendPriceAdjustmentEmail(params: {
+  subject: string;
+  body: string;
+  priorSent: PriorPriceAdjustmentEmail | null;
+  resendConfirmed: boolean;
+  isPending: boolean;
+}): boolean {
+  if (params.isPending) return false;
+  if (!params.subject.trim() || !params.body.trim()) return false;
+  if (params.priorSent && !params.resendConfirmed) return false;
+  return true;
+}
+
 export function FabHotelsPriceAdjustmentDialog({
   open,
   onClose,
   booking,
   discrepancy,
   hotelName,
+  activities = [],
 }: {
   open: boolean;
   onClose: () => void;
@@ -42,6 +84,11 @@ export function FabHotelsPriceAdjustmentDialog({
   };
   discrepancy: FabHotelsDiscrepancyResult;
   hotelName?: string;
+  activities?: ReadonlyArray<{
+    action?: string | null;
+    created_at?: string | null;
+    metadata?: Record<string, any> | null;
+  }>;
 }) {
   const qc = useQueryClient();
   const sendFn = useServerFn(sendFabHotelsPriceAdjustmentEmail);
@@ -66,11 +113,18 @@ export function FabHotelsPriceAdjustmentDialog({
 
   const [subject, setSubject] = useState(draft.subject);
   const [body, setBody] = useState(draft.text);
+  const [resendConfirmed, setResendConfirmed] = useState(false);
+
+  const priorSent = useMemo(
+    () => findLatestPriceAdjustmentEmail(activities),
+    [activities],
+  );
 
   useEffect(() => {
     if (open) {
       setSubject(draft.subject);
       setBody(draft.text);
+      setResendConfirmed(false);
     }
   }, [open, draft.subject, draft.text]);
 
@@ -124,6 +178,22 @@ export function FabHotelsPriceAdjustmentDialog({
               className="text-xs font-mono"
             />
           </div>
+          {priorSent && (
+            <label className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={resendConfirmed}
+                onChange={(e) => setResendConfirmed(e.target.checked)}
+              />
+              <span>
+                A price adjustment email was already sent on{" "}
+                <strong>{new Date(priorSent.created_at).toLocaleString("en-IN")}</strong>
+                {priorSent.to ? ` to ${priorSent.to}` : ""}. Check to confirm an intentional{" "}
+                <strong>Resend</strong>.
+              </span>
+            </label>
+          )}
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onClose} disabled={sendMut.isPending}>
@@ -131,7 +201,15 @@ export function FabHotelsPriceAdjustmentDialog({
           </Button>
           <Button
             type="button"
-            disabled={sendMut.isPending || !subject.trim() || !body.trim()}
+            disabled={
+              !canSendPriceAdjustmentEmail({
+                subject,
+                body,
+                priorSent,
+                resendConfirmed,
+                isPending: sendMut.isPending,
+              })
+            }
             onClick={() => sendMut.mutate()}
             className="gold-gradient text-charcoal"
           >
@@ -140,7 +218,7 @@ export function FabHotelsPriceAdjustmentDialog({
             ) : (
               <Send className="h-3.5 w-3.5 mr-1.5" />
             )}
-            Send Price Adjustment Email
+            {priorSent ? "Resend Price Adjustment Email" : "Send Price Adjustment Email"}
           </Button>
         </DialogFooter>
       </DialogContent>

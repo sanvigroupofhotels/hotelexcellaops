@@ -2138,6 +2138,7 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
           onClose={() => setPriceAdjOpen(false)}
           booking={b}
           discrepancy={fabDiscrepancy}
+          activities={bookingActivities}
         />
         <FabHotelsResolveDiscrepancyDialog
           open={resolveDiscrepancyOpen}

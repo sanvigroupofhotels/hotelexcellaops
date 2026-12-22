@@ -1740,6 +1740,7 @@ function BookingDetail() {
             onClose={() => setPriceAdjOpen(false)}
             booking={b}
             discrepancy={fabDiscrepancy}
+            activities={bookingActivities}
           />
           <FabHotelsResolveDiscrepancyDialog
             open={resolveDiscrepancyOpen}
