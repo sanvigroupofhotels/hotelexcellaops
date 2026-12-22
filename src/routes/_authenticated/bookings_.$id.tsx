@@ -738,11 +738,6 @@ function BookingDetail() {
         <DropdownMenuItem disabled={emailConfirmMut.isPending} onClick={handleEmailConfirmation} className="cursor-pointer">
           <EmailActionIcon className="h-3.5 w-3.5 mr-2" /> Email Confirmation
         </DropdownMenuItem>
-        {isFabHotelsBooking(b) && canEditBookings && (
-          <DropdownMenuItem onClick={() => setManualCheckinOpen(true)} className="cursor-pointer">
-            <EmailActionIcon className="h-3.5 w-3.5 mr-2" /> Request Manual Check-in
-          </DropdownMenuItem>
-        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={() => navigate({ to: "/bookings/new", search: { fromBookingId: id } as any })}
@@ -897,6 +892,16 @@ function BookingDetail() {
               className="shrink-0 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 sm:px-4 py-2 text-xs sm:text-sm hover:border-gold/40">
               <Pencil className="h-4 w-4 text-gold" /> Edit
             </Link>
+            {isFabHotelsBooking(b) && b.status === "Checked-In" && (
+              <button
+                type="button"
+                onClick={() => setManualCheckinOpen(true)}
+                className="shrink-0 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 sm:px-4 py-2 text-xs sm:text-sm hover:border-gold/40"
+                title="Send FabHotels manual check-in email"
+              >
+                <Mail className="h-4 w-4 text-gold" /> Fab Checkin
+              </button>
+            )}
             <button
               onClick={() => {
                 navigator.clipboard.writeText(confirmationMessage(b, items)).then(
@@ -1086,6 +1091,15 @@ function BookingDetail() {
                       <div className="text-[11px] text-muted-foreground italic">
                         Check-In available from {new Date(b.check_in).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}
                       </div>
+                    )}
+                    {isFabHotelsBooking(b) && b.status === "Checked-In" && (
+                      <button
+                        type="button"
+                        onClick={() => setManualCheckinOpen(true)}
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-gold/40 bg-card px-3 py-2.5 text-xs font-medium text-foreground hover:border-gold hover:bg-gold/5"
+                      >
+                        <Mail className="h-3.5 w-3.5 text-gold" /> Request Fab check-in
+                      </button>
                     )}
                     {canCheckOut && (
                       <>

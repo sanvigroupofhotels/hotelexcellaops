@@ -306,6 +306,7 @@ export interface WhatsAppTemplateContext {
   advanceAmount?: string | number | null;
   upiId?: string | null;
   paymentLinkUrl?: string | null;
+  razorpayLinkUrl?: string | null;
   roomRates?: RoomRateRow[];
   rateOverrides?: RateOverrideRow[];
 }
@@ -524,12 +525,18 @@ export function buildWhatsAppInboxTemplates(
     advanceLines.push(`Balance at Hotel: ${formatInr(balance)}`);
   }
 
-  // Payment guidance: NEVER show a payment URL for an open enquiry, NEVER invent a UPI ID
+  // Payment guidance: NEVER show a portal URL for an open enquiry, NEVER invent a UPI ID
   const paymentLines: string[] = [];
   const safePortalUrl = (ctx?.paymentLinkUrl ?? "").trim();
+  const safeRazorpayUrl = (ctx?.razorpayLinkUrl ?? "").trim();
   const safeUpi = (ctx?.upiId ?? "").trim();
   if (l.booking_id && safePortalUrl) {
     paymentLines.push(`Pay securely here: ${safePortalUrl}`);
+  } else if (safeRazorpayUrl && safeUpi) {
+    paymentLines.push(`📱 Pay via UPI (Zero extra fee): ${safeUpi}`);
+    paymentLines.push(`💳 Pay via Credit/Debit Card or Net Banking: ${safeRazorpayUrl}`);
+  } else if (safeRazorpayUrl) {
+    paymentLines.push(`💳 Pay via Credit/Debit Card or Net Banking: ${safeRazorpayUrl}`);
   } else if (!l.booking_id && safeUpi) {
     paymentLines.push(`UPI for advance: ${safeUpi}`);
   }
