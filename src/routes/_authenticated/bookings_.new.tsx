@@ -358,7 +358,7 @@ function NewBooking() {
 
   // Live totals — shared pricing engine (mirrors Quotes 1:1).
   // Rate is now resolved from Rates & Inventory (override → weekend/weekday → default).
-  const rateFromRules = useResolvedRate(stay.room_type, stay.check_in, stay.check_out, stay.breakfast_included);
+  const rateFromRules = useResolvedRate(stay.room_type, stay.check_in, stay.check_out, stay.breakfast_included, propertyId);
   // Clone keeps the negotiated rate; everything else resolves from Rates.
   const resolvedRate = cloneRate ?? rateFromRules;
   const { pricing, roomCharges, extraCharges, nights, derivedDates } = useMemo(() => {
