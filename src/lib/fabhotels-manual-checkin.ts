@@ -1,0 +1,191 @@
+import type { GuestDocumentRow } from "@/lib/guest-documents-api";
+
+export const FABHOTELS_MANUAL_CHECKIN_FROM_EMAIL = "hotelexcellavizag@gmail.com";
+export const FABHOTELS_MANUAL_CHECKIN_FROM = "Hotel Excella <hotelexcellavizag@gmail.com>";
+export const FABHOTELS_MANUAL_CHECKIN_TO = "inventory@fabhotels.com";
+export const FABHOTELS_MANUAL_CHECKIN_CC = [
+  "hotelexcellavizag@gmail.com",
+  "pratibha.tiwari@fabhotels.com",
+] as const;
+
+export function isFabHotelsBooking(
+  booking: { lead_source?: string | null } | null | undefined,
+): boolean {
+  return String(booking?.lead_source ?? "").trim().toLowerCase() === "fabhotels";
+}
+
+export function isGuestDocumentUsableForManualCheckin(
+  doc: Pick<GuestDocumentRow, "deleted_at" | "expires_at" | "front_path" | "back_path">,
+  now: Date = new Date(),
+): boolean {
+  if (doc.deleted_at) return false;
+  if (doc.expires_at) {
+    const exp = new Date(doc.expires_at);
+    if (!Number.isNaN(exp.getTime()) && exp.getTime() <= now.getTime()) {
+      return false;
+    }
+  }
+  return Boolean(doc.front_path || doc.back_path);
+}
+
+export function defaultSideForDocument(
+  doc: Pick<GuestDocumentRow, "front_path" | "back_path"> | null | undefined,
+): "front" | "back" | null {
+  if (!doc) return null;
+  if (doc.front_path) return "front";
+  if (doc.back_path) return "back";
+  return null;
+}
+
+export function sanitizeHeaderValue(value: string): string {
+  const str = String(value ?? "");
+  if (/[\r\n\0]/.test(str)) {
+    throw new Error("Invalid header value: CR/LF characters are not permitted.");
+  }
+  return str.trim();
+}
+
+export function sanitizeAttachmentFilename(value: string): string {
+  const cleaned = String(value ?? "guest-id.jpg")
+    .replace(/[\r\n\0"\\/:*?<>|]+/g, "-")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+  return cleaned || "guest-id.jpg";
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+export function buildFabHotelsManualCheckinEmail(externalRef: string) {
+  const ref = sanitizeHeaderValue(externalRef);
+  if (!ref) {
+    throw new Error("FabHotels booking ID (external_ref) is missing.");
+  }
+  const subject = sanitizeHeaderValue(`Please provide checkin - ${ref}`);
+  const text = [
+    "Dear FabHotels Team,",
+    "",
+    "Please provide check-in for the following booking.",
+    "",
+    `Booking ID: ${ref}`,
+    "",
+    "Guest ID document is attached for verification.",
+    "",
+    "Kindly confirm once the check-in has been completed.",
+    "",
+    "Regards,",
+    "Shobhan",
+    "Hotel Excella",
+    "Visakhapatnam",
+  ].join("\n");
+
+  const safeRefHtml = escapeHtml(ref);
+  const html = [
+    `<p>Dear FabHotels Team,</p>`,
+    `<p>Please provide check-in for the following booking.</p>`,
+    `<p><strong>Booking ID:</strong> ${safeRefHtml}</p>`,
+    `<p>Guest ID document is attached for verification.</p>`,
+    `<p>Kindly confirm once the check-in has been completed.</p>`,
+    `<p>Regards,<br/>Shobhan<br/>Hotel Excella<br/>Visakhapatnam</p>`,
+  ].join("\n");
+
+  return {
+    from: FABHOTELS_MANUAL_CHECKIN_FROM,
+    fromEmail: FABHOTELS_MANUAL_CHECKIN_FROM_EMAIL,
+    to: FABHOTELS_MANUAL_CHECKIN_TO,
+    cc: [...FABHOTELS_MANUAL_CHECKIN_CC],
+    subject,
+    text,
+    html,
+  };
+}
+
+function foldBase64(b64: string, lineLength = 76): string {
+  const lines: string[] = [];
+  for (let i = 0; i < b64.length; i += lineLength) {
+    lines.push(b64.slice(i, i + lineLength));
+  }
+  return lines.join("\r\n");
+}
+
+function toBase64Url(input: string): string {
+  return Buffer.from(input, "utf8")
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+export function buildMimeMessageWithAttachment(opts: {
+  from: string;
+  to: string;
+  cc?: string[];
+  subject: string;
+  text: string;
+  html: string;
+  attachment: {
+    filename: string;
+    contentType: string;
+    bytes: Uint8Array;
+  };
+}): { rawMime: string; rawBase64Url: string } {
+  const from = sanitizeHeaderValue(opts.from);
+  const to = sanitizeHeaderValue(opts.to);
+  const ccList = (opts.cc ?? []).map(sanitizeHeaderValue).filter(Boolean);
+  const subject = sanitizeHeaderValue(opts.subject);
+  const filename = sanitizeAttachmentFilename(opts.attachment.filename);
+  const contentType = sanitizeHeaderValue(opts.attachment.contentType || "application/octet-stream");
+
+  const mixedBoundary = `mixed_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const altBoundary = `alt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const attachmentB64 = foldBase64(Buffer.from(opts.attachment.bytes).toString("base64"));
+
+  const headers = [
+    `From: ${from}`,
+    `To: ${to}`,
+    ...(ccList.length > 0 ? [`Cc: ${ccList.join(", ")}`] : []),
+    `Subject: ${subject}`,
+    `MIME-Version: 1.0`,
+    `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`,
+  ];
+
+  const parts = [
+    `--${mixedBoundary}`,
+    `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+    ``,
+    `--${altBoundary}`,
+    `Content-Type: text/plain; charset="UTF-8"`,
+    `Content-Transfer-Encoding: 7bit`,
+    ``,
+    opts.text.replace(/\r?\n/g, "\r\n"),
+    ``,
+    `--${altBoundary}`,
+    `Content-Type: text/html; charset="UTF-8"`,
+    `Content-Transfer-Encoding: 7bit`,
+    ``,
+    opts.html.replace(/\r?\n/g, "\r\n"),
+    ``,
+    `--${altBoundary}--`,
+    ``,
+    `--${mixedBoundary}`,
+    `Content-Type: ${contentType}; name="${filename}"`,
+    `Content-Disposition: attachment; filename="${filename}"`,
+    `Content-Transfer-Encoding: base64`,
+    ``,
+    attachmentB64,
+    ``,
+    `--${mixedBoundary}--`,
+  ];
+
+  const rawMime = `${headers.join("\r\n")}\r\n\r\n${parts.join("\r\n")}`;
+  return {
+    rawMime,
+    rawBase64Url: toBase64Url(rawMime),
+  };
+}

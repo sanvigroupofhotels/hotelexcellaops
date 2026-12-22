@@ -250,6 +250,7 @@ export interface DailyOccupancyInfo {
   paidConfirmed: number; // Rooms with advance_paid > 0 or status in CONFIRMED_ADVANCE_STATUSES
   totalBooked: number;   // Total committed rooms covering that date (unpaid + paid)
   extraAdults: number;   // Total extra adults across active bookings covering that date
+  breakfastCount: number; // Total guests promised breakfast across active bookings covering that date
   confirmed: number;     // Backwards-compatible alias to paidConfirmed
   total: number;         // Backwards-compatible alias to totalBooked
 }
@@ -276,6 +277,7 @@ export function computeDailyOccupancyInfoMap(
     const pct = totalSellable > 0 ? Math.round((totalBooked / totalSellable) * 100) : 0;
     let paidConfirmed = 0;
     let extraAdults = 0;
+    let breakfastCount = 0;
 
     for (const b of bookings) {
       const status = String(b.status ?? "");
@@ -310,6 +312,30 @@ export function computeDailyOccupancyInfoMap(
       } else if (rawItems.length === 0 && Number((b as any).extra_adults ?? 0) > 0) {
         extraAdults += Number((b as any).extra_adults ?? 0);
       }
+
+      let hasCoveringBreakfastItem = false;
+      let itemBreakfastGuests = 0;
+      for (const it of rawItems as any[]) {
+        if (!it || it.removed_at) continue;
+        const itStatus = String(it.item_status ?? "");
+        if (itStatus === "Removed" || itStatus === "Cancelled" || itStatus === "No-Show") continue;
+        const ci = String(it.check_in ?? b.check_in ?? "").slice(0, 10);
+        const co = String(it.check_out ?? b.check_out ?? "").slice(0, 10);
+        if (!ci || !co || dk < ci || dk >= co) continue;
+        if (it.breakfast_included) {
+          hasCoveringBreakfastItem = true;
+          const itemGuests =
+            Number(it.adults ?? 0) + Number(it.extra_adults ?? 0) + Number(it.children ?? 0);
+          if (itemGuests > 0) itemBreakfastGuests += itemGuests;
+        }
+      }
+      if (hasCoveringBreakfastItem) {
+        if (itemBreakfastGuests > 0) {
+          breakfastCount += itemBreakfastGuests;
+        } else {
+          breakfastCount += Number((b as any).adults ?? 0) + Number((b as any).children ?? 0);
+        }
+      }
     }
 
     map.set(dk, {
@@ -317,6 +343,7 @@ export function computeDailyOccupancyInfoMap(
       paidConfirmed,
       totalBooked,
       extraAdults,
+      breakfastCount,
       confirmed: paidConfirmed,
       total: totalBooked,
     });

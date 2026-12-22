@@ -18,6 +18,7 @@ export type BookingActivityAction =
   | "payment_refunded"
   | "payment_advisory"
   | "document_uploaded"
+  | "fabhotels_manual_checkin_email"
   | "status_changed";
 
 export interface BookingActivityRow {
