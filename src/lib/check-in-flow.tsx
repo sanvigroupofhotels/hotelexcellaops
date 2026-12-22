@@ -25,6 +25,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { getBooking, setBookingStatus } from "@/lib/bookings-api";
+import { isFabHotelsChannelBooking } from "@/lib/fabhotels-rates";
 import { listBookingItems } from "@/lib/booking-items-api";
 import {
   listAssignments,
@@ -106,6 +107,7 @@ export function useCheckInController(
   const [fromStatus, setFromStatus] = useState<string | null>(null);
   const [leadSource, setLeadSource] = useState<string | null>(null);
   const [bookingRef, setBookingRef] = useState<string | null>(null);
+  const [isFabHotels, setIsFabHotels] = useState(false);
   // Set when the user explicitly chooses "Force Check-In" — bypasses the docs gate.
   const [docsForced, setDocsForced] = useState(false);
   const docsForcedRef = useRef(false);
@@ -124,6 +126,7 @@ export function useCheckInController(
     setFromStatus(null);
     setLeadSource(null);
     setBookingRef(null);
+    setIsFabHotels(false);
     setDocsForced(false);
     docsForcedRef.current = false;
     forceSingleRoomModeRef.current = false;
@@ -141,7 +144,7 @@ export function useCheckInController(
     const activeEpoch = expectedEpoch ?? opEpochRef.current;
     if (activeEpoch !== opEpochRef.current) return;
     setStep("committing");
-    const effectiveForced = allowDocsOverride || docsForcedRef.current;
+    const effectiveForced = !isFabHotels && (allowDocsOverride || docsForcedRef.current);
     try {
       if (targetItemId) {
         // Room-level check-in: shared per-room engine. The parent booking
@@ -243,6 +246,8 @@ export function useCheckInController(
       setFromStatus(b.status ?? null);
       setLeadSource(b.lead_source ?? null);
       setBookingRef((b as any).booking_reference ?? null);
+      const fab = isFabHotelsChannelBooking(b);
+      setIsFabHotels(fab);
 
       const isOTA = OTA_SOURCES.includes((b.lead_source ?? "").trim());
       const cleanPhone = (b.phone ?? "").replace(/[^\d+]/g, "");
@@ -270,7 +275,11 @@ export function useCheckInController(
         fullyAssigned = assignedItems >= required || openAssignments.length >= required;
       }
 
-      const docsOk = hasDocs || docsForcedRef.current || opts2?.skipDocs === true || opts2?.allowDocsOverride === true;
+      if (fab && !hasDocs) {
+        setDocsForced(false);
+        docsForcedRef.current = false;
+      }
+      const docsOk = hasDocs || (!fab && (docsForcedRef.current || opts2?.skipDocs === true || opts2?.allowDocsOverride === true));
       if (!docsOk) {
         setStep("docs_choice");
         return;
@@ -326,7 +335,7 @@ export function useCheckInController(
           bookingId={bookingId}
           open
           onClose={reset}
-          allowDocsOverride={docsForcedRef.current}
+          allowDocsOverride={isFabHotels ? false : docsForcedRef.current}
           onSwitchToSingleMode={() => {
             forceSingleRoomModeRef.current = true;
             setStep("rooms");
@@ -366,13 +375,22 @@ export function useCheckInController(
             <AlertDialogHeader>
               <AlertDialogTitle className="flex items-center gap-2">
                 <FileWarning className="h-5 w-5 text-amber-500" />
-                Guest documents missing
+                {isFabHotels ? "Guest ID required for FabHotels check-in" : "Guest documents missing"}
               </AlertDialogTitle>
               <AlertDialogDescription>
-                Guest ID cards have not been uploaded for this booking. Please
-                choose how you'd like to proceed.
+                {isFabHotels
+                  ? "Valid Guest ID Card must be uploaded before checking in this FabHotels booking."
+                  : "Guest ID cards have not been uploaded for this booking. Please choose how you'd like to proceed."}
               </AlertDialogDescription>
             </AlertDialogHeader>
+            {isFabHotels && (
+              <div
+                role="alert"
+                className="rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2.5 text-xs text-red-700 dark:text-red-300"
+              >
+                <span className="font-semibold">FabHotels Policy:</span> Guest ID verification is strictly mandatory. Force Check-In without an ID card is disabled for all roles (including Admin &amp; Owner).
+              </div>
+            )}
             <div className="grid gap-2 py-2">
               <button
                 type="button"
@@ -384,7 +402,7 @@ export function useCheckInController(
                   Capture or upload Guest ID now (recommended).
                 </div>
               </button>
-              {canManage && (
+              {canManage && !isFabHotels && (
                 <button
                   type="button"
                   onClick={() => setStep("force_reason")}

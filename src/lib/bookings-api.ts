@@ -328,11 +328,24 @@ export async function setBookingStatus(
   opts: { allowOverride?: boolean; overrideReason?: string } = {},
 ) {
   if (isRestrictedBookingStatus(status)) await assertBookingCancellationAllowed();
-  if (status === "Checked-In" && !opts.allowOverride) {
-    const { listGuestDocuments } = await import("@/lib/guest-documents-api");
-    const documents = await listGuestDocuments(id);
-    if (documents.length === 0) {
-      throw new Error("Guest documents are required before check-in.");
+  if (status === "Checked-In") {
+    const { data: bk } = await supabase
+      .from("bookings" as any)
+      .select("lead_source, source_channel, ota_provider, booking_reference")
+      .eq("id", id)
+      .maybeSingle();
+    const { isFabHotelsChannelBooking } = await import("@/lib/fabhotels-rates");
+    const isFab = isFabHotelsChannelBooking(bk as any);
+    if (!opts.allowOverride || isFab) {
+      const { listGuestDocuments } = await import("@/lib/guest-documents-api");
+      const documents = await listGuestDocuments(id);
+      if (documents.length === 0) {
+        throw new Error(
+          isFab
+            ? "FabHotels Policy: Guest ID document is mandatory for all FabHotels check-ins. Force Check-In is disabled."
+            : "Guest documents are required before check-in.",
+        );
+      }
     }
   }
   if (status === "Checked-Out") {

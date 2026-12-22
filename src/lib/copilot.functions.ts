@@ -182,6 +182,25 @@ export type CopilotUpdate = {
 
 export type CopilotDocType = "Aadhaar" | "Passport" | "Driving License" | "PAN" | "Other";
 
+export const ADMIN_ONLY_COPILOT_OP_KINDS = [
+  "fabhotels_rate_update",
+  "base_rate_update",
+  "date_rate_override",
+  "restore_booking",
+  "room_maintenance",
+  "force_check_in",
+  "override_checkout",
+] as const;
+
+export type CopilotAdminOpKind = (typeof ADMIN_ONLY_COPILOT_OP_KINDS)[number];
+
+export function isCopilotAdminOnlyOpKind(kind: string): kind is CopilotAdminOpKind {
+  return (ADMIN_ONLY_COPILOT_OP_KINDS as readonly string[]).includes(kind);
+}
+
+export const COPILOT_ADMIN_REQUIRED_MESSAGE =
+  "This action requires Admin or Owner authorization. Front-desk staff cannot modify tariffs, restore deleted bookings, block rooms for maintenance, or perform admin overrides.";
+
 /** Stay / billing / front-office action request. */
 export type CopilotOp =
   | { kind: "check_in" | "check_out"; target?: string | null; amount?: number | null; mode?: string | null; utr?: string | null }
@@ -210,6 +229,52 @@ export type CopilotOp =
       room_number?: string | null;
       items: Array<{ name: string; quantity: number; notes?: string | null }>;
       notes?: string | null;
+    }
+  | {
+      kind: "fabhotels_rate_update";
+      start_date?: string | null;
+      end_date?: string | null;
+      room_type?: string | null;
+      single_rate?: number | null;
+      double_rate?: number | null;
+      plus_taxes?: boolean | null;
+      notes?: string | null;
+    }
+  | {
+      kind: "base_rate_update";
+      room_type?: string | null;
+      default_rate?: number | null;
+      weekday_rate?: number | null;
+      weekend_rate?: number | null;
+    }
+  | {
+      kind: "date_rate_override";
+      room_type?: string | null;
+      from_date?: string | null;
+      to_date?: string | null;
+      rate?: number | null;
+      note?: string | null;
+    }
+  | {
+      kind: "restore_booking";
+      target?: string | null;
+    }
+  | {
+      kind: "room_maintenance";
+      room_number?: string | null;
+      start_date?: string | null;
+      end_date?: string | null;
+      reason?: string | null;
+    }
+  | {
+      kind: "force_check_in";
+      target?: string | null;
+      reason?: string | null;
+    }
+  | {
+      kind: "override_checkout";
+      target?: string | null;
+      reason?: string | null;
     };
 
 export function normalizeCopilotDocType(raw: unknown): CopilotDocType {
@@ -365,6 +430,62 @@ export function parseCopilotOpFromModel(
         notes: str(o.notes, 300),
       };
     }
+    case "fabhotels_rate_update": {
+      const single = Number(o.single_rate ?? o.single ?? 0);
+      const dbl = Number(o.double_rate ?? o.double ?? 0);
+      return {
+        kind: "fabhotels_rate_update",
+        start_date: ymd(o.start_date ?? o.from_date ?? o.from),
+        end_date: ymd(o.end_date ?? o.to_date ?? o.to),
+        room_type: str(o.room_type ?? o.category, 60),
+        single_rate: single > 0 ? Math.round(single) : null,
+        double_rate: dbl > 0 ? Math.round(dbl) : null,
+        plus_taxes: o.plus_taxes == null ? true : Boolean(o.plus_taxes),
+        notes: str(o.notes ?? o.note, 200),
+      };
+    }
+    case "base_rate_update":
+      return {
+        kind: "base_rate_update",
+        room_type: str(o.room_type ?? o.category, 60),
+        default_rate: Number(o.default_rate ?? o.rate) > 0 ? Math.round(Number(o.default_rate ?? o.rate)) : null,
+        weekday_rate: Number(o.weekday_rate) > 0 ? Math.round(Number(o.weekday_rate)) : null,
+        weekend_rate: Number(o.weekend_rate) > 0 ? Math.round(Number(o.weekend_rate)) : null,
+      };
+    case "date_rate_override":
+      return {
+        kind: "date_rate_override",
+        room_type: str(o.room_type ?? o.category, 60),
+        from_date: ymd(o.from_date ?? o.start_date ?? o.from),
+        to_date: ymd(o.to_date ?? o.end_date ?? o.to ?? o.from_date ?? o.start_date),
+        rate: Number(o.rate ?? o.amount) > 0 ? Math.round(Number(o.rate ?? o.amount)) : null,
+        note: str(o.note ?? o.reason, 160),
+      };
+    case "restore_booking":
+      return {
+        kind: "restore_booking",
+        target: str(o.target, 80),
+      };
+    case "room_maintenance":
+      return {
+        kind: "room_maintenance",
+        room_number: str(o.room_number ?? o.room, 24),
+        start_date: ymd(o.start_date ?? o.from_date ?? o.from),
+        end_date: ymd(o.end_date ?? o.to_date ?? o.to ?? o.start_date ?? o.from_date),
+        reason: str(o.reason ?? o.note, 200),
+      };
+    case "force_check_in":
+      return {
+        kind: "force_check_in",
+        target: str(o.target),
+        reason: str(o.reason, 200),
+      };
+    case "override_checkout":
+      return {
+        kind: "override_checkout",
+        target: str(o.target),
+        reason: str(o.reason, 200),
+      };
     default:
       return null;
   }
@@ -416,6 +537,20 @@ Decide intent:
   op fields: target, share_type ("invoice"|"payment_link"|"confirmation"), amount (number or null).
 - "food_order": order food items from the property dining menu for a guest/room (e.g. "Order 2 chicken biryani and 1 tea for room 204", "Order 2 masala dosa less spicy for room 201").
   op fields: room_number (string or null), target (e.g. "Room 204" or guest name/mobile; null = active booking), items (array of {name: string, quantity: integer, notes?: string | null}), notes (string or null).
+- "fabhotels_rate_update" (Admin/Owner): update FabHotels tariff rules for a date range (e.g. "Increase FabHotels price from Dec 22 to Jan 5 Deluxe Single 3000 + Taxes Double 3500 + Taxes").
+  op fields: start_date (YYYY-MM-DD), end_date (YYYY-MM-DD), room_type (string), single_rate (number), double_rate (number), plus_taxes (boolean, true when "+ Taxes" or excluding GST), notes (string or null).
+- "base_rate_update" (Admin/Owner): update standard base/weekday/weekend room rates (e.g. "Set ${defaultCategory} base rate to 2500 weekday, 3000 weekend").
+  op fields: room_type (string), default_rate (number or null), weekday_rate (number or null), weekend_rate (number or null).
+- "date_rate_override" (Admin/Owner): set surge or date-range rate overrides (e.g. "Set ${defaultCategory} to 4500 from Dec 31 to Jan 2 New Year surge").
+  op fields: room_type (string), from_date (YYYY-MM-DD), to_date (YYYY-MM-DD), rate (number), note (string or null).
+- "restore_booking" (Admin/Owner): restore a soft-deleted booking from the Recycle Bin (e.g. "Restore deleted booking HEXB-1234").
+  op fields: target (booking ref, guest name, or phone).
+- "room_maintenance" (Admin/Owner): block a physical room for maintenance over a date range (e.g. "Put room 204 under maintenance from Dec 24 to Dec 26 for AC repair").
+  op fields: room_number (string), start_date (YYYY-MM-DD), end_date (YYYY-MM-DD), reason (string or null).
+- "force_check_in" (Admin/Owner, non-FabHotels only): force check-in without guest ID with mandatory reason (e.g. "Force check-in room 201 for Ravi, ID pending at reception").
+  op fields: target, reason (string or null).
+- "override_checkout" (Admin/Owner): force check-out with balance due and mandatory reason (e.g. "Force checkout Ravi with balance due, corporate bill to company").
+  op fields: target, reason (string or null).
 - "create" for new bookings. Before creating, if this guest was just booked in this chat, prefer update.
 - "chat" for anything else.
 
@@ -477,7 +612,7 @@ Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}
 Current draft so far: ${JSON.stringify(data.draft ?? {})}. Merge new info into it; later messages override earlier values.
 If all required fields are present, reply with a one-line summary and say "Tap Confirm to create."
 For any state-modifying operation, reply briefly explaining what the preview card is ready for.
-Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"guest_id_doc"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"food_order"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, breakfast_included, legs, security_deposit, advance_paid, advance_mode, address, doc_type, doc_number, doc_side}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out, breakfast_included} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
+Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"guest_id_doc"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"food_order"|"fabhotels_rate_update"|"base_rate_update"|"date_rate_override"|"restore_booking"|"room_maintenance"|"force_check_in"|"override_checkout"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, breakfast_included, legs, security_deposit, advance_paid, advance_mode, address, doc_type, doc_number, doc_side}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out, breakfast_included} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
 }
 
 /**
@@ -653,8 +788,30 @@ export const copilotParse = createServerFn({ method: "POST" })
         "cancel_booking",
         "whatsapp_share",
         "food_order",
+        "fabhotels_rate_update",
+        "base_rate_update",
+        "date_rate_override",
+        "restore_booking",
+        "room_maintenance",
+        "force_check_in",
+        "override_checkout",
       ] as const;
       if (opKinds.includes(p.intent)) {
+        if (isCopilotAdminOnlyOpKind(p.intent)) {
+          const { data: isAdmin } = await context.supabase.rpc("is_admin");
+          if (!isAdmin) {
+            const interactionId = await recordInteraction({ intent: "admin_denied", requested_intent: p.intent });
+            return {
+              intent: "chat" as const,
+              reply: COPILOT_ADMIN_REQUIRED_MESSAGE,
+              draft: data.draft,
+              ready: false,
+              update: null,
+              op: null,
+              interactionId,
+            };
+          }
+        }
         const o = p.op ?? p[p.intent] ?? {};
         const op = parseCopilotOpFromModel(p.intent, o, lastUserImage);
         const interactionId = await recordInteraction({ intent: p.intent, op });
