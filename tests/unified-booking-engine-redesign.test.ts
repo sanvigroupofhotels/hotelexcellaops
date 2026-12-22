@@ -125,7 +125,8 @@ describe("Unified Booking Engine Redesign", () => {
     expect(checkoutSrc).toContain("whitespace-normal");
     expect(checkoutSrc).toContain("break-words");
     expect(checkoutSrc).not.toContain("Need Best Price");
-    expect(checkoutSrc).toContain("Have a question about your stay? Chat on WhatsApp");
+    expect(checkoutSrc).toContain("Have questions or concerns ?");
+    expect(checkoutSrc).toContain("Chat with us on WhatsApp");
 
     const dockSrc = fs.readFileSync(path.join(componentsRoot, "booking-mobile-dock.tsx"), "utf8");
     expect(dockSrc).toContain("whitespace-normal");

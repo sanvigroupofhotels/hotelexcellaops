@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ChevronDown, CreditCard, Lock, MessageCircle, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { WhatsAppIcon } from "@/components/whatsapp-booking/whatsapp-icon";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { fmtINR } from "@/lib/pricing";
@@ -223,18 +224,21 @@ export function BookingStepCheckout({
         </p>
 
         {onlinePayEnabled && receptionWa && (
-          <div className="pt-0.5 text-center">
+          <div className="pt-2 text-center flex flex-col items-center justify-center gap-1">
+            <span className="text-xs text-[#1C1B18]/70">
+              Have questions or concerns ?
+            </span>
             <button
               type="button"
               onClick={onWhatsAppQuote}
               disabled={busy || loading || !estimate}
-              className="inline-flex items-center justify-center gap-1.5 text-xs text-[#1C1B18]/65 hover:text-[#0F7A53] underline-offset-4 hover:underline transition-colors disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-[#0F7A53] hover:text-[#0a5338] underline-offset-4 hover:underline transition-colors disabled:opacity-50"
             >
-              <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+              <WhatsAppIcon className="h-4 w-4 shrink-0 text-[#25D366]" />
               <span>
                 {busyMode === "whatsapp"
                   ? "Opening WhatsApp\u2026"
-                  : "Have a question about your stay? Chat on WhatsApp"}
+                  : "Chat with us on WhatsApp"}
               </span>
             </button>
           </div>

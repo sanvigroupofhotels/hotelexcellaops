@@ -18,6 +18,7 @@ import { BookingStepStay } from "@/components/whatsapp-booking/booking-step-stay
 import { BookingStepRooms } from "@/components/whatsapp-booking/booking-step-rooms";
 import { BookingStepCheckout } from "@/components/whatsapp-booking/booking-step-checkout";
 import { BookingMobileDock } from "@/components/whatsapp-booking/booking-mobile-dock";
+import { WhatsAppIcon } from "@/components/whatsapp-booking/whatsapp-icon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -903,25 +904,43 @@ function WhatsAppBooking() {
                     </Button>
                   )}
 
-                  <Button
-                    type="button"
-                    onClick={() => void handleWhatsAppQuote()}
-                    disabled={busy || loading || !estimate || !receptionWa}
-                    variant={onlinePayEnabled ? "outline" : "default"}
-                    className={
-                      onlinePayEnabled
-                        ? "w-full min-h-[46px] rounded-xl border-[#0F7A53] text-[#0F7A53] bg-white hover:bg-[#0F7A53] hover:text-white text-sm font-semibold"
-                        : "w-full min-h-[48px] rounded-xl bg-[#0F7A53] hover:bg-[#0c6343] text-white text-sm font-semibold"
-                    }
-                  >
-                    <MessageCircle className="h-4 w-4 mr-2" />
-                    {busyMode === "whatsapp" ? "Opening WhatsApp\u2026" : "Chat on WhatsApp for Best Price"}
-                  </Button>
+                  {!onlinePayEnabled && (
+                    <Button
+                      type="button"
+                      onClick={() => void handleWhatsAppQuote()}
+                      disabled={busy || loading || !estimate || !receptionWa}
+                      className="w-full min-h-[48px] rounded-xl bg-[#0F7A53] hover:bg-[#0c6343] text-white text-sm font-semibold"
+                    >
+                      <MessageCircle className="h-4 w-4 mr-2" />
+                      {busyMode === "whatsapp" ? "Opening WhatsApp\u2026" : "Chat on WhatsApp for Best Price"}
+                    </Button>
+                  )}
 
                   <div className="flex items-center justify-center gap-1.5 text-[11px] text-[#1C1B18]/60">
                     <ShieldCheck className="h-3.5 w-3.5 text-[#7A5814]" />
                     <span>Zero middleman commissions · Direct hotel support</span>
                   </div>
+
+                  {onlinePayEnabled && receptionWa && (
+                    <div className="pt-1 text-center flex flex-col items-center justify-center gap-1">
+                      <span className="text-xs text-[#1C1B18]/70">
+                        Have questions or concerns ?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleWhatsAppQuote()}
+                        disabled={busy || loading || !estimate}
+                        className="inline-flex items-center justify-center gap-1.5 text-sm font-semibold text-[#0F7A53] hover:text-[#0a5338] underline-offset-4 hover:underline transition-colors disabled:opacity-50"
+                      >
+                        <WhatsAppIcon className="h-4 w-4 shrink-0 text-[#25D366]" />
+                        <span>
+                          {busyMode === "whatsapp"
+                            ? "Opening WhatsApp\u2026"
+                            : "Chat with us on WhatsApp"}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                 </Card>
 
                 {fallbackDomainCfg.websiteUrl && (
