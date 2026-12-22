@@ -20,6 +20,7 @@ import {
   normalizeQuoteAdvance,
 } from "@/lib/whatsapp-inbox-tools";
 import { getBooking } from "@/lib/bookings-api";
+import { createPaymentLink } from "@/lib/payment-links.functions";
 import { issueBookingToken } from "@/lib/portal.functions";
 import { paymentLinkMessage } from "@/lib/booking-messages";
 import { checkBookingDuplicates } from "@/lib/booking-duplicates-api";
@@ -72,6 +73,7 @@ function templates(
     upiId?: string | null;
     advanceAmount?: string | number | null;
     paymentLinkUrl?: string | null;
+    razorpayLinkUrl?: string | null;
     roomRates?: RoomRateRow[];
     rateOverrides?: RateOverrideRow[];
   },
@@ -84,6 +86,7 @@ function templates(
     upiId: ctx?.upiId ?? null,
     advanceAmount: ctx?.advanceAmount,
     paymentLinkUrl: ctx?.paymentLinkUrl ?? null,
+    razorpayLinkUrl: ctx?.razorpayLinkUrl ?? null,
     roomRates: ctx?.roomRates,
     rateOverrides: ctx?.rateOverrides,
   });
@@ -215,6 +218,7 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
   const [advanceInput, setAdvanceInput] = useState<string>(
     originalTotal != null ? String(Math.min(DEFAULT_QUOTE_ADVANCE, originalTotal)) : "",
   );
+  const [generatedPaymentLink, setGeneratedPaymentLink] = useState<{ id: string; short_url: string } | null>(null);
   const advanceValidation = normalizeQuoteAdvance(advanceInput, finalQuotedTotal);
   const [activeTemplate, setActiveTemplate] = useState<"quote" | "location" | "custom">("quote");
   const convertedBookingQuery = useQuery({
@@ -244,8 +248,15 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
     staleTime: 60_000,
   });
   const effectiveTplCtx = useMemo(
-    () => ({ ...tplCtx, advanceAmount: advanceInput, paymentLinkUrl, roomRates, rateOverrides }),
-    [tplCtx, advanceInput, paymentLinkUrl, roomRates, rateOverrides],
+    () => ({
+      ...tplCtx,
+      advanceAmount: advanceInput,
+      paymentLinkUrl,
+      razorpayLinkUrl: generatedPaymentLink?.short_url ?? null,
+      roomRates,
+      rateOverrides,
+    }),
+    [tplCtx, advanceInput, paymentLinkUrl, generatedPaymentLink, roomRates, rateOverrides],
   );
   const tpls = templates(lead, offer, effectiveTplCtx);
   const [text, setText] = useState(tpls[0]?.text ?? "");
@@ -253,6 +264,7 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
 
   useEffect(() => {
     setIsDirty(false);
+    setGeneratedPaymentLink(null);
   }, [lead.id]);
 
   useEffect(() => {
@@ -263,12 +275,55 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
   const [note, setNote] = useState("");
   const history = useQuery({ queryKey: ["lead-activities", lead.id], queryFn: () => listLeadActivities({ data: { lead_id: lead.id } }) });
   const activity = useMutation({
-    mutationFn: (data: { kind: "stage" | "note" | "offer"; value: string }) => addInboxActivity({ data: { lead_id: lead.id, ...data } }),
+    mutationFn: (data: { kind: "stage" | "note" | "offer" | "payment_link"; value: string }) =>
+      addInboxActivity({ data: { lead_id: lead.id, ...data } }),
     onSuccess: (_, data) => {
       if (data.kind === "note") setNote("");
-      toast.success(data.kind === "note" ? "Note saved" : data.kind === "offer" ? "Offer saved" : "Stage saved");
-      void qc.invalidateQueries({ queryKey: ["lead-activities", lead.id] }); onLost();
-    }, onError: (e) => toast.error(e.message),
+      toast.success(
+        data.kind === "note"
+          ? "Note saved"
+          : data.kind === "offer"
+            ? "Offer saved"
+            : data.kind === "payment_link"
+              ? "Payment link recorded"
+              : "Stage saved",
+      );
+      void qc.invalidateQueries({ queryKey: ["lead-activities", lead.id] });
+      onLost();
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const razorpayLinkMut = useMutation({
+    mutationFn: async () => {
+      const amount = advanceValidation.value;
+      if (amount == null || amount < 1) {
+        throw new Error("Enter a valid advance amount (₹1+) first.");
+      }
+      const phone10 = String(lead.phone ?? "").replace(/\D/g, "").slice(-10);
+      if (phone10.length !== 10) {
+        throw new Error("Lead phone must have 10 digits to generate a payment link.");
+      }
+      return createPaymentLink({
+        data: {
+          amount,
+          guest_name: lead.guest_name?.trim() || "Guest",
+          phone: phone10,
+          property_id: leadPropertyId || "hotel-excella",
+          purpose: `Advance deposit for stay (${lead.room_type_name ?? "Room"})`,
+          expiry: "48h",
+        },
+      });
+    },
+    onSuccess: (row: any) => {
+      if (row?.short_url) {
+        setGeneratedPaymentLink({ id: row.id, short_url: row.short_url });
+        setIsDirty(false);
+        setActiveTemplate("quote");
+        activity.mutate({ kind: "payment_link", value: row.short_url });
+        toast.success("Razorpay payment link generated");
+      }
+    },
+    onError: (e: any) => toast.error(e?.message || "Could not generate payment link"),
   });
   const portal = useMutation({
     mutationFn: async () => {
@@ -344,7 +399,7 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
       )}
       <div className="flex flex-wrap gap-2">
         {lead.booking_id ? <Button variant="outline" size="sm" disabled={portal.isPending} onClick={() => portal.mutate()}><Link2 className="h-4 w-4 mr-1" />Share Payment Link</Button> :
-          <Button asChild variant="outline" size="sm"><Link to="/bookings/new" search={{ fromLeadId: lead.id }}><Plus className="h-4 w-4 mr-1" />Convert to Booking</Link></Button>}
+          <Button asChild variant="outline" size="sm"><Link to="/bookings/new" search={{ fromLeadId: lead.id, ...(generatedPaymentLink?.id ? { fromPaymentLinkId: generatedPaymentLink.id } : {}) }}><Plus className="h-4 w-4 mr-1" />Convert to Booking</Link></Button>}
         {tpls.map((t) => (
           <Button
             key={t.key}
@@ -381,23 +436,47 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
         </div>
         <div className="min-w-0">
           <label htmlFor={`advance-${lead.id}`} className="text-sm font-medium">Advance to Confirm (₹)</label>
-          <Input
-            id={`advance-${lead.id}`}
-            type="number"
-            min="0"
-            step="1"
-            className="mt-1"
-            placeholder={finalQuotedTotal != null ? "1000" : "No quote total"}
-            disabled={finalQuotedTotal == null}
-            value={advanceInput}
-            onChange={(e) => {
-              const nextAdv = e.target.value;
-              setAdvanceInput(nextAdv);
-              setIsDirty(false);
-              setActiveTemplate("quote");
-              setText(templates(lead, offer, { ...effectiveTplCtx, advanceAmount: nextAdv })[0]?.text ?? "");
-            }}
-          />
+          <div className="flex gap-2 mt-1">
+            <Input
+              id={`advance-${lead.id}`}
+              type="number"
+              min="0"
+              step="1"
+              placeholder={finalQuotedTotal != null ? "1000" : "No quote total"}
+              disabled={finalQuotedTotal == null}
+              value={advanceInput}
+              onChange={(e) => {
+                const nextAdv = e.target.value;
+                setAdvanceInput(nextAdv);
+                setIsDirty(false);
+                setActiveTemplate("quote");
+                setText(templates(lead, offer, { ...effectiveTplCtx, advanceAmount: nextAdv })[0]?.text ?? "");
+              }}
+            />
+            {!lead.booking_id && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="shrink-0 whitespace-nowrap"
+                disabled={
+                  finalQuotedTotal == null ||
+                  advanceValidation.value == null ||
+                  advanceValidation.value < 1 ||
+                  razorpayLinkMut.isPending
+                }
+                onClick={() => razorpayLinkMut.mutate()}
+              >
+                <Link2 className="h-3.5 w-3.5 mr-1" />
+                {razorpayLinkMut.isPending ? "Generating…" : "Generate Payment Link"}
+              </Button>
+            )}
+          </div>
+          {generatedPaymentLink?.short_url && (
+            <p className="mt-1 text-[11px] text-emerald-600 dark:text-emerald-400 truncate">
+              Card Link: {generatedPaymentLink.short_url}
+            </p>
+          )}
           {advanceValidation.error && (
             <p className="mt-1 text-xs text-destructive">{advanceValidation.error}</p>
           )}

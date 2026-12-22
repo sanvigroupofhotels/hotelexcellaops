@@ -53,6 +53,7 @@ import {
   listVendorSettlementSummaries,
   markKotGuestNotified,
   markKotSentToKitchen,
+  postFoodOrderToFolio,
   toggleMenuItemStock,
   updateKotStatus,
   type FoodOrderWithKots,
@@ -196,11 +197,39 @@ function FoodOrdersOperationsPage() {
   const kotDispatchEnabled = Boolean(opsSettingsQ.data?.enable_kot_dispatch);
 
   const statusMut = useMutation({
-    mutationFn: ({ kotId, nextStatus }: { kotId: string; nextStatus: KotStatus }) =>
-      updateKotStatus(kotId, nextStatus),
+    mutationFn: async ({
+      kotId,
+      nextStatus,
+      order,
+    }: {
+      kotId: string;
+      nextStatus: KotStatus;
+      order?: any;
+    }) => {
+      const updated = await updateKotStatus(kotId, nextStatus);
+      if (
+        nextStatus === "delivered" &&
+        order?.booking_id &&
+        !order.folio_charge_id &&
+        order.status !== "paid_direct" &&
+        order.status !== "cancelled"
+      ) {
+        try {
+          await postFoodOrderToFolio({
+            orderId: order.id,
+            bookingId: order.booking_id,
+            addedBy: actorName,
+          });
+        } catch {
+          // Non-fatal: order can still be manually posted from the order card
+        }
+      }
+      return updated;
+    },
     onSuccess: (_data, vars) => {
       qc.invalidateQueries({ queryKey: ["food-orders"] });
       qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
+      qc.invalidateQueries({ queryKey: ["bookings"] });
       const label =
         vars.nextStatus === "preparing"
           ? "Order marked Preparing"
@@ -287,6 +316,17 @@ function FoodOrdersOperationsPage() {
     [settlementsQ.data?.summaries],
   );
 
+  const unacknowledgedCount = useMemo(
+    () =>
+      (ordersQ.data ?? []).filter(
+        (o) =>
+          o.status !== "cancelled" &&
+          o.status !== "paid_direct" &&
+          (o.status === "received" || o.kots.some((k) => k.status === "new")),
+      ).length,
+    [ordersQ.data],
+  );
+
   async function handleGuestWhatsAppDispatch(
     order: FoodOrderWithKots,
     kot: KitchenKotWithItems,
@@ -361,6 +401,11 @@ function FoodOrdersOperationsPage() {
           </div>
 
           <div className="flex items-center gap-2">
+            {unacknowledgedCount > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-xs font-semibold text-rose-400">
+                {unacknowledgedCount} New Order{unacknowledgedCount > 1 ? "s" : ""}
+              </span>
+            )}
             <button
               type="button"
               onClick={toggleSound}
@@ -543,6 +588,46 @@ function FoodOrdersOperationsPage() {
                         </div>
                       </div>
 
+                      {/* 4-Step Reception & Kitchen Order Stepper */}
+                      {o.status !== "cancelled" && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                          {(
+                            [
+                              { key: "received", label: "Received" },
+                              { key: "preparing", label: "Preparing" },
+                              { key: "ready", label: "Out for Delivery" },
+                              { key: "delivered", label: "Delivered" },
+                            ] as const
+                          ).map((step, idx, arr) => {
+                            const orderSteps = ["received", "preparing", "ready", "delivered"];
+                            const currentIdx = Math.max(
+                              0,
+                              orderSteps.indexOf(
+                                o.status === "paid_direct" ? "delivered" : String(o.status),
+                              ),
+                            );
+                            const active = idx <= currentIdx;
+                            return (
+                              <div key={step.key} className="inline-flex items-center gap-1.5">
+                                <span
+                                  className={cn(
+                                    "rounded-full border px-2 py-0.5 font-medium",
+                                    active
+                                      ? "border-gold/50 bg-gold/15 text-gold"
+                                      : "border-border bg-muted/30 text-muted-foreground",
+                                  )}
+                                >
+                                  {step.label}
+                                </span>
+                                {idx < arr.length - 1 && (
+                                  <span className="text-muted-foreground/60">→</span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
                       {/* Per-Kitchen Split KOT Cards */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-border/60">
                         {o.kots.map((k) => {
@@ -635,6 +720,37 @@ function FoodOrdersOperationsPage() {
                                     });
                                     return (
                                       <>
+                                        {(k.status === "new" || k.status === "sent_to_kitchen" || o.status === "received") && (
+                                          <button
+                                            type="button"
+                                            disabled={statusMut.isPending}
+                                            onClick={async () => {
+                                              try {
+                                                await markKotSentToKitchen(k.id, actorName);
+                                              } catch {}
+                                              await statusMut.mutateAsync({
+                                                kotId: k.id,
+                                                nextStatus: "preparing",
+                                                order: o,
+                                              });
+                                              const kPhone = k.kitchen?.whatsapp_phone?.trim();
+                                              if (kPhone) {
+                                                window.open(
+                                                  buildKitchenKotWhatsAppLink(kPhone, kotText),
+                                                  "_blank",
+                                                  "noopener,noreferrer",
+                                                );
+                                                toast.success(`Dispatched KOT & opened WhatsApp for ${kName}`);
+                                              } else {
+                                                await navigator.clipboard?.writeText(kotText).catch(() => {});
+                                                toast.success(`Dispatched KOT (${kName} has no WhatsApp number set — copied)`);
+                                              }
+                                            }}
+                                            className="inline-flex items-center gap-1 rounded gold-gradient px-2.5 py-1 text-[10px] font-semibold text-charcoal disabled:opacity-60"
+                                          >
+                                            <Send className="h-3 w-3" /> Dispatch KOT to Kitchen
+                                          </button>
+                                        )}
                                         <button
                                           type="button"
                                           onClick={async () => {
@@ -660,7 +776,7 @@ function FoodOrdersOperationsPage() {
                                               );
                                             }
                                           }}
-                                          className="inline-flex items-center gap-1 rounded gold-gradient px-2.5 py-1 text-[10px] font-semibold text-charcoal"
+                                          className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50"
                                         >
                                           <Send className="h-3 w-3" /> Send to {kName} (WhatsApp)
                                         </button>
@@ -700,7 +816,7 @@ function FoodOrdersOperationsPage() {
                                           <button
                                             type="button"
                                             disabled={statusMut.isPending}
-                                            onClick={() => statusMut.mutate({ kotId: k.id, nextStatus: "delivered" })}
+                                            onClick={() => statusMut.mutate({ kotId: k.id, nextStatus: "delivered", order: o })}
                                             className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-500/15 px-2 py-1 text-[10px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-60"
                                           >
                                             <CheckCircle2 className="h-3 w-3" /> Mark Delivered

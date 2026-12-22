@@ -420,7 +420,7 @@ export const addInboxActivity = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({
     lead_id: z.string().uuid(),
-    kind: z.enum(["stage", "note", "offer"]),
+    kind: z.enum(["stage", "note", "offer", "payment_link"]),
     value: z.string().trim().max(2000),
   }).superRefine((v, ctx) => {
     if (v.kind === "stage" && v.value && !LEAD_STAGES.some((s) => s === v.value))
@@ -428,6 +428,8 @@ export const addInboxActivity = createServerFn({ method: "POST" })
     if (v.kind === "note" && !v.value) ctx.addIssue({ code: "custom", message: "Enter a note" });
     if (v.kind === "offer" && (!Number.isFinite(Number(v.value)) || Number(v.value) <= 0))
       ctx.addIssue({ code: "custom", message: "Enter a valid direct price" });
+    if (v.kind === "payment_link" && !v.value)
+      ctx.addIssue({ code: "custom", message: "Payment link URL is required" });
   }).parse(input))
   .handler(async ({ data, context }) => {
     const { data: lead, error: leadError } = await context.supabase.from("leads")
@@ -436,10 +438,31 @@ export const addInboxActivity = createServerFn({ method: "POST" })
     const { data: actor } = await context.supabase.from("profiles").select("display_name").eq("id", context.userId).maybeSingle();
     const { error } = await context.supabase.from("lead_activities").insert({
       lead_id: lead.id, actor_id: context.userId, actor_name: actor?.display_name || "Front Desk",
-      action: data.kind === "note" ? "internal_note" : data.kind === "offer" ? "direct_offer" : "stage_changed",
-      field: data.kind === "stage" ? "Inbox Stage" : data.kind === "offer" ? "Direct Offer" : null,
+      action:
+        data.kind === "note"
+          ? "internal_note"
+          : data.kind === "offer"
+            ? "direct_offer"
+            : data.kind === "payment_link"
+              ? "payment_link_generated"
+              : "stage_changed",
+      field:
+        data.kind === "stage"
+          ? "Inbox Stage"
+          : data.kind === "offer"
+            ? "Direct Offer"
+            : data.kind === "payment_link"
+              ? "Payment Link"
+              : null,
       new_value: data.value || null,
-      summary: data.kind === "note" ? data.value : data.kind === "offer" ? `Direct offer: ₹${data.value} incl. taxes` : data.value || "Stage cleared",
+      summary:
+        data.kind === "note"
+          ? data.value
+          : data.kind === "offer"
+            ? `Direct offer: ₹${data.value} incl. taxes`
+            : data.kind === "payment_link"
+              ? `Payment link generated: ${data.value}`
+              : data.value || "Stage cleared",
     });
     if (error) throw new Error(error.message);
     return { ok: true };
