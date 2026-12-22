@@ -15,6 +15,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as OrderFoodRouteImport } from './routes/order-food'
 import { Route as PortalRouteImport } from './routes/portal'
+import { Route as BooknowRouteImport } from './routes/booknow'
 import { Route as WhatsappBookingRouteImport } from './routes/whatsapp-booking'
 import { Route as Char91DotmcpChar93ListToolsRouteImport } from './routes/[.mcp]/list-tools'
 import { Route as Char91DotwellKnownChar93OauthProtectedResourceRouteImport } from './routes/[.well-known]/oauth-protected-resource'
@@ -178,6 +179,11 @@ const PortalRoute = PortalRouteImport.update({
 const WhatsappBookingRoute = WhatsappBookingRouteImport.update({
   id: '/whatsapp-booking',
   path: '/whatsapp-booking',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BooknowRoute = BooknowRouteImport.update({
+  id: '/booknow',
+  path: '/booknow',
   getParentRoute: () => rootRouteImport,
 } as any)
 const Char91DotmcpChar93ListToolsRoute =
@@ -910,7 +916,9 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/order-food': typeof OrderFoodRoute
+  '/booknow': typeof BooknowRoute
   '/portal': typeof PortalRouteWithChildren
+  '/booknow': typeof BooknowRoute
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -1045,6 +1053,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/order-food': typeof OrderFoodRoute
+  '/booknow': typeof BooknowRoute
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -1180,7 +1189,9 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/order-food': typeof OrderFoodRoute
+  '/booknow': typeof BooknowRoute
   '/portal': typeof PortalRouteWithChildren
+  '/booknow': typeof BooknowRoute
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -1729,6 +1740,7 @@ export interface RootRouteChildren {
   McpRoute: typeof McpRoute
   OrderFoodRoute: typeof OrderFoodRoute
   PortalRoute: typeof PortalRouteWithChildren
+  BooknowRoute: typeof BooknowRoute
   WhatsappBookingRoute: typeof WhatsappBookingRoute
   Char91DotmcpChar93ListToolsRoute: typeof Char91DotmcpChar93ListToolsRoute
   Char91DotwellKnownChar93OauthProtectedResourceRoute: typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -1804,6 +1816,13 @@ declare module '@tanstack/react-router' {
       path: '/whatsapp-booking'
       fullPath: '/whatsapp-booking'
       preLoaderRoute: typeof WhatsappBookingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/booknow': {
+      id: '/booknow'
+      path: '/booknow'
+      fullPath: '/booknow'
+      preLoaderRoute: typeof BooknowRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/.mcp/list-tools': {
@@ -3076,6 +3095,7 @@ const rootRouteChildren: RootRouteChildren = {
   McpRoute: McpRoute,
   OrderFoodRoute: OrderFoodRoute,
   PortalRoute: PortalRouteWithChildren,
+  BooknowRoute: BooknowRoute,
   WhatsappBookingRoute: WhatsappBookingRoute,
   Char91DotmcpChar93ListToolsRoute: Char91DotmcpChar93ListToolsRoute,
   Char91DotwellKnownChar93OauthProtectedResourceRoute:

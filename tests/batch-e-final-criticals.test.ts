@@ -7,7 +7,7 @@ const read = (rel: string) => readFileSync(path.resolve(root, rel), "utf8");
 
 describe("Batch E — Final Critical Fixes (GU-C2, RC-C1, RC-M1)", () => {
   it("GU-C2: WhatsApp Booking shows price immediately without blocking on async lead capture and scrolls errors into view", () => {
-    const src = read("src/routes/whatsapp-booking.tsx");
+    const src = read("src/routes/booknow.tsx");
     expect(src).toContain("const showPrice = canShowWhatsAppPrice(phone, roomsReq);");
     expect(src).not.toContain("capturedPayload === leadPayload");
     expect(src).toContain('document.querySelector(\'[role="alert"]\')?.scrollIntoView');

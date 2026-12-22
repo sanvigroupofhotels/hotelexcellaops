@@ -93,10 +93,10 @@ describe("Unified Booking Engine Redesign", () => {
       "booking-engine.checkout.tsx",
     ]) {
       const src = fs.readFileSync(path.join(root, file), "utf8");
-      expect(src).toContain("/whatsapp-booking");
+      expect(src).toContain("/booknow");
     }
 
-    const wb = fs.readFileSync(path.join(root, "whatsapp-booking.tsx"), "utf8");
+    const wb = fs.readFileSync(path.join(root, "booknow.tsx"), "utf8");
     expect(wb).toContain("createWhatsAppDraft");
     expect(wb).toContain("createBookingEngineOrder");
     expect(wb).toContain("confirmBookingEnginePayment");
@@ -131,7 +131,7 @@ describe("Unified Booking Engine Redesign", () => {
     const dockSrc = fs.readFileSync(path.join(componentsRoot, "booking-mobile-dock.tsx"), "utf8");
     expect(dockSrc).toContain("whitespace-normal");
 
-    const wbSrc = fs.readFileSync(path.resolve(__dirname, "../src/routes/whatsapp-booking.tsx"), "utf8");
+    const wbSrc = fs.readFileSync(path.resolve(__dirname, "../src/routes/booknow.tsx"), "utf8");
     expect(wbSrc).toContain("overflow-x-hidden");
   });
 });

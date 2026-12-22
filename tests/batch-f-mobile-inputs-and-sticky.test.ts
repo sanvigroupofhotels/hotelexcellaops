@@ -21,7 +21,7 @@ describe("Batch F — Mobile Input Zoom, Sticky Headers & GST Label Consistency"
   });
 
   it("GU-C5: WhatsApp Booking sticky total uses estimate.pricing.grandTotal consistently", () => {
-    const wa = read("src/routes/whatsapp-booking.tsx");
+    const wa = read("src/routes/booknow.tsx");
     expect(wa).not.toContain("fmtINR(estimate.pricing.total)");
     expect(wa).toContain("fmtINR(estimate.pricing.grandTotal)");
   });
