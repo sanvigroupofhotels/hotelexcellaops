@@ -114,8 +114,8 @@ describe("Rooms & Rates Sidebar + Universal Multi-Property Categories", () => {
       has: () => true,
       hasAny: () => true,
     });
-    expect(adminVisible.map((c) => c.to)).toEqual(["/rooms", "/rates"]);
-    expect(adminVisible.map((c) => c.label)).toEqual(["Room Master", "Rates & Pricing"]);
+    expect(adminVisible.map((c) => c.to)).toEqual(["/rooms", "/rates", "/rates/fabhotels"]);
+    expect(adminVisible.map((c) => c.label)).toEqual(["Room Master", "Rates & Pricing", "FabHotel Rates"]);
 
     const staffVisible = getVisibleGroupItems(roomsRatesChildren, {
       isAdmin: false,

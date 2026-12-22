@@ -282,3 +282,19 @@ export const setHrSettings = (v: HrSettings, propertyId?: string): Promise<void>
     liveness_ear_threshold: Math.max(0.12, Math.min(0.32, Number(v.liveness_ear_threshold) || 0.21)),
     liveness_motion_min: Math.max(0.005, Math.min(0.1, Number(v.liveness_motion_min) || 0.015)),
   });
+
+export const getFabHotelsRates = async (
+  propertyIdOrCtx?: unknown,
+): Promise<import("@/lib/fabhotels-rates").FabHotelsRateRule[]> => {
+  const raw = await readSetting<{ rules?: import("@/lib/fabhotels-rates").FabHotelsRateRule[] }>(
+    scopedSettingKey("fabhotels_rates", resolvePropertyArg(propertyIdOrCtx)),
+    { rules: [] },
+  );
+  return Array.isArray(raw?.rules) ? raw.rules : [];
+};
+
+export const setFabHotelsRates = (
+  rules: import("@/lib/fabhotels-rates").FabHotelsRateRule[],
+  propertyId?: string,
+): Promise<void> =>
+  writeSetting(scopedSettingKey("fabhotels_rates", resolvePropertyArg(propertyId)), { rules });

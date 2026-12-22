@@ -70,7 +70,7 @@ import {
   ArrowLeft, Loader2, Trash2, Phone, Mail, User, Copy,
   Wallet, Share2, Printer, Pencil, CalendarDays, Star, LogIn, LogOut, DoorOpen,
   CopyPlus, FileText, History, RotateCcw, AlertTriangle, MoreVertical, MessageCircle, Link2,
-  Paperclip, Zap,
+  Paperclip, Zap, CheckCircle2,
 } from "lucide-react";
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem,
@@ -102,11 +102,16 @@ import { RoomAssignmentDialog } from "@/components/room-assignment-dialog";
 import { BulkCheckInDialog } from "@/components/bulk-check-in-dialog";
 import { GuestDocumentsDialog } from "@/components/guest-documents-dialog";
 import { ManualCheckinRequestDialog } from "@/components/bookings/manual-checkin-request-dialog";
+import {
+  FabHotelsPriceAdjustmentDialog,
+  FabHotelsResolveDiscrepancyDialog,
+} from "@/components/bookings/fabhotels-price-adjustment-dialog";
 import { isFabHotelsBooking } from "@/lib/fabhotels-manual-checkin";
+import { computeFabHotelsRateDiscrepancy } from "@/lib/fabhotels-rates";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
 import { listGuestDocuments } from "@/lib/guest-documents-api";
-import { getDocumentsRetention } from "@/lib/app-settings-api";
+import { getDocumentsRetention, getFabHotelsRates } from "@/lib/app-settings-api";
 import { toast } from "sonner";
 import { useOpsTimeLabels } from "@/lib/check-times";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
@@ -458,6 +463,8 @@ function BookingDetail() {
   const [activityOpen, setActivityOpen] = useState(false);
   const [guestDocsOpen, setGuestDocsOpen] = useState(false);
   const [manualCheckinOpen, setManualCheckinOpen] = useState(false);
+  const [priceAdjOpen, setPriceAdjOpen] = useState(false);
+  const [resolveDiscrepancyOpen, setResolveDiscrepancyOpen] = useState(false);
   const { has: hasPerm } = usePermissions();
   const canEditBookings = hasPerm("bookings.edit");
   // Manage-mode only — Check-In flow's documents gate lives in useCheckInController.
@@ -600,6 +607,16 @@ function BookingDetail() {
     queryFn: () => listBookingActivities(id),
     enabled: !!b && !propertyMismatch,
   });
+  const fabPropertyId = b?.property_id ?? (activePropertyId !== "all" ? activePropertyId : undefined);
+  const { data: fabHotelRates = [] } = useQuery({
+    queryKey: ["fabhotels-rates", fabPropertyId ?? "default"],
+    queryFn: () => getFabHotelsRates(fabPropertyId),
+    enabled: !!b && !propertyMismatch && isFabHotelsBooking(b),
+  });
+  const fabDiscrepancy = useMemo(() => {
+    if (!b || !isFabHotelsBooking(b)) return null;
+    return computeFabHotelsRateDiscrepancy(b as any, items as any, fabHotelRates, bookingActivities as any);
+  }, [b, items, fabHotelRates, bookingActivities]);
   const { data: charges = [] } = useQuery({
     queryKey: ["booking-charges", id],
     queryFn: () => listBookingCharges(id),
@@ -925,6 +942,50 @@ function BookingDetail() {
           </div>
         </div>
 
+        {fabDiscrepancy &&
+          fabDiscrepancy.hasDiscrepancy &&
+          !fabDiscrepancy.isResolved &&
+          b.status !== "Cancelled" &&
+          b.status !== "No-Show" && (
+            <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="h-5 w-5 text-amber-500 shrink-0 mt-0.5" />
+                <div className="space-y-1 text-xs">
+                  <div className="font-semibold text-amber-200 flex items-center gap-2">
+                    <span>FabHotels Rate Discrepancy Detected</span>
+                    <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-mono text-amber-300">
+                      {fabDiscrepancy.occupancyLabel} Occupancy
+                    </span>
+                  </div>
+                  <div className="text-foreground/90">
+                    Booked at <strong>₹{fabDiscrepancy.bookedRateInclGst.toLocaleString("en-IN")}/night</strong> vs Agreed{" "}
+                    <strong>₹{fabDiscrepancy.agreedRateInclGst.toLocaleString("en-IN")}/night</strong>{" "}
+                    <span className="text-amber-300 font-medium">
+                      (Shortfall: ₹{fabDiscrepancy.shortfallPerNight.toLocaleString("en-IN")}/night × {fabDiscrepancy.nights} night(s) = ₹
+                      {fabDiscrepancy.totalShortfallInclGst.toLocaleString("en-IN")} Total Incl. GST)
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPriceAdjOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-md gold-gradient text-charcoal px-3 py-1.5 text-xs font-semibold hover:opacity-95"
+                >
+                  <Mail className="h-3.5 w-3.5" /> Request Price Adjustment
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResolveDiscrepancyOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/40 bg-background/80 px-3 py-1.5 text-xs font-medium text-foreground hover:border-amber-400"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" /> Mark Discrepancy Resolved
+                </button>
+              </div>
+            </div>
+          )}
+
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-6 print:block">
           <div ref={cardRef}>
             <BookingCard b={b} items={items} balance={balance} chargesTotal={chargesTotal} charges={charges} headerActions={moreActionsMenu} />
@@ -1091,6 +1152,15 @@ function BookingDetail() {
                       <div className="text-[11px] text-muted-foreground italic">
                         Check-In available from {new Date(b.check_in).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}
                       </div>
+                    )}
+                    {isFabHotelsBooking(b) && fabDiscrepancy?.hasDiscrepancy && !fabDiscrepancy.isResolved && b.status !== "Checked-Out" && b.status !== "Cancelled" && b.status !== "No-Show" && (
+                      <button
+                        type="button"
+                        onClick={() => setPriceAdjOpen(true)}
+                        className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs font-medium text-amber-200 hover:border-amber-400 hover:bg-amber-500/20"
+                      >
+                        <Mail className="h-3.5 w-3.5 text-amber-400" /> Request Price Adjustment
+                      </button>
                     )}
                     {isFabHotelsBooking(b) && b.status === "Checked-In" && (
                       <button
@@ -1667,6 +1737,21 @@ function BookingDetail() {
         guestDocs={guestDocs}
         activities={bookingActivities}
       />
+      {fabDiscrepancy && (
+        <>
+          <FabHotelsPriceAdjustmentDialog
+            open={priceAdjOpen}
+            onClose={() => setPriceAdjOpen(false)}
+            booking={b}
+            discrepancy={fabDiscrepancy}
+          />
+          <FabHotelsResolveDiscrepancyDialog
+            open={resolveDiscrepancyOpen}
+            onClose={() => setResolveDiscrepancyOpen(false)}
+            bookingId={b.id}
+          />
+        </>
+      )}
 
       {/* Shared Check-In flow — OTA phone, documents, room assignment, commit. */}
       {checkIn.dialogs}
@@ -1706,6 +1791,15 @@ function formatActivity(a: any): string {
       if (st === "failed") return `FabHotels Manual Check-in Email Failed${ref}`;
       return `FabHotels Manual Check-in Request${ref}`;
     }
+    case "fabhotels_price_adjustment_email": {
+      const st = String(a.metadata?.status ?? "").toLowerCase();
+      const ref = a.metadata?.external_ref ? ` (${a.metadata.external_ref})` : "";
+      if (st === "sent") return `FabHotels Price Adjustment Requested${ref}`;
+      if (st === "failed") return `FabHotels Price Adjustment Email Failed${ref}`;
+      return `FabHotels Price Adjustment Request${ref}`;
+    }
+    case "fabhotels_price_adjustment_resolved":
+      return `FabHotels Rate Discrepancy Resolved${a.metadata?.note ? ` — ${a.metadata.note}` : ""}`;
     case "status_changed": return a.summary ?? `Status → ${a.to_status ?? ""}`;
     default: return String(a.action).replace(/_/g, " ");
   }

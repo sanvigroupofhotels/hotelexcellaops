@@ -9,7 +9,10 @@ import {
   getDaysRemainingBeforePurge,
   SOFT_DELETE_RETENTION_DAYS,
 } from "@/lib/bookings-api";
-import { getRecycleBinRetention } from "@/lib/app-settings-api";
+import { getRecycleBinRetention, getFabHotelsRates } from "@/lib/app-settings-api";
+import { computeFabHotelsRateDiscrepancy, type FabHotelsRateRule } from "@/lib/fabhotels-rates";
+import { isFabHotelsBooking } from "@/lib/fabhotels-manual-checkin";
+import { supabase } from "@/integrations/supabase/client";
 import { listAllChargeTotals } from "@/lib/booking-charges-api";
 import { listCustomers } from "@/lib/customers-api";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
@@ -20,7 +23,7 @@ import { BOOKING_STATUSES, bookingStatusStyles } from "@/lib/mock-data";
 import { downloadCSV } from "@/lib/csv";
 import {
   Search, Loader2, Plus, ChevronRight, BedDouble, Phone, MessageCircle, Download,
-  Hotel, Sunrise, CalendarRange, History as HistoryIcon, Repeat, LayoutGrid, Trash2, RotateCcw,
+  Hotel, Sunrise, CalendarRange, History as HistoryIcon, Repeat, LayoutGrid, Trash2, RotateCcw, AlertTriangle,
 } from "lucide-react";
 import { cn, toLocalYMD, smartArrival } from "@/lib/utils";
 import { toast } from "sonner";
@@ -65,7 +68,7 @@ function GatedBookingsPage() {
 }
 
 const STATUS_FILTERS = ["All", "Pending", "Advance Paid", "Full Paid", "Checked-In", "Checked-Out", "Cancelled", "No-Show"] as const;
-type StatusFilter = (typeof STATUS_FILTERS)[number] | "Recycle Bin";
+type StatusFilter = (typeof STATUS_FILTERS)[number] | "Rate Discrepancy" | "Recycle Bin";
 
 function BookingsPage() {
   useRealtimeInvalidate(["bookings", "customers", "booking_charges"], ["bookings", "bookings-recycle-bin", "customers", "all-charge-totals"], "bookings-list");
@@ -89,7 +92,7 @@ function BookingsPage() {
     if (trimmed === currentUrlQ) return;
     const timer = window.setTimeout(() => {
       void navigate({
-        search: (prev) => ({ ...prev, q: trimmed || undefined }),
+        search: (prev: { q?: string }) => ({ ...prev, q: trimmed || undefined }),
         replace: true,
       });
     }, 300);
@@ -147,6 +150,58 @@ function BookingsPage() {
 
   const todayStr = toLocalYMD();
 
+  const fabBookings = useMemo(
+    () => bookings.filter((b) => isFabHotelsBooking(b) && b.status !== "Cancelled" && b.status !== "No-Show"),
+    [bookings],
+  );
+  const fabPropertyIds = useMemo(
+    () => Array.from(new Set(fabBookings.map((b) => (b as any).property_id || "hotel-excella"))).sort(),
+    [fabBookings],
+  );
+  const { data: fabMeta } = useQuery({
+    queryKey: ["fabhotels-list-discrepancy-meta", fabPropertyIds.join(","), fabBookings.map((b) => b.id).join(",")],
+    enabled: fabBookings.length > 0,
+    queryFn: async () => {
+      const ids = fabBookings.map((b) => b.id);
+      const [rateEntries, itemsRes, actsRes] = await Promise.all([
+        Promise.all(fabPropertyIds.map(async (pid) => [pid, await getFabHotelsRates(pid)] as const)),
+        supabase.from("booking_items").select("*").in("booking_id", ids),
+        supabase
+          .from("booking_activities" as any)
+          .select("booking_id, action")
+          .in("booking_id", ids)
+          .eq("action", "fabhotels_price_adjustment_resolved"),
+      ]);
+      const ratesByProp = Object.fromEntries(rateEntries) as Record<string, FabHotelsRateRule[]>;
+      const itemsByBooking: Record<string, any[]> = {};
+      for (const it of (itemsRes.data ?? []) as any[]) {
+        (itemsByBooking[it.booking_id] ??= []).push(it);
+      }
+      const actsByBooking: Record<string, any[]> = {};
+      for (const a of (actsRes.data ?? []) as any[]) {
+        (actsByBooking[a.booking_id] ??= []).push(a);
+      }
+      return { ratesByProp, itemsByBooking, actsByBooking };
+    },
+  });
+  const discrepancyBookingIds = useMemo(() => {
+    const out = new Set<string>();
+    if (!fabMeta) return out;
+    for (const b of fabBookings) {
+      const pid = (b as any).property_id || "hotel-excella";
+      const res = computeFabHotelsRateDiscrepancy(
+        b as any,
+        fabMeta.itemsByBooking[b.id] ?? [],
+        fabMeta.ratesByProp[pid] ?? [],
+        fabMeta.actsByBooking[b.id] ?? [],
+      );
+      if (res.hasDiscrepancy && !res.isResolved) {
+        out.add(b.id);
+      }
+    }
+    return out;
+  }, [fabBookings, fabMeta]);
+
   const matchesSearch = (b: any) => {
     if (!q) return true;
     const ql = q.toLowerCase();
@@ -156,11 +211,13 @@ function BookingsPage() {
       (b.phone ?? "").includes(q)
     );
   };
-  const matchesStatus = (b: any) => status === "All" || b.status === status;
+  const matchesStatus = (b: any) =>
+    status === "All" ||
+    (status === "Rate Discrepancy" ? discrepancyBookingIds.has(b.id) : b.status === status);
 
   const visible = useMemo(
     () => bookings.filter((b) => matchesSearch(b) && matchesStatus(b)),
-    [bookings, q, status],
+    [bookings, q, status, discrepancyBookingIds],
   );
 
   // Bucket each visible booking into one of: inHouse, today, upcoming, past
@@ -202,7 +259,7 @@ function BookingsPage() {
               e.preventDefault();
               const trimmed = q.trim();
               void navigate({
-                search: (prev) => ({ ...prev, q: trimmed || undefined }),
+                search: (prev: { q?: string }) => ({ ...prev, q: trimmed || undefined }),
                 replace: true,
               });
             }}
@@ -265,6 +322,23 @@ function BookingsPage() {
               {s}
             </button>
           ))}
+          <button
+            onClick={() => setStatus("Rate Discrepancy")}
+            className={cn(
+              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] border transition",
+              status === "Rate Discrepancy"
+                ? "border-amber-500/70 bg-amber-500/15 text-amber-200 font-medium"
+                : "border-border bg-card text-muted-foreground hover:border-amber-500/40 hover:text-foreground",
+            )}
+          >
+            <AlertTriangle className="h-3 w-3 text-amber-500" />
+            Rate Discrepancy
+            {discrepancyBookingIds.size > 0 && (
+              <span className="rounded-full bg-amber-500/25 px-1.5 py-0 text-[10px] font-mono text-amber-200">
+                {discrepancyBookingIds.size}
+              </span>
+            )}
+          </button>
           {canViewRecycleBin && (
             <button
               onClick={() => setStatus("Recycle Bin")}
