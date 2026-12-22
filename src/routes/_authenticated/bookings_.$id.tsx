@@ -743,6 +743,12 @@ function BookingDetail() {
           <MessageCircle className="h-3.5 w-3.5 mr-2" /> Custom Message
         </DropdownMenuItem>
         <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Email</DropdownMenuLabel>
+        <DropdownMenuItem disabled={emailConfirmMut.isPending} onClick={handleEmailConfirmation} className="cursor-pointer">
+          <EmailActionIcon className="h-3.5 w-3.5 mr-2" /> Email Confirmation
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel className="text-[10px] uppercase tracking-wider text-muted-foreground">Booking Operations</DropdownMenuLabel>
         <DropdownMenuItem onClick={() => setInvoiceOpen(true)} className="cursor-pointer">
           <FileText className="h-3.5 w-3.5 mr-2" /> {isCheckedOut ? "Generate Invoice" : "Generate Proforma Invoice"}
         </DropdownMenuItem>
@@ -752,10 +758,6 @@ function BookingDetail() {
         <DropdownMenuItem onClick={sharePaymentLink} className="cursor-pointer">
           <Link2 className="h-3.5 w-3.5 mr-2" /> Share Guest Portal
         </DropdownMenuItem>
-        <DropdownMenuItem disabled={emailConfirmMut.isPending} onClick={handleEmailConfirmation} className="cursor-pointer">
-          <EmailActionIcon className="h-3.5 w-3.5 mr-2" /> Email Confirmation
-        </DropdownMenuItem>
-        <DropdownMenuSeparator />
         <DropdownMenuItem
           onClick={() => navigate({ to: "/bookings/new", search: { fromBookingId: id } as any })}
           className="cursor-pointer"
@@ -763,20 +765,14 @@ function BookingDetail() {
           <CopyPlus className="h-3.5 w-3.5 mr-2" /> Clone Booking
         </DropdownMenuItem>
         {b.status === "Checked-In" && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => setRevertInOpen(true)} className="cursor-pointer">
-              <RotateCcw className="h-3.5 w-3.5 mr-2" /> Revert Check-In
-            </DropdownMenuItem>
-          </>
+          <DropdownMenuItem onClick={() => setRevertInOpen(true)} className="cursor-pointer">
+            <RotateCcw className="h-3.5 w-3.5 mr-2" /> Revert Check-In
+          </DropdownMenuItem>
         )}
         {b.status === "Checked-Out" && isAdmin && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => setRevertOutOpen(true)} className="cursor-pointer">
-              <RotateCcw className="h-3.5 w-3.5 mr-2" /> Revert Check-Out (Admin)
-            </DropdownMenuItem>
-          </>
+          <DropdownMenuItem onClick={() => setRevertOutOpen(true)} className="cursor-pointer">
+            <RotateCcw className="h-3.5 w-3.5 mr-2" /> Revert Check-Out (Admin)
+          </DropdownMenuItem>
         )}
       </DropdownMenuContent>
       <Dialog open={emailPromptOpen} onOpenChange={setEmailPromptOpen}>
