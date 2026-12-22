@@ -161,18 +161,35 @@ export interface PlacementResult {
 
 /**
  * Resolve the Room label shown in BookingPopover.
- * Virtual / unassigned chips carry the visual lane's `room_id` for rendering,
- * so they MUST display "Unassigned" rather than the virtual lane's room number.
+ *
+ * Operational rule:
+ * - Checked-In (and historical completed) stays MUST display their assigned room number (e.g. "Room 301").
+ * - Any stay that is NOT checked in (Confirmed, Advance Paid, Full Paid, Pending) MUST display "Unassigned".
  */
 export function resolveHouseViewChipRoomLabel(
   chip: {
     room_id?: string | null;
+    assigned_room_id?: string | null;
+    status?: string | null;
+    _itemStatus?: string | null;
     _virtual?: boolean;
   },
   rooms: ReadonlyArray<{ id: string; room_number?: string | number | null }>,
 ): string {
-  if (chip._virtual) return "Unassigned";
-  const room = chip.room_id ? rooms.find((r) => r.id === chip.room_id) : null;
+  const effectiveStatus = chip._itemStatus || chip.status || "";
+  const isCheckedInOrCompleted =
+    effectiveStatus === "Checked-In" ||
+    effectiveStatus === "Checked-Out" ||
+    effectiveStatus === "Stay Completed";
+
+  // Only checked-in or completed stays reveal the assigned room number.
+  // Until check-in is provided, the room must display as "Unassigned".
+  if (!isCheckedInOrCompleted) {
+    return "Unassigned";
+  }
+
+  const targetRoomId = chip.room_id || chip.assigned_room_id;
+  const room = targetRoomId ? rooms.find((r) => r.id === targetRoomId) : null;
   return room?.room_number != null ? `Room ${room.room_number}` : "Unassigned";
 }
 

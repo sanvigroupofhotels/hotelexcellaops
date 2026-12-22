@@ -14,21 +14,42 @@ const rooms: StayRoomLike[] = [
 ];
 
 describe("BookingPopover unassigned room label", () => {
-  it("returns Unassigned for virtual/unassigned chips even when lane room_id is populated", () => {
+  it("returns the assigned Room number for Checked-In and completed stays", () => {
     expect(
-      resolveHouseViewChipRoomLabel({ room_id: "r101", _virtual: true }, rooms),
+      resolveHouseViewChipRoomLabel({ room_id: "r101", status: "Checked-In" }, rooms),
+    ).toBe("Room 101");
+    expect(
+      resolveHouseViewChipRoomLabel({ room_id: "r101", _itemStatus: "Checked-In", status: "Confirmed" }, rooms),
+    ).toBe("Room 101");
+    expect(
+      resolveHouseViewChipRoomLabel({ room_id: "r101", status: "Checked-Out" }, rooms),
+    ).toBe("Room 101");
+    expect(
+      resolveHouseViewChipRoomLabel({ assigned_room_id: "r102", status: "Stay Completed" }, rooms),
+    ).toBe("Room 102");
+  });
+
+  it("returns Unassigned for non-checked-in stays even when room_id is populated and _virtual is false", () => {
+    expect(
+      resolveHouseViewChipRoomLabel({ room_id: "r101", status: "Confirmed", _virtual: false }, rooms),
+    ).toBe("Unassigned");
+    expect(
+      resolveHouseViewChipRoomLabel({ room_id: "r101", status: "Advance Paid" }, rooms),
+    ).toBe("Unassigned");
+    expect(
+      resolveHouseViewChipRoomLabel({ room_id: "r101", status: "Full Paid" }, rooms),
+    ).toBe("Unassigned");
+    expect(
+      resolveHouseViewChipRoomLabel({ room_id: "r101", status: "Pending" }, rooms),
     ).toBe("Unassigned");
   });
 
-  it("returns the real Room number for assigned chips and Unassigned when room_id is missing", () => {
+  it("falls back to Unassigned when Checked-In has a missing or unknown room_id", () => {
     expect(
-      resolveHouseViewChipRoomLabel({ room_id: "r101", _virtual: false }, rooms),
-    ).toBe("Room 101");
+      resolveHouseViewChipRoomLabel({ room_id: null, status: "Checked-In" }, rooms),
+    ).toBe("Unassigned");
     expect(
-      resolveHouseViewChipRoomLabel({ room_id: "r102" }, rooms),
-    ).toBe("Room 102");
-    expect(
-      resolveHouseViewChipRoomLabel({ room_id: null }, rooms),
+      resolveHouseViewChipRoomLabel({ room_id: "unknown-room", status: "Checked-In" }, rooms),
     ).toBe("Unassigned");
   });
 
