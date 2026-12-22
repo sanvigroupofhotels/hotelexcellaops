@@ -291,6 +291,10 @@ export function ChargeFormDialog(props: {
   const items = (itemsProp ?? itemsQ.data ?? []) as any[];
   const rooms = (roomsProp ?? roomsQ.data ?? []) as any[];
   const loading = (needsFetch && itemsQ.isLoading) || (open && !roomsProp && roomsQ.isLoading);
+  const activeItems = useMemo(
+    () => items.filter((it: any) => it.item_status !== "Removed"),
+    [items],
+  );
 
   if (!open) return null;
   if (loading) {
@@ -303,10 +307,6 @@ export function ChargeFormDialog(props: {
       </Dialog>
     );
   }
-  const activeItems = useMemo(
-    () => items.filter((it: any) => it.item_status !== "Removed"),
-    [items],
-  );
   return (
     <ChargeFormBody
       key={`${props.editing?.id ?? "new"}-${props.defaultItemId ?? "any"}-${activeItems.length}`}
