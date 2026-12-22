@@ -48,6 +48,18 @@ describe("OTA import rules", () => {
     });
   });
   it("rejects malformed room count instead of importing one room", () => { expect(() => resolveOtaRooms("Deluxe Room", "0")).toThrow(); });
+  it("normalizes trailing Room/Double/Single/King/Bed descriptors across OTAs", () => {
+    expect(resolveOtaRooms("1 Premium Room", null)).toEqual({ rooms: 1, room_type: "Mapple Room" });
+    expect(resolveOtaRooms("2 Premium Double", null)).toEqual({ rooms: 2, room_type: "Mapple Room" });
+    expect(resolveOtaRooms("Executive King Bed", null)).toEqual({ rooms: 1, room_type: "Mapple Room" });
+    expect(resolveOtaRooms("Deluxe Double", null)).toEqual({ rooms: 1, room_type: "Oak Room" });
+    expect(resolveOtaRooms("Classic Single Room", null)).toEqual({ rooms: 1, room_type: "Oak Room" });
+    // Even if DB integration mappings only store {"Premium": "Mapple Room"}, "Premium Room" still resolves
+    expect(resolveOtaRooms("1 Premium Room", null, { Premium: "Mapple Room" })).toEqual({
+      rooms: 1,
+      room_type: "Mapple Room",
+    });
+  });
 });
 describe("WhatsApp unfinished request capture", () => {
   it("opens abandoned WhatsApp alerts in the WhatsApp inbox", () => {

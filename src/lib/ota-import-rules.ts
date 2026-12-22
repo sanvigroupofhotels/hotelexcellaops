@@ -6,10 +6,38 @@ import { normalizePhoneNumber } from "@/lib/phone";
 export const OTA_ROOM_LABELS = ["Number of Rooms", "Rooms", "No of Rooms", "Total Rooms", "Room Count"];
 export const OTA_PAYMENT_LABELS = ["Payment Mode", "Payment Type", "Mode of Payment", "Payment Method"];
 export const DEFAULT_OTA_CATEGORY_MAP: Record<string, string> = {
-  "Deluxe Room": "Oak Room", Standard: "Oak Room", Classic: "Oak Room",
-  "Executive Room": "Mapple Room", Suite: "Mapple Room", "King Room": "Mapple Room", Premium: "Mapple Room",
+  "Deluxe Room": "Oak Room",
+  Deluxe: "Oak Room",
+  "Standard Room": "Oak Room",
+  Standard: "Oak Room",
+  "Classic Room": "Oak Room",
+  Classic: "Oak Room",
+  "Oak Room": "Oak Room",
+  Oak: "Oak Room",
+  "Executive Room": "Mapple Room",
+  Executive: "Mapple Room",
+  Suite: "Mapple Room",
+  "King Room": "Mapple Room",
+  King: "Mapple Room",
+  "Premium Room": "Mapple Room",
+  Premium: "Mapple Room",
+  "Mapple Room": "Mapple Room",
+  "Maple Room": "Mapple Room",
 };
 export const otaCategoryMapSchema = z.record(z.string().trim().min(1).max(120), z.string().trim().min(1).max(120));
+
+/**
+ * Normalize an OTA room label by lowercasing, collapsing spaces, and stripping
+ * trailing/standalone descriptors like Room, Rooms, Double, Single, King, Bed.
+ */
+export function normalizeOtaRoomCategory(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .replace(/\b(?:rooms?|double|single|king|beds?)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 export function resolveOtaRooms(
   details: string,
@@ -35,10 +63,22 @@ export function resolveOtaRooms(
     count = Math.min(20, Math.max(1, Math.ceil(safeGuests / 2)));
   }
   const name = (prefix?.[2] ?? details).trim();
-  const normalized = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
-  const key = Object.keys(mappings).find((label) => normalized(label) === normalized(name));
+  const exactNorm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
+  const strippedNorm = normalizeOtaRoomCategory(name);
+
+  const findMatch = (dict: Record<string, string>) => {
+    const exactKey = Object.keys(dict).find((label) => exactNorm(label) === exactNorm(name));
+    if (exactKey) return dict[exactKey];
+    if (strippedNorm) {
+      const fuzzyKey = Object.keys(dict).find((label) => normalizeOtaRoomCategory(label) === strippedNorm);
+      if (fuzzyKey) return dict[fuzzyKey];
+    }
+    return null;
+  };
+
+  const mapped = findMatch(mappings) ?? (mappings !== DEFAULT_OTA_CATEGORY_MAP ? findMatch(DEFAULT_OTA_CATEGORY_MAP) : null);
   const fallbackName = !name || /^(?:imported\s+room|room)$/i.test(name) ? "Oak Room" : name;
-  return { rooms: count, room_type: key ? mappings[key] : fallbackName };
+  return { rooms: count, room_type: mapped ?? fallbackName };
 }
 
 export function otaPaymentAmount(

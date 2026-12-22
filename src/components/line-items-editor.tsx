@@ -16,6 +16,10 @@ import {
   type PetSize,
 } from "@/lib/mock-data";
 import { NumField } from "@/components/num-field";
+import { useQuery } from "@tanstack/react-query";
+import { useActivePropertyId } from "@/context/property-context";
+import { listRateOverrides, listRoomRates } from "@/lib/rates-api";
+import { resolveAverageRate } from "@/lib/rates";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { useRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
 import { cn, toLocalYMD, localYMDOffset } from "@/lib/utils";
@@ -147,6 +151,7 @@ export function LineItemsEditor({
   excludeBookingId,
   defaultNewLine,
   hideHeader = false,
+  propertyId: propertyIdOverride,
 }: {
   items: LineItem[];
   onChange: (items: LineItem[]) => void;
@@ -162,8 +167,39 @@ export function LineItemsEditor({
   excludeBookingId?: string | null;
   defaultNewLine?: () => LineItem;
   hideHeader?: boolean;
+  propertyId?: string | null;
 }) {
+  const activePropertyId = useActivePropertyId();
+  const effectivePropertyId = propertyIdOverride || activePropertyId;
   const propertyRoomTypes = usePropertyRoomTypes();
+  const { data: roomRates = [] } = useQuery({
+    queryKey: ["room-rates", effectivePropertyId],
+    queryFn: () => listRoomRates(effectivePropertyId),
+    staleTime: 60_000,
+  });
+  const dateBounds = items.reduce(
+    (acc, it) => {
+      if (it.check_in && (!acc.from || it.check_in < acc.from)) acc.from = it.check_in;
+      if (it.check_out && (!acc.to || it.check_out > acc.to)) acc.to = it.check_out;
+      return acc;
+    },
+    { from: "", to: "" },
+  );
+  const { data: rateOverrides = [] } = useQuery({
+    queryKey: ["rate-overrides", effectivePropertyId, dateBounds.from, dateBounds.to],
+    queryFn: () =>
+      listRateOverrides({
+        from: dateBounds.from,
+        to: dateBounds.to,
+        propertyId: effectivePropertyId,
+      }),
+    enabled: Boolean(dateBounds.from && dateBounds.to && dateBounds.to >= dateBounds.from),
+    staleTime: 30_000,
+  });
+  const resolveConfiguredRate = (roomType: string, checkIn: string, checkOut: string) => {
+    if (!checkIn || !checkOut || checkOut < checkIn) return 0;
+    return resolveAverageRate(roomType, checkIn, checkOut, roomRates, rateOverrides) ?? 0;
+  };
   const update = (idx: number, patch: Partial<LineItem>) => {
     const next = items.map((it, i) => {
       if (i !== idx) return it;
@@ -173,13 +209,12 @@ export function LineItemsEditor({
         d.setDate(d.getDate() + 1);
         merged.check_out = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
       }
-      if (patch.room_type !== undefined || patch.breakfast_included !== undefined) {
-        const matched = propertyRoomTypes.find((r) => r.name === merged.room_type);
-        if (matched && !merged.breakfast_included) {
-          merged.rate = matched.rate;
-        } else {
-          merged.rate = getRoomRate(merged.room_type, merged.breakfast_included);
-        }
+      if (
+        patch.room_type !== undefined ||
+        patch.check_in !== undefined ||
+        patch.check_out !== undefined
+      ) {
+        merged.rate = resolveConfiguredRate(merged.room_type, merged.check_in, merged.check_out);
       }
       return merged;
     });
@@ -219,8 +254,8 @@ export function LineItemsEditor({
     const base = emptyLine();
     if (propertyRoomTypes.length) {
       base.room_type = propertyRoomTypes[0].name;
-      base.rate = propertyRoomTypes[0].rate;
     }
+    base.rate = resolveConfiguredRate(base.room_type, base.check_in, base.check_out);
     onChange([...items, base]);
   };
 
