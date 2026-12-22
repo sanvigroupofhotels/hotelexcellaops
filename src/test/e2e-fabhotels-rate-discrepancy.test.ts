@@ -182,9 +182,11 @@ describe("FabHotels Rate Discrepancy & Price Adjustment", () => {
 
     expect(houseViewSrc).toContain("Request Fab check-in");
     expect(houseViewSrc).toContain("FabHotelsPriceAdjustmentDialog");
+    expect(houseViewSrc).toContain("activities={bookingActivities}");
     expect(houseViewSrc).toContain("FabHotelsResolveDiscrepancyDialog");
     expect(detailSrc).toContain("FabHotels Rate Discrepancy Detected");
     expect(detailSrc).toContain("Request Price Adjustment");
+    expect(detailSrc).toContain("activities={bookingActivities}");
     expect(detailSrc).toContain("Mark Discrepancy Resolved");
     expect(listSrc).toContain("Rate Discrepancy");
     expect(sidebarSrc).toContain("/rates/fabhotels");
