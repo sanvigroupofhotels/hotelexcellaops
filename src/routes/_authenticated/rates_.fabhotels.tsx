@@ -21,7 +21,7 @@ import { getFabHotelsRates, setFabHotelsRates } from "@/lib/app-settings-api";
 import type { FabHotelsRateRule } from "@/lib/fabhotels-rates";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 
-export const Route = createFileRoute("/_authenticated/rates/fabhotels")({
+export const Route = createFileRoute("/_authenticated/rates_/fabhotels")({
   component: () => (
     <AdminOnly>
       <FabHotelsRatesPage />

@@ -93,7 +93,7 @@ import { Route as AuthenticatedOperationsServiceDeskRouteImport } from './routes
 import { Route as AuthenticatedOperationsVendorsRouteImport } from './routes/_authenticated/operations.vendors'
 import { Route as AuthenticatedOperationsVoiceAiRouteImport } from './routes/_authenticated/operations.voice-ai'
 import { Route as AuthenticatedQuoteIdRouteImport } from './routes/_authenticated/quote.$id'
-import { Route as AuthenticatedRatesFabhotelsRouteImport } from './routes/_authenticated/rates.fabhotels'
+import { Route as AuthenticatedRatesFabhotelsRouteImport } from './routes/_authenticated/rates_.fabhotels'
 import { Route as AuthenticatedReportingActivityRouteImport } from './routes/_authenticated/reporting.activity'
 import { Route as AuthenticatedReportingAnalyticsRouteImport } from './routes/_authenticated/reporting.analytics'
 import { Route as AuthenticatedReportingCrmAnalyticsRouteImport } from './routes/_authenticated/reporting.crm-analytics'
@@ -600,9 +600,9 @@ const AuthenticatedQuoteIdRoute = AuthenticatedQuoteIdRouteImport.update({
 } as any)
 const AuthenticatedRatesFabhotelsRoute =
   AuthenticatedRatesFabhotelsRouteImport.update({
-    id: '/fabhotels',
-    path: '/fabhotels',
-    getParentRoute: () => AuthenticatedRatesRoute,
+    id: '/rates_/fabhotels',
+    path: '/rates/fabhotels',
+    getParentRoute: () => AuthenticatedRoute,
   } as any)
 const AuthenticatedReportingActivityRoute =
   AuthenticatedReportingActivityRouteImport.update({
@@ -1257,7 +1257,7 @@ export interface FileRoutesById {
   '/_authenticated/operations/vendors': typeof AuthenticatedOperationsVendorsRoute
   '/_authenticated/operations/voice-ai': typeof AuthenticatedOperationsVoiceAiRoute
   '/_authenticated/quote/$id': typeof AuthenticatedQuoteIdRoute
-  '/_authenticated/rates/fabhotels': typeof AuthenticatedRatesFabhotelsRoute
+  '/_authenticated/rates_/fabhotels': typeof AuthenticatedRatesFabhotelsRoute
   '/_authenticated/reporting/activity': typeof AuthenticatedReportingActivityRoute
   '/_authenticated/reporting/analytics': typeof AuthenticatedReportingAnalyticsRoute
   '/_authenticated/reporting/crm-analytics': typeof AuthenticatedReportingCrmAnalyticsRoute
@@ -1666,7 +1666,7 @@ export interface FileRouteTypes {
     | '/_authenticated/operations/vendors'
     | '/_authenticated/operations/voice-ai'
     | '/_authenticated/quote/$id'
-    | '/_authenticated/rates/fabhotels'
+    | '/_authenticated/rates_/fabhotels'
     | '/_authenticated/reporting/activity'
     | '/_authenticated/reporting/analytics'
     | '/_authenticated/reporting/crm-analytics'
@@ -2345,12 +2345,12 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedQuoteIdRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
-    '/_authenticated/rates/fabhotels': {
-      id: '/_authenticated/rates/fabhotels'
-      path: '/fabhotels'
+    '/_authenticated/rates_/fabhotels': {
+      id: '/_authenticated/rates_/fabhotels'
+      path: '/rates/fabhotels'
       fullPath: '/rates/fabhotels'
       preLoaderRoute: typeof AuthenticatedRatesFabhotelsRouteImport
-      parentRoute: typeof AuthenticatedRatesRoute
+      parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/reporting/activity': {
       id: '/_authenticated/reporting/activity'
@@ -2788,17 +2788,6 @@ const AuthenticatedOperationsRouteWithChildren =
     AuthenticatedOperationsRouteChildren,
   )
 
-interface AuthenticatedRatesRouteChildren {
-  AuthenticatedRatesFabhotelsRoute: typeof AuthenticatedRatesFabhotelsRoute
-}
-
-const AuthenticatedRatesRouteChildren: AuthenticatedRatesRouteChildren = {
-  AuthenticatedRatesFabhotelsRoute: AuthenticatedRatesFabhotelsRoute,
-}
-
-const AuthenticatedRatesRouteWithChildren =
-  AuthenticatedRatesRoute._addFileChildren(AuthenticatedRatesRouteChildren)
-
 interface AuthenticatedReportingRouteChildren {
   AuthenticatedReportingActivityRoute: typeof AuthenticatedReportingActivityRoute
   AuthenticatedReportingAnalyticsRoute: typeof AuthenticatedReportingAnalyticsRoute
@@ -2933,7 +2922,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedNotificationsRoute: typeof AuthenticatedNotificationsRoute
   AuthenticatedOperationsRoute: typeof AuthenticatedOperationsRouteWithChildren
   AuthenticatedPaymentsReportsRoute: typeof AuthenticatedPaymentsReportsRoute
-  AuthenticatedRatesRoute: typeof AuthenticatedRatesRouteWithChildren
+  AuthenticatedRatesRoute: typeof AuthenticatedRatesRoute
   AuthenticatedReportingRoute: typeof AuthenticatedReportingRouteWithChildren
   AuthenticatedReportsRoute: typeof AuthenticatedReportsRoute
   AuthenticatedRoomsRoute: typeof AuthenticatedRoomsRoute
@@ -2952,6 +2941,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedCustomersIdRoute: typeof AuthenticatedCustomersIdRoute
   AuthenticatedHousekeepingAssignmentsRoute: typeof AuthenticatedHousekeepingAssignmentsRoute
   AuthenticatedQuoteIdRoute: typeof AuthenticatedQuoteIdRoute
+  AuthenticatedRatesFabhotelsRoute: typeof AuthenticatedRatesFabhotelsRoute
   AuthenticatedUtilitiesCounterUpiRoute: typeof AuthenticatedUtilitiesCounterUpiRoute
   AuthenticatedUtilitiesGstCalculatorRoute: typeof AuthenticatedUtilitiesGstCalculatorRoute
   AuthenticatedUtilitiesPaymentLinksRoute: typeof AuthenticatedUtilitiesPaymentLinksRoute
@@ -2990,7 +2980,7 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedNotificationsRoute: AuthenticatedNotificationsRoute,
   AuthenticatedOperationsRoute: AuthenticatedOperationsRouteWithChildren,
   AuthenticatedPaymentsReportsRoute: AuthenticatedPaymentsReportsRoute,
-  AuthenticatedRatesRoute: AuthenticatedRatesRouteWithChildren,
+  AuthenticatedRatesRoute: AuthenticatedRatesRoute,
   AuthenticatedReportingRoute: AuthenticatedReportingRouteWithChildren,
   AuthenticatedReportsRoute: AuthenticatedReportsRoute,
   AuthenticatedRoomsRoute: AuthenticatedRoomsRoute,
@@ -3011,6 +3001,7 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedHousekeepingAssignmentsRoute:
     AuthenticatedHousekeepingAssignmentsRoute,
   AuthenticatedQuoteIdRoute: AuthenticatedQuoteIdRoute,
+  AuthenticatedRatesFabhotelsRoute: AuthenticatedRatesFabhotelsRoute,
   AuthenticatedUtilitiesCounterUpiRoute: AuthenticatedUtilitiesCounterUpiRoute,
   AuthenticatedUtilitiesGstCalculatorRoute:
     AuthenticatedUtilitiesGstCalculatorRoute,
