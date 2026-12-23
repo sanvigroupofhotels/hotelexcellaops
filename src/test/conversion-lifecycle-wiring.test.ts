@@ -919,26 +919,31 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
     });
 
     it("fails closed when server-side CONVERSION_OUTBOX_DISPATCH_ENABLED is missing or false", async () => {
-      const rpcMock = vi.fn();
       const origFlag = process.env.CONVERSION_OUTBOX_DISPATCH_ENABLED;
-      delete process.env.CONVERSION_OUTBOX_DISPATCH_ENABLED;
       try {
-        const res = await handleConversionOutboxDispatchRequest(
-          new Request("https://example.com/api/public/conversion-outbox-dispatch", {
-            method: "POST",
-            headers: { "x-dispatch-secret": "dispatch-secret-123" },
-          }),
-          {
-            expectedSecret: "dispatch-secret-123",
-            supabaseAdmin: { rpc: rpcMock },
-          },
-        );
-        expect(res.status).toBe(200);
-        const body = await res.json();
-        expect(body).toMatchObject({ ok: true, skipped: true, reason: "dispatch_disabled", claimed: 0, sent: 0 });
-        expect(rpcMock).not.toHaveBeenCalled();
+        for (const flag of [undefined, "false"]) {
+          const rpcMock = vi.fn();
+          if (flag === undefined) delete process.env.CONVERSION_OUTBOX_DISPATCH_ENABLED;
+          else process.env.CONVERSION_OUTBOX_DISPATCH_ENABLED = flag;
+
+          const res = await handleConversionOutboxDispatchRequest(
+            new Request("https://example.com/api/public/conversion-outbox-dispatch", {
+              method: "POST",
+              headers: { "x-dispatch-secret": "dispatch-secret-123" },
+            }),
+            {
+              expectedSecret: "dispatch-secret-123",
+              supabaseAdmin: { rpc: rpcMock },
+            },
+          );
+          expect(res.status).toBe(200);
+          const body = await res.json();
+          expect(body).toMatchObject({ ok: true, skipped: true, reason: "dispatch_disabled", claimed: 0, sent: 0 });
+          expect(rpcMock).not.toHaveBeenCalled();
+        }
       } finally {
         if (origFlag !== undefined) process.env.CONVERSION_OUTBOX_DISPATCH_ENABLED = origFlag;
+        else delete process.env.CONVERSION_OUTBOX_DISPATCH_ENABLED;
       }
     });
 
