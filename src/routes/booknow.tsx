@@ -354,11 +354,32 @@ function WhatsAppBooking() {
         t.room_type_key.toLowerCase().replace(/\s+room$/i, "") === target ||
         t.type.toLowerCase().replace(/\s+room$/i, "") === target,
     );
-    if (match) {
-      setCounts((old) => ({ ...old, [match.room_type_key]: Math.max(1, old[match.room_type_key] ?? 0) }));
+    if (match && match.available > 0) {
+      setCounts((old) => ({
+        ...old,
+        [match.room_type_key]: Math.min(match.available, Math.max(1, old[match.room_type_key] ?? 0)),
+      }));
       preselectedRoomApplied.current = true;
     }
   }, [searchParams.room, types]);
+
+  // Clamp selected room counts to live PMS availability when dates/availability change
+  useEffect(() => {
+    if (!types.length) return;
+    setCounts((old) => {
+      let changed = false;
+      const next: Record<string, number> = { ...old };
+      for (const t of types) {
+        const cap = Math.max(0, Number(t.available) || 0);
+        const cur = next[t.room_type_key] ?? 0;
+        if (cur > cap) {
+          next[t.room_type_key] = cap;
+          changed = true;
+        }
+      }
+      return changed ? next : old;
+    });
+  }, [types]);
 
   const selections = types.map((type) => {
     const count = counts[type.room_type_key] ?? 0;
@@ -389,7 +410,6 @@ function WhatsAppBooking() {
         check_out: checkOut,
         early: earlySlot,
         late: lateSlot,
-        allowOverbook: true,
       });
     } catch (e) {
       selectionError = e instanceof Error ? e.message : "Please check your room selection.";
