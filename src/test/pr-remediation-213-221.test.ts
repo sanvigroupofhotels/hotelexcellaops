@@ -155,7 +155,7 @@ describe("PR #213–#221 Remediation Batch", () => {
     // The equivalent departure case must also isolate the proposed time's clause.
     const confirmedThenDepartureQuestion = sanitizeCopilotTimingDefaults(
       { ...llmHallucinatedBoth, expected_departure_time: "16:00" } as any,
-      [{ role: "user", text: "We leave at 12:00. Can I check out at 4 pm instead?" }],
+      [{ role: "user", text: "We are departing at 12:00. Can I check out at 4 pm instead?" }],
     );
     expect(confirmedThenDepartureQuestion.late_check_out).toBe(false);
     expect(confirmedThenDepartureQuestion.late_check_out_slot).toBeNull();
