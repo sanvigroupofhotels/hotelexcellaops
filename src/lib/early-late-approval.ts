@@ -95,7 +95,7 @@ export async function applyEarlyLateCheckDecision(opts: {
     const { error } = await supabase
       .from("complaints" as any)
       .update({
-        status: "Closed",
+        status: "Resolved",
         resolution_notes: note,
         resolved_at: nowIso,
         resolved_by_name: actorName,

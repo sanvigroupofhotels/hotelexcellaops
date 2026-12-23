@@ -30,7 +30,6 @@ import {
   type EarlyLateDecision,
 } from "@/lib/early-late-approval";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { StaffVoiceIntakeButton } from "@/components/service-desk/staff-voice-intake";
 import { RoomQrPlacardsModal } from "@/components/service-desk/room-qr-placard";
 import { getBrandingSettings } from "@/lib/app-settings-api";
@@ -160,7 +159,8 @@ function ServiceDeskBoard() {
     queryKey: ["service-desk", "board", propFilter ?? "all"],
     refetchInterval: 20_000,
     queryFn: async (): Promise<ServiceBoardRow[]> => {
-      const roomById = new Map(rooms.map((r) => [r.id, r]));
+      const roomsList = rooms.length > 0 ? rooms : await listRooms(false, propFilter);
+      const roomById = new Map(roomsList.map((r) => [r.id, r]));
 
       let qRestock = supabase
         .from("hk_restock_requests" as any)
@@ -235,6 +235,42 @@ function ServiceDeskBoard() {
         });
       }
 
+      const complaintBookingIds = Array.from(
+        new Set(
+          ((r3.data ?? []) as any[])
+            .map((x) => x.booking_id)
+            .filter((id): id is string => typeof id === "string" && id.length > 0),
+        ),
+      );
+      const bookingRoomNumberById = new Map<string, string>();
+      if (complaintBookingIds.length > 0) {
+        const [{ data: assignRows }, { data: bookingRows }] = await Promise.all([
+          supabase
+            .from("booking_room_assignments" as any)
+            .select("booking_id, room_id, rooms(room_number)")
+            .in("booking_id", complaintBookingIds)
+            .is("released_at", null),
+          supabase
+            .from("bookings" as any)
+            .select("id, room_id")
+            .in("id", complaintBookingIds),
+        ]);
+        for (const a of (assignRows ?? []) as any[]) {
+          const bid = String(a.booking_id ?? "");
+          if (!bid || bookingRoomNumberById.has(bid)) continue;
+          const relRoom = Array.isArray(a.rooms) ? a.rooms[0]?.room_number : a.rooms?.room_number;
+          const fallbackRoom = a.room_id ? roomById.get(String(a.room_id))?.room_number : undefined;
+          const rn = String(relRoom || fallbackRoom || "").trim();
+          if (rn) bookingRoomNumberById.set(bid, rn);
+        }
+        for (const b of (bookingRows ?? []) as any[]) {
+          const bid = String(b.id ?? "");
+          if (!bid || bookingRoomNumberById.has(bid) || !b.room_id) continue;
+          const rn = roomById.get(String(b.room_id))?.room_number;
+          if (rn) bookingRoomNumberById.set(bid, rn);
+        }
+      }
+
       for (const x of (r3.data ?? []) as any[]) {
         const st = String(x.status ?? "Open");
         const low = st.toLowerCase();
@@ -247,11 +283,13 @@ function ServiceDeskBoard() {
         const desc = String(x.description ?? "");
         const earlyLateMeta = parseEarlyLateApprovalTicket(desc);
         const rmMatch = desc.match(/Room\s+([A-Za-z0-9-]+)/i);
+        const checkedInRoom = x.booking_id ? bookingRoomNumberById.get(String(x.booking_id)) : undefined;
+        const metaRoom = earlyLateMeta?.roomNumber && earlyLateMeta.roomNumber !== "—" ? earlyLateMeta.roomNumber : "";
         out.push({
           id: x.id,
           table: "complaints",
           roomId: null,
-          roomNumber: earlyLateMeta?.roomNumber || rmMatch?.[1] || "—",
+          roomNumber: checkedInRoom || metaRoom || rmMatch?.[1] || "—",
           title: earlyLateMeta
             ? `${earlyLateMeta.kind === "early_check_in" ? "Early Check-in" : "Late Check-out"} at ${earlyLateMeta.expected12h} · ${earlyLateMeta.guestName} (${earlyLateMeta.bookingReference})`
             : `${x.category ?? "Issue"}: ${desc.slice(0, 80)}`,
@@ -618,7 +656,7 @@ function ServiceDeskBoard() {
                   key={`${r.table}-${r.id}`}
                   data-sd-id={r.id}
                   className={cn(
-                    "luxe-card rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3",
+                    "luxe-card rounded-xl p-4 overflow-hidden flex flex-col sm:flex-row sm:items-center justify-between gap-3",
                     isHighlighted && "ring-2 ring-gold",
                   )}
                 >
@@ -666,26 +704,24 @@ function ServiceDeskBoard() {
                         Status: {r.rawStatus} · Created {new Date(r.createdAt).toLocaleString("en-IN", { dateStyle: "short", timeStyle: "short" })}
                       </span>
                       {canReassign && staffOptions.length > 0 ? (
-                        <Select
+                        <select
+                          aria-label="Assign staff"
                           value={staffOptions.find((s) => s.name === r.assignee)?.id ?? "__unassigned__"}
                           disabled={reassignMut.isPending}
-                          onValueChange={(val) => {
+                          onChange={(e) => {
+                            const val = e.target.value;
                             const staff = val === "__unassigned__" ? null : (staffOptions.find((s) => s.id === val) ?? null);
                             reassignMut.mutate({ row: r, staff });
                           }}
+                          className="h-7 rounded-md border border-border bg-background/80 px-2 text-[11px] text-foreground max-w-[180px] focus:outline-none focus:ring-1 focus:ring-gold disabled:opacity-50"
                         >
-                          <SelectTrigger className="h-6 w-auto min-w-[140px] max-w-[200px] text-[11px] px-2 py-0 bg-background/60 border-border">
-                            <SelectValue placeholder={r.assignee ? r.assignee : "Assign staff…"} />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="__unassigned__">Unassigned</SelectItem>
-                            {staffOptions.map((s) => (
-                              <SelectItem key={s.id} value={s.id}>
-                                {s.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          <option value="__unassigned__">Unassigned</option>
+                          {staffOptions.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                        </select>
                       ) : (
                         r.assignee ? <span>· {r.assignee}</span> : null
                       )}
@@ -693,7 +729,7 @@ function ServiceDeskBoard() {
                   </div>
 
                   {r.bucket !== "completed" && r.earlyLateMeta ? (
-                    <div className="flex flex-col gap-2 shrink-0 sm:items-end">
+                    <div className="flex flex-col gap-2 w-full sm:w-auto sm:shrink-0 sm:items-end min-w-0">
                       <div className="text-xs font-medium text-gold">
                         Standard Fee: ₹{Math.round(r.earlyLateMeta.standardFee).toLocaleString("en-IN")}
                       </div>
@@ -742,14 +778,14 @@ function ServiceDeskBoard() {
                         </Button>
                       </div>
                       {customFeeTargetId === r.id && (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
                           <Input
                             type="number"
                             min="0"
                             value={customFeeValue}
                             onChange={(e) => setCustomFeeValue(e.target.value)}
                             placeholder="Custom ₹"
-                            className="h-8 w-28 text-xs"
+                            className="h-8 flex-1 min-w-[110px] sm:w-28 sm:flex-none text-xs"
                           />
                           <Button
                             size="sm"
@@ -761,19 +797,19 @@ function ServiceDeskBoard() {
                                 customFee: Math.max(0, Number(customFeeValue) || 0),
                               })
                             }
-                            className="h-8 text-xs gold-gradient text-charcoal"
+                            className="h-8 text-xs shrink-0 gold-gradient text-charcoal"
                           >
                             Apply
                           </Button>
                         </div>
                       )}
                       {declineTargetId === r.id && (
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
                           <Input
                             value={declineReason}
                             onChange={(e) => setDeclineReason(e.target.value)}
                             placeholder="Reason (optional)"
-                            className="h-8 w-44 text-xs"
+                            className="h-8 flex-1 min-w-[140px] sm:w-44 sm:flex-none text-xs"
                           />
                           <Button
                             size="sm"
@@ -786,7 +822,7 @@ function ServiceDeskBoard() {
                                 declineReason,
                               })
                             }
-                            className="h-8 text-xs"
+                            className="h-8 text-xs shrink-0"
                           >
                             Confirm Decline
                           </Button>
