@@ -657,15 +657,15 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
   // clause that actually mentions that time. An explicit time elsewhere in the
   // message must not authorize a different time that was only asked about.
   const clauseMentionsProposedTime = (clause: string, proposedTime?: string | null) => {
-    if (!proposedTime || !/^\\d{2}:\\d{2}$/.test(proposedTime)) return false;
+    if (!proposedTime || !/^\d{2}:\d{2}$/.test(proposedTime)) return false;
     const [rawHour, rawMinute] = proposedTime.split(":").map(Number);
     const hour12 = rawHour % 12 || 12;
     const minute = String(rawMinute).padStart(2, "0");
-    const clock24 = new RegExp(`\\\\b0?${rawHour}:\\\\s?${minute}\\\\b`, "i");
-    const meridiem = rawHour < 12 ? "a\\\\.?m\\\\.?" : "p\\\\.?m\\\\.?";
-    const clock12 = new RegExp(`\\\\b${hour12}(?:\\\\s*:\\\\s*${minute})?\\\\s*${meridiem}\\\\b`, "i");
+    const clock24 = new RegExp(\`\\b0?\${rawHour}:\\s?\${minute}\\b\`, "i");
+    const meridiem = rawHour < 12 ? "a\\.?m\\.?" : "p\\.?m\\.?";
+    const clock12 = new RegExp(\`\\b\${hour12}(?:\\s*:\\s*\${minute})?\\s*\${meridiem}\\b\`, "i");
     const bareHour = rawHour <= 12
-      ? new RegExp(`\\\\b${rawHour}(?:\\\\s*:\\\\s*${minute})?\\\\b`, "i")
+      ? new RegExp(\`\\b\${rawHour}(?:\\s*:\\s*\${minute})?\\b\`, "i")
       : null;
     return clock24.test(clause) || clock12.test(clause) || Boolean(bareHour?.test(clause));
   };
