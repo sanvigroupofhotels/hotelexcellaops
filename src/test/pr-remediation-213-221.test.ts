@@ -105,7 +105,16 @@ describe("PR #213–#221 Remediation Batch", () => {
     ]);
     expect(questionOnly.late_check_out).toBe(false);
     expect(questionOnly.late_check_out_slot).toBeNull();
+    expect(questionOnly.expected_departure_time).toBeNull();
     expect(questionOnly.early_check_in).toBe(false);
+
+    // Arrival inquiry must also clear the proposed timestamp, not just the flag.
+    const arrivalQuestionOnly = sanitizeCopilotTimingDefaults(llmHallucinatedBoth as any, [
+      { role: "user", text: "Can I check in at 8 am?" },
+    ]);
+    expect(arrivalQuestionOnly.early_check_in).toBe(false);
+    expect(arrivalQuestionOnly.early_check_in_slot).toBeNull();
+    expect(arrivalQuestionOnly.expected_arrival_time).toBeNull();
 
     // Mixed-intent: stated early arrival + checkout question -> preserves early_check_in, clears late_check_out
     const mixedIntent = sanitizeCopilotTimingDefaults(llmHallucinatedBoth as any, [
@@ -115,6 +124,7 @@ describe("PR #213–#221 Remediation Batch", () => {
     expect(mixedIntent.expected_arrival_time).toBe("08:00");
     expect(mixedIntent.late_check_out).toBe(false);
     expect(mixedIntent.late_check_out_slot).toBeNull();
+    expect(mixedIntent.expected_departure_time).toBeNull();
 
     // Single-sentence mixed intent: "Can I check out at 4 pm and book early check-in at 8?"
     const singleSentenceMix = sanitizeCopilotTimingDefaults(llmHallucinatedBoth as any, [
@@ -123,6 +133,7 @@ describe("PR #213–#221 Remediation Batch", () => {
     expect(singleSentenceMix.early_check_in).toBe(true);
     expect(singleSentenceMix.late_check_out).toBe(false);
     expect(singleSentenceMix.late_check_out_slot).toBeNull();
+    expect(singleSentenceMix.expected_departure_time).toBeNull();
 
     // Single-sentence mixed intent: "Arriving early at 8 am and can I check out at 4 pm?"
     const arrivalThenQuestion = sanitizeCopilotTimingDefaults(llmHallucinatedBoth as any, [
@@ -130,6 +141,7 @@ describe("PR #213–#221 Remediation Batch", () => {
     ]);
     expect(arrivalThenQuestion.early_check_in).toBe(true);
     expect(arrivalThenQuestion.late_check_out).toBe(false);
+    expect(arrivalThenQuestion.expected_departure_time).toBeNull();
   });
 
   it("#217: conversion-outbox-dispatch workflow fails when worker responds with skipped: true", () => {
