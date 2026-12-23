@@ -624,6 +624,13 @@
       "when": 1798084800000,
       "tag": "0088_conversion_events_fk_set_null",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1798084800001,
+      "tag": "0089_record_pending_conversion_events_fk_set_null",
+      "breakpoints": true
     }
   ]
 }
