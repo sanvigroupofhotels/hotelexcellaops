@@ -216,7 +216,7 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     expect(updates.at(-1).next_retry_at).toBe(computeNextRetryAt(1, new Date("2026-12-23T00:00:00Z")));
   });
 
-  it("enforces service-role-only security on conversion_events table and claim RPC", () => {
+  it("enforces service-role-only security, processing lease recovery, and meta_capi rejection", async () => {
     const sql = fs.readFileSync(
       path.join(process.cwd(), "supabase/migrations/20261223110000_conversion_attribution_and_outbox.sql"),
       "utf8",
@@ -224,7 +224,68 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     expect(sql).toContain("ALTER TABLE public.conversion_events ENABLE ROW LEVEL SECURITY");
     expect(sql).toContain("REVOKE ALL ON public.conversion_events FROM PUBLIC, anon, authenticated");
     expect(sql).toContain("GRANT ALL ON public.conversion_events TO service_role");
-    expect(sql).toContain("REVOKE ALL ON FUNCTION public.claim_due_conversion_events(integer) FROM PUBLIC, anon, authenticated");
-    expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.claim_due_conversion_events(integer) TO service_role");
+    expect(sql).toContain("REVOKE ALL ON FUNCTION public.claim_due_conversion_events(integer, integer) FROM PUBLIC, anon, authenticated");
+    expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.claim_due_conversion_events(integer, integer) TO service_role");
+    expect(sql).toContain("status = 'processing'");
+    expect(sql).toContain("lease_token = gen_random_uuid()");
+    expect(sql).toContain("lease_expires_at IS NOT NULL AND lease_expires_at <= now()");
+
+    // Enqueue rejects unsupported meta_capi channel
+    await expect(
+      enqueueBookingPurchaseConversion({
+        supabaseAdmin: { from: vi.fn() },
+        booking: { id: "bk-m1", booking_reference: "HEXB-M1", status: "Full Paid", amount: 3000, advance_paid: 3000 },
+        attribution: { consent_analytics: true },
+        channel: "meta_capi",
+      }),
+    ).rejects.toThrow(/Unsupported conversion channel "meta_capi"/i);
+
+    // Dispatcher never sends meta_capi rows to GA4 MP and fences update by lease_token
+    const eqCalls: Array<[string, any]> = [];
+    const fetchSpy = vi.fn();
+    const supabaseAdmin = {
+      from: vi.fn(() => ({
+        update: vi.fn(() => {
+          const chain: any = {
+            eq: vi.fn((k: string, v: any) => {
+              eqCalls.push([k, v]);
+              return chain;
+            }),
+          };
+          return chain;
+        }),
+      })),
+    };
+    const metaRes = await dispatchConversionEventRow({
+      supabaseAdmin,
+      row: {
+        id: "ev-meta",
+        property_id: "hotel-excella",
+        booking_id: "bk-m1",
+        booking_reference: "HEXB-M1",
+        event_name: "purchase",
+        channel: "meta_capi",
+        status: "processing",
+        value_inr: 3000,
+        currency: "INR",
+        attribution: { consent_analytics: true },
+        payload: {},
+        attempts: 1,
+        max_attempts: 5,
+        next_retry_at: "2026-12-23T00:00:00Z",
+        lease_token: "lease-uuid-1",
+        lease_expires_at: "2026-12-23T00:02:00Z",
+        last_error: null,
+        sent_at: null,
+      },
+      fetchImpl: fetchSpy as any,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+    });
+    expect(metaRes.status).toBe("failed");
+    expect(metaRes.error).toContain("unsupported_channel: meta_capi");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(eqCalls).toContainEqual(["id", "ev-meta"]);
+    expect(eqCalls).toContainEqual(["lease_token", "lease-uuid-1"]);
   });
 });

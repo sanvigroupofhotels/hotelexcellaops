@@ -19,8 +19,8 @@ PR 1 establishes the foundational **attribution contract**, **service-role-only 
 
 ## Rollback SQL
 ```sql
-REVOKE ALL ON FUNCTION public.claim_due_conversion_events(integer) FROM service_role;
-DROP FUNCTION IF EXISTS public.claim_due_conversion_events(integer);
+REVOKE ALL ON FUNCTION public.claim_due_conversion_events(integer, integer) FROM service_role;
+DROP FUNCTION IF EXISTS public.claim_due_conversion_events(integer, integer);
 DROP INDEX IF EXISTS public.conversion_events_dispatch_idx;
 DROP TABLE IF EXISTS public.conversion_events;
 DROP TYPE IF EXISTS public.conversion_event_status;

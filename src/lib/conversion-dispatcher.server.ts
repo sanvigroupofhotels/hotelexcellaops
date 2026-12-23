@@ -16,7 +16,15 @@ import { sanitizeAttribution, type AttributionPayload } from "@/lib/attribution"
 
 export type ConversionEventName = "purchase" | "refund";
 export type ConversionChannel = "ga4_mp" | "meta_capi";
-export type ConversionEventStatus = "queued" | "sent" | "failed" | "skipped";
+export type ConversionEventStatus = "queued" | "processing" | "sent" | "failed" | "skipped";
+
+export const SUPPORTED_CONVERSION_CHANNELS: ReadonlySet<ConversionChannel> = new Set(["ga4_mp"]);
+
+export function assertSupportedConversionChannel(channel: ConversionChannel): void {
+  if (!SUPPORTED_CONVERSION_CHANNELS.has(channel)) {
+    throw new Error(`Unsupported conversion channel "${channel}": only ga4_mp is currently implemented.`);
+  }
+}
 
 export interface ConversionBookingInput {
   id: string;
@@ -47,6 +55,8 @@ export interface ConversionOutboxRow {
   attempts: number;
   max_attempts: number;
   next_retry_at: string;
+  lease_token?: string | null;
+  lease_expires_at?: string | null;
   last_error: string | null;
   sent_at: string | null;
 }
@@ -192,6 +202,7 @@ export async function enqueueBookingPurchaseConversion(input: {
   }
 
   const channel: ConversionChannel = input.channel ?? "ga4_mp";
+  assertSupportedConversionChannel(channel);
   const attr = sanitizeAttribution(input.attribution ?? booking.attribution ?? null);
   const consentGranted = hasAnalyticsConsent(attr);
   const status: ConversionEventStatus = consentGranted ? "queued" : "skipped";
@@ -238,6 +249,7 @@ export async function enqueueVerifiedBookingRefundConversion(input: {
     return { enqueued: false, status: "ineligible", reason: "no_verified_refund_amount" };
   }
   const channel: ConversionChannel = input.channel ?? "ga4_mp";
+  assertSupportedConversionChannel(channel);
 
   const { data: priorPurchase, error: lookupErr } = await supabaseAdmin
     .from("conversion_events")
@@ -292,11 +304,34 @@ export async function dispatchConversionEventRow(input: {
   const now = input.now ?? new Date();
   const fetchFn = input.fetchImpl ?? fetch;
 
-  if (!hasAnalyticsConsent(row.attribution)) {
-    await supabaseAdmin
+  const updateFenced = async (patch: Record<string, any>) => {
+    let q = supabaseAdmin
       .from("conversion_events")
-      .update({ status: "skipped", last_error: "consent_not_granted", updated_at: now.toISOString() })
+      .update({
+        ...patch,
+        lease_token: null,
+        lease_expires_at: null,
+        updated_at: now.toISOString(),
+      })
       .eq("id", row.id);
+    if (row.lease_token) {
+      q = q.eq("lease_token", row.lease_token);
+    }
+    await q;
+  };
+
+  if (!SUPPORTED_CONVERSION_CHANNELS.has(row.channel)) {
+    const errMsg = `unsupported_channel: ${row.channel} dispatcher not implemented`;
+    await updateFenced({
+      status: "failed",
+      attempts: row.max_attempts,
+      last_error: errMsg,
+    });
+    return { status: "failed", error: errMsg };
+  }
+
+  if (!hasAnalyticsConsent(row.attribution)) {
+    await updateFenced({ status: "skipped", last_error: "consent_not_granted" });
     return { status: "skipped", error: "consent_not_granted" };
   }
 
@@ -304,15 +339,11 @@ export async function dispatchConversionEventRow(input: {
   const apiSecret = input.ga4ApiSecret ?? process.env.GA4_API_SECRET;
   if (!measurementId || !apiSecret) {
     const nextRetry = computeNextRetryAt(row.attempts, now);
-    await supabaseAdmin
-      .from("conversion_events")
-      .update({
-        status: "failed",
-        last_error: "GA4 credentials not configured",
-        next_retry_at: nextRetry,
-        updated_at: now.toISOString(),
-      })
-      .eq("id", row.id);
+    await updateFenced({
+      status: "failed",
+      last_error: "GA4 credentials not configured",
+      next_retry_at: nextRetry,
+    });
     return { status: "failed", error: "GA4 credentials not configured" };
   }
 
@@ -326,42 +357,30 @@ export async function dispatchConversionEventRow(input: {
     });
 
     if (res.ok) {
-      await supabaseAdmin
-        .from("conversion_events")
-        .update({
-          status: "sent",
-          sent_at: now.toISOString(),
-          last_error: null,
-          updated_at: now.toISOString(),
-        })
-        .eq("id", row.id);
+      await updateFenced({
+        status: "sent",
+        sent_at: now.toISOString(),
+        last_error: null,
+      });
       return { status: "sent" };
     }
 
     const bodyText = (await res.text().catch(() => "")).slice(0, 300);
     const isPermanentClientError = res.status >= 400 && res.status < 500 && res.status !== 429;
-    await supabaseAdmin
-      .from("conversion_events")
-      .update({
-        status: "failed",
-        attempts: isPermanentClientError ? row.max_attempts : row.attempts,
-        next_retry_at: computeNextRetryAt(row.attempts, now),
-        last_error: `HTTP ${res.status}: ${bodyText}`,
-        updated_at: now.toISOString(),
-      })
-      .eq("id", row.id);
+    await updateFenced({
+      status: "failed",
+      attempts: isPermanentClientError ? row.max_attempts : row.attempts,
+      next_retry_at: computeNextRetryAt(row.attempts, now),
+      last_error: `HTTP ${res.status}: ${bodyText}`,
+    });
     return { status: "failed", error: `HTTP ${res.status}` };
   } catch (err: any) {
     const msg = String(err?.message ?? err).slice(0, 300);
-    await supabaseAdmin
-      .from("conversion_events")
-      .update({
-        status: "failed",
-        next_retry_at: computeNextRetryAt(row.attempts, now),
-        last_error: msg,
-        updated_at: now.toISOString(),
-      })
-      .eq("id", row.id);
+    await updateFenced({
+      status: "failed",
+      next_retry_at: computeNextRetryAt(row.attempts, now),
+      last_error: msg,
+    });
     return { status: "failed", error: msg };
   }
 }
