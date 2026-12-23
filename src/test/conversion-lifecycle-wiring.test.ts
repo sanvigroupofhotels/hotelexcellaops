@@ -4,9 +4,16 @@ import path from "node:path";
 import {
   ATTRIBUTION_STORAGE_KEY,
   inheritBookingAttribution,
+  loadStoredAttribution,
   mergeAttribution,
   saveStoredAttribution,
 } from "@/lib/attribution";
+import {
+  GA_DISABLE_KEY,
+  GA4_MEASUREMENT_ID,
+  applyPublicAnalyticsConsent,
+  syncPublicAnalyticsOnMount,
+} from "@/lib/public-analytics-consent";
 import {
   enqueueBookingPurchaseConversion,
   enqueueVerifiedBookingRefundConversion,
@@ -74,6 +81,73 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
           consent_updated_at: "2026-12-21T12:00:00.000Z",
         });
         expect(store.has(ATTRIBUTION_STORAGE_KEY)).toBe(false);
+      } finally {
+        (globalThis as any).window = originalWindow;
+      }
+    });
+
+    it("handles Allow -> Decline, Decline -> Allow, and page reload after withdrawal", () => {
+      const gtagCalls: unknown[][] = [];
+      const appendedScripts: any[] = [];
+      const cookieWrites: string[] = [];
+      const win: any = {
+        dataLayer: [],
+        gtag: (...args: unknown[]) => {
+          gtagCalls.push(args);
+        },
+      };
+      const doc: any = {
+        cookie: "_ga=GA1.1.123456.789; _ga_ABC123=GS1.1.999",
+        head: { appendChild: (el: any) => appendedScripts.push(el) },
+        createElement: (tag: string) => ({ tagName: tag }),
+        querySelector: () => null,
+      };
+      Object.defineProperty(doc, "cookie", {
+        get: () => "_ga=GA1.1.123456.789; _ga_ABC123=GS1.1.999",
+        set: (v: string) => cookieWrites.push(v),
+      });
+      const loc = { hostname: "book.hotelexcella.com" };
+
+      // 1. Allow -> loads GA4 & sets consent granted
+      applyPublicAnalyticsConsent(true, { win, doc, loc });
+      expect(win[GA_DISABLE_KEY]).toBe(false);
+      expect(win.__heosGaLoaded).toBe(true);
+      expect(appendedScripts).toHaveLength(1);
+      expect(appendedScripts[0].src).toContain(GA4_MEASUREMENT_ID);
+      expect(gtagCalls.some((c) => c[0] === "consent" && c[1] === "update" && (c[2] as any).analytics_storage === "granted")).toBe(true);
+
+      // 2. Allow -> Decline: sets ga-disable flag, updates consent to denied, clears _ga cookies
+      gtagCalls.length = 0;
+      applyPublicAnalyticsConsent(false, { win, doc, loc });
+      expect(win[GA_DISABLE_KEY]).toBe(true);
+      expect(gtagCalls.some((c) => c[0] === "consent" && c[1] === "update" && (c[2] as any).analytics_storage === "denied")).toBe(true);
+      expect(cookieWrites.some((c) => c.startsWith("_ga=;") && c.includes("Max-Age=0"))).toBe(true);
+      expect(cookieWrites.some((c) => c.startsWith("_ga_ABC123=;") && c.includes("Max-Age=0"))).toBe(true);
+
+      // 3. Decline -> Allow: clears ga-disable flag and re-grants analytics_storage without duplicating script tag
+      gtagCalls.length = 0;
+      applyPublicAnalyticsConsent(true, { win, doc, loc });
+      expect(win[GA_DISABLE_KEY]).toBe(false);
+      expect(appendedScripts).toHaveLength(1);
+      expect(gtagCalls.some((c) => c[0] === "consent" && c[1] === "update" && (c[2] as any).analytics_storage === "granted")).toBe(true);
+
+      // 4. Page reload after withdrawal: localStorage cleared -> consent is null -> ga-disable set to true
+      const freshWin: any = {};
+      const originalWindow = (globalThis as any).window;
+      const store = new Map<string, string>();
+      (globalThis as any).window = {
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => store.set(k, v),
+          removeItem: (k: string) => store.delete(k),
+        },
+      };
+      try {
+        saveStoredAttribution({ consent_analytics: false, consent_updated_at: "2026-12-23T00:00:00.000Z" });
+        const reloadedAttr = loadStoredAttribution();
+        expect(reloadedAttr).toBeNull();
+        syncPublicAnalyticsOnMount(reloadedAttr?.consent_analytics, { win: freshWin, doc, loc });
+        expect(freshWin[GA_DISABLE_KEY]).toBe(true);
       } finally {
         (globalThis as any).window = originalWindow;
       }
@@ -162,6 +236,71 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
       expect(res.attribution?.gclid).toBe("gclid-explicit");
     });
 
+    it("matches stored E.164 lead phone (+919876543210) when booking phone is entered as 9876543210", async () => {
+      const storedLeads = [
+        {
+          id: "lead-e164",
+          phone: "+919876543210",
+          status: "Interested",
+          last_activity_at: "2026-12-20T10:00:00.000Z",
+          attribution: {
+            utm_source: "google",
+            gclid: "gclid-e164",
+            consent_analytics: true,
+            captured_at: "2026-12-20T10:00:00.000Z",
+          },
+        },
+      ];
+
+      let capturedVariants: string[] = [];
+      const supabaseAdmin = {
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              order: () => ({
+                limit: () => ({
+                  maybeSingle: async () => ({ data: null, error: null }),
+                }),
+              }),
+            }),
+            in: (col: string, vals: string[]) => {
+              if (col === "phone") capturedVariants = vals;
+              return {
+                in: () => ({
+                  gte: () => ({
+                    order: () => ({
+                      limit: () => ({
+                        maybeSingle: async () => ({
+                          data: storedLeads.find((l) => capturedVariants.includes(l.phone)) ?? null,
+                          error: null,
+                        }),
+                      }),
+                    }),
+                  }),
+                }),
+              };
+            },
+          }),
+        }),
+      };
+
+      const res = await resolveBookingAttributionWithLead({
+        supabaseAdmin,
+        booking: {
+          id: "booking-e164",
+          property_id: "prop-1",
+          phone: "9876543210",
+          created_at: "2026-12-21T10:00:00.000Z",
+          attribution: null,
+        },
+        now: new Date("2026-12-21T10:00:00.000Z"),
+      });
+
+      expect(capturedVariants).toContain("+919876543210");
+      expect(res.matchedLeadId).toBe("lead-e164");
+      expect(res.attribution?.gclid).toBe("gclid-e164");
+    });
+
     it("ignores phone-matched leads outside ATTRIBUTION_WINDOW_DAYS", async () => {
       const oldLead = {
         id: "lead-old",
@@ -183,6 +322,8 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
                   maybeSingle: async () => ({ data: null, error: null }),
                 }),
               }),
+            }),
+            in: () => ({
               in: () => ({
                 gte: () => ({
                   order: () => ({

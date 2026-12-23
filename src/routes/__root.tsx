@@ -164,11 +164,21 @@ function RootShell({ children }: { children: React.ReactNode }) {
         var isPublicEngine = p === '/booknow' || p.indexOf('/booking-engine') === 0 || p === '/whatsapp-booking';
         if (!isPublicEngine) return;
         var raw = localStorage.getItem('heos_attr_v1');
-        if (!raw) return;
-        var attr = JSON.parse(raw);
-        if (!attr || attr.consent_analytics !== true) return;
+        var attr = raw ? JSON.parse(raw) : null;
+        if (!attr || attr.consent_analytics !== true) {
+          window['ga-disable-G-D4JVDMJVBH'] = true;
+          return;
+        }
+        window['ga-disable-G-D4JVDMJVBH'] = false;
+        window.__heosGaLoaded = true;
         window.dataLayer = window.dataLayer || [];
         window.gtag = window.gtag || function(){ window.dataLayer.push(arguments); };
+        window.gtag('consent', 'default', {
+          analytics_storage: 'granted',
+          ad_storage: 'denied',
+          ad_user_data: 'denied',
+          ad_personalization: 'denied'
+        });
         window.gtag('js', new Date());
         window.gtag('config', 'G-D4JVDMJVBH');
         if (!document.querySelector('script[src*="googletagmanager.com/gtag/js?id=G-D4JVDMJVBH"]')) {

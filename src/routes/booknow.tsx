@@ -42,6 +42,11 @@ import {
   readGaClientIdFromCookie,
   saveStoredAttribution,
 } from "@/lib/attribution";
+import {
+  GA_DISABLE_KEY,
+  applyPublicAnalyticsConsent,
+  syncPublicAnalyticsOnMount,
+} from "@/lib/public-analytics-consent";
 import { canCaptureWhatsAppLead, canShowWhatsAppPrice } from "@/lib/whatsapp-lead-capture";
 import { normalizeOrThrow } from "@/lib/phone";
 import { formatHotelTime } from "@/lib/time-format";
@@ -303,6 +308,7 @@ function WhatsAppBooking() {
       gaClientId: stored?.consent_analytics === true ? readGaClientIdFromCookie() : null,
     });
     const merged = mergeAttribution(stored, incoming);
+    syncPublicAnalyticsOnMount(merged?.consent_analytics);
     if (merged) {
       saveStoredAttribution(merged);
       setAttribution(merged);
@@ -326,36 +332,15 @@ function WhatsAppBooking() {
     };
     saveStoredAttribution(finalAttr);
     setAttribution(finalAttr);
-
-    if (nextConsent && typeof window !== "undefined") {
-      const w = window as unknown as {
-        dataLayer?: unknown[];
-        gtag?: (...args: unknown[]) => void;
-        __heosGaLoaded?: boolean;
-      };
-      if (!w.__heosGaLoaded) {
-        w.__heosGaLoaded = true;
-        w.dataLayer = w.dataLayer || [];
-        w.gtag =
-          w.gtag ||
-          function gtag(...args: unknown[]) {
-            w.dataLayer?.push(args);
-          };
-        w.gtag("js", new Date());
-        w.gtag("config", "G-D4JVDMJVBH", { send_page_view: true });
-        const s = document.createElement("script");
-        s.async = true;
-        s.src = "https://www.googletagmanager.com/gtag/js?id=G-D4JVDMJVBH";
-        document.head.appendChild(s);
-      }
-    }
+    applyPublicAnalyticsConsent(nextConsent);
   };
 
   const trackPublicGtagEvent = (eventName: string, params: Record<string, unknown>) => {
     if (attribution?.consent_analytics !== true || typeof window === "undefined") return;
-    const gtag = (window as unknown as { gtag?: (...args: unknown[]) => void }).gtag;
-    if (typeof gtag === "function") {
-      gtag("event", eventName, params);
+    const w = window as unknown as Record<string, unknown> & { gtag?: (...args: unknown[]) => void };
+    if (w[GA_DISABLE_KEY] === true) return;
+    if (typeof w.gtag === "function") {
+      w.gtag("event", eventName, params);
     }
   };
 

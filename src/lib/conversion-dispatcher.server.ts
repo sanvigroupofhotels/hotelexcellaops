@@ -18,6 +18,7 @@ import {
   sanitizeAttribution,
   type AttributionPayload,
 } from "@/lib/attribution";
+import { phoneSearchVariants } from "@/lib/phone";
 
 export type ConversionEventName = "purchase" | "refund";
 export type ConversionChannel = "ga4_mp" | "meta_capi";
@@ -548,14 +549,9 @@ export function logConversionOutboxEvent(
   else console.info(JSON.stringify(safe));
 }
 
-function normalizeLast10Digits(raw?: string | null): string | null {
-  const digits = String(raw ?? "").replace(/\D/g, "");
-  return digits.length >= 10 ? digits.slice(-10) : null;
-}
-
 /**
  * Resolve booking attribution using explicit `leads.booking_id` linkage first,
- * then normalized 10-digit phone within `ATTRIBUTION_WINDOW_DAYS`.
+ * then normalized E.164/digits phone variants within `ATTRIBUTION_WINDOW_DAYS`.
  * Never overwrites existing booking attribution fields.
  */
 export async function resolveBookingAttributionWithLead(input: {
@@ -577,14 +573,16 @@ export async function resolveBookingAttributionWithLead(input: {
 
   let matchedLead = linkedLead ?? null;
   if (!matchedLead) {
-    const phone10 = normalizeLast10Digits(booking.phone);
-    if (phone10) {
+    const phoneVariants = phoneSearchVariants(booking.phone).filter(
+      (v) => v.replace(/\D/g, "").length >= 7,
+    );
+    if (phoneVariants.length > 0) {
       const refTime = booking.created_at ? new Date(booking.created_at) : now;
       const windowStartIso = new Date(refTime.getTime() - windowDays * 86_400_000).toISOString();
       const { data: phoneLead } = await supabaseAdmin
         .from("leads")
         .select("id, attribution, last_activity_at")
-        .eq("phone", phone10)
+        .in("phone", phoneVariants)
         .in("status", ["Interested", "Abandoned", "Converted"])
         .gte("last_activity_at", windowStartIso)
         .order("last_activity_at", { ascending: false })
