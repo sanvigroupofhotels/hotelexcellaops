@@ -18,8 +18,10 @@ import { Paperclip, Eye, Upload, Trash2, Loader2, Lock, AlertTriangle } from "lu
 export function resolveDefaultCollectionPaymentMode(
   paymentModes: ReadonlyArray<string>,
 ): string {
-  const cash = paymentModes.find((m) => isCashPaymentMode(m));
-  return cash ?? paymentModes[0] ?? "";
+  const upi =
+    paymentModes.find((m) => /^upi$/i.test(m.trim())) ??
+    paymentModes.find((m) => /upi/i.test(m));
+  return upi ?? paymentModes[0] ?? "";
 }
 
 /**

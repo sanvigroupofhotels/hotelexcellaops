@@ -26,12 +26,12 @@ describe("AddBookingPaymentModal instant UPI auto-selection on screenshot select
     expect(modal).toContain('setMode("Cash")');
   });
 
-  it("defaults to Cash regardless of paymentModes ordering", async () => {
+  it("defaults to UPI regardless of paymentModes ordering", async () => {
     const { resolveDefaultCollectionPaymentMode } = await import(
       "@/components/add-booking-payment-modal"
     );
-    expect(resolveDefaultCollectionPaymentMode(["UPI", "Bank", "Cash"])).toBe("Cash");
-    expect(resolveDefaultCollectionPaymentMode(["UPI", "Card"])).toBe("UPI");
+    expect(resolveDefaultCollectionPaymentMode(["Cash", "Bank", "UPI"])).toBe("UPI");
+    expect(resolveDefaultCollectionPaymentMode(["Cash", "Card"])).toBe("Cash");
     expect(resolveDefaultCollectionPaymentMode([])).toBe("");
   });
 });
