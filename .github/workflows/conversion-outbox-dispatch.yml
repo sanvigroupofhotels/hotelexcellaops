@@ -14,7 +14,8 @@ jobs:
   dispatch:
     name: Dispatch due conversion outbox events
     # Default-off kill-switch: must explicitly set CONVERSION_OUTBOX_DISPATCH_ENABLED=true
-    # in GitHub Environment/Repository variables to activate scheduled runs.
+    # as a repository-level Actions variable. Environment-level vars are not
+    # available when this job-level condition is evaluated.
     if: ${{ vars.CONVERSION_OUTBOX_DISPATCH_ENABLED == 'true' }}
     runs-on: ubuntu-latest
     environment: conversion-production
