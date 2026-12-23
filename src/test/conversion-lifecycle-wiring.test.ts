@@ -942,11 +942,11 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
       expect(rootSrc).toContain("consent_analytics !== true");
     });
 
-    it("never fires browser gtag purchase events from booknow.tsx", () => {
+    it("never fires browser gtag purchase events from booknow.tsx and emits generate_lead on enquiry", () => {
       const booknowSrc = fs.readFileSync(path.resolve("src/routes/booknow.tsx"), "utf8");
       expect(booknowSrc).not.toMatch(/trackPublicGtagEvent\(["']purchase["']/);
       expect(booknowSrc).toContain('trackPublicGtagEvent("begin_checkout"');
-      expect(booknowSrc).toContain('trackPublicGtagEvent("whatsapp_click"');
+      expect(booknowSrc).toContain('trackPublicGtagEvent("generate_lead"');
     });
   });
 });

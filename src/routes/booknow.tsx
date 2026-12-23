@@ -668,7 +668,7 @@ function WhatsAppBooking() {
         },
       });
 
-      trackPublicGtagEvent("whatsapp_click", {
+      trackPublicGtagEvent("generate_lead", {
         currency: "INR",
         value: estimate.pricing?.total ?? 0,
         enquiry_ref: enquiryRef,
