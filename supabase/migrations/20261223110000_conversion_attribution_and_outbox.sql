@@ -18,10 +18,11 @@ EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 -- 3. Server-side Conversion Outbox
 --    - At most 1 `purchase` per (booking_id, channel) via partial unique index
 --    - Multiple verified `refund` events per booking via (event_name, channel, idempotency_key)
+--    - booking_reference and idempotency_key preserve audit/deduplication after booking purge
 CREATE TABLE IF NOT EXISTS public.conversion_events (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   property_id       text NOT NULL,
-  booking_id        uuid NOT NULL REFERENCES public.bookings(id) ON DELETE CASCADE,
+  booking_id        uuid REFERENCES public.bookings(id) ON DELETE SET NULL,
   booking_reference text NOT NULL,
   event_name        text NOT NULL CHECK (event_name IN ('purchase', 'refund')),
   channel           text NOT NULL CHECK (channel IN ('ga4_mp', 'meta_capi')),

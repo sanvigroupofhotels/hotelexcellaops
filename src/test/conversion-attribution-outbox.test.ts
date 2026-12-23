@@ -505,6 +505,20 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     expect(sql).toContain("ambiguous_refund_delivery: lease_expired_before_finalization");
     expect(sql).toContain("AND event_name = 'refund'");
     expect(sql).toContain("AND event_name = 'purchase'");
+    expect(sql).toContain("REFERENCES public.bookings(id) ON DELETE SET NULL");
+    expect(sql).not.toContain("ON DELETE CASCADE");
+
+    // Verify Drizzle migration 0087 and journal parity
+    const drizzleSql = fs.readFileSync(
+      path.join(process.cwd(), "drizzle/migrations/0087_conversion_attribution_and_outbox.sql"),
+      "utf8",
+    );
+    expect(drizzleSql).toContain("REFERENCES public.bookings(id) ON DELETE SET NULL");
+    const journal = fs.readFileSync(
+      path.join(process.cwd(), "drizzle/migrations/meta/_journal.json"),
+      "utf8",
+    );
+    expect(journal).toContain("0087_conversion_attribution_and_outbox");
 
     // Simulate GA4 accepting a refund POST, followed by worker crash before DB finalization:
     // After lease expiry, the worker must NOT re-POST the same refund to GA4.
