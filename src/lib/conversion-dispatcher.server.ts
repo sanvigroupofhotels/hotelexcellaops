@@ -744,3 +744,85 @@ export async function reconcileVerifiedRefundsForBooking(input: {
   }
   return { found: refundRows.length, enqueued, skipped };
 }
+
+/**
+ * Admin reconciliation scan for verified refunds on recent `sent` purchases.
+ * Recovers refunds that were not enqueued due to a transient DB error right
+ * after purchase dispatch, while never re-queuing `sent`, `processing`,
+ * `failed`, or `manual_review` refund rows.
+ */
+export async function reconcileMissingRefundConversions(input: {
+  supabaseAdmin: any;
+  propertyId?: string;
+  sinceIso?: string;
+  limit?: number;
+  now?: Date;
+}): Promise<{
+  scannedPurchases: number;
+  refundsFound: number;
+  enqueuedQueued: number;
+  enqueuedSkipped: number;
+  errors: number;
+}> {
+  const { supabaseAdmin } = input;
+  const now = input.now ?? new Date();
+  const limit = Math.max(1, Math.min(200, input.limit ?? 50));
+  const sinceIso = input.sinceIso ?? new Date(now.getTime() - 14 * 86_400_000).toISOString();
+
+  let q = supabaseAdmin
+    .from("conversion_events")
+    .select("booking_id")
+    .eq("event_name", "purchase")
+    .eq("channel", "ga4_mp")
+    .eq("status", "sent")
+    .gte("created_at", sinceIso)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (input.propertyId) q = q.eq("property_id", input.propertyId);
+
+  const { data: sentPurchases, error: pErr } = await q;
+  if (pErr) throw pErr;
+
+  const bookingIds = Array.from(
+    new Set(
+      ((sentPurchases ?? []) as Array<{ booking_id?: string | null }>)
+        .map((r) => r.booking_id)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  );
+
+  let refundsFound = 0;
+  let enqueuedQueued = 0;
+  let enqueuedSkipped = 0;
+  let errors = 0;
+
+  for (const bookingId of bookingIds) {
+    try {
+      const res = await reconcileVerifiedRefundsForBooking({
+        supabaseAdmin,
+        bookingId,
+        now,
+      });
+      refundsFound += res.found;
+      enqueuedQueued += res.enqueued;
+      enqueuedSkipped += res.skipped;
+    } catch (err: any) {
+      errors += 1;
+      logConversionOutboxEvent("error", {
+        action: "reconcile_refund_failed",
+        booking_id: bookingId,
+        event_name: "refund",
+        channel: "ga4_mp",
+        error: err?.message ?? String(err),
+      });
+    }
+  }
+
+  return {
+    scannedPurchases: bookingIds.length,
+    refundsFound,
+    enqueuedQueued,
+    enqueuedSkipped,
+    errors,
+  };
+}

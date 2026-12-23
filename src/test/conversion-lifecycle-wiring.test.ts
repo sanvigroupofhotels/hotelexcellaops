@@ -19,6 +19,7 @@ import {
   enqueueVerifiedBookingRefundConversion,
   logConversionOutboxEvent,
   reconcileMissingPurchaseConversions,
+  reconcileMissingRefundConversions,
   reconcileVerifiedRefundsForBooking,
   resolveBookingAttributionWithLead,
 } from "@/lib/conversion-dispatcher.server";
@@ -66,8 +67,10 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
       expect(merged?.gclid).toBe("gclid-123");
     });
 
-    it("clears localStorage when consent_analytics is withdrawn", () => {
-      const store = new Map<string, string>([[ATTRIBUTION_STORAGE_KEY, '{"consent_analytics":true}']]);
+    it("persists explicit declined consent (with null ga_client_id) in localStorage across reload", () => {
+      const store = new Map<string, string>([
+        [ATTRIBUTION_STORAGE_KEY, '{"consent_analytics":true,"ga_client_id":"111.222"}'],
+      ]);
       const originalWindow = (globalThis as any).window;
       (globalThis as any).window = {
         localStorage: {
@@ -78,10 +81,19 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
       };
       try {
         saveStoredAttribution({
+          utm_source: "google",
+          gclid: "gclid-keep",
+          ga_client_id: "111.222",
           consent_analytics: false,
           consent_updated_at: "2026-12-21T12:00:00.000Z",
+          captured_at: "2026-12-21T10:00:00.000Z",
         });
-        expect(store.has(ATTRIBUTION_STORAGE_KEY)).toBe(false);
+        const raw = store.get(ATTRIBUTION_STORAGE_KEY);
+        expect(raw).toBeTruthy();
+        const reloaded = loadStoredAttribution(30, new Date("2026-12-21T13:00:00.000Z"));
+        expect(reloaded?.consent_analytics).toBe(false);
+        expect(reloaded?.consent_updated_at).toBe("2026-12-21T12:00:00.000Z");
+        expect(reloaded?.ga_client_id).toBeNull();
       } finally {
         (globalThis as any).window = originalWindow;
       }
@@ -132,7 +144,7 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
       expect(appendedScripts).toHaveLength(1);
       expect(gtagCalls.some((c) => c[0] === "consent" && c[1] === "update" && (c[2] as any).analytics_storage === "granted")).toBe(true);
 
-      // 4. Page reload after withdrawal: localStorage cleared -> consent is null -> ga-disable set to true
+      // 4. Page reload after withdrawal: localStorage retains consent_analytics=false, ga_client_id=null -> ga-disable set to true
       const freshWin: any = {};
       const originalWindow = (globalThis as any).window;
       const store = new Map<string, string>();
@@ -144,11 +156,18 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
         },
       };
       try {
-        saveStoredAttribution({ consent_analytics: false, consent_updated_at: "2026-12-23T00:00:00.000Z" });
-        const reloadedAttr = loadStoredAttribution();
-        expect(reloadedAttr).toBeNull();
+        saveStoredAttribution({
+          consent_analytics: false,
+          consent_updated_at: "2026-12-23T00:00:00.000Z",
+          captured_at: "2026-12-23T00:00:00.000Z",
+          ga_client_id: "123.456",
+        });
+        const reloadedAttr = loadStoredAttribution(30, new Date("2026-12-23T01:00:00.000Z"));
+        expect(reloadedAttr?.consent_analytics).toBe(false);
+        expect(reloadedAttr?.ga_client_id).toBeNull();
         syncPublicAnalyticsOnMount(reloadedAttr?.consent_analytics, { win: freshWin, doc, loc });
         expect(freshWin[GA_DISABLE_KEY]).toBe(true);
+        expect(freshWin.__heosGaLoaded).toBeUndefined();
       } finally {
         (globalThis as any).window = originalWindow;
       }
@@ -300,6 +319,52 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
       expect(capturedVariants).toContain("+919876543210");
       expect(res.matchedLeadId).toBe("lead-e164");
       expect(res.attribution?.gclid).toBe("gclid-e164");
+    });
+
+    it("keeps consent_analytics=false on booking when an older lead had consent=true and guest later withdrew", async () => {
+      const olderConsentedLead = {
+        id: "lead-older-true",
+        attribution: {
+          utm_source: "google",
+          gclid: "gclid-older-true",
+          consent_analytics: true,
+          consent_updated_at: "2026-12-20T10:00:00.000Z",
+          captured_at: "2026-12-20T10:00:00.000Z",
+        },
+        last_activity_at: "2026-12-20T10:00:00.000Z",
+      };
+
+      const supabaseAdmin = {
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              order: () => ({
+                limit: () => ({
+                  maybeSingle: async () => ({ data: olderConsentedLead, error: null }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      };
+
+      const res = await resolveBookingAttributionWithLead({
+        supabaseAdmin,
+        booking: {
+          id: "booking-withdrawn",
+          property_id: "prop-1",
+          phone: "+919876543210",
+          attribution: {
+            consent_analytics: false,
+            consent_updated_at: "2026-12-21T12:00:00.000Z",
+            captured_at: "2026-12-21T12:00:00.000Z",
+          },
+        },
+        now: new Date("2026-12-21T13:00:00.000Z"),
+      });
+
+      expect(res.attribution?.gclid).toBe("gclid-older-true");
+      expect(res.attribution?.consent_analytics).toBe(false);
     });
 
     it("ignores phone-matched leads outside ATTRIBUTION_WINDOW_DAYS", async () => {
@@ -540,6 +605,106 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
 
       expect(res).toEqual({ found: 1, enqueued: 1, skipped: 0 });
       expect(upsertedKeys).toEqual(["refund:b-delayed:pay-delayed-refund-1"]);
+    });
+
+    it("reconcileMissingRefundConversions retries missed verified refunds without touching manual_review/sent refunds", async () => {
+      const upsertedKeys: string[] = [];
+      const supabaseAdmin = {
+        from: (table: string) => {
+          if (table === "conversion_events") {
+            return {
+              select: (cols: string) => {
+                if (cols === "booking_id") {
+                  return {
+                    eq: () => ({
+                      eq: () => ({
+                        eq: () => ({
+                          gte: () => ({
+                            order: () => ({
+                              limit: async () => ({
+                                data: [{ booking_id: "b-rec-1" }, { booking_id: "b-rec-err" }],
+                                error: null,
+                              }),
+                            }),
+                          }),
+                        }),
+                      }),
+                    }),
+                  };
+                }
+                return {
+                  eq: () => ({
+                    eq: () => ({
+                      eq: () => ({
+                        maybeSingle: async () =>
+                          cols.includes("attribution")
+                            ? { data: { id: "p-sent", status: "sent", attribution: { consent_analytics: true } }, error: null }
+                            : { data: { id: "evt-ref", status: "manual_review" }, error: null },
+                      }),
+                    }),
+                  }),
+                };
+              },
+              upsert: async (row: any) => {
+                upsertedKeys.push(row.idempotency_key);
+                return { error: null };
+              },
+            };
+          }
+          if (table === "booking_payments") {
+            return {
+              select: () => ({
+                eq: (_col: string, bookingId: string) => ({
+                  eq: () => ({
+                    gt: async () => {
+                      if (bookingId === "b-rec-err") {
+                        return { data: null, error: new Error("transient DB error") };
+                      }
+                      return { data: [{ id: "pay-ref-rec-1", amount: 800 }], error: null };
+                    },
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === "bookings") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: "b-rec-1",
+                      property_id: "prop-1",
+                      booking_reference: "HEXB-4004",
+                      status: "Checked-Out",
+                      amount: 4000,
+                      lead_source: "Website",
+                      source_channel: "Booking Engine",
+                      deleted_at: null,
+                      attribution: { consent_analytics: true },
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          throw new Error(`Unexpected table: ${table}`);
+        },
+      };
+
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const res = await reconcileMissingRefundConversions({ supabaseAdmin });
+      errSpy.mockRestore();
+
+      expect(res).toEqual({
+        scannedPurchases: 2,
+        refundsFound: 1,
+        enqueuedQueued: 0,
+        enqueuedSkipped: 0,
+        errors: 1,
+      });
+      expect(upsertedKeys).toEqual(["refund:b-rec-1:pay-ref-rec-1"]);
     });
 
     it("reconciles missing non-OTA purchase conversions without duplicating existing ones", async () => {

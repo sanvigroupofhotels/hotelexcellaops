@@ -6,6 +6,7 @@ import {
   enqueueVerifiedBookingRefundConversion,
   logConversionOutboxEvent,
   reconcileMissingPurchaseConversions,
+  reconcileMissingRefundConversions,
   resolveBookingAttributionWithLead,
 } from "@/lib/conversion-dispatcher.server";
 
@@ -99,9 +100,17 @@ export const runConversionOutboxReconciliation = createServerFn({ method: "POST"
     const { data: isAdmin } = await context.supabase.rpc("is_admin");
     if (!isAdmin) throw new Error("Forbidden: Admin or Owner access required");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    return reconcileMissingPurchaseConversions({
-      supabaseAdmin,
-      propertyId: data?.property_id,
-      limit: data?.limit,
-    });
+    const [purchases, refunds] = await Promise.all([
+      reconcileMissingPurchaseConversions({
+        supabaseAdmin,
+        propertyId: data?.property_id,
+        limit: data?.limit,
+      }),
+      reconcileMissingRefundConversions({
+        supabaseAdmin,
+        propertyId: data?.property_id,
+        limit: data?.limit,
+      }),
+    ]);
+    return { ...purchases, refunds };
   });

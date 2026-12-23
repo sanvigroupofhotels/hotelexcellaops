@@ -313,8 +313,20 @@ export function loadStoredAttribution(
 export function saveStoredAttribution(attr: AttributionPayload | null): void {
   if (typeof window === "undefined") return;
   try {
-    if (!attr || attr.consent_analytics === false) {
+    if (!attr) {
       window.localStorage?.removeItem(ATTRIBUTION_STORAGE_KEY);
+      return;
+    }
+    if (attr.consent_analytics === false) {
+      const nowIso = new Date().toISOString();
+      const declined: AttributionPayload = {
+        ...attr,
+        ga_client_id: null,
+        consent_analytics: false,
+        consent_updated_at: attr.consent_updated_at ?? nowIso,
+        captured_at: attr.captured_at ?? nowIso,
+      };
+      window.localStorage?.setItem(ATTRIBUTION_STORAGE_KEY, JSON.stringify(declined));
       return;
     }
     window.localStorage?.setItem(ATTRIBUTION_STORAGE_KEY, JSON.stringify(attr));
