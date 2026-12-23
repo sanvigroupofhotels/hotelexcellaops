@@ -571,12 +571,14 @@ Universal Extras, Pets, Times & Financial Separation (applies across ALL propert
   * If guest mentions a pet with Extra Pet Charge ₹750 / 750/- or # of Pets: 1 without specifying ₹1,000 -> set draft.pet_size = "medium".
   * Otherwise -> "none".
 - Early Check-In / Late Check-Out / Extra Bed / Extra Adults:
-  * Set draft.early_check_in (boolean), draft.early_check_in_slot ("6am_8am" | "8am_10am" | "10am_12pm" | null), draft.late_check_out (boolean), draft.late_check_out_slot ("11am_2pm" | "2pm_5pm" | "after_5pm" | null), draft.extra_bed (integer), draft.extra_adults (integer).
+  * Standard hotel timings are 1:00 PM (13:00) check-in and 11:00 AM (11:00) check-out.
+  * For overnight stays (including "today to tomorrow", "tonight", "2 nights", etc.) WITHOUT an explicit early check-in / late check-out request or explicit arrival / departure time, ALWAYS use standard timings: set early_check_in: false, early_check_in_slot: null, late_check_out: false, late_check_out_slot: null, expected_arrival_time: null, expected_departure_time: null. NEVER assume early check-in or guess an arrival time like "12:00" by default.
+  * Only when staff explicitly request early check-in / late check-out or state an arrival before 13:00 / departure after 11:00: set draft.early_check_in (boolean), draft.early_check_in_slot ("6am_8am" | "8am_10am" | "10am_12pm" | null), draft.late_check_out (boolean), draft.late_check_out_slot ("11am_2pm" | "2pm_5pm" | "after_5pm" | null). Always extract draft.extra_bed (integer) and draft.extra_adults (integer) when mentioned.
 - Meal Plan / Breakfast extraction:
   * Positive indicators ("with breakfast", "including breakfast", "incl breakfast", "CP plan", "breakfast included", "breakfast tho", "naashta included", "plus breakfast") -> set draft.breakfast_included = true.
   * Negative indicators ("without breakfast", "room only", "EP plan", "no breakfast", "breakfast vaddu") -> set draft.breakfast_included = false.
   * Default when not mentioned: false.
-- Arrival / Departure time phrases: extract HH:MM 24h strings (e.g. "1 pm or later" -> expected_arrival_time: "13:00", "9:30 am" -> "09:30"). Standard check-in is 1:00 PM (13:00); any overnight arrival before 13:00 must set early_check_in: true with the matching early_check_in_slot.
+- Arrival / Departure time phrases: only populate expected_arrival_time / expected_departure_time when staff explicitly state a time (or for same-day Day-Use). Extract HH:MM 24h strings (e.g. "1 pm or later" -> expected_arrival_time: "13:00", "9:30 am" -> "09:30"). Standard check-in is 1:00 PM (13:00) and standard check-out is 11:00 AM (11:00); any overnight arrival before 13:00 must set early_check_in: true with the matching early_check_in_slot, while 13:00 or later must keep early_check_in: false.
 - Room Tariff vs Security Deposit vs Advance:
   * "Room Tarriff : 2500/-" (or "Tariff 2500") -> agreed_rate: 2500 (pure room rate; extras add on top automatically).
   * "After Discount price 3000/-" (or "Total price 3000" / "Package 3000") -> agreed_total: 3000 (all-inclusive gross total; extras included).
@@ -608,11 +610,67 @@ Speech & Voice Input Resilience:
 - Seamlessly auto-adjust and extract the intended guest name, phone number, check-in/out dates, room category, and pricing. Never complain about stutters or voice transcription repetitions.
 
 Always reply in the same language the staff used (Telugu script for Telugu, Devanagari for Hindi).
-Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}"), rooms (1), pet_size ("none"), extra_adults (0), extra_bed (0), early_check_in (false), late_check_out (false), breakfast_included (false), security_deposit (0), advance_paid (0), gst_included (true).
+Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}"), rooms (1), pet_size ("none"), extra_adults (0), extra_bed (0), expected_arrival_time (null), expected_departure_time (null), early_check_in (false), early_check_in_slot (null), late_check_out (false), late_check_out_slot (null), breakfast_included (false), security_deposit (0), advance_paid (0), gst_included (true).
 Current draft so far: ${JSON.stringify(data.draft ?? {})}. Merge new info into it; later messages override earlier values.
 If all required fields are present, reply with a one-line summary and say "Tap Confirm to create."
 For any state-modifying operation, reply briefly explaining what the preview card is ready for.
 Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"guest_id_doc"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"food_order"|"fabhotels_rate_update"|"base_rate_update"|"date_rate_override"|"restore_booking"|"room_maintenance"|"force_check_in"|"override_checkout"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, breakfast_included, legs, security_deposit, advance_paid, advance_mode, address, doc_type, doc_number, doc_side}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out, breakfast_included} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
+}
+
+/**
+ * Ensures overnight Copilot drafts default to standard check-in (13:00) and
+ * standard check-out (11:00) unless staff explicitly mention early/late or a time.
+ */
+export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: CopilotTurn[]): CopilotDraft {
+  const isOvernight = Boolean(draft.check_in && draft.check_out && draft.check_out > draft.check_in);
+  if (!isOvernight) return draft;
+
+  const hasImage = turns.some((t) => t.role === "user" && Boolean(t.image));
+  const userText = turns
+    .filter((t) => t.role === "user")
+    .map((t) => t.text || "")
+    .join("\n");
+
+  const mentionsEarlyOrArrivalTime =
+    hasImage ||
+    /\b(?:early\s*check[\s-]*in|early\s*ci|arriving|arrival|check[\s-]*in\s*time|before\s*\d|morning|noon|midnight|\d{1,2}(?::[0-5]\d)?\s*(?:am|pm)|\d{1,2}:[0-5]\d)\b/i.test(userText);
+  const mentionsLateOrDepartureTime =
+    hasImage ||
+    /\b(?:late\s*check[\s-]*out|late\s*co|departing|departure|check[\s-]*out\s*time|evening|night|\d{1,2}(?::[0-5]\d)?\s*(?:am|pm)|\d{1,2}:[0-5]\d)\b/i.test(userText);
+
+  const next: CopilotDraft = { ...draft };
+
+  if (!mentionsEarlyOrArrivalTime) {
+    next.expected_arrival_time = null;
+    next.early_check_in = false;
+    next.early_check_in_slot = null;
+  } else if (next.expected_arrival_time && next.expected_arrival_time >= "13:00") {
+    next.early_check_in = false;
+    next.early_check_in_slot = null;
+  }
+
+  if (!mentionsLateOrDepartureTime) {
+    next.expected_departure_time = null;
+    next.late_check_out = false;
+    next.late_check_out_slot = null;
+  } else if (next.expected_departure_time && next.expected_departure_time <= "11:00") {
+    next.late_check_out = false;
+    next.late_check_out_slot = null;
+  }
+
+  if (Array.isArray(next.legs) && next.legs.length > 0) {
+    next.legs = next.legs.map((leg) => ({
+      ...leg,
+      ...(!mentionsEarlyOrArrivalTime || (next.expected_arrival_time && next.expected_arrival_time >= "13:00")
+        ? { early_check_in: false, early_check_in_slot: null }
+        : {}),
+      ...(!mentionsLateOrDepartureTime || (next.expected_departure_time && next.expected_departure_time <= "11:00")
+        ? { late_check_out: false, late_check_out_slot: null }
+        : {}),
+    }));
+  }
+
+  return next;
 }
 
 /**
@@ -839,12 +897,13 @@ export const copilotParse = createServerFn({ method: "POST" })
       for (const key of ["expected_arrival_time", "expected_departure_time"] as const) {
         if (d[key] && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(d[key]))) d[key] = null;
       }
-      const hasValidLegs = Array.isArray(d.legs) && d.legs.length > 0 && d.legs.every((l) => l.check_in && l.check_out && l.check_out >= l.check_in && l.rooms >= 1);
+      const sanitizedDraft = sanitizeCopilotTimingDefaults(d, data.turns);
+      const hasValidLegs = Array.isArray(sanitizedDraft.legs) && sanitizedDraft.legs.length > 0 && sanitizedDraft.legs.every((l) => l.check_in && l.check_out && l.check_out >= l.check_in && l.rooms >= 1);
       const ready = intent === "create"
-        && !!(d.guest_name && d.phone?.length === 10 && d.check_in && d.check_out && d.check_out >= d.check_in)
-        && (hasValidLegs || d.agreed_total != null || d.agreed_rate != null);
-      const interactionId = await recordInteraction({ intent, draft: intent === "create" ? d : data.draft, ready });
-      return { intent, reply: String(p.reply ?? ""), draft: intent === "create" ? d : data.draft, ready, update: null as CopilotUpdate | null, interactionId };
+        && !!(sanitizedDraft.guest_name && sanitizedDraft.phone?.length === 10 && sanitizedDraft.check_in && sanitizedDraft.check_out && sanitizedDraft.check_out >= sanitizedDraft.check_in)
+        && (hasValidLegs || sanitizedDraft.agreed_total != null || sanitizedDraft.agreed_rate != null);
+      const interactionId = await recordInteraction({ intent, draft: intent === "create" ? sanitizedDraft : data.draft, ready });
+      return { intent, reply: String(p.reply ?? ""), draft: intent === "create" ? sanitizedDraft : data.draft, ready, update: null as CopilotUpdate | null, interactionId };
     } catch {
       return { reply: text || "Could you repeat that?", draft: data.draft, ready: false };
     }
