@@ -123,3 +123,41 @@ export function syncPublicAnalyticsOnMount(
     win[GA_DISABLE_KEY] = false;
   }
 }
+
+export function trackConsentGatedPublicEvent(
+  eventName: string,
+  params: Record<string, unknown>,
+  consentAnalytics: boolean | null | undefined,
+  env?: AnalyticsEnv,
+): boolean {
+  if (consentAnalytics !== true) return false;
+  const { win } = resolveEnv(env);
+  if (!win || win[GA_DISABLE_KEY] === true || typeof win.gtag !== "function") {
+    return false;
+  }
+  win.gtag("event", eventName, params);
+  return true;
+}
+
+/**
+ * Awaits the CRM lead upsert first; only after it succeeds AND analytics consent
+ * is explicitly granted (`true`), emits both `whatsapp_click` (channel action)
+ * and `generate_lead` (captured enquiry). Never emits `purchase`.
+ */
+export async function submitWhatsAppEnquiryWithTracking<T>(input: {
+  upsertLead: () => Promise<T>;
+  consentAnalytics: boolean | null | undefined;
+  value: number;
+  enquiryRef: string;
+  env?: AnalyticsEnv;
+}): Promise<T> {
+  const result = await input.upsertLead();
+  const eventParams = {
+    currency: "INR",
+    value: input.value,
+    enquiry_ref: input.enquiryRef,
+  };
+  trackConsentGatedPublicEvent("whatsapp_click", eventParams, input.consentAnalytics, input.env);
+  trackConsentGatedPublicEvent("generate_lead", eventParams, input.consentAnalytics, input.env);
+  return result;
+}

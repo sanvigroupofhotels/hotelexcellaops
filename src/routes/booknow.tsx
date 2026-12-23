@@ -45,6 +45,7 @@ import {
 import {
   GA_DISABLE_KEY,
   applyPublicAnalyticsConsent,
+  submitWhatsAppEnquiryWithTracking,
   syncPublicAnalyticsOnMount,
 } from "@/lib/public-analytics-consent";
 import { canCaptureWhatsAppLead, canShowWhatsAppPrice } from "@/lib/whatsapp-lead-capture";
@@ -650,28 +651,28 @@ function WhatsAppBooking() {
         earlySlot === "before-6" ? exactArrival : null,
         lateSlot === "after-4pm" ? exactDeparture : null,
       );
-      await upsertLeadFromBookingEngine({
-        data: {
-          guest_name: name.trim(),
-          phone: intl,
-          check_in: checkIn,
-          check_out: checkOut,
-          adults: effectiveAdults,
-          children,
-          rooms: roomsReq,
-          room_type_name: estimate.summary,
-          estimated_total: estimate.pricing.total,
-          source_channel: "WhatsApp",
-          property_id: propertyId,
-          notes: `[${hotelName}] ${enquiryRef} · WhatsApp quote enquiry. ${timing.checkIn}; ${timing.checkOut}${extrasNote}`,
-          attribution: attribution ?? undefined,
-        },
-      });
-
-      trackPublicGtagEvent("whatsapp_click", {
-        currency: "INR",
+      await submitWhatsAppEnquiryWithTracking({
+        upsertLead: () =>
+          upsertLeadFromBookingEngine({
+            data: {
+              guest_name: name.trim(),
+              phone: intl,
+              check_in: checkIn,
+              check_out: checkOut,
+              adults: effectiveAdults,
+              children,
+              rooms: roomsReq,
+              room_type_name: estimate.summary,
+              estimated_total: estimate.pricing.total,
+              source_channel: "WhatsApp",
+              property_id: propertyId,
+              notes: `[${hotelName}] ${enquiryRef} · WhatsApp quote enquiry. ${timing.checkIn}; ${timing.checkOut}${extrasNote}`,
+              attribution: attribution ?? undefined,
+            },
+          }),
+        consentAnalytics: attribution?.consent_analytics ?? null,
         value: estimate.pricing?.total ?? 0,
-        enquiry_ref: enquiryRef,
+        enquiryRef,
       });
       const link = waLink(receptionWa, whatsappPreviewMessage);
       setDone({ link, enquiryRef });
