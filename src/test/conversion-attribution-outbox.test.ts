@@ -168,7 +168,12 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
       from: vi.fn(() => ({
         update: vi.fn((patch: any) => {
           updates.push(patch);
-          return { eq: vi.fn(async () => ({ error: null })) };
+          const chain: any = {
+            eq: vi.fn(() => chain),
+            select: vi.fn(() => chain),
+            maybeSingle: vi.fn(async () => ({ data: { id: "ev-9" }, error: null })),
+          };
+          return chain;
         }),
       })),
     };
@@ -179,7 +184,7 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
       booking_reference: "HEXB-9",
       event_name: "purchase",
       channel: "ga4_mp",
-      status: "queued",
+      status: "processing",
       value_inr: 3500,
       currency: "INR",
       attribution: { consent_analytics: true },
@@ -191,6 +196,8 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
       attempts: 1,
       max_attempts: 5,
       next_retry_at: "2026-12-23T00:00:00Z",
+      lease_token: "lease-ev-9",
+      lease_expires_at: "2026-12-23T00:05:00Z",
       last_error: null,
       sent_at: null,
     };
@@ -201,6 +208,7 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
       ga4MeasurementId: "G-TEST",
       ga4ApiSecret: "sec",
       fetchImpl: vi.fn(async () => new Response(null, { status: 204 })) as any,
+      now: new Date("2026-12-23T00:00:00Z"),
     });
     expect(okRes.status).toBe("sent");
 
@@ -251,6 +259,8 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
               eqCalls.push([k, v]);
               return chain;
             }),
+            select: vi.fn(() => chain),
+            maybeSingle: vi.fn(async () => ({ data: { id: "ev-meta" }, error: null })),
           };
           return chain;
         }),
@@ -281,11 +291,104 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
       fetchImpl: fetchSpy as any,
       ga4MeasurementId: "G-TEST",
       ga4ApiSecret: "sec",
+      now: new Date("2026-12-23T00:00:00Z"),
     });
     expect(metaRes.status).toBe("failed");
     expect(metaRes.error).toContain("unsupported_channel: meta_capi");
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(eqCalls).toContainEqual(["id", "ev-meta"]);
+    expect(eqCalls).toContainEqual(["status", "processing"]);
     expect(eqCalls).toContainEqual(["lease_token", "lease-uuid-1"]);
+  });
+
+  it("refuses dispatch for missing, non-processing, expired, and stale lease tokens", async () => {
+    const fetchSpy = vi.fn(async () => new Response(null, { status: 204 }));
+    const updateSpy = vi.fn();
+    const noDb = { from: vi.fn(() => ({ update: updateSpy })) };
+
+    const baseRow: ConversionOutboxRow = {
+      id: "ev-lease",
+      property_id: "hotel-excella",
+      booking_id: "bk-l1",
+      booking_reference: "HEXB-L1",
+      event_name: "purchase",
+      channel: "ga4_mp",
+      status: "processing",
+      value_inr: 4000,
+      currency: "INR",
+      attribution: { consent_analytics: true },
+      payload: { client_id: "123", events: [] },
+      attempts: 1,
+      max_attempts: 5,
+      next_retry_at: "2026-12-23T00:00:00Z",
+      lease_token: "lease-active",
+      lease_expires_at: "2026-12-23T00:05:00Z",
+      last_error: null,
+      sent_at: null,
+    };
+
+    // 1. Missing lease_token
+    const missing = await dispatchConversionEventRow({
+      supabaseAdmin: noDb,
+      row: { ...baseRow, lease_token: null },
+      fetchImpl: fetchSpy as any,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+      now: new Date("2026-12-23T00:00:00Z"),
+    });
+    expect(missing).toEqual({ status: "failed", error: "missing_lease_token" });
+
+    // 2. Non-processing status
+    const wrongStatus = await dispatchConversionEventRow({
+      supabaseAdmin: noDb,
+      row: { ...baseRow, status: "queued" },
+      fetchImpl: fetchSpy as any,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+      now: new Date("2026-12-23T00:00:00Z"),
+    });
+    expect(wrongStatus.error).toContain("invalid_lease_state");
+
+    // 3. Expired lease_expires_at
+    const expired = await dispatchConversionEventRow({
+      supabaseAdmin: noDb,
+      row: { ...baseRow, lease_expires_at: "2026-12-23T00:00:00Z" },
+      fetchImpl: fetchSpy as any,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+      now: new Date("2026-12-23T00:01:00Z"),
+    });
+    expect(expired).toEqual({ status: "failed", error: "expired_lease_token" });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(updateSpy).not.toHaveBeenCalled();
+
+    // 4. Stale lease_token (DB fenced update matches 0 rows because another worker reclaimed)
+    const staleEq: Array<[string, any]> = [];
+    const staleDb = {
+      from: vi.fn(() => ({
+        update: vi.fn(() => {
+          const chain: any = {
+            eq: vi.fn((k: string, v: any) => {
+              staleEq.push([k, v]);
+              return chain;
+            }),
+            select: vi.fn(() => chain),
+            maybeSingle: vi.fn(async () => ({ data: null, error: null })),
+          };
+          return chain;
+        }),
+      })),
+    };
+    const staleRes = await dispatchConversionEventRow({
+      supabaseAdmin: staleDb,
+      row: baseRow,
+      fetchImpl: fetchSpy as any,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+      now: new Date("2026-12-23T00:01:00Z"),
+    });
+    expect(staleRes).toEqual({ status: "failed", error: "lease_lost" });
+    expect(staleEq).toContainEqual(["status", "processing"]);
+    expect(staleEq).toContainEqual(["lease_token", "lease-active"]);
   });
 });

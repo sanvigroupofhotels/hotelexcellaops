@@ -62,6 +62,7 @@ export interface ConversionOutboxRow {
 }
 
 const BACKOFF_MINUTES = [1, 5, 15, 60, 360] as const;
+export const DEFAULT_DISPATCH_TIMEOUT_MS = 15_000;
 
 export function computeNextRetryAt(attempts: number, now: Date = new Date()): string {
   const idx = Math.max(0, Math.min(BACKOFF_MINUTES.length - 1, attempts - 1));
@@ -292,20 +293,44 @@ export async function enqueueVerifiedBookingRefundConversion(input: {
   return { enqueued: true, status };
 }
 
+/**
+ * Dispatches a single claimed `processing` conversion outbox row.
+ *
+ * Delivery semantics: **at-least-once** external delivery (bounded by a 15s HTTP
+ * timeout, strictly shorter than the 120s claim lease). If an external POST
+ * succeeds and the worker crashes before DB finalization, a subsequent reclaim
+ * may re-send the event; GA4 deduplicates via `transaction_id = booking_reference`.
+ */
 export async function dispatchConversionEventRow(input: {
   supabaseAdmin: any;
   row: ConversionOutboxRow;
   fetchImpl?: typeof fetch;
   ga4MeasurementId?: string;
   ga4ApiSecret?: string;
+  timeoutMs?: number;
   now?: Date;
 }): Promise<{ status: ConversionEventStatus; error?: string }> {
   const { supabaseAdmin, row } = input;
   const now = input.now ?? new Date();
   const fetchFn = input.fetchImpl ?? fetch;
+  const timeoutMs = Math.max(1_000, Math.min(60_000, input.timeoutMs ?? DEFAULT_DISPATCH_TIMEOUT_MS));
 
-  const updateFenced = async (patch: Record<string, any>) => {
-    let q = supabaseAdmin
+  if (row.status !== "processing") {
+    return { status: "failed", error: "invalid_lease_state: row must be in processing state" };
+  }
+  const leaseToken = typeof row.lease_token === "string" ? row.lease_token.trim() : "";
+  if (!leaseToken) {
+    return { status: "failed", error: "missing_lease_token" };
+  }
+  if (row.lease_expires_at) {
+    const expMs = new Date(row.lease_expires_at).getTime();
+    if (!Number.isNaN(expMs) && expMs <= now.getTime()) {
+      return { status: "failed", error: "expired_lease_token" };
+    }
+  }
+
+  const updateFenced = async (patch: Record<string, any>): Promise<{ leaseLost: boolean }> => {
+    const q = supabaseAdmin
       .from("conversion_events")
       .update({
         ...patch,
@@ -313,74 +338,87 @@ export async function dispatchConversionEventRow(input: {
         lease_expires_at: null,
         updated_at: now.toISOString(),
       })
-      .eq("id", row.id);
-    if (row.lease_token) {
-      q = q.eq("lease_token", row.lease_token);
+      .eq("id", row.id)
+      .eq("status", "processing")
+      .eq("lease_token", leaseToken);
+    if (typeof q?.select === "function") {
+      const res = await q.select("id").maybeSingle();
+      if (res?.error) throw res.error;
+      return { leaseLost: !res?.data };
     }
-    await q;
+    const res = await q;
+    if (res?.error) throw res.error;
+    return { leaseLost: false };
   };
 
   if (!SUPPORTED_CONVERSION_CHANNELS.has(row.channel)) {
     const errMsg = `unsupported_channel: ${row.channel} dispatcher not implemented`;
-    await updateFenced({
+    const { leaseLost } = await updateFenced({
       status: "failed",
       attempts: row.max_attempts,
       last_error: errMsg,
     });
-    return { status: "failed", error: errMsg };
+    return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "failed", error: errMsg };
   }
 
   if (!hasAnalyticsConsent(row.attribution)) {
-    await updateFenced({ status: "skipped", last_error: "consent_not_granted" });
-    return { status: "skipped", error: "consent_not_granted" };
+    const { leaseLost } = await updateFenced({ status: "skipped", last_error: "consent_not_granted" });
+    return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "skipped", error: "consent_not_granted" };
   }
 
   const measurementId = input.ga4MeasurementId ?? process.env.GA4_MEASUREMENT_ID;
   const apiSecret = input.ga4ApiSecret ?? process.env.GA4_API_SECRET;
   if (!measurementId || !apiSecret) {
     const nextRetry = computeNextRetryAt(row.attempts, now);
-    await updateFenced({
+    const { leaseLost } = await updateFenced({
       status: "failed",
       last_error: "GA4 credentials not configured",
       next_retry_at: nextRetry,
     });
-    return { status: "failed", error: "GA4 credentials not configured" };
+    return leaseLost
+      ? { status: "failed", error: "lease_lost" }
+      : { status: "failed", error: "GA4 credentials not configured" };
   }
 
   const endpoint = `https://www.google-analytics.com/mp/collect?measurement_id=${encodeURIComponent(measurementId)}&api_secret=${encodeURIComponent(apiSecret)}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     const res = await fetchFn(endpoint, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(row.payload),
+      signal: controller.signal,
     });
 
     if (res.ok) {
-      await updateFenced({
+      const { leaseLost } = await updateFenced({
         status: "sent",
         sent_at: now.toISOString(),
         last_error: null,
       });
-      return { status: "sent" };
+      return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "sent" };
     }
 
     const bodyText = (await res.text().catch(() => "")).slice(0, 300);
     const isPermanentClientError = res.status >= 400 && res.status < 500 && res.status !== 429;
-    await updateFenced({
+    const { leaseLost } = await updateFenced({
       status: "failed",
       attempts: isPermanentClientError ? row.max_attempts : row.attempts,
       next_retry_at: computeNextRetryAt(row.attempts, now),
       last_error: `HTTP ${res.status}: ${bodyText}`,
     });
-    return { status: "failed", error: `HTTP ${res.status}` };
+    return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "failed", error: `HTTP ${res.status}` };
   } catch (err: any) {
     const msg = String(err?.message ?? err).slice(0, 300);
-    await updateFenced({
+    const { leaseLost } = await updateFenced({
       status: "failed",
       next_retry_at: computeNextRetryAt(row.attempts, now),
       last_error: msg,
     });
-    return { status: "failed", error: msg };
+    return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "failed", error: msg };
+  } finally {
+    clearTimeout(timer);
   }
 }

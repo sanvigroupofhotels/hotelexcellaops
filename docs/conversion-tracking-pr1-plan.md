@@ -17,6 +17,12 @@ PR 1 establishes the foundational **attribution contract**, **service-role-only 
    - `public.claim_due_conversion_events(integer)` is `SECURITY DEFINER` with `REVOKE ALL ... FROM PUBLIC, anon, authenticated` and `GRANT EXECUTE ... TO service_role`.
    - Existing RLS policies on `public.leads` and `public.bookings` are untouched.
 
+## External Delivery & Retry Semantics
+- **At-Least-Once External Delivery**: Outbound GA4 Measurement Protocol calls are **at-least-once**. If a worker successfully POSTs to GA4 and crashes before DB finalization, the lease expires (`120s` default) and another worker reclaims and retries the row; GA4 deduplicates by `transaction_id = booking_reference`.
+- **Mandatory Lease & Fenced Updates**: `claim_due_conversion_events` moves due rows to `status = 'processing'` with a unique `lease_token` and `lease_expires_at`. `dispatchConversionEventRow` refuses to dispatch any row missing `status === 'processing'`, missing `lease_token`, or with an expired `lease_expires_at`, and fences completion updates on `(id, status = 'processing', lease_token)`.
+- **Bounded Timeout**: Outbound HTTP requests time out at `15s` (`DEFAULT_DISPATCH_TIMEOUT_MS = 15_000`), strictly shorter than the `120s` lease duration.
+- **Retry Backoff**: Transient `429`/`5xx`/network errors retry with exponential backoff (`1m → 5m → 15m → 1h → 6h`, up to `max_attempts = 5`). Permanent `4xx` (non-429) errors and unsupported channels (`meta_capi`) are marked `failed` immediately.
+
 ## Rollback SQL
 ```sql
 REVOKE ALL ON FUNCTION public.claim_due_conversion_events(integer, integer) FROM service_role;
