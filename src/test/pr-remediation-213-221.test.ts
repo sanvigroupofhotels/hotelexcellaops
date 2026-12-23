@@ -115,6 +115,21 @@ describe("PR #213–#221 Remediation Batch", () => {
     expect(mixedIntent.expected_arrival_time).toBe("08:00");
     expect(mixedIntent.late_check_out).toBe(false);
     expect(mixedIntent.late_check_out_slot).toBeNull();
+
+    // Single-sentence mixed intent: "Can I check out at 4 pm and book early check-in at 8?"
+    const singleSentenceMix = sanitizeCopilotTimingDefaults(llmHallucinatedBoth as any, [
+      { role: "user", text: "Can I check out at 4 pm and book early check-in at 8?" },
+    ]);
+    expect(singleSentenceMix.early_check_in).toBe(true);
+    expect(singleSentenceMix.late_check_out).toBe(false);
+    expect(singleSentenceMix.late_check_out_slot).toBeNull();
+
+    // Single-sentence mixed intent: "Arriving early at 8 am and can I check out at 4 pm?"
+    const arrivalThenQuestion = sanitizeCopilotTimingDefaults(llmHallucinatedBoth as any, [
+      { role: "user", text: "Arriving early at 8 am and can I check out at 4 pm?" },
+    ]);
+    expect(arrivalThenQuestion.early_check_in).toBe(true);
+    expect(arrivalThenQuestion.late_check_out).toBe(false);
   });
 
   it("#217: conversion-outbox-dispatch workflow fails when worker responds with skipped: true", () => {
@@ -434,14 +449,11 @@ describe("PR #213–#221 Remediation Batch", () => {
       ),
     ).resolves.toBeUndefined();
 
-    // Fails closed if has_permission RPC returns an error (even if is_admin returns true)
+    // Fails closed if has_permission RPC returns an error
     await expect(
       assertBookingConsentWithdrawalAuthorized(
         {
-          rpc: async (name: string) =>
-            name === "has_permission"
-              ? { data: null, error: new Error("has_permission RPC failed") }
-              : { data: true, error: null },
+          rpc: async () => ({ data: null, error: new Error("has_permission RPC failed") }),
           from: () => ({
             select: () => ({
               eq: () => ({
@@ -455,13 +467,13 @@ describe("PR #213–#221 Remediation Batch", () => {
       ),
     ).rejects.toThrow("has_permission RPC failed");
 
-    // Fails closed if is_admin RPC returns an error (even if has_permission returns true)
+    // Honors explicit bookings.edit deny even when is_admin would be true
     await expect(
       assertBookingConsentWithdrawalAuthorized(
         {
           rpc: async (name: string) =>
-            name === "is_admin"
-              ? { data: null, error: new Error("is_admin RPC failed") }
+            name === "has_permission"
+              ? { data: false, error: null }
               : { data: true, error: null },
           from: () => ({
             select: () => ({
@@ -471,10 +483,10 @@ describe("PR #213–#221 Remediation Batch", () => {
             }),
           }),
         },
-        "user-1",
+        "admin-with-deny",
         "bk-1",
       ),
-    ).rejects.toThrow("is_admin RPC failed");
+    ).rejects.toThrow(/Forbidden/i);
   });
 
   it("#213: includes explicit ALTER TABLE migration replacing single-column conversion_events(booking_id) FK with ON DELETE SET NULL", () => {

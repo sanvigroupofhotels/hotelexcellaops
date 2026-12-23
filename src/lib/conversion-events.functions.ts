@@ -141,23 +141,18 @@ export async function assertBookingConsentWithdrawalAuthorized(
   if (!callerSupabase || !userId || !bookingId) {
     throw new Error("Unauthorized");
   }
-  const [
-    { data: hasEdit, error: permErr },
-    { data: isAdmin, error: adminErr },
-    { data: visibleBooking, error: visErr },
-  ] = await Promise.all([
-    callerSupabase.rpc("has_permission", {
-      _permission_key: "bookings.edit",
-      _user_id: userId,
-    }),
-    callerSupabase.rpc("is_admin"),
-    callerSupabase.from("bookings").select("id").eq("id", bookingId).maybeSingle(),
-  ]);
+  const [{ data: hasEdit, error: permErr }, { data: visibleBooking, error: visErr }] =
+    await Promise.all([
+      callerSupabase.rpc("has_permission", {
+        _permission_key: "bookings.edit",
+        _user_id: userId,
+      }),
+      callerSupabase.from("bookings").select("id").eq("id", bookingId).maybeSingle(),
+    ]);
 
   if (permErr) throw permErr;
-  if (adminErr) throw adminErr;
   if (visErr) throw visErr;
-  if ((!hasEdit && !isAdmin) || !visibleBooking?.id) {
+  if (!hasEdit || !visibleBooking?.id) {
     throw new Error("Forbidden: not authorized to modify analytics consent for this booking.");
   }
 }

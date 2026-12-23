@@ -636,7 +636,14 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
   const departureEvidenceRe =
     /(?:\b(?:late\s*check[\s-]*out|late\s*co|departing|departure|depart|check(?:ing)?[\s-]*out\s*(?:time|at|late)|checkout\s*(?:time|at|late)|leaving\s*at|vacating\s*at|until\s*\d|till\s*\d|upto\s*\d|after\s*\d|evening|night|shaam|raat|der\s*(?:se|tak)|sayanthram|raatri|ratri|alasyanga|velthunna|velle)\b|సాయంత్రం|రాత్రి|ఆలస్యంగా|వెళ్ళే|వెళ్లే|ఖాళీ|शाम|रात|देर|जाने|निकल)/i;
 
-  const clauses = userText.match(/[^.!?\n;]+[.!?\n;]?/g) ?? [userText];
+  const sentences = userText.match(/[^.!?\n;]+[.!?\n;]?/g) ?? [userText];
+  const clauses = sentences.flatMap((sentence) => {
+    const parts = sentence
+      .split(/(?:\s*,\s*|\s+\b(?:and|but|also)\b\s+|\s*&\s*)/i)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    return parts.length > 0 ? parts : [sentence];
+  });
   const isInquiryClause = (clause: string) =>
     !hasImage &&
     /(?:\b(?:can\s+i|could\s+i|may\s+i|is\s+it\s+possible|possible\s+to|how\s+much|charges?\s+for|fee\s+for)\b|\?)/i.test(
