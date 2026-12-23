@@ -553,9 +553,13 @@ describe("PR #213–#221 Remediation Batch", () => {
     );
     expect(snap88.prevId).toBe(snap87.id);
 
-    const sqlFiles = fs
-      .readdirSync(path.join(REPO_ROOT, "drizzle/migrations"))
-      .filter((f) => f.endsWith(".sql"));
+    const collectSql = (dir: string): string[] =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((ent) => {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) return collectSql(full);
+        return ent.name.endsWith(".sql") ? [ent.name] : [];
+      });
+    const sqlFiles = collectSql(path.join(REPO_ROOT, "drizzle/migrations"));
     const prefixes = sqlFiles.map((f) => f.slice(0, 4));
     expect(new Set(prefixes).size).toBe(prefixes.length);
   });
