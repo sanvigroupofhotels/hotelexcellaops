@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
   FABHOTELS_MANUAL_CHECKIN_FROM,
+  FABHOTELS_MANUAL_CHECKIN_FROM_EMAIL,
   sanitizeHeaderValue,
 } from "@/lib/fabhotels-manual-checkin";
 import {
@@ -58,8 +59,11 @@ export const sendFabHotelsPriceAdjustmentEmail = createServerFn({ method: "POST"
     await assertBookingsEditPermission(context.supabase, context.userId);
     const actor = await resolveCallerActor(context.supabase, context.userId);
 
-    const gatewayKey = process.env.LOVABLE_API_KEY?.trim();
-    const gmailKey = process.env.GMAIL_CONNECTION_API_KEY?.trim();
+    const gatewayKey = process.env.LOVABLE_API_KEY?.trim() ?? "";
+    const gmailKey = process.env.GOOGLE_MAIL_API_KEY?.trim() ?? "";
+    if (!gatewayKey || !gmailKey) {
+      throw new Error("Gmail credentials (LOVABLE_API_KEY / GOOGLE_MAIL_API_KEY) are not configured.");
+    }
 
     const safeTo = sanitizeHeaderValue(data.to);
     const safeCc = data.cc.map((c) => sanitizeHeaderValue(c)).join(", ");
@@ -67,6 +71,7 @@ export const sendFabHotelsPriceAdjustmentEmail = createServerFn({ method: "POST"
 
     const rawMime = [
       `From: ${FABHOTELS_MANUAL_CHECKIN_FROM}`,
+      `Reply-To: ${FABHOTELS_MANUAL_CHECKIN_FROM_EMAIL}`,
       `To: ${safeTo}`,
       ...(safeCc ? [`Cc: ${safeCc}`] : []),
       `Subject: ${safeSubject}`,
@@ -76,13 +81,8 @@ export const sendFabHotelsPriceAdjustmentEmail = createServerFn({ method: "POST"
       data.body,
     ].join("\r\n");
 
-    let sendResult: { id: string; threadId?: string | null; simulated?: boolean };
-    if (!gatewayKey || !gmailKey) {
-      sendResult = { id: `sim_${Date.now()}`, simulated: true };
-    } else {
-      const encoded = encodeBase64UrlUtf8(rawMime);
-      sendResult = await sendViaGmailGateway(encoded, gatewayKey, gmailKey);
-    }
+    const encoded = encodeBase64UrlUtf8(rawMime);
+    const sendResult = await sendViaGmailGateway(encoded, gatewayKey, gmailKey);
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     await supabaseAdmin.from("booking_activities" as any).insert({
@@ -91,19 +91,24 @@ export const sendFabHotelsPriceAdjustmentEmail = createServerFn({ method: "POST"
       actor_name: actor.name,
       actor_role: actor.role,
       action: "fabhotels_price_adjustment_email",
-      notes: `Price adjustment email ${sendResult.simulated ? "simulated" : "sent"} to ${safeTo} · ${safeSubject}`,
+      notes: `Price adjustment email sent from ${FABHOTELS_MANUAL_CHECKIN_FROM_EMAIL} to ${safeTo} · ${safeSubject}`,
       metadata: {
+        status: "sent",
+        from: FABHOTELS_MANUAL_CHECKIN_FROM,
         to: safeTo,
         cc: data.cc,
         subject: safeSubject,
         shortfall_total: data.shortfall_total ?? null,
         message_id: sendResult.id,
-        simulated: Boolean(sendResult.simulated),
+        provider_message_id: sendResult.id,
+        provider_thread_id: sendResult.threadId ?? null,
+        provider: "gmail",
+        simulated: false,
         idempotency_key: data.idempotency_key ?? null,
       },
     } as any);
 
-    return { ok: true, ...sendResult };
+    return { ok: true, ...sendResult, simulated: false };
   });
 
 export const resolveFabHotelsPriceAdjustment = createServerFn({ method: "POST" })

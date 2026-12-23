@@ -161,7 +161,7 @@ export function FabHotelsPriceAdjustmentDialog({
             <Mail className="h-4 w-4 text-gold" /> Request FabHotels Price Adjustment
           </DialogTitle>
           <DialogDescription>
-            To: <b>{draft.to}</b> · CC: {draft.cc.join(", ")}
+            From: <b>{draft.from}</b> · To: <b>{draft.to}</b> · CC: {draft.cc.join(", ")}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">

@@ -44,7 +44,7 @@ import {
   segmentCoversDate, segmentOverlapsRange, segmentsOverlap, stayRoomTypesMatch, slotEndExclusive,
 } from "@/lib/stay-segments";
 import { countOccupiedRoomsOnDate, sumCommittedRoomsOnDate, computeDailyOccupancyInfoMap } from "@/lib/room-counts";
-import { placeHouseViewChips, resolveHouseViewChipRoomLabel } from "@/lib/house-view-placement";
+import { earlyCheckInFraction, placeHouseViewChips, resolveHouseViewChipRoomLabel } from "@/lib/house-view-placement";
 import { houseViewGroupLayout } from "@/lib/house-view-group-layout";
 import { BOOKING_CANCELLATION_DENIED } from "@/lib/booking-cancellation-access";
 import { useProperty } from "@/context/property-context";
@@ -557,6 +557,20 @@ function HouseView() {
     for (const it of allItems as any[]) {
       if (!it.late_check_out || !it.late_check_out_slot) continue;
       const f = rank[String(it.late_check_out_slot)] ?? 0;
+      if (f <= 0) continue;
+      const prev = m.get(it.booking_id) ?? 0;
+      if (f > prev) m.set(it.booking_id, f);
+    }
+    return m;
+  }, [allItems]);
+
+  // Early Check-In visual: extend the chip slightly into the previous day cell
+  // (0.25..0.75) as a visual reminder of tomorrow's early arrival, when the
+  // previous night in the same room is free and not off-screen.
+  const earlyFractionByBooking = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const it of allItems as any[]) {
+      const f = earlyCheckInFraction(it.early_check_in_slot, it.early_check_in);
       if (f <= 0) continue;
       const prev = m.get(it.booking_id) ?? 0;
       if (f > prev) m.set(it.booking_id, f);
@@ -1423,6 +1437,22 @@ function HouseView() {
                                       const incomingLateDays = (!continuesLeft && !isGrouped)
                                         ? (outgoingLateByRoomDay.get(`${r.id}|${b.check_in}`) ?? 0)
                                         : 0;
+                                      const rawEarlyFraction = earlyFractionByBooking.get(b.id) ?? 0;
+                                      const hasPrevNightOccupant = (byRoom.get(r.id) ?? []).some(
+                                        (other: any) =>
+                                          other !== b &&
+                                          other.check_in < b.check_in &&
+                                          slotEndExclusive(other) >= b.check_in,
+                                      );
+                                      const earlyFractionDays =
+                                        rawEarlyFraction > 0 &&
+                                        !continuesLeft &&
+                                        b.check_in > rangeStart &&
+                                        !isGrouped &&
+                                        incomingLateDays === 0 &&
+                                        !hasPrevNightOccupant
+                                          ? rawEarlyFraction
+                                          : 0;
                                       const mutationCheckIn = b.status === "Checked-In" ? (b._bookingCheckIn ?? b.check_in) : b.check_in;
                                       const mutationCheckOut = b.status === "Checked-In" ? (b._bookingCheckOut ?? b.check_out) : b.check_out;
                                       return (
@@ -1448,6 +1478,8 @@ function HouseView() {
                                           groupSlots={isGrouped ? slotCount : 1}
                                           stackedGroup={stackedGroup}
                                           lateFractionDays={lateFractionDays}
+                                          earlyFractionDays={earlyFractionDays}
+                                          hasEarlyCheckIn={rawEarlyFraction > 0}
                                           incomingLateDays={incomingLateDays}
                                           isHistorical={!!b._historical}
                                           onSelect={handleChipSelect}
@@ -2474,6 +2506,9 @@ interface BookingChipProps {
   stackedGroup?: boolean;
   /** UAT-036: fractional next-day extension for Late Check-out visualization (0..0.75). */
   lateFractionDays?: number;
+  /** Fractional previous-day extension for Early Check-In reminder visualization (0..0.75). */
+  earlyFractionDays?: number;
+  hasEarlyCheckIn?: boolean;
   /** UAT-036 follow-up: fractional inset from left when a previous booking in
    *  the same room has a Late Check-out that extends into this chip's start
    *  cell. Prevents visual overlap by pushing the start edge to the right. */
@@ -2489,7 +2524,7 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
   const {
     b, roomId, span, cellW, hasBreakfast, hasPet, sourceBadge = null, balanceDue, moveEligible, moveReason,
     isMobile, highlight, continuesLeft, continuesRight, origCheckIn, origCheckOut,
-    groupSlot = 0, groupSlots = 1, stackedGroup = false, lateFractionDays = 0, incomingLateDays = 0,
+    groupSlot = 0, groupSlots = 1, stackedGroup = false, lateFractionDays = 0, earlyFractionDays = 0, hasEarlyCheckIn = false, incomingLateDays = 0,
     isHistorical = false,
     onSelect, onLongPress, onDragStartAvail, onDragEnd,
   } = props;
@@ -2567,16 +2602,24 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
           } as React.CSSProperties;
         }
         return {
-          left: `calc(${continuesLeft ? 0 : 2}px + ${incomingLateDays || 0} * ${cellW}px)`,
-          width: `calc(${(span + (lateFractionDays || 0) - (incomingLateDays || 0))} * ${cellW}px - ${continuesLeft ? 0 : 2}px - ${continuesRight ? 0 : 2}px)`,
+          left: `calc(${continuesLeft ? 0 : 2}px + ${(incomingLateDays || 0) - (earlyFractionDays || 0)} * ${cellW}px)`,
+          width: `calc(${(span + (lateFractionDays || 0) + (earlyFractionDays || 0) - (incomingLateDays || 0))} * ${cellW}px - ${continuesLeft ? 0 : 2}px - ${continuesRight ? 0 : 2}px)`,
           zIndex: highlight ? 25 : 20,
           touchAction: dragEnabled && isMobile ? "manipulation" : undefined,
         } as React.CSSProperties;
       })()}
 
-      title={(b._virtual ? "Unassigned · " : "") + `${b.guest_name}${occupantName ? ` · Occupant: ${occupantName}` : ""}${guestPill ? ` · ${guestPill}` : ""} · ${b._itemStatus || b.status}${b._turnoverDeparture ? " · Departing (same-day turnover)" : ""}${b._turnoverArrival ? " · Arriving after today's checkout" : ""}${balanceDue > 0 ? ` · Due ₹${balanceDue.toLocaleString("en-IN")}` : ""}${dragEnabled ? (isMobile ? " · Long-press to move" : " · Drag to move room/dates") : ` · ${moveReason}`}`}
+      title={(b._virtual ? "Unassigned · " : "") + `${b.guest_name}${occupantName ? ` · Occupant: ${occupantName}` : ""}${guestPill ? ` · ${guestPill}` : ""} · ${b._itemStatus || b.status}${hasEarlyCheckIn ? " · Early Check-In" : ""}${b._turnoverDeparture ? " · Departing (same-day turnover)" : ""}${b._turnoverArrival ? " · Arriving after today's checkout" : ""}${balanceDue > 0 ? ` · Due ₹${balanceDue.toLocaleString("en-IN")}` : ""}${dragEnabled ? (isMobile ? " · Long-press to move" : " · Drag to move room/dates") : ` · ${moveReason}`}`}
     >
       {continuesLeft && <span aria-hidden className="shrink-0 opacity-70 -ml-0.5">‹</span>}
+      {hasEarlyCheckIn && (
+        <span
+          className="shrink-0 rounded px-1 py-0 text-[9px] font-bold leading-tight bg-amber-400 text-slate-950 border border-amber-700/40"
+          title="Early Check-In scheduled"
+        >
+          ECI
+        </span>
+      )}
       {hasBreakfast && <UtensilsCrossed className="h-3 w-3 shrink-0 opacity-90" />}
       {hasPet && <span className="shrink-0" aria-label="Pet">🐾</span>}
       {sourceBadge && (
