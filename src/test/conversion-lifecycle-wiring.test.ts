@@ -12,6 +12,7 @@ import {
   GA_DISABLE_KEY,
   GA4_MEASUREMENT_ID,
   applyPublicAnalyticsConsent,
+  submitWhatsAppEnquiryWithTracking,
   syncPublicAnalyticsOnMount,
 } from "@/lib/public-analytics-consent";
 import {
@@ -942,11 +943,60 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
       expect(rootSrc).toContain("consent_analytics !== true");
     });
 
-    it("never fires browser gtag purchase events from booknow.tsx and emits generate_lead on enquiry", () => {
+    it("never fires browser gtag purchase events from booknow.tsx and uses submitWhatsAppEnquiryWithTracking", () => {
       const booknowSrc = fs.readFileSync(path.resolve("src/routes/booknow.tsx"), "utf8");
       expect(booknowSrc).not.toMatch(/trackPublicGtagEvent\(["']purchase["']/);
       expect(booknowSrc).toContain('trackPublicGtagEvent("begin_checkout"');
-      expect(booknowSrc).toContain('trackPublicGtagEvent("generate_lead"');
+      expect(booknowSrc).toContain("submitWhatsAppEnquiryWithTracking");
+    });
+
+    it("emits no lead events when upsertLead fails", async () => {
+      const gtagCalls: unknown[][] = [];
+      const win = { gtag: (...args: unknown[]) => gtagCalls.push(args) };
+      await expect(
+        submitWhatsAppEnquiryWithTracking({
+          upsertLead: async () => {
+            throw new Error("DB error");
+          },
+          consentAnalytics: true,
+          value: 3500,
+          enquiryRef: "HEXB-ENQ-FAIL",
+          env: { win },
+        }),
+      ).rejects.toThrow("DB error");
+      expect(gtagCalls).toHaveLength(0);
+    });
+
+    it("emits neither whatsapp_click nor generate_lead when consent is declined or missing", async () => {
+      const gtagCalls: unknown[][] = [];
+      const win = { gtag: (...args: unknown[]) => gtagCalls.push(args) };
+      for (const consent of [false, null, undefined]) {
+        await submitWhatsAppEnquiryWithTracking({
+          upsertLead: async () => ({ lead_id: "l-1" }),
+          consentAnalytics: consent,
+          value: 3500,
+          enquiryRef: "HEXB-ENQ-NOCONSENT",
+          env: { win },
+        });
+      }
+      expect(gtagCalls).toHaveLength(0);
+    });
+
+    it("emits both whatsapp_click and generate_lead (never purchase) when consented and upsert succeeds", async () => {
+      const gtagCalls: unknown[][] = [];
+      const win = { gtag: (...args: unknown[]) => gtagCalls.push(args) };
+      const res = await submitWhatsAppEnquiryWithTracking({
+        upsertLead: async () => ({ lead_id: "l-ok" }),
+        consentAnalytics: true,
+        value: 3500,
+        enquiryRef: "HEXB-ENQ-OK",
+        env: { win },
+      });
+      expect(res).toEqual({ lead_id: "l-ok" });
+      expect(gtagCalls).toEqual([
+        ["event", "whatsapp_click", { currency: "INR", value: 3500, enquiry_ref: "HEXB-ENQ-OK" }],
+        ["event", "generate_lead", { currency: "INR", value: 3500, enquiry_ref: "HEXB-ENQ-OK" }],
+      ]);
     });
   });
 });
