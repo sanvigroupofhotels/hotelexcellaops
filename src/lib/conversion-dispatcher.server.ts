@@ -322,11 +322,13 @@ export async function dispatchConversionEventRow(input: {
   if (!leaseToken) {
     return { status: "failed", error: "missing_lease_token" };
   }
-  if (row.lease_expires_at) {
-    const expMs = new Date(row.lease_expires_at).getTime();
-    if (!Number.isNaN(expMs) && expMs <= now.getTime()) {
-      return { status: "failed", error: "expired_lease_token" };
-    }
+  const rawExpiry = typeof row.lease_expires_at === "string" ? row.lease_expires_at.trim() : "";
+  const expMs = rawExpiry ? new Date(rawExpiry).getTime() : Number.NaN;
+  if (!Number.isFinite(expMs)) {
+    return { status: "failed", error: "invalid_lease_expiry" };
+  }
+  if (expMs <= now.getTime()) {
+    return { status: "failed", error: "expired_lease_token" };
   }
 
   const updateFenced = async (patch: Record<string, any>): Promise<{ leaseLost: boolean }> => {

@@ -349,7 +349,38 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     });
     expect(wrongStatus.error).toContain("invalid_lease_state");
 
-    // 3. Expired lease_expires_at
+    // 3. Missing, empty, or malformed lease_expires_at
+    const missingExpiry = await dispatchConversionEventRow({
+      supabaseAdmin: noDb,
+      row: { ...baseRow, lease_expires_at: null },
+      fetchImpl: fetchSpy as any,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+      now: new Date("2026-12-23T00:01:00Z"),
+    });
+    expect(missingExpiry).toEqual({ status: "failed", error: "invalid_lease_expiry" });
+
+    const emptyExpiry = await dispatchConversionEventRow({
+      supabaseAdmin: noDb,
+      row: { ...baseRow, lease_expires_at: "   " },
+      fetchImpl: fetchSpy as any,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+      now: new Date("2026-12-23T00:01:00Z"),
+    });
+    expect(emptyExpiry).toEqual({ status: "failed", error: "invalid_lease_expiry" });
+
+    const malformedExpiry = await dispatchConversionEventRow({
+      supabaseAdmin: noDb,
+      row: { ...baseRow, lease_expires_at: "not-a-valid-date" },
+      fetchImpl: fetchSpy as any,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+      now: new Date("2026-12-23T00:01:00Z"),
+    });
+    expect(malformedExpiry).toEqual({ status: "failed", error: "invalid_lease_expiry" });
+
+    // 4. Expired lease_expires_at
     const expired = await dispatchConversionEventRow({
       supabaseAdmin: noDb,
       row: { ...baseRow, lease_expires_at: "2026-12-23T00:00:00Z" },
