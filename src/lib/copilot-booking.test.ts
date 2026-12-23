@@ -89,4 +89,39 @@ describe("Copilot duplicate safeguard", () => {
     });
     expect(preview.items[0]?.breakfast_included).toBe(true);
   });
+
+  it("uses standard timings with early_check_in false for overnight today-to-tomorrow bookings", async () => {
+    dupMock.mockResolvedValue([]);
+    const parsed = parseBookingText(
+      "Name: Ravi\nPhone: 9876543210\nCheck-in: 2026-12-23\nCheck-out: 2026-12-24\nRoom Type: Oak Room\nTariff: 2500",
+      { today: "2026-12-23" },
+    );
+    expect(parsed.early_check_in).toBe(false);
+    expect(parsed.expected_arrival_time).toBeNull();
+
+    const preview = await buildCopilotPreview(parsed);
+    expect(preview.draft.expected_arrival_time).toBe("");
+    expect(preview.draft.expected_departure_time).toBe("");
+    expect(preview.items[0]?.early_check_in).toBe(false);
+    expect(preview.items[0]?.early_check_in_slot).toBeNull();
+  });
+
+  it("keeps early_check_in false when arrival time is standard 13:00 and enables it for 09:30", async () => {
+    dupMock.mockResolvedValue([]);
+    const standardPreview = await buildCopilotPreview({
+      ...draft,
+      expected_arrival_time: "13:00",
+      early_check_in: true,
+    });
+    expect(standardPreview.items[0]?.early_check_in).toBe(false);
+    expect(standardPreview.items[0]?.early_check_in_slot).toBeNull();
+
+    const earlyPreview = await buildCopilotPreview({
+      ...draft,
+      expected_arrival_time: "09:30",
+      early_check_in: null,
+    });
+    expect(earlyPreview.items[0]?.early_check_in).toBe(true);
+    expect(earlyPreview.items[0]?.early_check_in_slot).toBe("8-10");
+  });
 });

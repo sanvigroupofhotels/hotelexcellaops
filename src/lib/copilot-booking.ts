@@ -397,9 +397,9 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
         pet_size: d.pet_size ?? "none",
         extra_adults: d.extra_adults ?? 0,
         extra_bed: d.extra_bed ?? 0,
-        early_check_in: d.early_check_in ?? false,
+        early_check_in: d.early_check_in ?? null,
         early_check_in_slot: d.early_check_in_slot ?? null,
-        late_check_out: d.late_check_out ?? false,
+        late_check_out: d.late_check_out ?? null,
         late_check_out_slot: d.late_check_out_slot ?? null,
       }];
 
@@ -471,7 +471,10 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
     const legExtraBed = Math.max(0, Math.floor(Number(leg.extra_bed ?? (leg === legs[0] ? d.extra_bed : 0)) || 0));
     const isDayUseLeg = isDayUse(leg.check_in, leg.check_out);
     const earlyWinFromTime = !isDayUseLeg && d.expected_arrival_time ? resolveEarlyCheckInWindow(d.expected_arrival_time) : null;
-    const legEarlyCi = Boolean(leg.early_check_in ?? (leg === legs[0] ? (d.early_check_in || Boolean(earlyWinFromTime)) : false));
+    const explicitStandardArrival = !isDayUseLeg && Boolean(d.expected_arrival_time) && !earlyWinFromTime;
+    const legEarlyCi = explicitStandardArrival
+      ? false
+      : Boolean(leg.early_check_in ?? (leg === legs[0] ? (d.early_check_in || Boolean(earlyWinFromTime)) : false));
     const rawEarlySlot = (leg.early_check_in_slot ?? (leg === legs[0] ? d.early_check_in_slot : null) ?? "").trim();
     const legEarlySlot: LineItem["early_check_in_slot"] =
       rawEarlySlot === "before-6" || rawEarlySlot === "6-8" || rawEarlySlot === "8-10" || rawEarlySlot === "10-13"

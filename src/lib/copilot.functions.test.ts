@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildCopilotSystemPrompt, normalizeCopilotRoomType } from "@/lib/copilot.functions";
+import { buildCopilotSystemPrompt, normalizeCopilotRoomType, sanitizeCopilotTimingDefaults } from "@/lib/copilot.functions";
 
 describe("Copilot dynamic property context & room normalization", () => {
   it("normalizes Excella vs Sunrise Inn categories dynamically", () => {
@@ -74,5 +74,73 @@ describe("Copilot dynamic property context & room normalization", () => {
     expect(prompt).toContain("CP plan");
     expect(prompt).toContain("Add breakfast to room 201");
     expect(prompt).toContain("breakfast vaddu");
+  });
+
+  it("defaults overnight 'today to tomorrow' bookings to standard timings without early check-in", () => {
+    const prompt = buildCopilotSystemPrompt({
+      today: "2026-12-23",
+      draft: null,
+      active: null,
+      property_id: "hotel-excella",
+      property_name: "Hotel Excella",
+      booking_prefix: "HEXB-",
+      room_categories: ["Mapple Room", "Oak Room"],
+    });
+    expect(prompt).toContain("1:00 PM (13:00) check-in and 11:00 AM (11:00) check-out");
+    expect(prompt).toContain("today to tomorrow");
+
+    const sanitized = sanitizeCopilotTimingDefaults(
+      {
+        guest_name: "Ravi",
+        phone: "9876543210",
+        check_in: "2026-12-23",
+        check_out: "2026-12-24",
+        expected_arrival_time: "12:00",
+        expected_departure_time: "12:00",
+        early_check_in: true,
+        early_check_in_slot: "10am_12pm",
+        late_check_out: true,
+        late_check_out_slot: "11am_2pm",
+      },
+      [{ role: "user", text: "Book Oak room for Ravi 9876543210 today to tomorrow tariff 2500" }],
+    );
+    expect(sanitized.early_check_in).toBe(false);
+    expect(sanitized.early_check_in_slot).toBeNull();
+    expect(sanitized.expected_arrival_time).toBeNull();
+    expect(sanitized.late_check_out).toBe(false);
+    expect(sanitized.late_check_out_slot).toBeNull();
+    expect(sanitized.expected_departure_time).toBeNull();
+  });
+
+  it("preserves explicit early check-in or pre-13:00 arrival time and clears early flag for >= 13:00 arrivals", () => {
+    const explicitEarly = sanitizeCopilotTimingDefaults(
+      {
+        guest_name: "Ravi",
+        phone: "9876543210",
+        check_in: "2026-12-23",
+        check_out: "2026-12-24",
+        expected_arrival_time: "09:30",
+        early_check_in: true,
+        early_check_in_slot: "8am_10am",
+      },
+      [{ role: "user", text: "Book Oak room for Ravi 9876543210 today to tomorrow arriving 9:30 am" }],
+    );
+    expect(explicitEarly.early_check_in).toBe(true);
+    expect(explicitEarly.expected_arrival_time).toBe("09:30");
+
+    const standardArrival = sanitizeCopilotTimingDefaults(
+      {
+        guest_name: "Ravi",
+        phone: "9876543210",
+        check_in: "2026-12-23",
+        check_out: "2026-12-24",
+        expected_arrival_time: "13:00",
+        early_check_in: true,
+        early_check_in_slot: "10am_12pm",
+      },
+      [{ role: "user", text: "Book Oak room for Ravi 9876543210 today to tomorrow arriving 1 pm" }],
+    );
+    expect(standardArrival.early_check_in).toBe(false);
+    expect(standardArrival.early_check_in_slot).toBeNull();
   });
 });
