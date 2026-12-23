@@ -27,7 +27,7 @@ describe("WhatsApp Booking Luxury UI & Backend Invariants", () => {
 
     // Room planning, extra adults, exact timing inputs, in-app tour modal & hybrid checkout
     expect(src).toContain("planWhatsAppRooms");
-    expect(src).toContain("allowOverbook: true");
+    expect(src).not.toContain("allowOverbook: true");
     expect(src).toContain("bookingTimingLabels");
     expect(staySrc).toContain('id="exact-arrival-time"');
     expect(staySrc).toContain('id="exact-departure-time"');

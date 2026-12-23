@@ -73,16 +73,18 @@ export function BookingStepRooms({
         </div>
       )}
 
-      {!loading && !availabilityError && !types.length && (
-        <p className="text-sm text-[#1C1B18]/65 rounded-xl border border-[#eae6df] bg-[#FBF9F6] p-4">
-          No rooms available for these dates. Please choose other dates or chat with Reception below.
+      {!loading && !availabilityError && (!types.length || types.every((t) => (Number(t.available) || 0) <= 0)) && (
+        <p className="text-sm text-rose-700 rounded-xl border border-rose-200 bg-rose-50 p-4" role="alert">
+          No rooms available for these dates. Please choose other dates or contact Reception.
         </p>
       )}
 
       {!loading &&
         !availabilityError &&
         types.map((t) => {
-          const count = counts[t.room_type_key] ?? 0;
+          const available = Math.max(0, Number(t.available) || 0);
+          const isSoldOut = available <= 0;
+          const count = isSoldOut ? 0 : Math.min(counts[t.room_type_key] ?? 0, available);
           const perRoom = guestsPerRoom[t.room_type_key] ?? 2;
           const meta = resolveCategoryPresentation(t.type, isDefaultProperty);
           const thumb = meta.photos[0];
@@ -91,7 +93,11 @@ export function BookingStepRooms({
             <div
               key={t.room_type_key}
               className={`rounded-xl border p-3.5 sm:p-4 space-y-3 transition-colors ${
-                count > 0 ? "border-[#CFA459] bg-[#fcf8f0]" : "border-[#eae6df] bg-white hover:border-[#d8d1c5]"
+                isSoldOut
+                  ? "border-[#eae6df] bg-[#FBF9F6] opacity-70"
+                  : count > 0
+                    ? "border-[#CFA459] bg-[#fcf8f0]"
+                    : "border-[#eae6df] bg-white hover:border-[#d8d1c5]"
               }`}
             >
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -112,7 +118,14 @@ export function BookingStepRooms({
                   )}
 
                   <div className="min-w-0 space-y-1">
-                    <p className="font-serif text-xl font-medium leading-tight text-[#1C1B18]">{t.type}</p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-serif text-xl font-medium leading-tight text-[#1C1B18]">{t.type}</p>
+                      {isSoldOut && (
+                        <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-rose-700">
+                          Sold Out
+                        </span>
+                      )}
+                    </div>
                     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-[#1C1B18]/70">
                       {meta.areaSqFt && (
                         <span className="inline-flex items-center gap-1">
@@ -163,8 +176,8 @@ export function BookingStepRooms({
                   <StepperCounter
                     label={t.type}
                     value={count}
-                    max={20}
-                    onChange={(value) => onChangeCount(t.room_type_key, value)}
+                    max={available}
+                    onChange={(value) => onChangeCount(t.room_type_key, Math.min(value, available))}
                   />
                 </div>
               </div>
