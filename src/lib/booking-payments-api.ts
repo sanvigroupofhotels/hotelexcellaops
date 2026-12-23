@@ -267,6 +267,22 @@ export async function createBookingPayment(input: BookingPaymentInput) {
         is_refund: !!created.is_refund,
         property_id: propertyId,
       });
+      if (Number(created.amount) > 0) {
+        const { enqueuePmsBookingConversion } = await import("@/lib/conversion-events.functions");
+        await enqueuePmsBookingConversion({
+          data: created.is_refund
+            ? {
+                booking_id: created.booking_id,
+                kind: "refund",
+                refunded_amount_inr: Number(created.amount),
+                refund_reference: String(created.id),
+              }
+            : {
+                booking_id: created.booking_id,
+                kind: "purchase",
+              },
+        }).catch(() => {});
+      }
 
       const isFlagged = Boolean(created.ocr_amount_unverified || created.ocr_payee_unverified);
       if (isFlagged && !isSuperAdminPaymentEmail(user.email, primaryUserRole)) {

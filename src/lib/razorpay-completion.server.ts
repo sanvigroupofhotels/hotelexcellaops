@@ -94,7 +94,7 @@ export async function completeRazorpayCapture(
 
   const { data: booking } = await supabaseAdmin
     .from("bookings")
-    .select("id, user_id, customer_id, amount, advance_paid")
+    .select("id, user_id, customer_id, amount, advance_paid, booking_reference, status, lead_source, source_channel, ota_provider, property_id, phone, created_at, attribution")
     .eq("id", bookingId)
     .maybeSingle();
   if (!booking) throw new Error("Booking not found");
@@ -224,5 +224,45 @@ export async function completeRazorpayCapture(
   }
 
   await markOrderPaid();
+
+  // Best-effort durable conversion enqueue (never fails or rolls back Razorpay capture).
+  if (primaryAmount > 0) {
+    try {
+      const {
+        enqueueBookingPurchaseConversion,
+        logConversionOutboxEvent,
+        resolveBookingAttributionWithLead,
+      } = await import("@/lib/conversion-dispatcher.server");
+      const { attribution } = await resolveBookingAttributionWithLead({
+        supabaseAdmin,
+        booking: booking as any,
+      });
+      await enqueueBookingPurchaseConversion({
+        supabaseAdmin,
+        booking: {
+          ...(booking as any),
+          // Ensure revenue-committed status is reflected even before DB trigger refresh
+          advance_paid: Math.max(Number((booking as any).advance_paid ?? 0), primaryAmount),
+          status: (booking as any).status === "Draft" ? "Advance Paid" : (booking as any).status,
+        },
+        attribution,
+      });
+    } catch (convErr: any) {
+      try {
+        const { logConversionOutboxEvent } = await import("@/lib/conversion-dispatcher.server");
+        logConversionOutboxEvent("error", {
+          action: "razorpay_capture_enqueue_failed",
+          booking_id: bookingId,
+          booking_reference: (booking as any).booking_reference ?? null,
+          event_name: "purchase",
+          channel: "ga4_mp",
+          error: convErr?.message ?? String(convErr),
+        });
+      } catch {
+        console.error("Razorpay conversion enqueue failed (non-blocking):", convErr);
+      }
+    }
+  }
+
   return { ok: true, alreadyRecorded: false, primaryAmount, feeAmount };
 }

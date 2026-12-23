@@ -18,6 +18,13 @@ import { planWhatsAppRooms, roomSelectionsSchema } from "@/lib/whatsapp-booking-
 import { resolveBranding, resolvePropertyBranding } from "@/lib/branding";
 import { mergePropertyBranding, type PropertyBrandingRecord } from "@/lib/invoice-data";
 import {
+  inheritBookingAttribution,
+  mergeAttribution,
+  resolveAttributionWindowDays,
+  type AttributionPayload,
+} from "@/lib/attribution";
+import { publicAttributionSchema } from "@/lib/leads.functions";
+import {
   DEFAULT_PROPERTY_ID,
   DEFAULT_RECEPTION_PHONE,
   getPropertyDisplayName,
@@ -249,6 +256,7 @@ export const createDraftBooking = createServerFn({ method: "POST" })
       early_check_in_slot: z.enum(["10-13", "8-10", "6-8", "before-6"]).nullable().optional(),
       late_check_out_slot: z.enum(["upto-2pm", "2-4pm", "after-4pm"]).nullable().optional(),
       property_id: z.string().optional().default(DEFAULT_PROPERTY_ID),
+      attribution: publicAttributionSchema,
     }).parse(input),
   )
   .handler(async ({ data }) => {
@@ -290,7 +298,7 @@ export const createDraftBooking = createServerFn({ method: "POST" })
     // ---------------------------------------------------------------------
     const { data: existingDraft } = await supabaseAdmin
       .from("bookings")
-      .select("id, booking_reference, draft_expires_at, status")
+      .select("id, booking_reference, draft_expires_at, status, attribution")
       .eq("status", "Draft")
       .eq("source_channel", SOURCE)
       .eq("property_id", propertyId)
@@ -407,6 +415,21 @@ export const createDraftBooking = createServerFn({ method: "POST" })
     const draftExpires = new Date(Date.now() + DRAFT_TTL_MIN * 60_000).toISOString();
 
     // Revive existing draft — refresh pricing, dates, guest info, expiry.
+    const { data: matchingLead } = await supabaseAdmin
+      .from("leads")
+      .select("attribution")
+      .eq("phone", phone)
+      .maybeSingle();
+    const resolvedDraftAttribution = inheritBookingAttribution(
+      mergeAttribution(
+        ((existingDraft as any)?.attribution as AttributionPayload | null) ?? null,
+        (data.attribution as AttributionPayload | null) ?? null,
+        resolveAttributionWindowDays(),
+      ),
+      ((matchingLead as any)?.attribution as AttributionPayload | null) ?? null,
+      resolveAttributionWindowDays(),
+    );
+
     if (existingDraft) {
       const reuseId = (existingDraft as any).id;
       const { data: upd, error: uErr } = await supabaseAdmin
@@ -428,6 +451,12 @@ export const createDraftBooking = createServerFn({ method: "POST" })
           special_requests: data.special_requests || null,
           draft_expires_at: draftExpires,
           notes: `Resumed from Booking Engine`,
+          ...(resolvedDraftAttribution
+            ? {
+                attribution: resolvedDraftAttribution,
+                attribution_captured_at: resolvedDraftAttribution.captured_at ?? new Date().toISOString(),
+              }
+            : {}),
         } as any)
         .eq("id", reuseId)
         .select("id, booking_reference")
@@ -474,6 +503,12 @@ export const createDraftBooking = createServerFn({ method: "POST" })
       draft_expires_at: draftExpires,
       pay_at_hotel: false,
       notes: `Created from Booking Engine`,
+      ...(resolvedDraftAttribution
+        ? {
+            attribution: resolvedDraftAttribution,
+            attribution_captured_at: resolvedDraftAttribution.captured_at ?? new Date().toISOString(),
+          }
+        : {}),
     } as any).select("id, booking_reference").single();
     if (bErr) throw bErr;
     await holdRooms((ins as any).id, roomSubtotal, nights);
@@ -501,6 +536,7 @@ export const createBookingEngineOrder = createServerFn({ method: "POST" })
       booking_id: z.string().uuid(),
       intent: z.enum(["full", "part"]).default("full"),
       amount: z.number().positive().max(10_000_000),
+      attribution: publicAttributionSchema,
     }).parse(input),
   )
   .handler(async ({ data }) => {
@@ -511,7 +547,7 @@ export const createBookingEngineOrder = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id,booking_reference,guest_name,phone,amount,advance_paid,status,draft_expires_at,source_channel")
+      .select("id,booking_reference,guest_name,phone,amount,advance_paid,status,draft_expires_at,source_channel,attribution")
       .eq("id", data.booking_id).maybeSingle();
     if (!b) throw new Error("Booking not found");
     if ((b as any).source_channel !== SOURCE) throw new Error("Invalid booking source");
@@ -551,7 +587,26 @@ export const createBookingEngineOrder = createServerFn({ method: "POST" })
     }
     const order = await res.json() as { id: string; amount: number; currency: string };
 
-    await supabaseAdmin.from("bookings").update({ gateway_order_id: order.id } as any).eq("id", (b as any).id);
+    const mergedOrderAttr = data.attribution
+      ? mergeAttribution(
+          ((b as any).attribution as AttributionPayload | null) ?? null,
+          data.attribution as AttributionPayload,
+          resolveAttributionWindowDays(),
+        )
+      : null;
+
+    await supabaseAdmin
+      .from("bookings")
+      .update({
+        gateway_order_id: order.id,
+        ...(mergedOrderAttr
+          ? {
+              attribution: mergedOrderAttr,
+              attribution_captured_at: mergedOrderAttr.captured_at ?? new Date().toISOString(),
+            }
+          : {}),
+      } as any)
+      .eq("id", (b as any).id);
 
     return {
       keyId,

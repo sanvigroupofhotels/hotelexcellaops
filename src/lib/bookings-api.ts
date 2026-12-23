@@ -364,6 +364,14 @@ export async function setBookingStatus(
   const { error } = await supabase.from("bookings" as any).update({ status }).eq("id", id);
   if (error) throw error;
 
+  if (status === "Checked-In" && previousStatus !== "Checked-In") {
+    void import("@/lib/conversion-events.functions")
+      .then(({ enqueuePmsBookingConversion }) =>
+        enqueuePmsBookingConversion({ data: { booking_id: id, kind: "purchase" } }),
+      )
+      .catch(() => {});
+  }
+
   // Lifecycle fan-out — a booking-level status change must reach every room
   // item, otherwise items stay 'Confirmed' on a departed booking (the BJP
   // Aditya / HEXB-310C65 inconsistency). Shared engine: booking-item-lifecycle.

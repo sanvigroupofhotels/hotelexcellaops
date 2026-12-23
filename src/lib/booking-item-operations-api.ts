@@ -185,6 +185,11 @@ export async function checkInBookingItem(
   });
   await syncParent(item.booking_id);
 
+  void import("@/lib/conversion-events.functions")
+    .then(({ enqueuePmsBookingConversion }) =>
+      enqueuePmsBookingConversion({ data: { booking_id: item.booking_id, kind: "purchase" } }),
+    )
+    .catch(() => {});
 }
 
 export async function checkOutBookingItem(itemId: string, opts: { allowOverride?: boolean; overrideReason?: string } = {}) {

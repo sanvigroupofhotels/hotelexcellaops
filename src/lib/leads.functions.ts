@@ -22,6 +22,11 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import {
+  mergeAttribution,
+  resolveAttributionWindowDays,
+  type AttributionPayload,
+} from "@/lib/attribution";
 import { normalizeOrThrow } from "@/lib/phone";
 import { DEFAULT_ABANDON_MINUTES } from "@/lib/access-policy";
 import { LEAD_STAGES, buildLeadReceptionWhatsappUrl } from "@/lib/whatsapp-inbox-tools";
@@ -159,6 +164,27 @@ function leadHumanSummary(l: any): string {
 //   - Otherwise         → update fields, refresh last_activity_at
 // Triggers an email notification on every new lead OR reopened lead.
 // ---------------------------------------------------------------------------
+export const publicAttributionSchema = z
+  .object({
+    utm_source: z.string().max(120).nullable().optional(),
+    utm_medium: z.string().max(120).nullable().optional(),
+    utm_campaign: z.string().max(160).nullable().optional(),
+    utm_content: z.string().max(160).nullable().optional(),
+    utm_term: z.string().max(160).nullable().optional(),
+    gclid: z.string().max(200).nullable().optional(),
+    gbraid: z.string().max(200).nullable().optional(),
+    wbraid: z.string().max(200).nullable().optional(),
+    fbclid: z.string().max(200).nullable().optional(),
+    ga_client_id: z.string().max(120).nullable().optional(),
+    consent_analytics: z.boolean().nullable().optional(),
+    consent_updated_at: z.string().max(40).nullable().optional(),
+    captured_at: z.string().max(40).nullable().optional(),
+    landing_path: z.string().max(200).nullable().optional(),
+    referrer_host: z.string().max(120).nullable().optional(),
+  })
+  .nullable()
+  .optional();
+
 export const publicLeadInputSchema = z.object({
   guest_name: z.string().trim().min(2).max(120),
   phone: z.string().trim().min(8).max(20),
@@ -174,6 +200,7 @@ export const publicLeadInputSchema = z.object({
   source_channel: z.enum(["BookingEngine", "WhatsApp", "Website"]).optional(),
   booking_id: z.string().uuid().optional(),
   property_id: z.string().trim().min(1).max(80).optional(),
+  attribution: publicAttributionSchema,
 });
 
 export type PublicLeadInput = z.infer<typeof publicLeadInputSchema>;
@@ -185,6 +212,12 @@ export async function upsertPublicLeadServer(data: PublicLeadInput) {
 
     const { data: existing } = await supabaseAdmin
       .from("leads").select("*").eq("phone", phone).maybeSingle();
+
+    const mergedAttribution = mergeAttribution(
+      (existing?.attribution as AttributionPayload | null) ?? null,
+      (data.attribution as AttributionPayload | null) ?? null,
+      resolveAttributionWindowDays(),
+    );
 
     const patch = {
       guest_name: data.guest_name,
@@ -200,6 +233,12 @@ export async function upsertPublicLeadServer(data: PublicLeadInput) {
       source_channel: data.source_channel ?? "BookingEngine",
       property_id: propertyId,
       last_activity_at: new Date().toISOString(),
+      ...(mergedAttribution
+        ? {
+            attribution: mergedAttribution,
+            attribution_captured_at: mergedAttribution.captured_at ?? new Date().toISOString(),
+          }
+        : {}),
       ...(data.booking_id ? { booking_id: data.booking_id } : {}),
     } as any;
 

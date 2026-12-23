@@ -26,6 +26,8 @@ export function BookingStepCheckout({
   onChangePhone,
   onPayOnline,
   onWhatsAppQuote,
+  consentAnalytics,
+  onConsentChange,
 }: {
   hotelName: string;
   name: string;
@@ -45,6 +47,8 @@ export function BookingStepCheckout({
   onChangePhone: (v: string) => void;
   onPayOnline: () => void;
   onWhatsAppQuote: () => void;
+  consentAnalytics?: boolean | null;
+  onConsentChange?: (granted: boolean) => void;
 }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const digits = phone.replace(/\D/g, "");
@@ -102,6 +106,34 @@ export function BookingStepCheckout({
         <div className="flex items-center gap-2 rounded-xl border border-[#CFA459]/40 bg-[#FBF9F6] px-3.5 py-2.5 text-xs text-[#7A5814]">
           <Lock className="h-3.5 w-3.5 shrink-0" />
           <span>Enter your 10-digit mobile number above to unmask your stay total & instant booking options.</span>
+        </div>
+      )}
+
+      {onConsentChange && (
+        <div className="rounded-lg border border-[#eae6df] bg-[#FBF9F6] px-3 py-2 text-[11px] text-[#1C1B18]/75 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            {consentAnalytics === true
+              ? "Analytics cookies enabled for direct-booking insights."
+              : consentAnalytics === false
+                ? "Analytics cookies declined."
+                : "Allow analytics cookies to help improve direct bookings?"}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => onConsentChange(true)}
+              className={`px-2 py-0.5 rounded border text-[11px] ${consentAnalytics === true ? "bg-[#1C1B18] text-white border-[#1C1B18]" : "border-[#d8d1c5] bg-white"}`}
+            >
+              Allow
+            </button>
+            <button
+              type="button"
+              onClick={() => onConsentChange(false)}
+              className={`px-2 py-0.5 rounded border text-[11px] ${consentAnalytics === false ? "bg-[#1C1B18] text-white border-[#1C1B18]" : "border-[#d8d1c5] bg-white"}`}
+            >
+              Decline
+            </button>
+          </div>
         </div>
       )}
 
