@@ -745,6 +745,8 @@ export type Database = {
           allow_part_payment: boolean
           allow_pay_at_hotel: boolean
           amount: number
+          attribution: Json | null
+          attribution_captured_at: string | null
           booking_reference: string
           cancel_reason: string | null
           cancel_refund_amount: number | null
@@ -814,6 +816,8 @@ export type Database = {
           allow_part_payment?: boolean
           allow_pay_at_hotel?: boolean
           amount?: number
+          attribution?: Json | null
+          attribution_captured_at?: string | null
           booking_reference?: string
           cancel_reason?: string | null
           cancel_refund_amount?: number | null
@@ -882,6 +886,8 @@ export type Database = {
           allow_part_payment?: boolean
           allow_pay_at_hotel?: boolean
           amount?: number
+          attribution?: Json | null
+          attribution_captured_at?: string | null
           booking_reference?: string
           cancel_reason?: string | null
           cancel_refund_amount?: number | null
@@ -1523,6 +1529,87 @@ export type Database = {
             columns: ["resolved_by_staff_id"]
             isOneToOne: false
             referencedRelation: "staff"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      conversion_events: {
+        Row: {
+          attempts: number
+          attribution: Json | null
+          booking_id: string | null
+          booking_reference: string
+          channel: string
+          created_at: string
+          currency: string
+          event_name: string
+          id: string
+          idempotency_key: string
+          last_error: string | null
+          lease_expires_at: string | null
+          lease_token: string | null
+          max_attempts: number
+          next_retry_at: string
+          payload: NonNullable<Json>
+          property_id: string
+          sent_at: string | null
+          status: Database["public"]["Enums"]["conversion_event_status"]
+          updated_at: string
+          value_inr: number
+        }
+        ComputedFields: never
+        Insert: {
+          attempts?: number
+          attribution?: Json | null
+          booking_id?: string | null
+          booking_reference: string
+          channel: string
+          created_at?: string
+          currency?: string
+          event_name: string
+          id?: string
+          idempotency_key: string
+          last_error?: string | null
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          max_attempts?: number
+          next_retry_at?: string
+          payload: NonNullable<Json>
+          property_id: string
+          sent_at?: string | null
+          status?: Database["public"]["Enums"]["conversion_event_status"]
+          updated_at?: string
+          value_inr?: number
+        }
+        Update: {
+          attempts?: number
+          attribution?: Json | null
+          booking_id?: string | null
+          booking_reference?: string
+          channel?: string
+          created_at?: string
+          currency?: string
+          event_name?: string
+          id?: string
+          idempotency_key?: string
+          last_error?: string | null
+          lease_expires_at?: string | null
+          lease_token?: string | null
+          max_attempts?: number
+          next_retry_at?: string
+          payload?: NonNullable<Json>
+          property_id?: string
+          sent_at?: string | null
+          status?: Database["public"]["Enums"]["conversion_event_status"]
+          updated_at?: string
+          value_inr?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "conversion_events_booking_id_fkey"
+            columns: ["booking_id"]
+            isOneToOne: false
+            referencedRelation: "bookings"
             referencedColumns: ["id"]
           },
         ]
@@ -3648,6 +3735,8 @@ export type Database = {
         Row: {
           abandoned_at: string | null
           adults: number | null
+          attribution: Json | null
+          attribution_captured_at: string | null
           booking_id: string | null
           check_in: string | null
           check_out: string | null
@@ -3677,6 +3766,8 @@ export type Database = {
         Insert: {
           abandoned_at?: string | null
           adults?: number | null
+          attribution?: Json | null
+          attribution_captured_at?: string | null
           booking_id?: string | null
           check_in?: string | null
           check_out?: string | null
@@ -3705,6 +3796,8 @@ export type Database = {
         Update: {
           abandoned_at?: string | null
           adults?: number | null
+          attribution?: Json | null
+          attribution_captured_at?: string | null
           booking_id?: string | null
           check_in?: string | null
           check_out?: string | null
@@ -6851,6 +6944,38 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: boolean
       }
+      claim_due_conversion_events: {
+        Args: { p_lease_seconds?: number; p_limit?: number }
+        Returns: {
+          attempts: number
+          attribution: Json | null
+          booking_id: string | null
+          booking_reference: string
+          channel: string
+          created_at: string
+          currency: string
+          event_name: string
+          id: string
+          idempotency_key: string
+          last_error: string | null
+          lease_expires_at: string | null
+          lease_token: string | null
+          max_attempts: number
+          next_retry_at: string
+          payload: NonNullable<Json>
+          property_id: string
+          sent_at: string | null
+          status: Database["public"]["Enums"]["conversion_event_status"]
+          updated_at: string
+          value_inr: number
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "conversion_events"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       cleanup_expired_guest_documents: {
         Args: Record<PropertyKey, never>
         Returns: number
@@ -7209,6 +7334,12 @@ export type Database = {
       complaint_priority: "Low" | "Medium" | "High" | "Critical"
       complaint_status: "Open" | "In Progress" | "Resolved"
       complaint_type: "Room" | "General"
+      conversion_event_status:
+        | "queued"
+        | "processing"
+        | "sent"
+        | "failed"
+        | "skipped"
       hk_exception_reason: "service_not_required" | "do_not_disturb"
       housekeeping_status:
         | "ready"
@@ -7418,6 +7549,13 @@ export const Constants = {
       complaint_priority: ["Low", "Medium", "High", "Critical"],
       complaint_status: ["Open", "In Progress", "Resolved"],
       complaint_type: ["Room", "General"],
+      conversion_event_status: [
+        "queued",
+        "processing",
+        "sent",
+        "failed",
+        "skipped",
+      ],
       hk_exception_reason: ["service_not_required", "do_not_disturb"],
       housekeeping_status: [
         "ready",
