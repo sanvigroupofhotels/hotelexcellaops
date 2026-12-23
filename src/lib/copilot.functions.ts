@@ -661,11 +661,11 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
     const [rawHour, rawMinute] = proposedTime.split(":").map(Number);
     const hour12 = rawHour % 12 || 12;
     const minute = String(rawMinute).padStart(2, "0");
-    const clock24 = new RegExp(\`\\b0?\${rawHour}:\\s?\${minute}\\b\`, "i");
+    const clock24 = new RegExp("\\b0?" + rawHour + ":\\s?" + minute + "\\b", "i");
     const meridiem = rawHour < 12 ? "a\\.?m\\.?" : "p\\.?m\\.?";
-    const clock12 = new RegExp(\`\\b\${hour12}(?:\\s*:\\s*\${minute})?\\s*\${meridiem}\\b\`, "i");
+    const clock12 = new RegExp("\\b" + hour12 + "(?:\\s*:\\s*" + minute + ")?\\s*" + meridiem + "\\b", "i");
     const bareHour = rawHour <= 12
-      ? new RegExp(\`\\b\${rawHour}(?:\\s*:\\s*\${minute})?\\b\`, "i")
+      ? new RegExp("\\b" + rawHour + "(?:\\s*:\\s*" + minute + ")?\\b", "i")
       : null;
     return clock24.test(clause) || clock12.test(clause) || Boolean(bareHour?.test(clause));
   };
