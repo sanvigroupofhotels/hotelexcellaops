@@ -898,6 +898,7 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
         }),
         {
           expectedSecret: "dispatch-secret-123",
+          dispatchEnabled: true,
           supabaseAdmin,
           fetchImpl: fetchMock as any,
           ga4MeasurementId: "G-D4JVDMJVBH",
@@ -915,6 +916,30 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
       expect(loggedText).not.toContain("dispatch-secret-123");
       expect(loggedText).not.toContain("secret-val");
       logSpy.mockRestore();
+    });
+
+    it("fails closed when server-side CONVERSION_OUTBOX_DISPATCH_ENABLED is missing or false", async () => {
+      const rpcMock = vi.fn();
+      const origFlag = process.env.CONVERSION_OUTBOX_DISPATCH_ENABLED;
+      delete process.env.CONVERSION_OUTBOX_DISPATCH_ENABLED;
+      try {
+        const res = await handleConversionOutboxDispatchRequest(
+          new Request("https://example.com/api/public/conversion-outbox-dispatch", {
+            method: "POST",
+            headers: { "x-dispatch-secret": "dispatch-secret-123" },
+          }),
+          {
+            expectedSecret: "dispatch-secret-123",
+            supabaseAdmin: { rpc: rpcMock },
+          },
+        );
+        expect(res.status).toBe(200);
+        const body = await res.json();
+        expect(body).toMatchObject({ ok: true, skipped: true, reason: "dispatch_disabled", claimed: 0, sent: 0 });
+        expect(rpcMock).not.toHaveBeenCalled();
+      } finally {
+        if (origFlag !== undefined) process.env.CONVERSION_OUTBOX_DISPATCH_ENABLED = origFlag;
+      }
     });
 
     it("logConversionOutboxEvent omits undefined/PII fields", () => {
