@@ -19,6 +19,7 @@ import {
   enqueueVerifiedBookingRefundConversion,
   logConversionOutboxEvent,
   reconcileMissingPurchaseConversions,
+  reconcileVerifiedRefundsForBooking,
   resolveBookingAttributionWithLead,
 } from "@/lib/conversion-dispatcher.server";
 import {
@@ -466,6 +467,79 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
       expect(r1).toEqual({ enqueued: true, status: "queued" });
       expect(r2).toEqual({ enqueued: true, status: "queued" });
       expect(upsertedKeys).toEqual(["refund:b-ref:pay-refund-1", "refund:b-ref:pay-refund-2"]);
+    });
+
+    it("reconciles verified refunds recorded while purchase was still queued once purchase is sent", async () => {
+      const upsertedKeys: string[] = [];
+      const supabaseAdmin = {
+        from: (table: string) => {
+          if (table === "booking_payments") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  eq: () => ({
+                    gt: async () => ({
+                      data: [{ id: "pay-delayed-refund-1", amount: 1200 }],
+                      error: null,
+                    }),
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === "bookings") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: {
+                      id: "b-delayed",
+                      property_id: "prop-1",
+                      booking_reference: "HEXB-3003",
+                      status: "Checked-Out",
+                      amount: 4000,
+                      lead_source: "Website",
+                      source_channel: "Booking Engine",
+                      deleted_at: null,
+                      attribution: { consent_analytics: true },
+                    },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === "conversion_events") {
+            return {
+              select: (cols: string) => ({
+                eq: () => ({
+                  eq: () => ({
+                    eq: () => ({
+                      maybeSingle: async () =>
+                        cols.includes("attribution")
+                          ? { data: { id: "p-sent", status: "sent", attribution: { consent_analytics: true } }, error: null }
+                          : { data: { id: "evt-refund-1", status: "queued" }, error: null },
+                    }),
+                  }),
+                }),
+              }),
+              upsert: async (row: any) => {
+                upsertedKeys.push(row.idempotency_key);
+                return { error: null };
+              },
+            };
+          }
+          throw new Error(`Unexpected table: ${table}`);
+        },
+      };
+
+      const res = await reconcileVerifiedRefundsForBooking({
+        supabaseAdmin,
+        bookingId: "b-delayed",
+      });
+
+      expect(res).toEqual({ found: 1, enqueued: 1, skipped: 0 });
+      expect(upsertedKeys).toEqual(["refund:b-delayed:pay-delayed-refund-1"]);
     });
 
     it("reconciles missing non-OTA purchase conversions without duplicating existing ones", async () => {

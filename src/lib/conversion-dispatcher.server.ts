@@ -693,3 +693,54 @@ export async function reconcileMissingPurchaseConversions(input: {
     errors,
   };
 }
+
+/**
+ * Enqueues any verified `booking_payments` refunds (`is_refund = true`, `amount > 0`)
+ * for a booking whose `purchase` conversion has now reached `status = 'sent'`.
+ * Safe to call repeatedly; `enqueueVerifiedBookingRefundConversion` is idempotent per payment ID.
+ */
+export async function reconcileVerifiedRefundsForBooking(input: {
+  supabaseAdmin: any;
+  bookingId: string;
+  now?: Date;
+}): Promise<{ found: number; enqueued: number; skipped: number }> {
+  const { supabaseAdmin, bookingId } = input;
+  const now = input.now ?? new Date();
+  if (!bookingId) return { found: 0, enqueued: 0, skipped: 0 };
+
+  const { data: refunds, error: rErr } = await supabaseAdmin
+    .from("booking_payments")
+    .select("id, amount")
+    .eq("booking_id", bookingId)
+    .eq("is_refund", true)
+    .gt("amount", 0);
+  if (rErr) throw rErr;
+
+  const refundRows = (refunds ?? []) as Array<{ id: string; amount: number }>;
+  if (refundRows.length === 0) return { found: 0, enqueued: 0, skipped: 0 };
+
+  const { data: booking, error: bErr } = await supabaseAdmin
+    .from("bookings")
+    .select(
+      "id, property_id, booking_reference, status, amount, advance_paid, lead_source, source_channel, deleted_at, phone, created_at, attribution",
+    )
+    .eq("id", bookingId)
+    .maybeSingle();
+  if (bErr) throw bErr;
+  if (!booking) return { found: refundRows.length, enqueued: 0, skipped: refundRows.length };
+
+  let enqueued = 0;
+  let skipped = 0;
+  for (const r of refundRows) {
+    const res = await enqueueVerifiedBookingRefundConversion({
+      supabaseAdmin,
+      booking: booking as any,
+      refundedAmountInr: Number(r.amount),
+      refundReference: String(r.id),
+      now,
+    });
+    if (res.status === "queued") enqueued += 1;
+    else if (res.status === "skipped") skipped += 1;
+  }
+  return { found: refundRows.length, enqueued, skipped };
+}

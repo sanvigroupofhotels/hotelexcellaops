@@ -10,6 +10,7 @@ import { createHash, timingSafeEqual } from "crypto";
 import {
   dispatchConversionEventRow,
   logConversionOutboxEvent,
+  reconcileVerifiedRefundsForBooking,
   type ConversionOutboxRow,
 } from "@/lib/conversion-dispatcher.server";
 
@@ -83,6 +84,24 @@ export async function handleConversionOutboxDispatchRequest(
     if (res.status === "sent") sent += 1;
     else if (res.status === "skipped") skipped += 1;
     else failed += 1;
+
+    if (res.status === "sent" && row.event_name === "purchase" && row.booking_id) {
+      try {
+        await reconcileVerifiedRefundsForBooking({
+          supabaseAdmin,
+          bookingId: row.booking_id,
+        });
+      } catch (refundErr: any) {
+        logConversionOutboxEvent("error", {
+          action: "post_purchase_refund_reconcile_failed",
+          booking_id: row.booking_id,
+          booking_reference: row.booking_reference,
+          event_name: "refund",
+          channel: row.channel,
+          error: refundErr?.message ?? String(refundErr),
+        });
+      }
+    }
 
     logConversionOutboxEvent(res.status === "failed" ? "error" : "info", {
       action: "worker_dispatched",
