@@ -815,13 +815,20 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
   });
 
   describe("Worker endpoint security & safe logging", () => {
-    it("rejects non-POST methods with 405", async () => {
-      const res = await handleConversionOutboxDispatchRequest(
-        new Request("https://example.com/api/public/conversion-outbox-dispatch", { method: "GET" }),
-        { expectedSecret: "top-secret" },
+    it("rejects non-POST methods (GET/PUT/DELETE) with 405 and registers ANY handler", async () => {
+      for (const method of ["GET", "PUT", "DELETE", "PATCH"]) {
+        const res = await handleConversionOutboxDispatchRequest(
+          new Request("https://example.com/api/public/conversion-outbox-dispatch", { method }),
+          { expectedSecret: "top-secret" },
+        );
+        expect(res.status).toBe(405);
+        expect(res.headers.get("Allow")).toBe("POST");
+      }
+      const routeSrc = fs.readFileSync(
+        path.resolve("src/routes/api/public/conversion-outbox-dispatch.ts"),
+        "utf8",
       );
-      expect(res.status).toBe(405);
-      expect(res.headers.get("Allow")).toBe("POST");
+      expect(routeSrc).toContain("ANY:");
     });
 
     it("rejects unequal-length or missing secrets with 401 without throwing", async () => {
