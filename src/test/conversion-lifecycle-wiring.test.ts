@@ -882,19 +882,30 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
 
       const supabaseAdmin = {
         rpc: async () => ({ data: claimedRows, error: null }),
-        from: () => ({
-          update: () => ({
-            eq: () => ({
+        from: (table: string) => {
+          if (table === "bookings") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: { attribution: { consent_analytics: true } }, error: null }),
+                }),
+              }),
+            };
+          }
+          return {
+            update: () => ({
               eq: () => ({
                 eq: () => ({
-                  select: () => ({
-                    maybeSingle: async () => ({ data: { id: "evt-ok" }, error: null }),
+                  eq: () => ({
+                    select: () => ({
+                      maybeSingle: async () => ({ data: { id: "evt-ok" }, error: null }),
+                    }),
                   }),
                 }),
               }),
             }),
-          }),
-        }),
+          };
+        },
       };
 
       const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));

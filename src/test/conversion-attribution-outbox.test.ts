@@ -235,17 +235,31 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
   it("dispatches to GA4 MP on 2xx and schedules exponential backoff on 5xx", async () => {
     const updates: any[] = [];
     const supabaseAdmin = {
-      from: vi.fn(() => ({
-        update: vi.fn((patch: any) => {
-          updates.push(patch);
-          const chain: any = {
-            eq: vi.fn(() => chain),
-            select: vi.fn(() => chain),
-            maybeSingle: vi.fn(async () => ({ data: { id: "ev-9" }, error: null })),
+      from: vi.fn((table?: string) => {
+        if (table === "bookings") {
+          return {
+            select: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                maybeSingle: vi.fn(async () => ({
+                  data: { attribution: { consent_analytics: true } },
+                  error: null,
+                })),
+              })),
+            })),
           };
-          return chain;
-        }),
-      })),
+        }
+        return {
+          update: vi.fn((patch: any) => {
+            updates.push(patch);
+            const chain: any = {
+              eq: vi.fn(() => chain),
+              select: vi.fn(() => chain),
+              maybeSingle: vi.fn(async () => ({ data: { id: "ev-9" }, error: null })),
+            };
+            return chain;
+          }),
+        };
+      }),
     };
     const row: ConversionOutboxRow = {
       id: "ev-9",
@@ -524,18 +538,32 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     // After lease expiry, the worker must NOT re-POST the same refund to GA4.
     const ga4Calls: string[] = [];
     const crashDb = {
-      from: vi.fn(() => ({
-        update: vi.fn(() => {
-          const chain: any = {
-            eq: vi.fn(() => chain),
-            select: vi.fn(() => chain),
-            maybeSingle: vi.fn(async () => {
-              throw new Error("worker crashed before DB finalization");
-            }),
+      from: vi.fn((table?: string) => {
+        if (table === "bookings") {
+          return {
+            select: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                maybeSingle: vi.fn(async () => ({
+                  data: { attribution: { consent_analytics: true } },
+                  error: null,
+                })),
+              })),
+            })),
           };
-          return chain;
-        }),
-      })),
+        }
+        return {
+          update: vi.fn(() => {
+            const chain: any = {
+              eq: vi.fn(() => chain),
+              select: vi.fn(() => chain),
+              maybeSingle: vi.fn(async () => {
+                throw new Error("worker crashed before DB finalization");
+              }),
+            };
+            return chain;
+          }),
+        };
+      }),
     };
     const refundRow: ConversionOutboxRow = {
       id: "ev-rfnd-crash",
@@ -597,17 +625,31 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     // 3. Network timeout / abort during refund POST halts automatic retries (attempts = max_attempts)
     const timeoutUpdates: any[] = [];
     const timeoutDb = {
-      from: vi.fn(() => ({
-        update: vi.fn((patch: any) => {
-          timeoutUpdates.push(patch);
-          const chain: any = {
-            eq: vi.fn(() => chain),
-            select: vi.fn(() => chain),
-            maybeSingle: vi.fn(async () => ({ data: { id: "ev-rfnd-crash" }, error: null })),
+      from: vi.fn((table?: string) => {
+        if (table === "bookings") {
+          return {
+            select: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                maybeSingle: vi.fn(async () => ({
+                  data: { attribution: { consent_analytics: true } },
+                  error: null,
+                })),
+              })),
+            })),
           };
-          return chain;
-        }),
-      })),
+        }
+        return {
+          update: vi.fn((patch: any) => {
+            timeoutUpdates.push(patch);
+            const chain: any = {
+              eq: vi.fn(() => chain),
+              select: vi.fn(() => chain),
+              maybeSingle: vi.fn(async () => ({ data: { id: "ev-rfnd-crash" }, error: null })),
+            };
+            return chain;
+          }),
+        };
+      }),
     };
     const timeoutRes = await dispatchConversionEventRow({
       supabaseAdmin: timeoutDb,

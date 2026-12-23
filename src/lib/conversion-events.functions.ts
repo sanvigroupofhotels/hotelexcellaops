@@ -129,12 +129,45 @@ export const runConversionOutboxReconciliation = createServerFn({ method: "POST"
     return { ...purchases, refunds };
   });
 
+/**
+ * Verifies caller-scoped authorization before withdrawing analytics consent for a booking:
+ * caller must hold `bookings.edit` or `is_admin()` AND be able to read the booking via RLS.
+ */
+export async function assertBookingConsentWithdrawalAuthorized(
+  callerSupabase: any,
+  userId: string,
+  bookingId: string,
+): Promise<void> {
+  if (!callerSupabase || !userId || !bookingId) {
+    throw new Error("Unauthorized");
+  }
+  const [{ data: hasEdit, error: permErr }, { data: visibleBooking, error: visErr }] =
+    await Promise.all([
+      callerSupabase.rpc("has_permission", {
+        _permission_key: "bookings.edit",
+        _user_id: userId,
+      }),
+      callerSupabase.from("bookings").select("id").eq("id", bookingId).maybeSingle(),
+    ]);
+
+  if (permErr) throw permErr;
+  if (visErr) throw visErr;
+  if (!hasEdit || !visibleBooking?.id) {
+    throw new Error("Forbidden: not authorized to modify analytics consent for this booking.");
+  }
+}
+
 export const withdrawBookingAnalyticsConsent = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: { booking_id: string }) =>
     z.object({ booking_id: z.string().uuid() }).parse(input),
   )
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
+    await assertBookingConsentWithdrawalAuthorized(
+      context.supabase,
+      context.userId,
+      data.booking_id,
+    );
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     return withdrawAnalyticsConsentForBooking({
       supabaseAdmin,
