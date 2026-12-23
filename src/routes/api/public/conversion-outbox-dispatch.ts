@@ -144,6 +144,7 @@ export const Route = createFileRoute("/api/public/conversion-outbox-dispatch")({
   server: {
     handlers: {
       POST: ({ request }) => handleConversionOutboxDispatchRequest(request),
+      ANY: ({ request }) => handleConversionOutboxDispatchRequest(request),
     },
   },
 });
