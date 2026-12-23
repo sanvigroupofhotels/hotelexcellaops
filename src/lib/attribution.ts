@@ -22,6 +22,7 @@ export interface AttributionPayload {
   ga_client_id?: string | null;
   /** Explicit opt-in only: true = granted; false/null/undefined = not granted. */
   consent_analytics?: boolean | null;
+  consent_updated_at?: string | null;
   captured_at?: string | null;
   landing_path?: string | null;
   referrer_host?: string | null;
@@ -58,6 +59,7 @@ export function sanitizeAttribution(raw: Partial<AttributionPayload> | null | un
     fbclid: cleanStr(raw.fbclid, 200),
     ga_client_id: cleanStr(raw.ga_client_id, 120),
     consent_analytics: typeof raw.consent_analytics === "boolean" ? raw.consent_analytics : null,
+    consent_updated_at: cleanStr(raw.consent_updated_at, 40),
     captured_at: cleanStr(raw.captured_at, 40),
     landing_path: cleanStr(raw.landing_path, 200),
     referrer_host: cleanStr(raw.referrer_host, 120),
@@ -112,6 +114,7 @@ export function parseAttributionFromSearch(
     fbclid: qs.get("fbclid"),
     ga_client_id: opts?.gaClientId ?? null,
     consent_analytics: opts?.consentAnalytics ?? null,
+    consent_updated_at: typeof opts?.consentAnalytics === "boolean" ? nowIso : null,
     captured_at: nowIso,
     landing_path: opts?.landingPath ?? null,
     referrer_host: opts?.referrerHost ?? null,
@@ -123,11 +126,47 @@ export function parseAttributionFromSearch(
   return candidate;
 }
 
+function resolveMergedConsent(
+  existing: AttributionPayload | null | undefined,
+  incoming: AttributionPayload | null | undefined,
+  now: Date,
+): { consent_analytics: boolean | null; consent_updated_at: string | null } {
+  const inVal = incoming?.consent_analytics;
+  const exVal = existing?.consent_analytics;
+  const inTs = incoming?.consent_updated_at ? new Date(incoming.consent_updated_at).getTime() : Number.NaN;
+  const exTs = existing?.consent_updated_at ? new Date(existing.consent_updated_at).getTime() : Number.NaN;
+
+  // Explicit withdrawal (false) always wins unless a strictly newer explicit opt-in exists.
+  if (inVal === false) {
+    if (exVal === true && Number.isFinite(exTs) && Number.isFinite(inTs) && exTs > inTs) {
+      return { consent_analytics: true, consent_updated_at: existing?.consent_updated_at ?? null };
+    }
+    return {
+      consent_analytics: false,
+      consent_updated_at: incoming?.consent_updated_at ?? now.toISOString(),
+    };
+  }
+  if (inVal === true) {
+    // Do not let an older true override a newer explicit withdrawal.
+    if (exVal === false && Number.isFinite(exTs) && Number.isFinite(inTs) && exTs > inTs) {
+      return { consent_analytics: false, consent_updated_at: existing?.consent_updated_at ?? null };
+    }
+    return {
+      consent_analytics: true,
+      consent_updated_at: incoming?.consent_updated_at ?? now.toISOString(),
+    };
+  }
+  return {
+    consent_analytics: typeof exVal === "boolean" ? exVal : null,
+    consent_updated_at: existing?.consent_updated_at ?? null,
+  };
+}
+
 /**
  * Last Non-Direct Click merge:
  * - Expired existing attribution is discarded.
- * - Incoming paid click IDs or utm_source overwrite existing attribution.
- * - Direct/untagged visits preserve unexpired existing attribution while updating consent/ga_client_id if provided.
+ * - Incoming paid click IDs or utm_source overwrite campaign/click fields.
+ * - Consent is resolved strictly via `resolveMergedConsent` (never manufactured from campaign params).
  */
 export function mergeAttribution(
   existing: AttributionPayload | null | undefined,
@@ -139,15 +178,14 @@ export function mergeAttribution(
     ? sanitizeAttribution(existing)
     : null;
   const cleanIncoming = sanitizeAttribution(incoming);
+  const consent = resolveMergedConsent(cleanExisting, cleanIncoming, now);
 
   if (cleanIncoming && hasPaidAttributionSignal(cleanIncoming)) {
     return {
       ...cleanIncoming,
       ga_client_id: cleanIncoming.ga_client_id ?? cleanExisting?.ga_client_id ?? null,
-      consent_analytics:
-        typeof cleanIncoming.consent_analytics === "boolean"
-          ? cleanIncoming.consent_analytics
-          : (cleanExisting?.consent_analytics ?? null),
+      consent_analytics: consent.consent_analytics,
+      consent_updated_at: consent.consent_updated_at,
       captured_at: cleanIncoming.captured_at ?? now.toISOString(),
     };
   }
@@ -156,19 +194,24 @@ export function mergeAttribution(
     return {
       ...cleanExisting,
       ga_client_id: cleanIncoming?.ga_client_id ?? cleanExisting.ga_client_id ?? null,
-      consent_analytics:
-        typeof cleanIncoming?.consent_analytics === "boolean"
-          ? cleanIncoming.consent_analytics
-          : (cleanExisting.consent_analytics ?? null),
+      consent_analytics: consent.consent_analytics,
+      consent_updated_at: consent.consent_updated_at,
     };
   }
 
-  return cleanIncoming;
+  if (!cleanIncoming) return null;
+  return {
+    ...cleanIncoming,
+    consent_analytics: consent.consent_analytics,
+    consent_updated_at: consent.consent_updated_at,
+  };
 }
 
 /**
- * Booking inherits attribution from its source lead only when the booking
- * has no paid attribution signal of its own.
+ * Deterministic field-level lead-to-booking inheritance:
+ * - Preserves ANY existing booking attribution fields (even without a paid click ID).
+ * - Enriches only missing fields from the verified lead attribution.
+ * - Never upgrades an explicit booking consent_analytics === false to true.
  */
 export function inheritBookingAttribution(
   bookingAttr: AttributionPayload | null | undefined,
@@ -179,23 +222,46 @@ export function inheritBookingAttribution(
   const cleanBooking = bookingAttr && !isAttributionExpired(bookingAttr, windowDays, now)
     ? sanitizeAttribution(bookingAttr)
     : null;
-  if (cleanBooking && hasPaidAttributionSignal(cleanBooking)) {
-    return cleanBooking;
-  }
   const cleanLead = leadAttr && !isAttributionExpired(leadAttr, windowDays, now)
     ? sanitizeAttribution(leadAttr)
     : null;
-  if (cleanLead) {
-    return {
-      ...cleanLead,
-      consent_analytics:
-        typeof cleanBooking?.consent_analytics === "boolean"
-          ? cleanBooking.consent_analytics
-          : (cleanLead.consent_analytics ?? null),
-      ga_client_id: cleanBooking?.ga_client_id ?? cleanLead.ga_client_id ?? null,
-    };
+
+  if (!cleanBooking) return cleanLead;
+  if (!cleanLead) return cleanBooking;
+
+  const consent = resolveMergedConsent(cleanLead, cleanBooking, now);
+  return {
+    utm_source: cleanBooking.utm_source ?? cleanLead.utm_source ?? null,
+    utm_medium: cleanBooking.utm_medium ?? cleanLead.utm_medium ?? null,
+    utm_campaign: cleanBooking.utm_campaign ?? cleanLead.utm_campaign ?? null,
+    utm_content: cleanBooking.utm_content ?? cleanLead.utm_content ?? null,
+    utm_term: cleanBooking.utm_term ?? cleanLead.utm_term ?? null,
+    gclid: cleanBooking.gclid ?? cleanLead.gclid ?? null,
+    gbraid: cleanBooking.gbraid ?? cleanLead.gbraid ?? null,
+    wbraid: cleanBooking.wbraid ?? cleanLead.wbraid ?? null,
+    fbclid: cleanBooking.fbclid ?? cleanLead.fbclid ?? null,
+    ga_client_id: cleanBooking.ga_client_id ?? cleanLead.ga_client_id ?? null,
+    landing_path: cleanBooking.landing_path ?? cleanLead.landing_path ?? null,
+    referrer_host: cleanBooking.referrer_host ?? cleanLead.referrer_host ?? null,
+    captured_at: cleanBooking.captured_at ?? cleanLead.captured_at ?? null,
+    consent_analytics: consent.consent_analytics,
+    consent_updated_at: consent.consent_updated_at,
+  };
+}
+
+export function readGaClientIdFromCookie(): string | null {
+  if (typeof document === "undefined") return null;
+  try {
+    const match = document.cookie.match(/(?:^|;\s*)_ga=([^;]+)/);
+    if (!match) return null;
+    const parts = decodeURIComponent(match[1]).split(".");
+    if (parts.length >= 4) {
+      return `${parts[2]}.${parts[3]}`;
+    }
+    return null;
+  } catch {
+    return null;
   }
-  return cleanBooking;
 }
 
 export function appendAttributionToUrl(rawUrl: string, attr: AttributionPayload | null | undefined): string {

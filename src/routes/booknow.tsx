@@ -34,6 +34,14 @@ import { waLink } from "@/lib/whatsapp-pitch";
 import type { EarlyCheckInSlot, LateCheckOutSlot } from "@/lib/mock-data";
 import { bookingTimingLabels } from "@/lib/whatsapp-booking-timing";
 import { upsertLeadFromBookingEngine } from "@/lib/leads.functions";
+import {
+  type AttributionPayload,
+  loadStoredAttribution,
+  mergeAttribution,
+  parseAttributionFromSearch,
+  readGaClientIdFromCookie,
+  saveStoredAttribution,
+} from "@/lib/attribution";
 import { canCaptureWhatsAppLead, canShowWhatsAppPrice } from "@/lib/whatsapp-lead-capture";
 import { normalizeOrThrow } from "@/lib/phone";
 import { formatHotelTime } from "@/lib/time-format";
@@ -277,6 +285,79 @@ function WhatsAppBooking() {
   const [lateSlot, setLateSlot] = useState<LateCheckOutSlot | null>(null);
   const [exactArrival, setExactArrival] = useState<string>("04:00");
   const [exactDeparture, setExactDeparture] = useState<string>("18:00");
+  const [attribution, setAttribution] = useState<AttributionPayload | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const stored = loadStoredAttribution();
+    const referrerHost = (() => {
+      try {
+        return document.referrer ? new URL(document.referrer).hostname : null;
+      } catch {
+        return null;
+      }
+    })();
+    const incoming = parseAttributionFromSearch(window.location.search, {
+      landingPath: window.location.pathname,
+      referrerHost,
+      gaClientId: stored?.consent_analytics === true ? readGaClientIdFromCookie() : null,
+    });
+    const merged = mergeAttribution(stored, incoming);
+    if (merged) {
+      saveStoredAttribution(merged);
+      setAttribution(merged);
+    }
+  }, []);
+
+  const handleConsentChange = (nextConsent: boolean) => {
+    const nowIso = new Date().toISOString();
+    const base = attribution ?? loadStoredAttribution() ?? {};
+    const updated = mergeAttribution(base, {
+      ...base,
+      consent_analytics: nextConsent,
+      consent_updated_at: nowIso,
+      captured_at: base.captured_at ?? nowIso,
+      ga_client_id: nextConsent ? (base.ga_client_id ?? readGaClientIdFromCookie()) : null,
+    });
+    const finalAttr: AttributionPayload = updated ?? {
+      consent_analytics: nextConsent,
+      consent_updated_at: nowIso,
+      captured_at: nowIso,
+    };
+    saveStoredAttribution(finalAttr);
+    setAttribution(finalAttr);
+
+    if (nextConsent && typeof window !== "undefined") {
+      const w = window as unknown as {
+        dataLayer?: unknown[];
+        gtag?: (...args: unknown[]) => void;
+        __heosGaLoaded?: boolean;
+      };
+      if (!w.__heosGaLoaded) {
+        w.__heosGaLoaded = true;
+        w.dataLayer = w.dataLayer || [];
+        w.gtag =
+          w.gtag ||
+          function gtag(...args: unknown[]) {
+            w.dataLayer?.push(args);
+          };
+        w.gtag("js", new Date());
+        w.gtag("config", "G-D4JVDMJVBH", { send_page_view: true });
+        const s = document.createElement("script");
+        s.async = true;
+        s.src = "https://www.googletagmanager.com/gtag/js?id=G-D4JVDMJVBH";
+        document.head.appendChild(s);
+      }
+    }
+  };
+
+  const trackPublicGtagEvent = (eventName: string, params: Record<string, unknown>) => {
+    if (attribution?.consent_analytics !== true || typeof window === "undefined") return;
+    const gtag = (window as unknown as { gtag?: (...args: unknown[]) => void }).gtag;
+    if (typeof gtag === "function") {
+      gtag("event", eventName, params);
+    }
+  };
 
   // Pre-select room from ?room=... query param once availability loads
   const preselectedRoomApplied = useRef(false);
@@ -370,6 +451,7 @@ function WhatsAppBooking() {
           source_channel: "WhatsApp",
           property_id: propertyId,
           notes: `[${hotelName}] ${enquiryRef} · Unsubmitted booking engine enquiry. ${timingLabels.checkIn}; ${timingLabels.checkOut}${extrasNote}`,
+          attribution: attribution ?? undefined,
         })
       : null;
 
@@ -478,7 +560,14 @@ function WhatsAppBooking() {
           early: earlySlot,
           late: lateSlot,
           property_id: propertyId,
+          attribution: attribution ?? undefined,
         },
+      });
+
+      trackPublicGtagEvent("begin_checkout", {
+        currency: "INR",
+        value: Math.round(draft.total),
+        transaction_id: draft.booking_id,
       });
 
       const order = await createOrderFn({
@@ -486,6 +575,7 @@ function WhatsAppBooking() {
           booking_id: draft.booking_id,
           intent: "full",
           amount: Math.round(draft.total),
+          attribution: attribution ?? undefined,
         },
       });
 
@@ -569,7 +659,14 @@ function WhatsAppBooking() {
           source_channel: "WhatsApp",
           property_id: propertyId,
           notes: `[${hotelName}] ${enquiryRef} · WhatsApp quote enquiry. ${timing.checkIn}; ${timing.checkOut}${extrasNote}`,
+          attribution: attribution ?? undefined,
         },
+      });
+
+      trackPublicGtagEvent("whatsapp_click", {
+        currency: "INR",
+        value: estimate.pricing?.total ?? 0,
+        enquiry_ref: enquiryRef,
       });
       const link = waLink(receptionWa, whatsappPreviewMessage);
       setDone({ link, enquiryRef });
@@ -828,6 +925,8 @@ function WhatsAppBooking() {
                       loading={loading}
                       onChangeName={setName}
                       onChangePhone={setPhone}
+                      consentAnalytics={attribution?.consent_analytics ?? null}
+                      onConsentChange={handleConsentChange}
                       onPayOnline={() => void handlePayOnline()}
                       onWhatsAppQuote={() => void handleWhatsAppQuote()}
                     />

@@ -1,0 +1,107 @@
+import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
+import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import {
+  enqueueBookingPurchaseConversion,
+  enqueueVerifiedBookingRefundConversion,
+  logConversionOutboxEvent,
+  reconcileMissingPurchaseConversions,
+  resolveBookingAttributionWithLead,
+} from "@/lib/conversion-dispatcher.server";
+
+const pmsConversionInputSchema = z.object({
+  booking_id: z.string().uuid(),
+  kind: z.enum(["purchase", "refund"]),
+  refunded_amount_inr: z.number().positive().optional(),
+  refund_reference: z.string().trim().min(1).max(120).optional(),
+});
+
+/**
+ * Authenticated PMS conversion hook (best-effort, non-blocking to caller).
+ * Resolves explicit/windowed lead attribution on `purchase` and verified
+ * `booking_payments` refund reference on `refund`.
+ */
+export const enqueuePmsBookingConversion = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) => pmsConversionInputSchema.parse(input))
+  .handler(async ({ data }) => {
+    try {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const { data: booking, error: bErr } = await supabaseAdmin
+        .from("bookings")
+        .select(
+          "id, property_id, booking_reference, status, amount, advance_paid, lead_source, source_channel, deleted_at, phone, created_at, attribution, attribution_captured_at",
+        )
+        .eq("id", data.booking_id)
+        .maybeSingle();
+      if (bErr) throw bErr;
+      if (!booking) return { ok: false, reason: "booking_not_found" };
+
+      if (data.kind === "refund") {
+        if (!(Number(data.refunded_amount_inr) > 0) || !data.refund_reference) {
+          return { ok: false, reason: "missing_refund_details" };
+        }
+        const res = await enqueueVerifiedBookingRefundConversion({
+          supabaseAdmin,
+          booking: booking as any,
+          refundedAmountInr: Number(data.refunded_amount_inr),
+          refundReference: data.refund_reference,
+        });
+        return { ok: true, ...res };
+      }
+
+      const { attribution } = await resolveBookingAttributionWithLead({
+        supabaseAdmin,
+        booking: booking as any,
+      });
+
+      if (!booking.attribution && attribution) {
+        await supabaseAdmin
+          .from("bookings")
+          .update({
+            attribution,
+            attribution_captured_at: attribution.captured_at ?? new Date().toISOString(),
+          } as any)
+          .eq("id", booking.id)
+          .is("attribution", null);
+      }
+
+      const res = await enqueueBookingPurchaseConversion({
+        supabaseAdmin,
+        booking: booking as any,
+        attribution,
+      });
+      return { ok: true, ...res };
+    } catch (err: any) {
+      logConversionOutboxEvent("error", {
+        action: "pms_enqueue_failed",
+        booking_id: data.booking_id,
+        event_name: data.kind,
+        channel: "ga4_mp",
+        error: err?.message ?? String(err),
+      });
+      return { ok: false, error: "enqueue_failed" };
+    }
+  });
+
+export const runConversionOutboxReconciliation = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input?: { property_id?: string; limit?: number }) =>
+    z
+      .object({
+        property_id: z.string().trim().min(1).max(80).optional(),
+        limit: z.number().int().min(1).max(200).optional(),
+      })
+      .optional()
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { data: isAdmin } = await context.supabase.rpc("is_admin");
+    if (!isAdmin) throw new Error("Forbidden: Admin or Owner access required");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    return reconcileMissingPurchaseConversions({
+      supabaseAdmin,
+      propertyId: data?.property_id,
+      limit: data?.limit,
+    });
+  });

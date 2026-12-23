@@ -129,6 +129,7 @@ import { Route as AuthenticatedUtilitiesQuoteEstimatorRouteImport } from './rout
 import { Route as ApiPublicCleanupAuditLogsRouteImport } from './routes/api/public/cleanup-audit-logs'
 import { Route as ApiPublicCleanupDeletedBookingsRouteImport } from './routes/api/public/cleanup-deleted-bookings'
 import { Route as ApiPublicCleanupGuestDocumentsRouteImport } from './routes/api/public/cleanup-guest-documents'
+import { Route as ApiPublicConversionOutboxDispatchRouteImport } from './routes/api/public/conversion-outbox-dispatch'
 import { Route as ApiPublicFoodMenuRouteImport } from './routes/api/public/food-menu'
 import { Route as ApiPublicFoodOrdersRouteImport } from './routes/api/public/food-orders'
 import { Route as ApiPublicNightAuditRouteImport } from './routes/api/public/night-audit'
@@ -813,6 +814,12 @@ const ApiPublicCleanupGuestDocumentsRoute =
     path: '/api/public/cleanup-guest-documents',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicConversionOutboxDispatchRoute =
+  ApiPublicConversionOutboxDispatchRouteImport.update({
+    id: '/api/public/conversion-outbox-dispatch',
+    path: '/api/public/conversion-outbox-dispatch',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicFoodMenuRoute = ApiPublicFoodMenuRouteImport.update({
   id: '/api/public/food-menu',
   path: '/api/public/food-menu',
@@ -1026,6 +1033,7 @@ export interface FileRoutesByFullPath {
   '/api/public/cleanup-audit-logs': typeof ApiPublicCleanupAuditLogsRoute
   '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
+  '/api/public/conversion-outbox-dispatch': typeof ApiPublicConversionOutboxDispatchRoute
   '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
   '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
@@ -1159,6 +1167,7 @@ export interface FileRoutesByTo {
   '/api/public/cleanup-audit-logs': typeof ApiPublicCleanupAuditLogsRoute
   '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
+  '/api/public/conversion-outbox-dispatch': typeof ApiPublicConversionOutboxDispatchRoute
   '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
   '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
@@ -1299,6 +1308,7 @@ export interface FileRoutesById {
   '/api/public/cleanup-audit-logs': typeof ApiPublicCleanupAuditLogsRoute
   '/api/public/cleanup-deleted-bookings': typeof ApiPublicCleanupDeletedBookingsRoute
   '/api/public/cleanup-guest-documents': typeof ApiPublicCleanupGuestDocumentsRoute
+  '/api/public/conversion-outbox-dispatch': typeof ApiPublicConversionOutboxDispatchRoute
   '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
   '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
@@ -1439,6 +1449,7 @@ export interface FileRouteTypes {
     | '/api/public/cleanup-audit-logs'
     | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
+    | '/api/public/conversion-outbox-dispatch'
     | '/api/public/food-menu'
     | '/api/public/food-orders'
     | '/api/public/night-audit'
@@ -1572,6 +1583,7 @@ export interface FileRouteTypes {
     | '/api/public/cleanup-audit-logs'
     | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
+    | '/api/public/conversion-outbox-dispatch'
     | '/api/public/food-menu'
     | '/api/public/food-orders'
     | '/api/public/night-audit'
@@ -1711,6 +1723,7 @@ export interface FileRouteTypes {
     | '/api/public/cleanup-audit-logs'
     | '/api/public/cleanup-deleted-bookings'
     | '/api/public/cleanup-guest-documents'
+    | '/api/public/conversion-outbox-dispatch'
     | '/api/public/food-menu'
     | '/api/public/food-orders'
     | '/api/public/night-audit'
@@ -1754,6 +1767,7 @@ export interface RootRouteChildren {
   ApiPublicCleanupAuditLogsRoute: typeof ApiPublicCleanupAuditLogsRoute
   ApiPublicCleanupDeletedBookingsRoute: typeof ApiPublicCleanupDeletedBookingsRoute
   ApiPublicCleanupGuestDocumentsRoute: typeof ApiPublicCleanupGuestDocumentsRoute
+  ApiPublicConversionOutboxDispatchRoute: typeof ApiPublicConversionOutboxDispatchRoute
   ApiPublicFoodMenuRoute: typeof ApiPublicFoodMenuRoute
   ApiPublicFoodOrdersRoute: typeof ApiPublicFoodOrdersRoute
   ApiPublicNightAuditRoute: typeof ApiPublicNightAuditRoute
@@ -2610,6 +2624,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicCleanupGuestDocumentsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/conversion-outbox-dispatch': {
+      id: '/api/public/conversion-outbox-dispatch'
+      path: '/api/public/conversion-outbox-dispatch'
+      fullPath: '/api/public/conversion-outbox-dispatch'
+      preLoaderRoute: typeof ApiPublicConversionOutboxDispatchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/food-menu': {
       id: '/api/public/food-menu'
       path: '/api/public/food-menu'
@@ -3111,6 +3132,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicCleanupAuditLogsRoute: ApiPublicCleanupAuditLogsRoute,
   ApiPublicCleanupDeletedBookingsRoute: ApiPublicCleanupDeletedBookingsRoute,
   ApiPublicCleanupGuestDocumentsRoute: ApiPublicCleanupGuestDocumentsRoute,
+  ApiPublicConversionOutboxDispatchRoute:
+    ApiPublicConversionOutboxDispatchRoute,
   ApiPublicFoodMenuRoute: ApiPublicFoodMenuRoute,
   ApiPublicFoodOrdersRoute: ApiPublicFoodOrdersRoute,
   ApiPublicNightAuditRoute: ApiPublicNightAuditRoute,
@@ -3129,13 +3152,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

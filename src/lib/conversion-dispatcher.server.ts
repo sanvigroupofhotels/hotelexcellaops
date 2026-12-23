@@ -12,7 +12,12 @@
  */
 
 import { z } from "zod";
-import { sanitizeAttribution, type AttributionPayload } from "@/lib/attribution";
+import {
+  inheritBookingAttribution,
+  resolveAttributionWindowDays,
+  sanitizeAttribution,
+  type AttributionPayload,
+} from "@/lib/attribution";
 
 export type ConversionEventName = "purchase" | "refund";
 export type ConversionChannel = "ga4_mp" | "meta_capi";
@@ -511,4 +516,182 @@ export async function dispatchConversionEventRow(input: {
   } finally {
     clearTimeout(timer);
   }
+}
+
+export function logConversionOutboxEvent(
+  level: "info" | "error",
+  entry: {
+    action: string;
+    event_id?: string | null;
+    booking_id?: string | null;
+    booking_reference?: string | null;
+    event_name?: ConversionEventName;
+    channel?: ConversionChannel;
+    attempt?: number;
+    status?: string;
+    error?: string | null;
+  },
+): void {
+  const safe = {
+    tag: "[conversion-outbox]",
+    action: entry.action,
+    event_id: entry.event_id ?? null,
+    booking_id: entry.booking_id ?? null,
+    booking_reference: entry.booking_reference ?? null,
+    event_name: entry.event_name ?? null,
+    channel: entry.channel ?? null,
+    attempt: entry.attempt ?? null,
+    status: entry.status ?? null,
+    error: entry.error ? String(entry.error).slice(0, 240) : null,
+  };
+  if (level === "error") console.error(JSON.stringify(safe));
+  else console.info(JSON.stringify(safe));
+}
+
+function normalizeLast10Digits(raw?: string | null): string | null {
+  const digits = String(raw ?? "").replace(/\D/g, "");
+  return digits.length >= 10 ? digits.slice(-10) : null;
+}
+
+/**
+ * Resolve booking attribution using explicit `leads.booking_id` linkage first,
+ * then normalized 10-digit phone within `ATTRIBUTION_WINDOW_DAYS`.
+ * Never overwrites existing booking attribution fields.
+ */
+export async function resolveBookingAttributionWithLead(input: {
+  supabaseAdmin: any;
+  booking: ConversionBookingInput & { phone?: string | null; created_at?: string | null };
+  now?: Date;
+}): Promise<{ attribution: AttributionPayload | null; matchedLeadId: string | null }> {
+  const { supabaseAdmin, booking } = input;
+  const now = input.now ?? new Date();
+  const windowDays = resolveAttributionWindowDays();
+
+  const { data: linkedLead } = await supabaseAdmin
+    .from("leads")
+    .select("id, attribution, last_activity_at")
+    .eq("booking_id", booking.id)
+    .order("last_activity_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  let matchedLead = linkedLead ?? null;
+  if (!matchedLead) {
+    const phone10 = normalizeLast10Digits(booking.phone);
+    if (phone10) {
+      const refTime = booking.created_at ? new Date(booking.created_at) : now;
+      const windowStartIso = new Date(refTime.getTime() - windowDays * 86_400_000).toISOString();
+      const { data: phoneLead } = await supabaseAdmin
+        .from("leads")
+        .select("id, attribution, last_activity_at")
+        .eq("phone", phone10)
+        .in("status", ["Interested", "Abandoned", "Converted"])
+        .gte("last_activity_at", windowStartIso)
+        .order("last_activity_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      matchedLead = phoneLead ?? null;
+    }
+  }
+
+  const merged = inheritBookingAttribution(
+    booking.attribution ?? null,
+    (matchedLead?.attribution as AttributionPayload | null) ?? null,
+    windowDays,
+    now,
+  );
+  return { attribution: merged, matchedLeadId: matchedLead?.id ?? null };
+}
+
+/**
+ * Reconciliation scan: finds eligible non-OTA confirmed/paid/checked-in bookings
+ * that are missing a `conversion_events` `purchase` row (e.g. if an earlier
+ * best-effort enqueue failed) and safely enqueues them without duplicates.
+ */
+export async function reconcileMissingPurchaseConversions(input: {
+  supabaseAdmin: any;
+  propertyId?: string;
+  sinceIso?: string;
+  limit?: number;
+  now?: Date;
+}): Promise<{
+  scanned: number;
+  missing: number;
+  enqueuedQueued: number;
+  enqueuedSkipped: number;
+  errors: number;
+}> {
+  const { supabaseAdmin } = input;
+  const now = input.now ?? new Date();
+  const limit = Math.max(1, Math.min(200, input.limit ?? 50));
+  const sinceIso = input.sinceIso ?? new Date(now.getTime() - 14 * 86_400_000).toISOString();
+
+  let q = supabaseAdmin
+    .from("bookings")
+    .select(
+      "id, property_id, booking_reference, status, amount, advance_paid, lead_source, source_channel, deleted_at, phone, created_at, attribution",
+    )
+    .is("deleted_at", null)
+    .gt("amount", 0)
+    .in("status", ["Advance Paid", "Full Paid", "Checked-In", "Checked-Out", "Stay Completed"])
+    .gte("created_at", sinceIso)
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (input.propertyId) q = q.eq("property_id", input.propertyId);
+
+  const { data: bookings, error: bErr } = await q;
+  if (bErr) throw bErr;
+  const rows = (bookings ?? []) as any[];
+  const eligible = rows.filter((b) => shouldEmitPurchaseForBooking(b));
+  if (eligible.length === 0) {
+    return { scanned: rows.length, missing: 0, enqueuedQueued: 0, enqueuedSkipped: 0, errors: 0 };
+  }
+
+  const { data: existingEvents, error: eErr } = await supabaseAdmin
+    .from("conversion_events")
+    .select("booking_id")
+    .eq("event_name", "purchase")
+    .eq("channel", "ga4_mp")
+    .in(
+      "booking_id",
+      eligible.map((b) => b.id),
+    );
+  if (eErr) throw eErr;
+  const hasEvent = new Set(((existingEvents ?? []) as any[]).map((r) => r.booking_id));
+  const missingRows = eligible.filter((b) => !hasEvent.has(b.id));
+
+  let enqueuedQueued = 0;
+  let enqueuedSkipped = 0;
+  let errors = 0;
+  for (const b of missingRows) {
+    try {
+      const { attribution } = await resolveBookingAttributionWithLead({ supabaseAdmin, booking: b, now });
+      const res = await enqueueBookingPurchaseConversion({
+        supabaseAdmin,
+        booking: b,
+        attribution,
+        now,
+      });
+      if (res.status === "queued") enqueuedQueued += 1;
+      else if (res.status === "skipped") enqueuedSkipped += 1;
+    } catch (err: any) {
+      errors += 1;
+      logConversionOutboxEvent("error", {
+        action: "reconcile_purchase_failed",
+        booking_id: b.id,
+        booking_reference: b.booking_reference,
+        event_name: "purchase",
+        channel: "ga4_mp",
+        error: err?.message ?? String(err),
+      });
+    }
+  }
+
+  return {
+    scanned: rows.length,
+    missing: missingRows.length,
+    enqueuedQueued,
+    enqueuedSkipped,
+    errors,
+  };
 }
