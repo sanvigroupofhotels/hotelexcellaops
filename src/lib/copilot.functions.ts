@@ -642,13 +642,22 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
       userText,
     );
 
+  const isTimingInquiryOnly =
+    !hasImage &&
+    /(?:\b(?:can\s+i|could\s+i|may\s+i|is\s+it\s+possible|possible\s+to|how\s+much|charges?\s+for|fee\s+for)\b|\?)/i.test(
+      userText,
+    ) &&
+    !/\b(?:add|book|include|confirm|approve|apply|schedule|set|keep|make\s+it|go\s+ahead)\b/i.test(
+      userText,
+    );
+
   const next: CopilotDraft = { ...draft };
 
   if (!mentionsEarlyOrArrivalTime) {
     next.expected_arrival_time = null;
     next.early_check_in = false;
     next.early_check_in_slot = null;
-  } else if (next.expected_arrival_time && next.expected_arrival_time >= "13:00") {
+  } else if (isTimingInquiryOnly || (next.expected_arrival_time && next.expected_arrival_time >= "13:00")) {
     next.early_check_in = false;
     next.early_check_in_slot = null;
   }
@@ -657,7 +666,7 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
     next.expected_departure_time = null;
     next.late_check_out = false;
     next.late_check_out_slot = null;
-  } else if (next.expected_departure_time && next.expected_departure_time <= "11:00") {
+  } else if (isTimingInquiryOnly || (next.expected_departure_time && next.expected_departure_time <= "11:00")) {
     next.late_check_out = false;
     next.late_check_out_slot = null;
   }
@@ -665,10 +674,10 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
   if (Array.isArray(next.legs) && next.legs.length > 0) {
     next.legs = next.legs.map((leg) => ({
       ...leg,
-      ...(!mentionsEarlyOrArrivalTime || (next.expected_arrival_time && next.expected_arrival_time >= "13:00")
+      ...(!mentionsEarlyOrArrivalTime || isTimingInquiryOnly || (next.expected_arrival_time && next.expected_arrival_time >= "13:00")
         ? { early_check_in: false, early_check_in_slot: null }
         : {}),
-      ...(!mentionsLateOrDepartureTime || (next.expected_departure_time && next.expected_departure_time <= "11:00")
+      ...(!mentionsLateOrDepartureTime || isTimingInquiryOnly || (next.expected_departure_time && next.expected_departure_time <= "11:00")
         ? { late_check_out: false, late_check_out_slot: null }
         : {}),
     }));

@@ -456,9 +456,13 @@ export async function dispatchConversionEventRow(input: {
   }
 
   // Re-check live booking consent (fail-closed) in case consent was withdrawn after enqueueing.
-  // Concurrency note: `withdrawAnalyticsConsentForBooking` updates `bookings.attribution`
-  // and clears `lease_token` on `processing` rows, so even if an in-flight dispatch
-  // passes this read right before withdrawal, `updateFenced` refuses to mark it `sent`.
+  // Concurrency boundary: `withdrawAnalyticsConsentForBooking` updates `bookings.attribution`
+  // and clears `lease_token` on `processing` rows, so an in-flight dispatch whose consent is
+  // withdrawn after this read will be fenced out (`lease_lost`) during `updateFenced` rather than
+  // being marked `sent`. However, lease fencing CANNOT retract an HTTP request already sent to GA4
+  // in the micro-window between this read and `fetchFn(...)`. If a strict pre-transmission lock
+  // is ever required, serialize withdrawal and dispatch per booking via a Postgres advisory lock
+  // (`pg_advisory_xact_lock`) or `SELECT ... FOR UPDATE` on `bookings` around the dispatch boundary.
   const bookingsTable = typeof supabaseAdmin?.from === "function" ? supabaseAdmin.from("bookings") : null;
   if (row.booking_id && typeof bookingsTable?.select === "function") {
     const { data: liveBooking, error: liveBookingErr } = await bookingsTable
@@ -879,9 +883,11 @@ export async function reconcileMissingRefundConversions(input: {
  * Persists guest analytics consent withdrawal on the booking and marks any
  * unsent outbox rows (`queued`, `failed`, `processing`) for that booking as `skipped`.
  *
- * Concurrency: clearing `lease_token` on `processing` rows ensures any in-flight
- * `dispatchConversionEventRow` finalization is fenced out (`lease_lost`) rather
- * than overwriting `skipped` with `sent`.
+ * Concurrency boundary: clearing `lease_token` on `processing` rows prevents an
+ * in-flight `dispatchConversionEventRow` from finalizing as `sent` (`lease_lost`),
+ * but does not retract an external HTTP request already transmitted before withdrawal.
+ * For strict mutual exclusion, wrap both withdrawal and dispatch in a per-booking
+ * `pg_advisory_lock` / `FOR UPDATE` row lock.
  */
 export async function withdrawAnalyticsConsentForBooking(input: {
   supabaseAdmin: any;

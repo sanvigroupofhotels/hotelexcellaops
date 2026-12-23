@@ -98,6 +98,14 @@ describe("PR #213–#221 Remediation Batch", () => {
     ]);
     expect(bothRequested.early_check_in).toBe(true);
     expect(bothRequested.late_check_out).toBe(true);
+
+    // Question/inquiry ("Can I check out at 4 pm?") -> must NOT auto-authorize chargeable late check-out
+    const questionOnly = sanitizeCopilotTimingDefaults(llmHallucinatedBoth as any, [
+      { role: "user", text: "Can I check out at 4 pm?" },
+    ]);
+    expect(questionOnly.late_check_out).toBe(false);
+    expect(questionOnly.late_check_out_slot).toBeNull();
+    expect(questionOnly.early_check_in).toBe(false);
   });
 
   it("#217: conversion-outbox-dispatch workflow fails when worker responds with skipped: true", () => {
@@ -373,6 +381,48 @@ describe("PR #213–#221 Remediation Batch", () => {
         "bk-1",
       ),
     ).resolves.toBeUndefined();
+
+    // Fails closed if has_permission RPC returns an error (even if is_admin returns true)
+    await expect(
+      assertBookingConsentWithdrawalAuthorized(
+        {
+          rpc: async (name: string) =>
+            name === "has_permission"
+              ? { data: null, error: new Error("has_permission RPC failed") }
+              : { data: true, error: null },
+          from: () => ({
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: { id: "bk-1" }, error: null }),
+              }),
+            }),
+          }),
+        },
+        "user-1",
+        "bk-1",
+      ),
+    ).rejects.toThrow("has_permission RPC failed");
+
+    // Fails closed if is_admin RPC returns an error (even if has_permission returns true)
+    await expect(
+      assertBookingConsentWithdrawalAuthorized(
+        {
+          rpc: async (name: string) =>
+            name === "is_admin"
+              ? { data: null, error: new Error("is_admin RPC failed") }
+              : { data: true, error: null },
+          from: () => ({
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: { id: "bk-1" }, error: null }),
+              }),
+            }),
+          }),
+        },
+        "user-1",
+        "bk-1",
+      ),
+    ).rejects.toThrow("is_admin RPC failed");
   });
 
   it("#213: includes explicit ALTER TABLE migration replacing single-column conversion_events(booking_id) FK with ON DELETE SET NULL", () => {
