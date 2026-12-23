@@ -1,0 +1,46 @@
+name: Conversion Outbox Dispatch
+
+on:
+  schedule:
+    # Runs every 5 minutes (subject to GitHub Actions scheduler queue latency)
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: conversion-outbox-dispatch
+  cancel-in-progress: false
+
+jobs:
+  dispatch:
+    name: Dispatch due conversion outbox events
+    # Default-off kill-switch: must explicitly set CONVERSION_OUTBOX_DISPATCH_ENABLED=true
+    # as a repository-level Actions variable. Environment-level vars are not
+    # available when this job-level condition is evaluated.
+    if: ${{ vars.CONVERSION_OUTBOX_DISPATCH_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    environment: conversion-production
+    timeout-minutes: 2
+
+    steps:
+      - name: Trigger conversion outbox worker
+        env:
+          CONVERSION_DISPATCH_SECRET: ${{ secrets.CONVERSION_DISPATCH_SECRET }}
+        run: |
+          if [ -z "$CONVERSION_DISPATCH_SECRET" ]; then
+            echo "::error::CONVERSION_DISPATCH_SECRET is not configured in environment 'conversion-production'."
+            exit 1
+          fi
+
+          response=$(curl --fail-with-body -sS --max-time 30 -X POST \
+            "https://ops.hotelexcella.in/api/public/conversion-outbox-dispatch" \
+            -H "Content-Type: application/json" \
+            -H "x-dispatch-secret: $CONVERSION_DISPATCH_SECRET" \
+            -d '{"limit":25,"lease_seconds":120}')
+
+          echo "Worker response: $response"
+          echo "$response" | jq -e '.ok == true' > /dev/null
+          failed=$(echo "$response" | jq -r '.failed // 0')
+          if [ "$failed" -gt 0 ]; then
+            echo "::warning::Conversion outbox reported $failed failed event(s); inspect conversion_events."
+            exit 1
+          fi

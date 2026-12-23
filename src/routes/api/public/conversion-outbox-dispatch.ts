@@ -27,6 +27,7 @@ export async function handleConversionOutboxDispatchRequest(
   request: Request,
   deps?: {
     expectedSecret?: string;
+    dispatchEnabled?: boolean;
     supabaseAdmin?: any;
     fetchImpl?: typeof fetch;
     ga4MeasurementId?: string;
@@ -46,6 +47,26 @@ export async function handleConversionOutboxDispatchRequest(
     return new Response(JSON.stringify({ ok: false, error: "unauthorized" }), {
       status: 401,
       headers: { "content-type": "application/json" },
+    });
+  }
+
+  const dispatchEnabled =
+    deps?.dispatchEnabled ??
+    (typeof process !== "undefined" &&
+      process.env?.CONVERSION_OUTBOX_DISPATCH_ENABLED?.trim().toLowerCase() === "true");
+  if (!dispatchEnabled) {
+    logConversionOutboxEvent("info", {
+      action: "worker_disabled",
+      status: "skipped",
+    });
+    return Response.json({
+      ok: true,
+      skipped: true,
+      reason: "dispatch_disabled",
+      claimed: 0,
+      sent: 0,
+      failed: 0,
+      skipped_count: 0,
     });
   }
 
