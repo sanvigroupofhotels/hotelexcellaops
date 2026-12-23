@@ -43,7 +43,7 @@ export interface ConversionBookingInput {
 export interface ConversionOutboxRow {
   id: string;
   property_id: string;
-  booking_id: string;
+  booking_id: string | null;
   booking_reference: string;
   event_name: ConversionEventName;
   channel: ConversionChannel;
