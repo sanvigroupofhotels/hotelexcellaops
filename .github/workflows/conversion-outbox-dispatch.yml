@@ -38,7 +38,11 @@ jobs:
             -d '{"limit":25,"lease_seconds":120}')
 
           echo "Worker response: $response"
-          echo "$response" | jq -e '.ok == true' > /dev/null
+          if echo "$response" | jq -e '.skipped == true' > /dev/null; then
+            echo "::error::Conversion outbox worker returned skipped=true (server-side dispatch is disabled)."
+            exit 1
+          fi
+          echo "$response" | jq -e '.ok == true and (.skipped != true)' > /dev/null
           failed=$(echo "$response" | jq -r '.failed // 0')
           if [ "$failed" -gt 0 ]; then
             echo "::warning::Conversion outbox reported $failed failed event(s); inspect conversion_events."

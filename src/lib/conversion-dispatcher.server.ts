@@ -455,6 +455,23 @@ export async function dispatchConversionEventRow(input: {
     return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "skipped", error: "consent_not_granted" };
   }
 
+  // Re-check live booking consent in case the guest withdrew analytics consent after enqueueing.
+  const bookingsTable = typeof supabaseAdmin?.from === "function" ? supabaseAdmin.from("bookings") : null;
+  if (row.booking_id && typeof bookingsTable?.select === "function") {
+    const { data: liveBooking } = await bookingsTable
+      .select("attribution")
+      .eq("id", row.booking_id)
+      .maybeSingle();
+    if (liveBooking?.attribution && liveBooking.attribution.consent_analytics === false) {
+      const { leaseLost } = await updateFenced({
+        status: "skipped",
+        last_error: "consent_withdrawn",
+        attribution: { ...sanitizeAttribution(row.attribution), consent_analytics: false },
+      });
+      return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "skipped", error: "consent_withdrawn" };
+    }
+  }
+
   const measurementId = input.ga4MeasurementId ?? process.env.GA4_MEASUREMENT_ID;
   const apiSecret = input.ga4ApiSecret ?? process.env.GA4_API_SECRET;
   if (!measurementId || !apiSecret) {
@@ -824,5 +841,60 @@ export async function reconcileMissingRefundConversions(input: {
     enqueuedQueued,
     enqueuedSkipped,
     errors,
+  };
+}
+
+/**
+ * Persists guest analytics consent withdrawal on the booking and marks any
+ * unsent outbox rows (`queued`, `failed`, `processing`) for that booking as `skipped`.
+ */
+export async function withdrawAnalyticsConsentForBooking(input: {
+  supabaseAdmin: any;
+  bookingId: string;
+  now?: Date;
+}): Promise<{ ok: boolean; bookingId: string; skippedEvents: number }> {
+  const { supabaseAdmin, bookingId } = input;
+  const nowIso = (input.now ?? new Date()).toISOString();
+
+  const { data: booking, error: bErr } = await supabaseAdmin
+    .from("bookings")
+    .select("id, phone, attribution")
+    .eq("id", bookingId)
+    .maybeSingle();
+  if (bErr) throw bErr;
+  if (!booking) return { ok: false, bookingId, skippedEvents: 0 };
+
+  const prevAttr = (booking.attribution && typeof booking.attribution === "object") ? booking.attribution : {};
+  const nextAttr = {
+    ...prevAttr,
+    consent_analytics: false,
+    consent_withdrawn_at: nowIso,
+  };
+
+  const { error: updBookingErr } = await supabaseAdmin
+    .from("bookings")
+    .update({ attribution: nextAttr } as any)
+    .eq("id", bookingId);
+  if (updBookingErr) throw updBookingErr;
+
+  const { data: skippedRows, error: skipErr } = await supabaseAdmin
+    .from("conversion_events")
+    .update({
+      status: "skipped",
+      last_error: "consent_withdrawn",
+      attribution: nextAttr,
+      lease_token: null,
+      lease_expires_at: null,
+      updated_at: nowIso,
+    })
+    .eq("booking_id", bookingId)
+    .in("status", ["queued", "failed", "processing"])
+    .select("id");
+  if (skipErr) throw skipErr;
+
+  return {
+    ok: true,
+    bookingId,
+    skippedEvents: Array.isArray(skippedRows) ? skippedRows.length : 0,
   };
 }

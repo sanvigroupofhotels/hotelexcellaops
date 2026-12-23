@@ -289,7 +289,7 @@ function ServiceDeskBoard() {
           id: x.id,
           table: "complaints",
           roomId: null,
-          roomNumber: checkedInRoom || metaRoom || rmMatch?.[1] || "—",
+          roomNumber: metaRoom || rmMatch?.[1] || checkedInRoom || "—",
           title: earlyLateMeta
             ? `${earlyLateMeta.kind === "early_check_in" ? "Early Check-in" : "Late Check-out"} at ${earlyLateMeta.expected12h} · ${earlyLateMeta.guestName} (${earlyLateMeta.bookingReference})`
             : `${x.category ?? "Issue"}: ${desc.slice(0, 80)}`,

@@ -8,6 +8,7 @@ import {
   reconcileMissingPurchaseConversions,
   reconcileMissingRefundConversions,
   resolveBookingAttributionWithLead,
+  withdrawAnalyticsConsentForBooking,
 } from "@/lib/conversion-dispatcher.server";
 
 const pmsConversionInputSchema = z.object({
@@ -42,11 +43,24 @@ export const enqueuePmsBookingConversion = createServerFn({ method: "POST" })
         if (!(Number(data.refunded_amount_inr) > 0) || !data.refund_reference) {
           return { ok: false, reason: "missing_refund_details" };
         }
+        // Verify refund payment record server-side rather than trusting caller-supplied amount/reference.
+        const { data: refundRow, error: rErr } = await supabaseAdmin
+          .from("booking_payments")
+          .select("id, booking_id, amount, is_refund")
+          .eq("id", data.refund_reference)
+          .eq("booking_id", booking.id)
+          .eq("is_refund", true)
+          .maybeSingle();
+        if (rErr) throw rErr;
+        const verifiedAmount = Number((refundRow as any)?.amount ?? 0);
+        if (!refundRow || !(verifiedAmount > 0)) {
+          return { ok: false, reason: "refund_payment_not_found" };
+        }
         const res = await enqueueVerifiedBookingRefundConversion({
           supabaseAdmin,
           booking: booking as any,
-          refundedAmountInr: Number(data.refunded_amount_inr),
-          refundReference: data.refund_reference,
+          refundedAmountInr: verifiedAmount,
+          refundReference: String((refundRow as any).id),
         });
         return { ok: true, ...res };
       }
@@ -113,4 +127,17 @@ export const runConversionOutboxReconciliation = createServerFn({ method: "POST"
       }),
     ]);
     return { ...purchases, refunds };
+  });
+
+export const withdrawBookingAnalyticsConsent = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: { booking_id: string }) =>
+    z.object({ booking_id: z.string().uuid() }).parse(input),
+  )
+  .handler(async ({ data }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    return withdrawAnalyticsConsentForBooking({
+      supabaseAdmin,
+      bookingId: data.booking_id,
+    });
   });
