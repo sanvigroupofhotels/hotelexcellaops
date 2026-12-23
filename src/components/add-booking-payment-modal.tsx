@@ -15,6 +15,13 @@ import { NumField } from "@/components/num-field";
 import { PaymentOcrPicker, type ExtractedPayment } from "@/components/payment-ocr-picker";
 import { Paperclip, Eye, Upload, Trash2, Loader2, Lock, AlertTriangle } from "lucide-react";
 
+export function resolveDefaultCollectionPaymentMode(
+  paymentModes: ReadonlyArray<string>,
+): string {
+  const cash = paymentModes.find((m) => isCashPaymentMode(m));
+  return cash ?? paymentModes[0] ?? "";
+}
+
 /**
  * Shared "Add / Edit Payment" modal used by the booking detail page and the
  * House View popup. Pass `payment` to edit an existing row, omit to add a new one.
@@ -57,7 +64,7 @@ export function AddBookingPaymentModal({
   );
   useEffect(() => {
     if (!isEdit && paymentModes.length > 0 && !paymentModes.includes(mode)) {
-      setMode(paymentModes[0]);
+      setMode(resolveDefaultCollectionPaymentMode(paymentModes));
     }
   }, [isEdit, paymentModes, mode]);
   const [collectedBy, setCollectedBy] = useState<string>(
