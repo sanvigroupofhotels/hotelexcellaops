@@ -534,7 +534,7 @@ export const updateGuestPortalDetails = createServerFn({ method: "POST" })
     if (data.expected_arrival_at !== undefined || data.expected_departure_at !== undefined) {
       const { data: bookingMeta } = await supabaseAdmin
         .from("bookings")
-        .select("id, property_id, user_id, customer_id, booking_reference, guest_name")
+        .select("id, property_id, user_id, customer_id, booking_reference, guest_name, room_id")
         .eq("id", bookingId)
         .maybeSingle();
 
@@ -550,7 +550,7 @@ export const updateGuestPortalDetails = createServerFn({ method: "POST" })
             import("@/lib/notification-engine"),
           ]);
 
-        const [{ data: opsRow }, { data: roomAssign }, { data: itemRows }] = await Promise.all([
+        const [{ data: opsRow }, { data: roomAssign }, { data: directRoom }, { data: itemRows }] = await Promise.all([
           supabaseAdmin
             .from("app_settings" as any)
             .select("value")
@@ -563,6 +563,13 @@ export const updateGuestPortalDetails = createServerFn({ method: "POST" })
             .is("released_at", null)
             .limit(1)
             .maybeSingle(),
+          (bookingMeta as any).room_id
+            ? supabaseAdmin
+                .from("rooms" as any)
+                .select("room_number")
+                .eq("id", (bookingMeta as any).room_id)
+                .maybeSingle()
+            : Promise.resolve({ data: null }),
           supabaseAdmin
             .from("booking_items" as any)
             .select("rate")
@@ -573,7 +580,11 @@ export const updateGuestPortalDetails = createServerFn({ method: "POST" })
 
         const ops = { ...DEFAULT_OPS, ...((opsRow as any)?.value ?? {}) };
         const fallbackRate = Number((itemRows as any)?.[0]?.rate ?? 0) || 0;
-        const roomNumber = String((roomAssign as any)?.rooms?.room_number ?? "");
+        const assignedRoomField = (roomAssign as any)?.rooms;
+        const assignedRoomNumber = Array.isArray(assignedRoomField)
+          ? assignedRoomField[0]?.room_number
+          : assignedRoomField?.room_number;
+        const roomNumber = String(assignedRoomNumber || (directRoom as any)?.room_number || "").trim();
         const guestName = String((bookingMeta as any).guest_name ?? "Guest");
         const bookingReference = String((bookingMeta as any).booking_reference ?? "");
 
