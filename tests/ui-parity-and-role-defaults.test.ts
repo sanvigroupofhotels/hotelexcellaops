@@ -89,7 +89,7 @@ describe("UI parity, night audit scoping & fo_staff role defaults", () => {
   });
 
   it("WP6: migration 0081 grants bookings.view and reporting.night_audit.view to fo_staff", () => {
-    const sql = readRepoFile("drizzle/migrations/0081_fo_staff_bookings_view_permission.sql");
+    const sql = readRepoFile("drizzle/migrations/archive/0081_fo_staff_bookings_view_permission.sql");
     expect(sql).toContain("('fo_staff', 'bookings.view')");
     expect(sql).toContain("('fo_staff', 'reporting.night_audit.view')");
   });
