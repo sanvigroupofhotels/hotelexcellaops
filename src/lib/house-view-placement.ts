@@ -38,6 +38,27 @@ import {
 /** Statuses where the guest has physically left the room. */
 export const DEPARTED_STATUSES = new Set(["Checked-Out", "Stay Completed"]);
 
+const EARLY_CHECK_IN_FRACTION_BY_SLOT: Record<string, number> = {
+  "10-13": 0.25,
+  "10-1": 0.25,
+  "8-10": 0.35,
+  "6-8": 0.5,
+  "before-6": 0.75,
+};
+
+/**
+ * Fractional previous-day extension (0..0.75) for Early Check-In visualization
+ * on House View so reception sees an upcoming early arrival on the prior day.
+ */
+export function earlyCheckInFraction(
+  slot?: string | null,
+  earlyCheckIn?: boolean | null,
+): number {
+  if (!earlyCheckIn) return 0;
+  const f = EARLY_CHECK_IN_FRACTION_BY_SLOT[String(slot ?? "").trim()];
+  return f && f > 0 ? f : 0.25;
+}
+
 export function isDepartedStatus(status?: string | null) {
   return DEPARTED_STATUSES.has(String(status ?? ""));
 }
