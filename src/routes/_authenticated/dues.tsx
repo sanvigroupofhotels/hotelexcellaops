@@ -17,7 +17,14 @@ import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
 import { MetricCard } from "@/components/money";
 import {
   IndianRupee, Phone, MessageCircle, ExternalLink, Plus, Search, Loader2, AlertCircle, Copy,
+  ArrowUp, ArrowDown, ArrowUpDown,
 } from "lucide-react";
+import {
+  nextDuesSortState,
+  sortDuesRows,
+  type DuesSortDir,
+  type DuesSortKey,
+} from "@/lib/dues-sort";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { phoneToWaDigits } from "@/lib/phone";
@@ -74,6 +81,11 @@ function DuesPage() {
   const initialFilter = FILTERS.some((f) => f.key === searchParams.filter) ? searchParams.filter as FilterKey : "today";
   const [filter, setFilter] = useState<FilterKey>(initialFilter);
   const [search, setSearch] = useState("");
+  const [sort, setSort] = useState<{ key: DuesSortKey; dir: DuesSortDir }>({
+    key: "dueDate",
+    dir: "asc",
+  });
+  const toggleSort = (key: DuesSortKey) => setSort((prev) => nextDuesSortState(prev, key));
   const [payFor, setPayFor] = useState<BookingRow | null>(null);
 
   const { data: bookings = [], isLoading: lb } = useQuery({
@@ -161,12 +173,8 @@ function DuesPage() {
           .filter(Boolean).some((v) => String(v).toLowerCase().includes(s)),
       );
     }
-    // sort: for future bookings show soonest first; otherwise longest overdue first.
-    return [...rows].sort((a, b) => {
-      if (a.dueDate !== b.dueDate) return a.dueDate < b.dueDate ? -1 : 1;
-      return b.due - a.due;
-    });
-  }, [enriched, filter, search, bd, roomForBooking]);
+    return sortDuesRows(rows, sort.key, sort.dir);
+  }, [enriched, filter, search, bd, roomForBooking, sort]);
 
   const summary = useMemo(() => {
     const dueToday = enriched.filter((r) => r.dueDate <= bd).reduce((s, r) => s + r.due, 0);
@@ -285,13 +293,13 @@ function DuesPage() {
               <table className="w-full min-w-[700px] text-sm">
                 <thead className="bg-secondary/50 text-xs uppercase tracking-wider text-muted-foreground">
                   <tr>
-                    <Th>Guest</Th>
+                    <SortableTh label="Guest" sortKey="guest" sort={sort} onToggle={toggleSort} />
                     <Th>Room</Th>
-                    <Th>Due Date</Th>
-                    <Th>Status</Th>
-                    <Th className="text-right">Total</Th>
-                    <Th className="text-right">Paid</Th>
-                    <Th className="text-right">Due</Th>
+                    <SortableTh label="Due Date" sortKey="dueDate" sort={sort} onToggle={toggleSort} />
+                    <SortableTh label="Status" sortKey="status" sort={sort} onToggle={toggleSort} />
+                    <SortableTh label="Total" sortKey="total" sort={sort} onToggle={toggleSort} align="right" />
+                    <SortableTh label="Paid" sortKey="paid" sort={sort} onToggle={toggleSort} align="right" />
+                    <SortableTh label="Due" sortKey="due" sort={sort} onToggle={toggleSort} align="right" />
                     <Th className="text-right">Actions</Th>
                   </tr>
                 </thead>
@@ -381,6 +389,41 @@ function RowActions({ b, onAddPayment, compact }: { b: BookingRow; onAddPayment:
 
 function Th({ children, className }: { children: React.ReactNode; className?: string }) {
   return <th className={cn("text-left font-medium px-4 py-2.5", className)}>{children}</th>;
+}
+function SortableTh({
+  label,
+  sortKey,
+  sort,
+  onToggle,
+  align = "left",
+}: {
+  label: string;
+  sortKey: DuesSortKey;
+  sort: { key: DuesSortKey; dir: DuesSortDir };
+  onToggle: (key: DuesSortKey) => void;
+  align?: "left" | "right";
+}) {
+  const active = sort.key === sortKey;
+  const Icon = !active ? ArrowUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
+  return (
+    <th
+      aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
+      className={cn("font-medium px-4 py-2.5", align === "right" ? "text-right" : "text-left")}
+    >
+      <button
+        type="button"
+        onClick={() => onToggle(sortKey)}
+        className={cn(
+          "inline-flex items-center gap-1.5 uppercase tracking-wider hover:text-foreground transition-colors select-none cursor-pointer",
+          active && "text-gold font-semibold",
+          align === "right" && "flex-row-reverse",
+        )}
+      >
+        <span>{label}</span>
+        <Icon className={cn("h-3.5 w-3.5 shrink-0", active ? "text-gold" : "opacity-50")} />
+      </button>
+    </th>
+  );
 }
 function Td({ children, className }: { children: React.ReactNode; className?: string }) {
   return <td className={cn("px-4 py-3 align-top", className)}>{children}</td>;
