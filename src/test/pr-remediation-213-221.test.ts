@@ -106,6 +106,15 @@ describe("PR #213–#221 Remediation Batch", () => {
     expect(questionOnly.late_check_out).toBe(false);
     expect(questionOnly.late_check_out_slot).toBeNull();
     expect(questionOnly.early_check_in).toBe(false);
+
+    // Mixed-intent: stated early arrival + checkout question -> preserves early_check_in, clears late_check_out
+    const mixedIntent = sanitizeCopilotTimingDefaults(llmHallucinatedBoth as any, [
+      { role: "user", text: "We're arriving early at 8 am. Can I check out at 4 pm?" },
+    ]);
+    expect(mixedIntent.early_check_in).toBe(true);
+    expect(mixedIntent.expected_arrival_time).toBe("08:00");
+    expect(mixedIntent.late_check_out).toBe(false);
+    expect(mixedIntent.late_check_out_slot).toBeNull();
   });
 
   it("#217: conversion-outbox-dispatch workflow fails when worker responds with skipped: true", () => {
@@ -337,6 +346,49 @@ describe("PR #213–#221 Remediation Batch", () => {
       now: new Date("2026-12-24T00:00:00Z"),
     });
     expect(leaseLostRes).toEqual({ status: "failed", error: "lease_lost" });
+
+    // 5. Null booking_id -> fails closed (skipped), never dispatches
+    const fetchNeverCalled = vi.fn();
+    const nullBookingIdRes = await dispatchConversionEventRow({
+      supabaseAdmin: makeDb({ data: { attribution: { consent_analytics: true } }, error: null }),
+      row: { ...baseRow, booking_id: null },
+      fetchImpl: fetchNeverCalled as any,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "secret",
+      now: new Date("2026-12-24T00:00:00Z"),
+    });
+    expect(nullBookingIdRes).toEqual({ status: "skipped", error: "consent_booking_missing" });
+    expect(fetchNeverCalled).not.toHaveBeenCalled();
+
+    // 6. Missing bookings.select interface -> fails closed (skipped), never dispatches
+    const noSelectDb: any = {
+      from: (table: string) => {
+        if (table === "bookings") return {};
+        return {
+          update: () => ({
+            eq: () => ({
+              eq: () => ({
+                eq: () => ({
+                  select: () => ({
+                    maybeSingle: async () => ({ data: { id: "ev-fc" }, error: null }),
+                  }),
+                }),
+              }),
+            }),
+          }),
+        };
+      },
+    };
+    const noSelectRes = await dispatchConversionEventRow({
+      supabaseAdmin: noSelectDb,
+      row: baseRow,
+      fetchImpl: fetchNeverCalled as any,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "secret",
+      now: new Date("2026-12-24T00:00:00Z"),
+    });
+    expect(noSelectRes).toEqual({ status: "skipped", error: "consent_lookup_unavailable" });
+    expect(fetchNeverCalled).not.toHaveBeenCalled();
   });
 
   it("#214 follow-up: authorizes caller-scoped RLS and bookings.edit/admin before withdrawing consent", async () => {

@@ -455,7 +455,8 @@ export async function dispatchConversionEventRow(input: {
     return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "skipped", error: "consent_not_granted" };
   }
 
-  // Re-check live booking consent (fail-closed) in case consent was withdrawn after enqueueing.
+  // Re-check live booking consent (fail-closed) in case consent was withdrawn after enqueueing
+  // or the booking was deleted / lookup interface is unavailable.
   // Concurrency boundary: `withdrawAnalyticsConsentForBooking` updates `bookings.attribution`
   // and clears `lease_token` on `processing` rows, so an in-flight dispatch whose consent is
   // withdrawn after this read will be fenced out (`lease_lost`) during `updateFenced` rather than
@@ -464,47 +465,54 @@ export async function dispatchConversionEventRow(input: {
   // is ever required, serialize withdrawal and dispatch per booking via a Postgres advisory lock
   // (`pg_advisory_xact_lock`) or `SELECT ... FOR UPDATE` on `bookings` around the dispatch boundary.
   const bookingsTable = typeof supabaseAdmin?.from === "function" ? supabaseAdmin.from("bookings") : null;
-  if (row.booking_id && typeof bookingsTable?.select === "function") {
-    const { data: liveBooking, error: liveBookingErr } = await bookingsTable
-      .select("attribution")
-      .eq("id", row.booking_id)
-      .maybeSingle();
+  if (!row.booking_id || typeof bookingsTable?.select !== "function") {
+    const reason = !row.booking_id ? "consent_booking_missing" : "consent_lookup_unavailable";
+    const { leaseLost } = await updateFenced({
+      status: "skipped",
+      last_error: reason,
+    });
+    return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "skipped", error: reason };
+  }
 
-    if (liveBookingErr) {
-      const nextRetry = computeNextRetryAt(row.attempts, now);
-      const { leaseLost } = await updateFenced({
-        status: "failed",
-        last_error: "consent_lookup_failed",
-        next_retry_at: nextRetry,
-      });
-      return leaseLost
-        ? { status: "failed", error: "lease_lost" }
-        : { status: "failed", error: "consent_lookup_failed" };
-    }
+  const { data: liveBooking, error: liveBookingErr } = await bookingsTable
+    .select("attribution")
+    .eq("id", row.booking_id)
+    .maybeSingle();
 
-    if (!liveBooking) {
-      const { leaseLost } = await updateFenced({
-        status: "skipped",
-        last_error: "consent_booking_missing",
-      });
-      return leaseLost
-        ? { status: "failed", error: "lease_lost" }
-        : { status: "skipped", error: "consent_booking_missing" };
-    }
+  if (liveBookingErr) {
+    const nextRetry = computeNextRetryAt(row.attempts, now);
+    const { leaseLost } = await updateFenced({
+      status: "failed",
+      last_error: "consent_lookup_failed",
+      next_retry_at: nextRetry,
+    });
+    return leaseLost
+      ? { status: "failed", error: "lease_lost" }
+      : { status: "failed", error: "consent_lookup_failed" };
+  }
 
-    const liveAttr = sanitizeAttribution((liveBooking as any).attribution ?? null);
-    if (!hasAnalyticsConsent(liveAttr)) {
-      const reason =
-        (liveBooking as any)?.attribution?.consent_analytics === false
-          ? "consent_withdrawn"
-          : "consent_not_granted";
-      const { leaseLost } = await updateFenced({
-        status: "skipped",
-        last_error: reason,
-        attribution: liveAttr,
-      });
-      return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "skipped", error: reason };
-    }
+  if (!liveBooking) {
+    const { leaseLost } = await updateFenced({
+      status: "skipped",
+      last_error: "consent_booking_missing",
+    });
+    return leaseLost
+      ? { status: "failed", error: "lease_lost" }
+      : { status: "skipped", error: "consent_booking_missing" };
+  }
+
+  const liveAttr = sanitizeAttribution((liveBooking as any).attribution ?? null);
+  if (!hasAnalyticsConsent(liveAttr)) {
+    const reason =
+      (liveBooking as any)?.attribution?.consent_analytics === false
+        ? "consent_withdrawn"
+        : "consent_not_granted";
+    const { leaseLost } = await updateFenced({
+      status: "skipped",
+      last_error: reason,
+      attribution: liveAttr,
+    });
+    return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "skipped", error: reason };
   }
 
   const measurementId = input.ga4MeasurementId ?? process.env.GA4_MEASUREMENT_ID;

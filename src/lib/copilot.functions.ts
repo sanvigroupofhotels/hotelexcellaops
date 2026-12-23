@@ -631,25 +631,31 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
     .map((t) => t.text || "")
     .join("\n");
 
-  const mentionsEarlyOrArrivalTime =
-    hasImage ||
-    /(?:\b(?:early\s*check[\s-]*in|early\s*ci|arriving|arrival|arrive|check(?:ing)?[\s-]*in\s*(?:time|at|early)|checkin\s*(?:time|at|early)|coming\s*at|reaching\s*at|before\s*\d|morning|noon|midnight|subah|savere|jaldi\s*(?:aana|aane|check[\s-]*in)|udayam|podduna|twaraga\s*(?:vasthunna|vastunna|check[\s-]*in))\b|సుబహ|ఉదయం|పొద్దున|త్వరగా|ముందుగా|వస్తున్నా|సుబహ్|सुबह|जल्दी|आने|पहुंच)/i.test(
-      userText,
-    );
-  const mentionsLateOrDepartureTime =
-    hasImage ||
-    /(?:\b(?:late\s*check[\s-]*out|late\s*co|departing|departure|depart|check(?:ing)?[\s-]*out\s*(?:time|at|late)|checkout\s*(?:time|at|late)|leaving\s*at|vacating\s*at|until\s*\d|till\s*\d|upto\s*\d|after\s*\d|evening|night|shaam|raat|der\s*(?:se|tak)|sayanthram|raatri|ratri|alasyanga|velthunna|velle)\b|సాయంత్రం|రాత్రి|ఆలస్యంగా|వెళ్ళే|వెళ్లే|ఖాళీ|शाम|रात|देर|जाने|निकल)/i.test(
-      userText,
-    );
+  const arrivalEvidenceRe =
+    /(?:\b(?:early\s*check[\s-]*in|early\s*ci|arriving|arrival|arrive|check(?:ing)?[\s-]*in\s*(?:time|at|early)|checkin\s*(?:time|at|early)|coming\s*at|reaching\s*at|before\s*\d|morning|noon|midnight|subah|savere|jaldi\s*(?:aana|aane|check[\s-]*in)|udayam|podduna|twaraga\s*(?:vasthunna|vastunna|check[\s-]*in))\b|సుబహ|ఉదయం|పొద్దున|త్వరగా|ముందుగా|వస్తున్నా|సుబహ్|सुबह|जल्दी|आने|पहुंच)/i;
+  const departureEvidenceRe =
+    /(?:\b(?:late\s*check[\s-]*out|late\s*co|departing|departure|depart|check(?:ing)?[\s-]*out\s*(?:time|at|late)|checkout\s*(?:time|at|late)|leaving\s*at|vacating\s*at|until\s*\d|till\s*\d|upto\s*\d|after\s*\d|evening|night|shaam|raat|der\s*(?:se|tak)|sayanthram|raatri|ratri|alasyanga|velthunna|velle)\b|సాయంత్రం|రాత్రి|ఆలస్యంగా|వెళ్ళే|వెళ్లే|ఖాళీ|शाम|रात|देर|जाने|निकल)/i;
 
-  const isTimingInquiryOnly =
+  const clauses = userText.match(/[^.!?\n;]+[.!?\n;]?/g) ?? [userText];
+  const isInquiryClause = (clause: string) =>
     !hasImage &&
     /(?:\b(?:can\s+i|could\s+i|may\s+i|is\s+it\s+possible|possible\s+to|how\s+much|charges?\s+for|fee\s+for)\b|\?)/i.test(
-      userText,
+      clause,
     ) &&
     !/\b(?:add|book|include|confirm|approve|apply|schedule|set|keep|make\s+it|go\s+ahead)\b/i.test(
-      userText,
+      clause,
     );
+
+  const mentionsEarlyOrArrivalTime = hasImage || arrivalEvidenceRe.test(userText);
+  const mentionsLateOrDepartureTime = hasImage || departureEvidenceRe.test(userText);
+  const arrivalInquiryOnly =
+    !hasImage &&
+    mentionsEarlyOrArrivalTime &&
+    !clauses.some((c) => arrivalEvidenceRe.test(c) && !isInquiryClause(c));
+  const departureInquiryOnly =
+    !hasImage &&
+    mentionsLateOrDepartureTime &&
+    !clauses.some((c) => departureEvidenceRe.test(c) && !isInquiryClause(c));
 
   const next: CopilotDraft = { ...draft };
 
@@ -657,7 +663,7 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
     next.expected_arrival_time = null;
     next.early_check_in = false;
     next.early_check_in_slot = null;
-  } else if (isTimingInquiryOnly || (next.expected_arrival_time && next.expected_arrival_time >= "13:00")) {
+  } else if (arrivalInquiryOnly || (next.expected_arrival_time && next.expected_arrival_time >= "13:00")) {
     next.early_check_in = false;
     next.early_check_in_slot = null;
   }
@@ -666,7 +672,7 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
     next.expected_departure_time = null;
     next.late_check_out = false;
     next.late_check_out_slot = null;
-  } else if (isTimingInquiryOnly || (next.expected_departure_time && next.expected_departure_time <= "11:00")) {
+  } else if (departureInquiryOnly || (next.expected_departure_time && next.expected_departure_time <= "11:00")) {
     next.late_check_out = false;
     next.late_check_out_slot = null;
   }
@@ -674,10 +680,10 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
   if (Array.isArray(next.legs) && next.legs.length > 0) {
     next.legs = next.legs.map((leg) => ({
       ...leg,
-      ...(!mentionsEarlyOrArrivalTime || isTimingInquiryOnly || (next.expected_arrival_time && next.expected_arrival_time >= "13:00")
+      ...(!mentionsEarlyOrArrivalTime || arrivalInquiryOnly || (next.expected_arrival_time && next.expected_arrival_time >= "13:00")
         ? { early_check_in: false, early_check_in_slot: null }
         : {}),
-      ...(!mentionsLateOrDepartureTime || isTimingInquiryOnly || (next.expected_departure_time && next.expected_departure_time <= "11:00")
+      ...(!mentionsLateOrDepartureTime || departureInquiryOnly || (next.expected_departure_time && next.expected_departure_time <= "11:00")
         ? { late_check_out: false, late_check_out_slot: null }
         : {}),
     }));
