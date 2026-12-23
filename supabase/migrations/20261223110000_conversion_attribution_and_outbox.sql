@@ -73,6 +73,20 @@ AS $$
 DECLARE
   v_lease_secs integer := GREATEST(15, LEAST(COALESCE(p_lease_seconds, 120), 900));
 BEGIN
+  -- Exhausted purchase claims must also leave processing when their final lease expires.
+  -- They cannot be reclaimed because attempts has already reached max_attempts.
+  UPDATE public.conversion_events
+     SET status = 'failed',
+         lease_token = NULL,
+         lease_expires_at = NULL,
+         last_error = 'purchase_delivery_exhausted: lease_expired_after_max_attempts',
+         updated_at = now()
+   WHERE status = 'processing'
+     AND event_name = 'purchase'
+     AND attempts >= max_attempts
+     AND lease_expires_at IS NOT NULL
+     AND lease_expires_at <= now();
+
   UPDATE public.conversion_events
      SET status = 'failed',
          attempts = max_attempts,
