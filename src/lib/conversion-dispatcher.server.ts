@@ -455,20 +455,51 @@ export async function dispatchConversionEventRow(input: {
     return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "skipped", error: "consent_not_granted" };
   }
 
-  // Re-check live booking consent in case the guest withdrew analytics consent after enqueueing.
+  // Re-check live booking consent (fail-closed) in case consent was withdrawn after enqueueing.
+  // Concurrency note: `withdrawAnalyticsConsentForBooking` updates `bookings.attribution`
+  // and clears `lease_token` on `processing` rows, so even if an in-flight dispatch
+  // passes this read right before withdrawal, `updateFenced` refuses to mark it `sent`.
   const bookingsTable = typeof supabaseAdmin?.from === "function" ? supabaseAdmin.from("bookings") : null;
   if (row.booking_id && typeof bookingsTable?.select === "function") {
-    const { data: liveBooking } = await bookingsTable
+    const { data: liveBooking, error: liveBookingErr } = await bookingsTable
       .select("attribution")
       .eq("id", row.booking_id)
       .maybeSingle();
-    if (liveBooking?.attribution && liveBooking.attribution.consent_analytics === false) {
+
+    if (liveBookingErr) {
+      const nextRetry = computeNextRetryAt(row.attempts, now);
+      const { leaseLost } = await updateFenced({
+        status: "failed",
+        last_error: "consent_lookup_failed",
+        next_retry_at: nextRetry,
+      });
+      return leaseLost
+        ? { status: "failed", error: "lease_lost" }
+        : { status: "failed", error: "consent_lookup_failed" };
+    }
+
+    if (!liveBooking) {
       const { leaseLost } = await updateFenced({
         status: "skipped",
-        last_error: "consent_withdrawn",
-        attribution: { ...sanitizeAttribution(row.attribution), consent_analytics: false },
+        last_error: "consent_booking_missing",
       });
-      return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "skipped", error: "consent_withdrawn" };
+      return leaseLost
+        ? { status: "failed", error: "lease_lost" }
+        : { status: "skipped", error: "consent_booking_missing" };
+    }
+
+    const liveAttr = sanitizeAttribution((liveBooking as any).attribution ?? null);
+    if (!hasAnalyticsConsent(liveAttr)) {
+      const reason =
+        (liveBooking as any)?.attribution?.consent_analytics === false
+          ? "consent_withdrawn"
+          : "consent_not_granted";
+      const { leaseLost } = await updateFenced({
+        status: "skipped",
+        last_error: reason,
+        attribution: liveAttr,
+      });
+      return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "skipped", error: reason };
     }
   }
 
@@ -847,6 +878,10 @@ export async function reconcileMissingRefundConversions(input: {
 /**
  * Persists guest analytics consent withdrawal on the booking and marks any
  * unsent outbox rows (`queued`, `failed`, `processing`) for that booking as `skipped`.
+ *
+ * Concurrency: clearing `lease_token` on `processing` rows ensures any in-flight
+ * `dispatchConversionEventRow` finalization is fenced out (`lease_lost`) rather
+ * than overwriting `skipped` with `sent`.
  */
 export async function withdrawAnalyticsConsentForBooking(input: {
   supabaseAdmin: any;

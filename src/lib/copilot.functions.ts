@@ -633,12 +633,12 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
 
   const mentionsEarlyOrArrivalTime =
     hasImage ||
-    /(?:\b(?:early\s*check[\s-]*in|early\s*ci|arriving|arrival|arrive|check[\s-]*in\s*time|checkin\s*time|coming\s*at|reaching\s*at|before\s*\d|morning|noon|midnight|subah|savere|jaldi\s*(?:aana|aane|check[\s-]*in)|udayam|podduna|twaraga\s*(?:vasthunna|vastunna|check[\s-]*in))\b|సుబహ|ఉదయం|పొద్దున|త్వరగా|ముందుగా|వస్తున్నా|సుబహ్|सुबह|जल्दी|आने|पहुंच)/i.test(
+    /(?:\b(?:early\s*check[\s-]*in|early\s*ci|arriving|arrival|arrive|check(?:ing)?[\s-]*in\s*(?:time|at|early)|checkin\s*(?:time|at|early)|coming\s*at|reaching\s*at|before\s*\d|morning|noon|midnight|subah|savere|jaldi\s*(?:aana|aane|check[\s-]*in)|udayam|podduna|twaraga\s*(?:vasthunna|vastunna|check[\s-]*in))\b|సుబహ|ఉదయం|పొద్దున|త్వరగా|ముందుగా|వస్తున్నా|సుబహ్|सुबह|जल्दी|आने|पहुंच)/i.test(
       userText,
     );
   const mentionsLateOrDepartureTime =
     hasImage ||
-    /(?:\b(?:late\s*check[\s-]*out|late\s*co|departing|departure|depart|check[\s-]*out\s*time|checkout\s*time|leaving\s*at|vacating\s*at|until\s*\d|till\s*\d|upto\s*\d|after\s*\d|evening|night|shaam|raat|der\s*(?:se|tak)|sayanthram|raatri|ratri|alasyanga|velthunna|velle)\b|సాయంత్రం|రాత్రి|ఆలస్యంగా|వెళ్ళే|వెళ్లే|ఖాళీ|शाम|रात|देर|जाने|निकल)/i.test(
+    /(?:\b(?:late\s*check[\s-]*out|late\s*co|departing|departure|depart|check(?:ing)?[\s-]*out\s*(?:time|at|late)|checkout\s*(?:time|at|late)|leaving\s*at|vacating\s*at|until\s*\d|till\s*\d|upto\s*\d|after\s*\d|evening|night|shaam|raat|der\s*(?:se|tak)|sayanthram|raatri|ratri|alasyanga|velthunna|velle)\b|సాయంత్రం|రాత్రి|ఆలస్యంగా|వెళ్ళే|వెళ్లే|ఖాళీ|शाम|रात|देर|जाने|निकल)/i.test(
       userText,
     );
 
