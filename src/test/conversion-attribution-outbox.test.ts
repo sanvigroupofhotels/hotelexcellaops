@@ -1,0 +1,230 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import {
+  appendAttributionToUrl,
+  inheritBookingAttribution,
+  isAttributionExpired,
+  mergeAttribution,
+  parseAttributionFromSearch,
+  resolveAttributionWindowDays,
+} from "@/lib/attribution";
+import {
+  buildNonPiiGa4PurchasePayload,
+  buildNonPiiGa4RefundPayload,
+  computeNextRetryAt,
+  dispatchConversionEventRow,
+  enqueueBookingPurchaseConversion,
+  enqueueVerifiedBookingRefundConversion,
+  shouldEmitPurchaseForBooking,
+  type ConversionOutboxRow,
+} from "@/lib/conversion-dispatcher.server";
+
+describe("Attribution precedence & configurable window", () => {
+  it("parses paid click IDs & UTMs and preserves unexpired attribution on direct return", () => {
+    const day1 = new Date("2026-12-01T10:00:00Z");
+    const first = parseAttributionFromSearch("?utm_source=google&utm_medium=cpc&gclid=gcl_123", {
+      consentAnalytics: true,
+      now: day1,
+    });
+    expect(first?.gclid).toBe("gcl_123");
+    expect(first?.consent_analytics).toBe(true);
+
+    const day5 = new Date("2026-12-05T10:00:00Z");
+    const directReturn = mergeAttribution(first, null, 30, day5);
+    expect(directReturn?.gclid).toBe("gcl_123");
+    expect(directReturn?.utm_source).toBe("google");
+
+    const day6 = new Date("2026-12-06T10:00:00Z");
+    const secondPaid = parseAttributionFromSearch("?utm_source=meta&fbclid=fb_999", {
+      consentAnalytics: true,
+      now: day6,
+    });
+    const overwritten = mergeAttribution(directReturn, secondPaid, 30, day6);
+    expect(overwritten?.fbclid).toBe("fb_999");
+    expect(overwritten?.gclid).toBeNull();
+  });
+
+  it("expires attribution after configurable window and inherits lead attribution onto booking", () => {
+    expect(resolveAttributionWindowDays("45")).toBe(45);
+    expect(resolveAttributionWindowDays(undefined)).toBe(30);
+
+    const old = { utm_source: "google", gclid: "old_gcl", captured_at: "2026-11-01T00:00:00Z", consent_analytics: true };
+    const now = new Date("2026-12-23T00:00:00Z");
+    expect(isAttributionExpired(old, 30, now)).toBe(true);
+    expect(mergeAttribution(old, null, 30, now)).toBeNull();
+
+    const freshLead = { utm_source: "google", gclid: "lead_gcl", captured_at: "2026-12-22T00:00:00Z", consent_analytics: true };
+    const inherited = inheritBookingAttribution(null, freshLead, 30, now);
+    expect(inherited?.gclid).toBe("lead_gcl");
+
+    const appended = appendAttributionToUrl("https://book.hotelexcella.in/booknow", inherited);
+    expect(appended).toContain("gclid=lead_gcl");
+    expect(appended).toContain("utm_source=google");
+  });
+});
+
+describe("Conversion outbox rules, PII guard, consent, and verified refunds", () => {
+  it("gates purchase on enforceable revenue commitment and excludes OTAs / unpaid holds", () => {
+    expect(shouldEmitPurchaseForBooking({ id: "b1", status: "Pending", amount: 3000, advance_paid: 0 })).toBe(false);
+    expect(shouldEmitPurchaseForBooking({ id: "b1", status: "Confirmed", amount: 3000, advance_paid: 0 })).toBe(false);
+    expect(shouldEmitPurchaseForBooking({ id: "b1", status: "Advance Paid", amount: 3000, advance_paid: 1000, lead_source: "FabHotels" })).toBe(false);
+    expect(shouldEmitPurchaseForBooking({ id: "b1", status: "Cancelled", amount: 3000, advance_paid: 1000 })).toBe(false);
+    // Partial advance -> eligible, and value is full booking.amount
+    expect(shouldEmitPurchaseForBooking({ id: "b1", status: "Advance Paid", amount: 3500, advance_paid: 1000 })).toBe(true);
+    // Pay-at-hotel Checked-In -> eligible
+    expect(shouldEmitPurchaseForBooking({ id: "b1", status: "Checked-In", amount: 3500, advance_paid: 0 })).toBe(true);
+  });
+
+  it("uses full booking.amount for partial payments and excludes all guest PII from GA4 payload", () => {
+    const payload = buildNonPiiGa4PurchasePayload({
+      booking: {
+        id: "bk-1",
+        booking_reference: "HEXB-777",
+        amount: 6400,
+        advance_paid: 2000,
+        source_channel: "BookingEngine",
+      },
+      attribution: {
+        utm_source: "google",
+        gclid: "gcl_abc",
+        ga_client_id: "123.456",
+        consent_analytics: true,
+      },
+    });
+    const raw = JSON.stringify(payload);
+    expect(payload.events[0].params.value).toBe(6400);
+    expect(payload.events[0].params.transaction_id).toBe("HEXB-777");
+    expect(payload.events[0].params.currency).toBe("INR");
+    expect(raw).not.toContain("guest_name");
+    expect(raw).not.toContain("phone");
+    expect(raw).not.toContain("email");
+  });
+
+  it("requires explicit consent_analytics === true (unknown or false consent is skipped, never dispatched)", async () => {
+    const upsertSpy = vi.fn(async () => ({ error: null }));
+    const supabaseAdmin = { from: vi.fn(() => ({ upsert: upsertSpy })) };
+
+    const unknownConsent = await enqueueBookingPurchaseConversion({
+      supabaseAdmin,
+      booking: { id: "bk-2", booking_reference: "HEXB-2", status: "Full Paid", amount: 4000, advance_paid: 4000 },
+      attribution: { utm_source: "google", consent_analytics: null },
+    });
+    expect(unknownConsent).toEqual({ enqueued: true, status: "skipped" });
+
+    const grantedConsent = await enqueueBookingPurchaseConversion({
+      supabaseAdmin,
+      booking: { id: "bk-3", booking_reference: "HEXB-3", status: "Full Paid", amount: 4000, advance_paid: 4000 },
+      attribution: { utm_source: "google", consent_analytics: true },
+    });
+    expect(grantedConsent).toEqual({ enqueued: true, status: "queued" });
+    expect(upsertSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ booking_id: "bk-3", event_name: "purchase", status: "queued", value_inr: 4000 }),
+      { onConflict: "booking_id,event_name,channel", ignoreDuplicates: true },
+    );
+  });
+
+  it("emits refund ONLY when verified refundedAmountInr > 0 and prior purchase was sent", async () => {
+    const upsertSpy = vi.fn(async () => ({ error: null }));
+    const makeDb = (prior: any) => ({
+      from: vi.fn(() => ({
+        select: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                maybeSingle: vi.fn(async () => ({ data: prior, error: null })),
+              })),
+            })),
+          })),
+        })),
+        upsert: upsertSpy,
+      })),
+    });
+
+    // Cancellation with 0 refunded -> no refund event
+    const zeroRefund = await enqueueVerifiedBookingRefundConversion({
+      supabaseAdmin: makeDb({ id: "ev-1", status: "sent", attribution: { consent_analytics: true } }),
+      booking: { id: "bk-4", booking_reference: "HEXB-4", amount: 5000 },
+      refundedAmountInr: 0,
+    });
+    expect(zeroRefund.enqueued).toBe(false);
+
+    // Verified partial refund of ₹1,500 after sent purchase -> refund row with value_inr = 1500
+    const partialRefund = await enqueueVerifiedBookingRefundConversion({
+      supabaseAdmin: makeDb({ id: "ev-1", status: "sent", attribution: { consent_analytics: true } }),
+      booking: { id: "bk-4", booking_reference: "HEXB-4", amount: 5000 },
+      refundedAmountInr: 1500,
+    });
+    expect(partialRefund).toEqual({ enqueued: true, status: "queued" });
+    expect(upsertSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ event_name: "refund", value_inr: 1500 }),
+      { onConflict: "booking_id,event_name,channel", ignoreDuplicates: true },
+    );
+  });
+
+  it("dispatches to GA4 MP on 2xx and schedules exponential backoff on 5xx", async () => {
+    const updates: any[] = [];
+    const supabaseAdmin = {
+      from: vi.fn(() => ({
+        update: vi.fn((patch: any) => {
+          updates.push(patch);
+          return { eq: vi.fn(async () => ({ error: null })) };
+        }),
+      })),
+    };
+    const row: ConversionOutboxRow = {
+      id: "ev-9",
+      property_id: "hotel-excella",
+      booking_id: "bk-9",
+      booking_reference: "HEXB-9",
+      event_name: "purchase",
+      channel: "ga4_mp",
+      status: "queued",
+      value_inr: 3500,
+      currency: "INR",
+      attribution: { consent_analytics: true },
+      payload: buildNonPiiGa4RefundPayload({
+        booking: { id: "bk-9", booking_reference: "HEXB-9" },
+        refundedAmountInr: 3500,
+        attribution: { consent_analytics: true },
+      }),
+      attempts: 1,
+      max_attempts: 5,
+      next_retry_at: "2026-12-23T00:00:00Z",
+      last_error: null,
+      sent_at: null,
+    };
+
+    const okRes = await dispatchConversionEventRow({
+      supabaseAdmin,
+      row,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+      fetchImpl: vi.fn(async () => new Response(null, { status: 204 })) as any,
+    });
+    expect(okRes.status).toBe("sent");
+
+    const errRes = await dispatchConversionEventRow({
+      supabaseAdmin,
+      row,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+      fetchImpl: vi.fn(async () => new Response("rate", { status: 503 })) as any,
+      now: new Date("2026-12-23T00:00:00Z"),
+    });
+    expect(errRes.status).toBe("failed");
+    expect(updates.at(-1).next_retry_at).toBe(computeNextRetryAt(1, new Date("2026-12-23T00:00:00Z")));
+  });
+
+  it("enforces service-role-only security on conversion_events table and claim RPC", () => {
+    const sql = fs.readFileSync(
+      path.join(process.cwd(), "supabase/migrations/20261223110000_conversion_attribution_and_outbox.sql"),
+      "utf8",
+    );
+    expect(sql).toContain("ALTER TABLE public.conversion_events ENABLE ROW LEVEL SECURITY");
+    expect(sql).toContain("REVOKE ALL ON public.conversion_events FROM PUBLIC, anon, authenticated");
+    expect(sql).toContain("GRANT ALL ON public.conversion_events TO service_role");
+    expect(sql).toContain("REVOKE ALL ON FUNCTION public.claim_due_conversion_events(integer) FROM PUBLIC, anon, authenticated");
+    expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.claim_due_conversion_events(integer) TO service_role");
+  });
+});
