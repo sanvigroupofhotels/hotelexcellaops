@@ -308,6 +308,8 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     expect(sql).toContain("lease_token = gen_random_uuid()");
     expect(sql).toContain("lease_expires_at IS NOT NULL");
     expect(sql).toContain("lease_expires_at <= now()");
+    expect(sql).toContain("purchase_delivery_exhausted: lease_expired_after_max_attempts");
+    expect(sql).toContain("AND attempts >= max_attempts");
 
     // Enqueue rejects unsupported meta_capi channel
     await expect(
