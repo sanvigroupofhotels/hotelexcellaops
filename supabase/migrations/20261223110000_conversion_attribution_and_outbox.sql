@@ -56,7 +56,11 @@ ALTER TABLE public.conversion_events ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.conversion_events FROM PUBLIC, anon, authenticated;
 GRANT ALL ON public.conversion_events TO service_role;
 
--- 4. Atomic claim RPC with explicit 'processing' lease & abandoned-claim recovery
+-- 4. Atomic claim RPC with explicit 'processing' lease & safe recovery:
+--    - Expired 'purchase' leases are reclaimed for at-least-once retry (GA4 deduplicates by transaction_id).
+--    - Expired 'refund' leases are NEVER auto-reclaimed for re-POST (GA4 does not deduplicate refunds);
+--      they are moved to 'failed' (attempts = max_attempts) with an explicit ambiguous_refund_delivery error
+--      for operator reconciliation so verified refunds are neither silently dropped nor double-reported.
 CREATE OR REPLACE FUNCTION public.claim_due_conversion_events(
   p_limit integer DEFAULT 25,
   p_lease_seconds integer DEFAULT 120
@@ -69,6 +73,18 @@ AS $$
 DECLARE
   v_lease_secs integer := GREATEST(15, LEAST(COALESCE(p_lease_seconds, 120), 900));
 BEGIN
+  UPDATE public.conversion_events
+     SET status = 'failed',
+         attempts = max_attempts,
+         lease_token = NULL,
+         lease_expires_at = NULL,
+         last_error = 'ambiguous_refund_delivery: lease_expired_before_finalization',
+         updated_at = now()
+   WHERE status = 'processing'
+     AND event_name = 'refund'
+     AND lease_expires_at IS NOT NULL
+     AND lease_expires_at <= now();
+
   RETURN QUERY
   WITH due AS (
     SELECT id
@@ -76,7 +92,12 @@ BEGIN
      WHERE attempts < max_attempts
        AND (
          (status IN ('queued', 'failed') AND next_retry_at <= now())
-         OR (status = 'processing' AND lease_expires_at IS NOT NULL AND lease_expires_at <= now())
+         OR (
+           status = 'processing'
+           AND event_name = 'purchase'
+           AND lease_expires_at IS NOT NULL
+           AND lease_expires_at <= now()
+         )
        )
      ORDER BY COALESCE(lease_expires_at, next_retry_at) ASC, created_at ASC
      LIMIT GREATEST(1, LEAST(COALESCE(p_limit, 25), 100))

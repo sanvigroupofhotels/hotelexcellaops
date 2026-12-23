@@ -486,21 +486,28 @@ export async function dispatchConversionEventRow(input: {
 
     const bodyText = (await res.text().catch(() => "")).slice(0, 300);
     const isPermanentClientError = res.status >= 400 && res.status < 500 && res.status !== 429;
+    const isAmbiguousRefund5xx = row.event_name === "refund" && res.status >= 500;
+    const errDetail = isAmbiguousRefund5xx
+      ? `ambiguous_refund_delivery: HTTP ${res.status}: ${bodyText}`
+      : `HTTP ${res.status}: ${bodyText}`;
     const { leaseLost } = await updateFenced({
       status: "failed",
-      attempts: isPermanentClientError ? row.max_attempts : row.attempts,
+      attempts: isPermanentClientError || isAmbiguousRefund5xx ? row.max_attempts : row.attempts,
       next_retry_at: computeNextRetryAt(row.attempts, now),
-      last_error: `HTTP ${res.status}: ${bodyText}`,
+      last_error: errDetail,
     });
-    return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "failed", error: `HTTP ${res.status}` };
+    return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "failed", error: errDetail };
   } catch (err: any) {
-    const msg = String(err?.message ?? err).slice(0, 300);
+    const rawMsg = String(err?.message ?? err).slice(0, 260);
+    const isAmbiguousRefund = row.event_name === "refund";
+    const errDetail = isAmbiguousRefund ? `ambiguous_refund_delivery: ${rawMsg}` : rawMsg;
     const { leaseLost } = await updateFenced({
       status: "failed",
+      attempts: isAmbiguousRefund ? row.max_attempts : row.attempts,
       next_retry_at: computeNextRetryAt(row.attempts, now),
-      last_error: msg,
+      last_error: errDetail,
     });
-    return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "failed", error: msg };
+    return leaseLost ? { status: "failed", error: "lease_lost" } : { status: "failed", error: errDetail };
   } finally {
     clearTimeout(timer);
   }

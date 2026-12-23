@@ -306,7 +306,8 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.claim_due_conversion_events(integer, integer) TO service_role");
     expect(sql).toContain("status = 'processing'");
     expect(sql).toContain("lease_token = gen_random_uuid()");
-    expect(sql).toContain("lease_expires_at IS NOT NULL AND lease_expires_at <= now()");
+    expect(sql).toContain("lease_expires_at IS NOT NULL");
+    expect(sql).toContain("lease_expires_at <= now()");
 
     // Enqueue rejects unsupported meta_capi channel
     await expect(
@@ -491,5 +492,123 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     expect(staleRes).toEqual({ status: "failed", error: "lease_lost" });
     expect(staleEq).toContainEqual(["status", "processing"]);
     expect(staleEq).toContainEqual(["lease_token", "lease-active"]);
+  });
+
+  it("prevents duplicate GA4 refund deliveries on worker crash or ambiguous timeout", async () => {
+    const sql = fs.readFileSync(
+      path.join(process.cwd(), "supabase/migrations/20261223110000_conversion_attribution_and_outbox.sql"),
+      "utf8",
+    );
+    // SQL claim RPC must halt expired processing refund rows instead of auto-reclaiming them for re-POST
+    expect(sql).toContain("ambiguous_refund_delivery: lease_expired_before_finalization");
+    expect(sql).toContain("AND event_name = 'refund'");
+    expect(sql).toContain("AND event_name = 'purchase'");
+
+    // Simulate GA4 accepting a refund POST, followed by worker crash before DB finalization:
+    // After lease expiry, the worker must NOT re-POST the same refund to GA4.
+    const ga4Calls: string[] = [];
+    const crashDb = {
+      from: vi.fn(() => ({
+        update: vi.fn(() => {
+          const chain: any = {
+            eq: vi.fn(() => chain),
+            select: vi.fn(() => chain),
+            maybeSingle: vi.fn(async () => {
+              throw new Error("worker crashed before DB finalization");
+            }),
+          };
+          return chain;
+        }),
+      })),
+    };
+    const refundRow: ConversionOutboxRow = {
+      id: "ev-rfnd-crash",
+      property_id: "hotel-excella",
+      booking_id: "bk-rfnd",
+      booking_reference: "HEXB-RFND",
+      event_name: "refund",
+      channel: "ga4_mp",
+      idempotency_key: "refund:bk-rfnd:rfnd_1",
+      status: "processing",
+      value_inr: 1500,
+      currency: "INR",
+      attribution: { consent_analytics: true },
+      payload: buildNonPiiGa4RefundPayload({
+        booking: { id: "bk-rfnd", booking_reference: "HEXB-RFND" },
+        refundedAmountInr: 1500,
+        attribution: { consent_analytics: true },
+      }),
+      attempts: 1,
+      max_attempts: 5,
+      next_retry_at: "2026-12-23T00:00:00Z",
+      lease_token: "lease-rfnd-1",
+      lease_expires_at: "2026-12-23T00:02:00Z",
+      last_error: null,
+      sent_at: null,
+    };
+
+    // 1. First worker POSTs to GA4 (204 accepted), then crashes before DB finalization
+    await expect(
+      dispatchConversionEventRow({
+        supabaseAdmin: crashDb,
+        row: refundRow,
+        ga4MeasurementId: "G-TEST",
+        ga4ApiSecret: "sec",
+        fetchImpl: vi.fn(async (url: string) => {
+          ga4Calls.push(url);
+          return new Response(null, { status: 204 });
+        }) as any,
+        now: new Date("2026-12-23T00:01:00Z"),
+      }),
+    ).rejects.toThrow("worker crashed before DB finalization");
+    expect(ga4Calls).toHaveLength(1);
+
+    // 2. After lease expires at 00:03:00Z, even if a stale worker tries to dispatch, expired lease is rejected (GA4 still called only once!)
+    const afterExpiry = await dispatchConversionEventRow({
+      supabaseAdmin: crashDb,
+      row: refundRow,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+      fetchImpl: vi.fn(async (url: string) => {
+        ga4Calls.push(url);
+        return new Response(null, { status: 204 });
+      }) as any,
+      now: new Date("2026-12-23T00:03:00Z"),
+    });
+    expect(afterExpiry).toEqual({ status: "failed", error: "expired_lease_token" });
+    expect(ga4Calls).toHaveLength(1);
+
+    // 3. Network timeout / abort during refund POST halts automatic retries (attempts = max_attempts)
+    const timeoutUpdates: any[] = [];
+    const timeoutDb = {
+      from: vi.fn(() => ({
+        update: vi.fn((patch: any) => {
+          timeoutUpdates.push(patch);
+          const chain: any = {
+            eq: vi.fn(() => chain),
+            select: vi.fn(() => chain),
+            maybeSingle: vi.fn(async () => ({ data: { id: "ev-rfnd-crash" }, error: null })),
+          };
+          return chain;
+        }),
+      })),
+    };
+    const timeoutRes = await dispatchConversionEventRow({
+      supabaseAdmin: timeoutDb,
+      row: refundRow,
+      ga4MeasurementId: "G-TEST",
+      ga4ApiSecret: "sec",
+      fetchImpl: vi.fn(async () => {
+        throw new Error("The operation was aborted due to timeout");
+      }) as any,
+      now: new Date("2026-12-23T00:01:00Z"),
+    });
+    expect(timeoutRes.status).toBe("failed");
+    expect(timeoutRes.error).toContain("ambiguous_refund_delivery:");
+    expect(timeoutUpdates[0]).toMatchObject({
+      status: "failed",
+      attempts: 5,
+    });
+    expect(timeoutUpdates[0].last_error).toContain("ambiguous_refund_delivery:");
   });
 });
