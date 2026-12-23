@@ -543,4 +543,20 @@ describe("PR #213–#221 Remediation Batch", () => {
     expect(drizzleSql).toContain("v_valid_count <> 1");
     expect(supaSql).toEqual(drizzleSql);
   });
+
+  it("#213 follow-up: Drizzle 0088 snapshot chains cleanly from 0087 and drizzle/migrations has no duplicate prefixes", () => {
+    const snap87 = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, "drizzle/migrations/meta/0087_snapshot.json"), "utf8"),
+    );
+    const snap88 = JSON.parse(
+      fs.readFileSync(path.join(REPO_ROOT, "drizzle/migrations/meta/0088_snapshot.json"), "utf8"),
+    );
+    expect(snap88.prevId).toBe(snap87.id);
+
+    const sqlFiles = fs
+      .readdirSync(path.join(REPO_ROOT, "drizzle/migrations"))
+      .filter((f) => f.endsWith(".sql"));
+    const prefixes = sqlFiles.map((f) => f.slice(0, 4));
+    expect(new Set(prefixes).size).toBe(prefixes.length);
+  });
 });
