@@ -142,6 +142,32 @@ describe("PR #213–#221 Remediation Batch", () => {
     expect(arrivalThenQuestion.early_check_in).toBe(true);
     expect(arrivalThenQuestion.late_check_out).toBe(false);
     expect(arrivalThenQuestion.expected_departure_time).toBeNull();
+
+    // A confirmed time must not authorize a different proposed time from a question.
+    const confirmedThenArrivalQuestion = sanitizeCopilotTimingDefaults(
+      { ...llmHallucinatedBoth, expected_arrival_time: "10:00" } as any,
+      [{ role: "user", text: "We arrive at 08:00. Can I check in at 10:00 instead?" }],
+    );
+    expect(confirmedThenArrivalQuestion.early_check_in).toBe(false);
+    expect(confirmedThenArrivalQuestion.early_check_in_slot).toBeNull();
+    expect(confirmedThenArrivalQuestion.expected_arrival_time).toBeNull();
+
+    // The equivalent departure case must also isolate the proposed time's clause.
+    const confirmedThenDepartureQuestion = sanitizeCopilotTimingDefaults(
+      { ...llmHallucinatedBoth, expected_departure_time: "16:00" } as any,
+      [{ role: "user", text: "We leave at 12:00. Can I check out at 4 pm instead?" }],
+    );
+    expect(confirmedThenDepartureQuestion.late_check_out).toBe(false);
+    expect(confirmedThenDepartureQuestion.late_check_out_slot).toBeNull();
+    expect(confirmedThenDepartureQuestion.expected_departure_time).toBeNull();
+
+    // A time explicitly confirmed in its own clause remains authorized.
+    const confirmedProposedTime = sanitizeCopilotTimingDefaults(
+      { ...llmHallucinatedBoth, expected_arrival_time: "10:00" } as any,
+      [{ role: "user", text: "We arrive at 10:00." }],
+    );
+    expect(confirmedProposedTime.expected_arrival_time).toBe("10:00");
+    expect(confirmedProposedTime.early_check_in).toBe(true);
   });
 
   it("#217: conversion-outbox-dispatch workflow fails when worker responds with skipped: true", () => {
