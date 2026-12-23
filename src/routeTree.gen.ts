@@ -11,11 +11,11 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AuthenticatedRouteImport } from './routes/_authenticated'
 import { Route as BookingEngineRouteImport } from './routes/booking-engine'
+import { Route as BooknowRouteImport } from './routes/booknow'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as OrderFoodRouteImport } from './routes/order-food'
 import { Route as PortalRouteImport } from './routes/portal'
-import { Route as BooknowRouteImport } from './routes/booknow'
 import { Route as WhatsappBookingRouteImport } from './routes/whatsapp-booking'
 import { Route as Char91DotmcpChar93ListToolsRouteImport } from './routes/[.mcp]/list-tools'
 import { Route as Char91DotwellKnownChar93OauthProtectedResourceRouteImport } from './routes/[.well-known]/oauth-protected-resource'
@@ -156,6 +156,11 @@ const BookingEngineRoute = BookingEngineRouteImport.update({
   path: '/booking-engine',
   getParentRoute: () => rootRouteImport,
 } as any)
+const BooknowRoute = BooknowRouteImport.update({
+  id: '/booknow',
+  path: '/booknow',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
@@ -179,11 +184,6 @@ const PortalRoute = PortalRouteImport.update({
 const WhatsappBookingRoute = WhatsappBookingRouteImport.update({
   id: '/whatsapp-booking',
   path: '/whatsapp-booking',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const BooknowRoute = BooknowRouteImport.update({
-  id: '/booknow',
-  path: '/booknow',
   getParentRoute: () => rootRouteImport,
 } as any)
 const Char91DotmcpChar93ListToolsRoute =
@@ -913,12 +913,11 @@ const Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRout
 export interface FileRoutesByFullPath {
   '/': typeof AuthenticatedIndexRoute
   '/booking-engine': typeof BookingEngineRouteWithChildren
+  '/booknow': typeof BooknowRoute
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/order-food': typeof OrderFoodRoute
-  '/booknow': typeof BooknowRoute
   '/portal': typeof PortalRouteWithChildren
-  '/booknow': typeof BooknowRoute
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -948,7 +947,7 @@ export interface FileRoutesByFullPath {
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/operations': typeof AuthenticatedOperationsRouteWithChildren
   '/payments-reports': typeof AuthenticatedPaymentsReportsRoute
-  '/rates': typeof AuthenticatedRatesRouteWithChildren
+  '/rates': typeof AuthenticatedRatesRoute
   '/reporting': typeof AuthenticatedReportingRouteWithChildren
   '/reports': typeof AuthenticatedReportsRoute
   '/rooms': typeof AuthenticatedRoomsRoute
@@ -1050,10 +1049,10 @@ export interface FileRoutesByFullPath {
   '/.well-known/oauth-authorization-server/api/public/mulesoft-oauth': typeof Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute
 }
 export interface FileRoutesByTo {
+  '/booknow': typeof BooknowRoute
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/order-food': typeof OrderFoodRoute
-  '/booknow': typeof BooknowRoute
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -1081,7 +1080,7 @@ export interface FileRoutesByTo {
   '/my-hr': typeof AuthenticatedMyHrRoute
   '/notifications': typeof AuthenticatedNotificationsRoute
   '/payments-reports': typeof AuthenticatedPaymentsReportsRoute
-  '/rates': typeof AuthenticatedRatesRouteWithChildren
+  '/rates': typeof AuthenticatedRatesRoute
   '/reporting': typeof AuthenticatedReportingRouteWithChildren
   '/reports': typeof AuthenticatedReportsRoute
   '/rooms': typeof AuthenticatedRoomsRoute
@@ -1186,12 +1185,11 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_authenticated': typeof AuthenticatedRouteWithChildren
   '/booking-engine': typeof BookingEngineRouteWithChildren
+  '/booknow': typeof BooknowRoute
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/order-food': typeof OrderFoodRoute
-  '/booknow': typeof BooknowRoute
   '/portal': typeof PortalRouteWithChildren
-  '/booknow': typeof BooknowRoute
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -1221,7 +1219,7 @@ export interface FileRoutesById {
   '/_authenticated/notifications': typeof AuthenticatedNotificationsRoute
   '/_authenticated/operations': typeof AuthenticatedOperationsRouteWithChildren
   '/_authenticated/payments-reports': typeof AuthenticatedPaymentsReportsRoute
-  '/_authenticated/rates': typeof AuthenticatedRatesRouteWithChildren
+  '/_authenticated/rates': typeof AuthenticatedRatesRoute
   '/_authenticated/reporting': typeof AuthenticatedReportingRouteWithChildren
   '/_authenticated/reports': typeof AuthenticatedReportsRoute
   '/_authenticated/rooms': typeof AuthenticatedRoomsRoute
@@ -1328,6 +1326,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/booking-engine'
+    | '/booknow'
     | '/login'
     | '/mcp'
     | '/order-food'
@@ -1463,6 +1462,7 @@ export interface FileRouteTypes {
     | '/.well-known/oauth-authorization-server/api/public/mulesoft-oauth'
   fileRoutesByTo: FileRoutesByTo
   to:
+    | '/booknow'
     | '/login'
     | '/mcp'
     | '/order-food'
@@ -1597,6 +1597,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_authenticated'
     | '/booking-engine'
+    | '/booknow'
     | '/login'
     | '/mcp'
     | '/order-food'
@@ -1736,11 +1737,11 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AuthenticatedRoute: typeof AuthenticatedRouteWithChildren
   BookingEngineRoute: typeof BookingEngineRouteWithChildren
+  BooknowRoute: typeof BooknowRoute
   LoginRoute: typeof LoginRoute
   McpRoute: typeof McpRoute
   OrderFoodRoute: typeof OrderFoodRoute
   PortalRoute: typeof PortalRouteWithChildren
-  BooknowRoute: typeof BooknowRoute
   WhatsappBookingRoute: typeof WhatsappBookingRoute
   Char91DotmcpChar93ListToolsRoute: typeof Char91DotmcpChar93ListToolsRoute
   Char91DotwellKnownChar93OauthProtectedResourceRoute: typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -1783,6 +1784,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BookingEngineRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/booknow': {
+      id: '/booknow'
+      path: '/booknow'
+      fullPath: '/booknow'
+      preLoaderRoute: typeof BooknowRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/login': {
       id: '/login'
       path: '/login'
@@ -1816,13 +1824,6 @@ declare module '@tanstack/react-router' {
       path: '/whatsapp-booking'
       fullPath: '/whatsapp-booking'
       preLoaderRoute: typeof WhatsappBookingRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/booknow': {
-      id: '/booknow'
-      path: '/booknow'
-      fullPath: '/booknow'
-      preLoaderRoute: typeof BooknowRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/.mcp/list-tools': {
@@ -3091,11 +3092,11 @@ const Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRoute: AuthenticatedRouteWithChildren,
   BookingEngineRoute: BookingEngineRouteWithChildren,
+  BooknowRoute: BooknowRoute,
   LoginRoute: LoginRoute,
   McpRoute: McpRoute,
   OrderFoodRoute: OrderFoodRoute,
   PortalRoute: PortalRouteWithChildren,
-  BooknowRoute: BooknowRoute,
   WhatsappBookingRoute: WhatsappBookingRoute,
   Char91DotmcpChar93ListToolsRoute: Char91DotmcpChar93ListToolsRoute,
   Char91DotwellKnownChar93OauthProtectedResourceRoute:
@@ -3128,3 +3129,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.ts'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}
