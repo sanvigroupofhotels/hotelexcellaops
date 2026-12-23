@@ -7,11 +7,14 @@ PR 1 establishes the foundational **attribution contract**, **service-role-only 
 1. **Canonical Purchase Value (`booking.amount`)**:
    - A booking emits at most **one** `purchase` event at its first enforceable revenue-bearing commitment (verified Razorpay capture `amountInr > 0`, verified reception payment `advance_paid > 0` on a non-OTA booking, or physical `Checked-In` on a non-OTA Pay-at-Hotel booking).
    - For both partially paid and fully paid bookings, `value_inr` is consistently `booking.amount` (total contracted booking value in INR). Subsequent balance payments or status transitions (`Advance Paid -> Full Paid -> Checked-In`) never emit a second `purchase`.
-2. **Verified Refunds Only**:
+2. **Verified Refunds Only (Multiple Partial Refunds Supported)**:
    - Cancellations or No-Shows **never** automatically emit a full `refund` conversion.
-   - A `refund` event is enqueued **only** when an actual refund is verified (`refundedAmountInr > 0`) and a `purchase` event was previously `sent` for that `booking_id`, using the actual `refundedAmountInr`.
-3. **Strict Consent Opt-In**:
+   - A `refund` event is enqueued **only** when an actual refund is verified (`refundedAmountInr > 0` with a unique `refundReference`, e.g. Razorpay `rfnd_...`) and a `purchase` event was previously `sent` for that `booking_id`, using the actual `refundedAmountInr`.
+   - Each verified refund is keyed by `(event_name, channel, idempotency_key)` where `idempotency_key = 'refund:<booking_id>:<refundReference>'`, supporting multiple partial refunds per booking without duplicate dispatch.
+   - `purchase` remains strictly 1 per `(booking_id, channel)` via partial unique index `conversion_events_single_purchase_uniq`.
+3. **Strict Consent Opt-In & Safe `skipped → queued` Transition**:
    - Server-side dispatch requires `consent_analytics === true`. Unknown (`null`/`undefined`) or `false` consent states are never treated as permission; outbox rows without explicit opt-in are recorded with `status = 'skipped'`.
+   - If explicit consent (`consent_analytics === true`) is subsequently granted, a previously `skipped` row can transition to `queued` via an atomic `.eq('status', 'skipped')` update; already-`sent` or `processing` rows are never re-queued.
 4. **Database Security**:
    - `public.conversion_events` has RLS enabled with all privileges revoked from `PUBLIC`, `anon`, and `authenticated` (`service_role` only).
    - `public.claim_due_conversion_events(integer)` is `SECURITY DEFINER` with `REVOKE ALL ... FROM PUBLIC, anon, authenticated` and `GRANT EXECUTE ... TO service_role`.
@@ -27,6 +30,7 @@ PR 1 establishes the foundational **attribution contract**, **service-role-only 
 ```sql
 REVOKE ALL ON FUNCTION public.claim_due_conversion_events(integer, integer) FROM service_role;
 DROP FUNCTION IF EXISTS public.claim_due_conversion_events(integer, integer);
+DROP INDEX IF EXISTS public.conversion_events_single_purchase_uniq;
 DROP INDEX IF EXISTS public.conversion_events_dispatch_idx;
 DROP TABLE IF EXISTS public.conversion_events;
 DROP TYPE IF EXISTS public.conversion_event_status;

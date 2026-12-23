@@ -47,6 +47,7 @@ export interface ConversionOutboxRow {
   booking_reference: string;
   event_name: ConversionEventName;
   channel: ConversionChannel;
+  idempotency_key?: string;
   status: ConversionEventStatus;
   value_inr: number;
   currency: string;
@@ -196,6 +197,7 @@ export async function enqueueBookingPurchaseConversion(input: {
   booking: ConversionBookingInput;
   attribution?: AttributionPayload | null;
   channel?: ConversionChannel;
+  now?: Date;
 }): Promise<{ enqueued: boolean; status: ConversionEventStatus | "ineligible"; reason?: string }> {
   const { supabaseAdmin, booking } = input;
   if (!shouldEmitPurchaseForBooking(booking)) {
@@ -204,11 +206,13 @@ export async function enqueueBookingPurchaseConversion(input: {
 
   const channel: ConversionChannel = input.channel ?? "ga4_mp";
   assertSupportedConversionChannel(channel);
+  const nowIso = (input.now ?? new Date()).toISOString();
   const attr = sanitizeAttribution(input.attribution ?? booking.attribution ?? null);
   const consentGranted = hasAnalyticsConsent(attr);
   const status: ConversionEventStatus = consentGranted ? "queued" : "skipped";
   const payload = buildNonPiiGa4PurchasePayload({ booking, attribution: attr });
   const ref = String(booking.booking_reference || booking.id).trim().slice(0, 80);
+  const idempotencyKey = `purchase:${booking.id}`;
 
   const { error } = await supabaseAdmin
     .from("conversion_events")
@@ -219,6 +223,7 @@ export async function enqueueBookingPurchaseConversion(input: {
         booking_reference: ref,
         event_name: "purchase",
         channel,
+        idempotency_key: idempotencyKey,
         status,
         value_inr: Number(Number(booking.amount ?? 0).toFixed(2)),
         currency: "INR",
@@ -226,31 +231,74 @@ export async function enqueueBookingPurchaseConversion(input: {
         payload,
         last_error: consentGranted ? null : "consent_not_granted",
       },
-      { onConflict: "booking_id,event_name,channel", ignoreDuplicates: true },
+      { onConflict: "event_name,channel,idempotency_key", ignoreDuplicates: true },
     );
   if (error) throw error;
+
+  // Safe transition: if a prior row was `skipped` solely because consent was
+  // not yet granted, and explicit consent is now granted, promote ONLY `skipped`
+  // -> `queued` atomically. Never re-queue `queued`, `processing`, `sent`, or `failed`.
+  if (consentGranted) {
+    const { data: existing, error: selErr } = await supabaseAdmin
+      .from("conversion_events")
+      .select("id, status")
+      .eq("event_name", "purchase")
+      .eq("channel", channel)
+      .eq("idempotency_key", idempotencyKey)
+      .maybeSingle();
+    if (selErr) throw selErr;
+    if (existing?.status === "skipped") {
+      const { error: updErr } = await supabaseAdmin
+        .from("conversion_events")
+        .update({
+          status: "queued",
+          attribution: attr,
+          payload,
+          last_error: null,
+          next_retry_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq("id", existing.id)
+        .eq("status", "skipped");
+      if (updErr) throw updErr;
+      return { enqueued: true, status: "queued" };
+    }
+    if (existing?.status) {
+      return { enqueued: true, status: existing.status as ConversionEventStatus };
+    }
+  }
+
   return { enqueued: true, status };
 }
 
 /**
  * Enqueues a `refund` conversion ONLY if:
- *  1. `refundedAmountInr > 0` (verified actual refund, never auto-emitted on cancel/no-show),
+ *  1. `refundedAmountInr > 0` with a non-empty `refundReference` (supports multiple
+ *     independently verified partial refunds per booking, idempotent per refundReference),
  *  2. A `purchase` row with `status = 'sent'` exists for `booking.id`, and
- *  3. Strict analytics opt-in (`consent_analytics === true`) is present.
+ *  3. Strict analytics opt-in (`consent_analytics === true`) is present (or safely
+ *     promotes a previously `skipped` refund row when consent is later granted).
  */
 export async function enqueueVerifiedBookingRefundConversion(input: {
   supabaseAdmin: any;
   booking: ConversionBookingInput;
   refundedAmountInr: number;
+  refundReference: string;
   attribution?: AttributionPayload | null;
   channel?: ConversionChannel;
+  now?: Date;
 }): Promise<{ enqueued: boolean; status: ConversionEventStatus | "ineligible"; reason?: string }> {
   const { supabaseAdmin, booking, refundedAmountInr } = input;
   if (!(refundedAmountInr > 0)) {
     return { enqueued: false, status: "ineligible", reason: "no_verified_refund_amount" };
   }
+  const cleanRefundRef = String(input.refundReference ?? "").trim().slice(0, 120);
+  if (!cleanRefundRef) {
+    return { enqueued: false, status: "ineligible", reason: "missing_refund_reference" };
+  }
   const channel: ConversionChannel = input.channel ?? "ga4_mp";
   assertSupportedConversionChannel(channel);
+  const nowIso = (input.now ?? new Date()).toISOString();
 
   const { data: priorPurchase, error: lookupErr } = await supabaseAdmin
     .from("conversion_events")
@@ -270,6 +318,7 @@ export async function enqueueVerifiedBookingRefundConversion(input: {
   const status: ConversionEventStatus = consentGranted ? "queued" : "skipped";
   const payload = buildNonPiiGa4RefundPayload({ booking, refundedAmountInr, attribution: attr });
   const ref = String(booking.booking_reference || booking.id).trim().slice(0, 80);
+  const idempotencyKey = `refund:${booking.id}:${cleanRefundRef}`;
 
   const { error } = await supabaseAdmin
     .from("conversion_events")
@@ -280,6 +329,7 @@ export async function enqueueVerifiedBookingRefundConversion(input: {
         booking_reference: ref,
         event_name: "refund",
         channel,
+        idempotency_key: idempotencyKey,
         status,
         value_inr: Number(Number(refundedAmountInr).toFixed(2)),
         currency: "INR",
@@ -287,9 +337,40 @@ export async function enqueueVerifiedBookingRefundConversion(input: {
         payload,
         last_error: consentGranted ? null : "consent_not_granted",
       },
-      { onConflict: "booking_id,event_name,channel", ignoreDuplicates: true },
+      { onConflict: "event_name,channel,idempotency_key", ignoreDuplicates: true },
     );
   if (error) throw error;
+
+  if (consentGranted) {
+    const { data: existing, error: selErr } = await supabaseAdmin
+      .from("conversion_events")
+      .select("id, status")
+      .eq("event_name", "refund")
+      .eq("channel", channel)
+      .eq("idempotency_key", idempotencyKey)
+      .maybeSingle();
+    if (selErr) throw selErr;
+    if (existing?.status === "skipped") {
+      const { error: updErr } = await supabaseAdmin
+        .from("conversion_events")
+        .update({
+          status: "queued",
+          attribution: attr,
+          payload,
+          last_error: null,
+          next_retry_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq("id", existing.id)
+        .eq("status", "skipped");
+      if (updErr) throw updErr;
+      return { enqueued: true, status: "queued" };
+    }
+    if (existing?.status) {
+      return { enqueued: true, status: existing.status as ConversionEventStatus };
+    }
+  }
+
   return { enqueued: true, status };
 }
 

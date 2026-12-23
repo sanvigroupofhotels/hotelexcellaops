@@ -101,9 +101,31 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     expect(raw).not.toContain("email");
   });
 
-  it("requires explicit consent_analytics === true (unknown or false consent is skipped, never dispatched)", async () => {
+  it("requires explicit consent_analytics === true and safely promotes skipped -> queued when consent is later granted", async () => {
     const upsertSpy = vi.fn(async () => ({ error: null }));
-    const supabaseAdmin = { from: vi.fn(() => ({ upsert: upsertSpy })) };
+    const updateEqCalls: Array<[string, any]> = [];
+    let existingRow: any = null;
+    const supabaseAdmin = {
+      from: vi.fn(() => ({
+        upsert: upsertSpy,
+        select: vi.fn(() => {
+          const chain: any = {
+            eq: vi.fn(() => chain),
+            maybeSingle: vi.fn(async () => ({ data: existingRow, error: null })),
+          };
+          return chain;
+        }),
+        update: vi.fn(() => {
+          const chain: any = {
+            eq: vi.fn((k: string, v: any) => {
+              updateEqCalls.push([k, v]);
+              return chain;
+            }),
+          };
+          return chain;
+        }),
+      })),
+    };
 
     const unknownConsent = await enqueueBookingPurchaseConversion({
       supabaseAdmin,
@@ -112,6 +134,7 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     });
     expect(unknownConsent).toEqual({ enqueued: true, status: "skipped" });
 
+    existingRow = { id: "ev-bk-3", status: "queued" };
     const grantedConsent = await enqueueBookingPurchaseConversion({
       supabaseAdmin,
       booking: { id: "bk-3", booking_reference: "HEXB-3", status: "Full Paid", amount: 4000, advance_paid: 4000 },
@@ -119,24 +142,53 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
     });
     expect(grantedConsent).toEqual({ enqueued: true, status: "queued" });
     expect(upsertSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ booking_id: "bk-3", event_name: "purchase", status: "queued", value_inr: 4000 }),
-      { onConflict: "booking_id,event_name,channel", ignoreDuplicates: true },
+      expect.objectContaining({
+        booking_id: "bk-3",
+        event_name: "purchase",
+        idempotency_key: "purchase:bk-3",
+        status: "queued",
+        value_inr: 4000,
+      }),
+      { onConflict: "event_name,channel,idempotency_key", ignoreDuplicates: true },
     );
+
+    // Later consent granted for previously skipped row -> atomically promoted to queued
+    existingRow = { id: "ev-bk-2", status: "skipped" };
+    const promoted = await enqueueBookingPurchaseConversion({
+      supabaseAdmin,
+      booking: { id: "bk-2", booking_reference: "HEXB-2", status: "Full Paid", amount: 4000, advance_paid: 4000 },
+      attribution: { utm_source: "google", consent_analytics: true },
+    });
+    expect(promoted).toEqual({ enqueued: true, status: "queued" });
+    expect(updateEqCalls).toContainEqual(["id", "ev-bk-2"]);
+    expect(updateEqCalls).toContainEqual(["status", "skipped"]);
+
+    // Already-sent row is NEVER re-queued even when consent is re-submitted
+    updateEqCalls.length = 0;
+    existingRow = { id: "ev-bk-sent", status: "sent" };
+    const alreadySent = await enqueueBookingPurchaseConversion({
+      supabaseAdmin,
+      booking: { id: "bk-sent", booking_reference: "HEXB-SENT", status: "Full Paid", amount: 4000, advance_paid: 4000 },
+      attribution: { utm_source: "google", consent_analytics: true },
+    });
+    expect(alreadySent).toEqual({ enqueued: true, status: "sent" });
+    expect(updateEqCalls).toHaveLength(0);
   });
 
-  it("emits refund ONLY when verified refundedAmountInr > 0 and prior purchase was sent", async () => {
+  it("supports multiple independently verified partial refunds per booking with idempotency_key", async () => {
     const upsertSpy = vi.fn(async () => ({ error: null }));
-    const makeDb = (prior: any) => ({
+    const makeDb = (priorPurchase: any, existingRefund: any = null) => ({
       from: vi.fn(() => ({
-        select: vi.fn(() => ({
-          eq: vi.fn(() => ({
-            eq: vi.fn(() => ({
-              eq: vi.fn(() => ({
-                maybeSingle: vi.fn(async () => ({ data: prior, error: null })),
-              })),
+        select: vi.fn((cols: string) => {
+          const chain: any = {
+            eq: vi.fn(() => chain),
+            maybeSingle: vi.fn(async () => ({
+              data: cols.includes("attribution") ? priorPurchase : existingRefund,
+              error: null,
             })),
-          })),
-        })),
+          };
+          return chain;
+        }),
         upsert: upsertSpy,
       })),
     });
@@ -146,19 +198,37 @@ describe("Conversion outbox rules, PII guard, consent, and verified refunds", ()
       supabaseAdmin: makeDb({ id: "ev-1", status: "sent", attribution: { consent_analytics: true } }),
       booking: { id: "bk-4", booking_reference: "HEXB-4", amount: 5000 },
       refundedAmountInr: 0,
+      refundReference: "rfnd_0",
     });
     expect(zeroRefund.enqueued).toBe(false);
 
-    // Verified partial refund of ₹1,500 after sent purchase -> refund row with value_inr = 1500
-    const partialRefund = await enqueueVerifiedBookingRefundConversion({
-      supabaseAdmin: makeDb({ id: "ev-1", status: "sent", attribution: { consent_analytics: true } }),
+    // First verified partial refund (₹1,000, rfnd_1)
+    const refund1 = await enqueueVerifiedBookingRefundConversion({
+      supabaseAdmin: makeDb({ id: "ev-1", status: "sent", attribution: { consent_analytics: true } }, { id: "ev-r1", status: "queued" }),
       booking: { id: "bk-4", booking_reference: "HEXB-4", amount: 5000 },
-      refundedAmountInr: 1500,
+      refundedAmountInr: 1000,
+      refundReference: "rfnd_1",
     });
-    expect(partialRefund).toEqual({ enqueued: true, status: "queued" });
-    expect(upsertSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ event_name: "refund", value_inr: 1500 }),
-      { onConflict: "booking_id,event_name,channel", ignoreDuplicates: true },
+    expect(refund1).toEqual({ enqueued: true, status: "queued" });
+
+    // Second verified partial refund (₹500, rfnd_2) on the SAME booking
+    const refund2 = await enqueueVerifiedBookingRefundConversion({
+      supabaseAdmin: makeDb({ id: "ev-1", status: "sent", attribution: { consent_analytics: true } }, { id: "ev-r2", status: "queued" }),
+      booking: { id: "bk-4", booking_reference: "HEXB-4", amount: 5000 },
+      refundedAmountInr: 500,
+      refundReference: "rfnd_2",
+    });
+    expect(refund2).toEqual({ enqueued: true, status: "queued" });
+
+    expect(upsertSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ event_name: "refund", value_inr: 1000, idempotency_key: "refund:bk-4:rfnd_1" }),
+      { onConflict: "event_name,channel,idempotency_key", ignoreDuplicates: true },
+    );
+    expect(upsertSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ event_name: "refund", value_inr: 500, idempotency_key: "refund:bk-4:rfnd_2" }),
+      { onConflict: "event_name,channel,idempotency_key", ignoreDuplicates: true },
     );
   });
 

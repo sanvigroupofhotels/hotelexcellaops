@@ -15,7 +15,9 @@ DO $$ BEGIN
   CREATE TYPE public.conversion_event_status AS ENUM ('queued', 'processing', 'sent', 'failed', 'skipped');
 EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
--- 3. Server-side Conversion Outbox (strictly 1 event per booking_id + event_name + channel)
+-- 3. Server-side Conversion Outbox
+--    - At most 1 `purchase` per (booking_id, channel) via partial unique index
+--    - Multiple verified `refund` events per booking via (event_name, channel, idempotency_key)
 CREATE TABLE IF NOT EXISTS public.conversion_events (
   id                uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   property_id       text NOT NULL,
@@ -23,6 +25,7 @@ CREATE TABLE IF NOT EXISTS public.conversion_events (
   booking_reference text NOT NULL,
   event_name        text NOT NULL CHECK (event_name IN ('purchase', 'refund')),
   channel           text NOT NULL CHECK (channel IN ('ga4_mp', 'meta_capi')),
+  idempotency_key   text NOT NULL,
   status            public.conversion_event_status NOT NULL DEFAULT 'queued',
   value_inr         numeric(12,2) NOT NULL DEFAULT 0 CHECK (value_inr >= 0),
   currency          text NOT NULL DEFAULT 'INR',
@@ -37,8 +40,12 @@ CREATE TABLE IF NOT EXISTS public.conversion_events (
   sent_at           timestamptz,
   created_at        timestamptz NOT NULL DEFAULT now(),
   updated_at        timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT conversion_events_booking_event_channel_uniq UNIQUE (booking_id, event_name, channel)
+  CONSTRAINT conversion_events_idempotency_uniq UNIQUE (event_name, channel, idempotency_key)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS conversion_events_single_purchase_uniq
+  ON public.conversion_events (booking_id, channel)
+  WHERE event_name = 'purchase';
 
 CREATE INDEX IF NOT EXISTS conversion_events_dispatch_idx
   ON public.conversion_events (status, next_retry_at, lease_expires_at)
