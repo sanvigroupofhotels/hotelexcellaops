@@ -670,7 +670,14 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
     next.expected_arrival_time = null;
     next.early_check_in = false;
     next.early_check_in_slot = null;
-  } else if (arrivalInquiryOnly || (next.expected_arrival_time && next.expected_arrival_time >= "13:00")) {
+  } else if (arrivalInquiryOnly) {
+    // An inquiry is not authorization: remove the proposed timestamp as well as
+    // the flag, because downstream syncExpectedTimes can create a folio charge
+    // from expected_arrival_time even when early_check_in is false.
+    next.expected_arrival_time = null;
+    next.early_check_in = false;
+    next.early_check_in_slot = null;
+  } else if (next.expected_arrival_time && next.expected_arrival_time >= "13:00") {
     next.early_check_in = false;
     next.early_check_in_slot = null;
   }
@@ -679,7 +686,13 @@ export function sanitizeCopilotTimingDefaults(draft: CopilotDraft, turns: Copilo
     next.expected_departure_time = null;
     next.late_check_out = false;
     next.late_check_out_slot = null;
-  } else if (departureInquiryOnly || (next.expected_departure_time && next.expected_departure_time <= "11:00")) {
+  } else if (departureInquiryOnly) {
+    // Do not leave an inquiry-derived departure timestamp for the billing
+    // planner; syncExpectedTimes can charge from the timestamp independently.
+    next.expected_departure_time = null;
+    next.late_check_out = false;
+    next.late_check_out_slot = null;
+  } else if (next.expected_departure_time && next.expected_departure_time <= "11:00") {
     next.late_check_out = false;
     next.late_check_out_slot = null;
   }
