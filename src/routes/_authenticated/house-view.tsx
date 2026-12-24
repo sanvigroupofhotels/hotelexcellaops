@@ -338,46 +338,13 @@ function HouseView() {
   const dilipUserIds = creatorProfileSets?.dilipUserIds;
   const shobhanUserIds = creatorProfileSets?.shobhanUserIds;
   const foUserIds = creatorProfileSets?.foUserIds;
-  const [anchorBound, setAnchorBound] = useState(() => {
-    if (typeof window === "undefined") return false;
-    try {
-      const saved = window.sessionStorage.getItem("heos_houseview_anchor");
-      if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved)) {
-        const d = new Date(saved + "T00:00:00");
-        return !isNaN(d.getTime());
-      }
-    } catch {
-      /* ignore storage errors */
-    }
-    return false;
-  });
+  const [boundBusinessDate, setBoundBusinessDate] = useState<string | null>(null);
   const [anchor, setAnchor] = useState(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const saved = window.sessionStorage.getItem("heos_houseview_anchor");
-        if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved)) {
-          const d = new Date(saved + "T00:00:00");
-          if (!isNaN(d.getTime())) return d;
-        }
-      } catch {
-        /* ignore storage errors */
-      }
-    }
     const t = new Date();
     t.setHours(0, 0, 0, 0);
+    t.setDate(t.getDate() - 1);
     return t;
   });
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    try {
-      const y = anchor.getFullYear();
-      const m = String(anchor.getMonth() + 1).padStart(2, "0");
-      const day = String(anchor.getDate()).padStart(2, "0");
-      window.sessionStorage.setItem("heos_houseview_anchor", `${y}-${m}-${day}`);
-    } catch {
-      /* ignore storage quota errors */
-    }
-  }, [anchor]);
   const [dayCount, setDayCount] = useState<number>(() => {
     if (typeof window === "undefined") return 7;
     try {
@@ -407,12 +374,11 @@ function HouseView() {
     return () => ro.disconnect();
   }, [gridEl]);
   const desktopCellW = computeHouseViewDesktopCellW(dayCount, gridContainerW);
-  // When business date arrives the first time, snap the grid anchor onto it
-  // (unless the user already selected a date in this session).
-  if (!anchorBound && businessDate) {
-    setAnchorBound(true);
-    // Show one day BEFORE business date so reception can still complete
-    // pending check-outs / actions from the previous day.
+  // When business date arrives or rolls forward (e.g. Night Audit), snap the grid
+  // anchor to one day BEFORE business date so reception can still complete
+  // pending check-outs / actions from the previous day.
+  if (businessDate && boundBusinessDate !== businessDate) {
+    setBoundBusinessDate(businessDate);
     const d = new Date(businessDate + "T00:00:00");
     if (!isNaN(d.getTime())) { d.setDate(d.getDate() - 1); setAnchor(d); }
   }
@@ -1048,10 +1014,11 @@ function HouseView() {
         <Button variant="outline" onClick={goToday} className="h-9 px-2.5 text-xs hover:border-gold/40">Today</Button>
         <input type="date"
           aria-label="House View date"
-          value={dateKey(addDays(anchor, 1))}
+          value={dateKey(anchor)}
           onChange={(e) => {
-            const d = new Date(e.target.value);
-            if (!isNaN(d.getTime())) { d.setHours(0,0,0,0); d.setDate(d.getDate() - 1); setAnchor(d); }
+            if (!e.target.value) return;
+            const d = new Date(e.target.value + "T00:00:00");
+            if (!isNaN(d.getTime())) { d.setHours(0,0,0,0); setAnchor(d); }
           }}
           className="h-9 min-w-0 w-36 bg-input/60 border border-border rounded-md px-2 py-1 text-xs md:text-sm" />
       </div>
