@@ -377,73 +377,36 @@ export function planExpectedTimeSync(input: ExpectedTimeSyncInput): ExpectedTime
         continue;
       }
       const standard = windowFee(win, it.rate);
-      if (carriesExtra) {
-        // The quote-level extra stays authoritative; re-price the window and
-        // keep (or apply) the negotiated per-room override.
-        const itemPatch: Record<string, unknown> = {};
-        if (it[slotKey] !== win.slot) {
-          itemPatch[flagKey] = true;
-          itemPatch[slotKey] = win.slot;
-        }
-        if (supplied) itemPatch[overrideKey] = supplied.unitPrice;
-        if (Object.keys(itemPatch).length > 0) patch(it.id, itemPatch);
-        const keptOverride = supplied ? supplied.unitPrice : (it[overrideKey] ?? null);
-        if (keptOverride != null && Number(keptOverride) > standard) {
-          plan.overrideWarnings.push({
-            itemId: it.id, category, standard, final: Number(keptOverride),
-          });
-        }
-        if (existing) plan.chargeDeletes.push(existing.id);
-        continue;
+      const itemPatch: Record<string, unknown> = {};
+      if (!carriesExtra || it[slotKey] !== win.slot) {
+        itemPatch[flagKey] = true;
+        itemPatch[slotKey] = win.slot;
       }
-      // In-house charge path. A deliberate override survives re-pricing: only
-      // the standard/base amount is recalculated from the new expected time.
-      let overridden = !!existing?.price_overridden;
-      let unit = standard;
+
+      let nextOverride: number | null = it[overrideKey] ?? null;
       if (supplied) {
-        if (supplied.unitPrice == null) {
-          overridden = false;
-          unit = standard;
-        } else {
-          overridden = true;
-          unit = Math.max(0, Number(supplied.unitPrice) || 0);
-        }
-      } else if (overridden && existing) {
-        unit = Math.max(0, Number(existing.unit_price) || 0);
+        nextOverride =
+          supplied.unitPrice == null
+            ? null
+            : Math.max(0, Number(supplied.unitPrice) || 0);
+      } else if (!carriesExtra && existing?.price_overridden) {
+        nextOverride = Math.max(0, Number(existing.unit_price) || 0);
       }
-      if (overridden && unit > standard) {
-        plan.overrideWarnings.push({ itemId: it.id, category, standard, final: unit });
+
+      if ((it[overrideKey] ?? null) !== nextOverride) {
+        itemPatch[overrideKey] = nextOverride;
       }
-      const notes = noteFor(win.label, expected ?? "");
-      if (existing) {
-        if (
-          Number(existing.unit_price) !== unit ||
-          Number(existing.quantity) !== 1 ||
-          Number(existing.standard_unit_price ?? NaN) !== standard ||
-          !!existing.price_overridden !== overridden ||
-          existing.item_id !== it.id
-        ) {
-          plan.chargeUpdates.push({
-            id: existing.id,
-            item_id: it.id,
-            quantity: 1,
-            unit_price: unit,
-            standard_unit_price: standard,
-            price_overridden: overridden,
-            notes,
-          });
-        }
-      } else {
-        plan.chargeCreates.push({
-          item_id: it.id,
+
+      if (Object.keys(itemPatch).length > 0) patch(it.id, itemPatch);
+      if (nextOverride != null && Number(nextOverride) > standard) {
+        plan.overrideWarnings.push({
+          itemId: it.id,
           category,
-          quantity: 1,
-          unit_price: unit,
-          standard_unit_price: standard,
-          price_overridden: overridden,
-          notes,
+          standard,
+          final: Number(nextOverride),
         });
       }
+      if (existing) plan.chargeDeletes.push(existing.id);
     }
   };
 

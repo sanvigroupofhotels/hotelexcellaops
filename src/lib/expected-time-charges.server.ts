@@ -14,6 +14,8 @@ import {
 import { buildBookingChargeRow } from "@/lib/booking-charge-row";
 import { DEFAULT_OPS, type OpsSettings } from "@/lib/app-settings-api";
 import { DEFAULT_PROPERTY_ID, scopedSettingKey } from "@/lib/property-domain";
+import { computeBookingItemSubtotal, rowToLineItem } from "@/lib/booking-items-api";
+import { computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
 
 export async function syncExpectedTimesAdmin(
   db: any,
@@ -39,7 +41,7 @@ export async function syncExpectedTimesAdmin(
 
   const { data: booking } = await db
     .from("bookings")
-    .select("id, property_id, user_id, expected_arrival_at, expected_departure_at")
+    .select("id, property_id, user_id, expected_arrival_at, expected_departure_at, discount, total_override, taxes_included, tax_rate")
     .eq("id", bookingId)
     .maybeSingle();
   if (!booking) return {
@@ -70,8 +72,16 @@ export async function syncExpectedTimesAdmin(
     overrides: opts.overrides ?? [],
   });
 
+  const itemById = new Map((items ?? []).map((it: any) => [it.id, it]));
+  const updatedItemsById = new Map<string, any>();
   for (const u of plan.itemUpdates) {
-    const { error } = await db.from("booking_items").update(u.patch).eq("id", u.id);
+    const cur = itemById.get(u.id);
+    const merged = cur ? { ...cur, ...u.patch } : u.patch;
+    if (cur) updatedItemsById.set(u.id, merged);
+    const patchWithSubtotal = cur
+      ? { ...u.patch, subtotal: computeBookingItemSubtotal(rowToLineItem(merged as any)) }
+      : u.patch;
+    const { error } = await db.from("booking_items").update(patchWithSubtotal).eq("id", u.id);
     if (error) throw error;
   }
   for (const c of plan.chargeCreates) {
@@ -110,6 +120,26 @@ export async function syncExpectedTimesAdmin(
   if (plan.chargeDeletes.length > 0) {
     const { error } = await db.from("booking_charges").delete().in("id", plan.chargeDeletes);
     if (error) throw error;
+  }
+  if (plan.itemUpdates.length > 0) {
+    const activeRows = (items ?? [])
+      .map((it: any) => updatedItemsById.get(it.id) ?? it)
+      .filter((r: any) => (r.item_status ?? "") !== "Removed");
+    if (activeRows.length > 0) {
+      const p = computePricing(
+        activeRows.map(rowToLineItem),
+        Number(booking.discount ?? 0) || 0,
+        Number(booking.tax_rate ?? DEFAULT_TAX_RATE) || DEFAULT_TAX_RATE,
+        {
+          totalOverride: booking.total_override == null ? null : Number(booking.total_override),
+          taxesIncluded: !!booking.taxes_included,
+        },
+      );
+      await db
+        .from("bookings")
+        .update({ amount: p.total, subtotal: p.subtotal, taxes: p.taxes, tax_rate: p.taxRate })
+        .eq("id", bookingId);
+    }
   }
 
   return plan;

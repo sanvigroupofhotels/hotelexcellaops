@@ -32,9 +32,14 @@ describe("Configurable Early/Late Rates, Approval Workflow, Flagged Audit & Copi
       earlyRates: { "8-10": 900 },
       lateRates: { "2-4pm": 1200 },
     });
-    expect(plan.chargeCreates).toHaveLength(2);
-    expect(plan.chargeCreates[0].unit_price).toBe(900);
-    expect(plan.chargeCreates[1].unit_price).toBe(1200);
+    expect(plan.chargeCreates).toHaveLength(0);
+    expect(plan.itemUpdates).toHaveLength(1);
+    expect(plan.itemUpdates[0].patch).toMatchObject({
+      early_check_in: true,
+      early_check_in_slot: "8-10",
+      late_check_out: true,
+      late_check_out_slot: "2-4pm",
+    });
   });
 
   it("decouples guest portal time updates from automatic booking_charges and encodes approval ticket metadata", () => {
