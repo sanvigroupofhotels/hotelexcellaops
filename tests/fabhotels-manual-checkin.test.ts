@@ -212,8 +212,9 @@ describe("FabHotels manual check-in email helpers", () => {
   it("builds exact email template, MIME attachment, and rejects CR/LF header injection", () => {
     const email = buildFabHotelsManualCheckinEmail("JUY1FG");
     expect(email.from).toBe(FABHOTELS_MANUAL_CHECKIN_FROM);
-    expect(email.to).toBe(FABHOTELS_MANUAL_CHECKIN_TO);
-    expect(email.cc).toEqual([...FABHOTELS_MANUAL_CHECKIN_CC]);
+    expect(email.to).toBe("inventory@fabhotels.com");
+    expect(email.cc).toEqual(["pratibha.tiwari@fabhotels.com"]);
+    expect(email.cc).not.toContain("hotelexcellavizag@gmail.com");
     expect(email.subject).toBe("Please provide checkin - JUY1FG");
     expect(email.text).toContain("Booking ID: JUY1FG");
     expect(email.text).toContain("Shobhan\nHotel Excella\nVisakhapatnam");
@@ -233,7 +234,7 @@ describe("FabHotels manual check-in email helpers", () => {
       },
     });
     expect(mime.rawMime).toContain("To: inventory@fabhotels.com");
-    expect(mime.rawMime).toContain("Cc: hotelexcellavizag@gmail.com, pratibha.tiwari@fabhotels.com");
+    expect(mime.rawMime).toContain("Cc: pratibha.tiwari@fabhotels.com");
     expect(mime.rawMime).toContain("Subject: Please provide checkin - JUY1FG");
     expect(mime.rawMime).toContain('filename="fabhotels-JUY1FG-Aadhaar-front.jpg"');
     expect(() => sanitizeHeaderValue("JUY1FG\r\nBcc: evil@example.com")).toThrow(/CR\/LF/);

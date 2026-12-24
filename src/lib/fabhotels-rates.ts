@@ -8,7 +8,6 @@ import {
 
 export const FABHOTELS_PRICE_ADJUSTMENT_CC = [
   "pratibha.tiwari@fabhotels.com",
-  "hotelexcellavizag@gmail.com",
 ] as const;
 
 export interface FabHotelsRateRule {

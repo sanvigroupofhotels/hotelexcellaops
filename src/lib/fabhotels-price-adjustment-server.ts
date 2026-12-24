@@ -66,7 +66,17 @@ export const sendFabHotelsPriceAdjustmentEmail = createServerFn({ method: "POST"
     }
 
     const safeTo = sanitizeHeaderValue(data.to);
-    const safeCc = data.cc.map((c) => sanitizeHeaderValue(c)).join(", ");
+    const senderLower = FABHOTELS_MANUAL_CHECKIN_FROM_EMAIL.toLowerCase();
+    const seenCc = new Set<string>();
+    const ccList: string[] = [];
+    for (const raw of data.cc) {
+      const cleaned = sanitizeHeaderValue(raw).trim();
+      const lower = cleaned.toLowerCase();
+      if (!cleaned || lower === senderLower || seenCc.has(lower)) continue;
+      seenCc.add(lower);
+      ccList.push(cleaned);
+    }
+    const safeCc = ccList.join(", ");
     const safeSubject = sanitizeHeaderValue(data.subject);
 
     const rawMime = [
@@ -96,7 +106,7 @@ export const sendFabHotelsPriceAdjustmentEmail = createServerFn({ method: "POST"
         status: "sent",
         from: FABHOTELS_MANUAL_CHECKIN_FROM,
         to: safeTo,
-        cc: data.cc,
+        cc: ccList,
         subject: safeSubject,
         shortfall_total: data.shortfall_total ?? null,
         message_id: sendResult.id,
