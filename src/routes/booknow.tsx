@@ -18,6 +18,7 @@ import { BookingStepStay } from "@/components/whatsapp-booking/booking-step-stay
 import { BookingStepRooms } from "@/components/whatsapp-booking/booking-step-rooms";
 import { BookingStepCheckout } from "@/components/whatsapp-booking/booking-step-checkout";
 import { BookingMobileDock } from "@/components/whatsapp-booking/booking-mobile-dock";
+import { BookingConciergeWidget } from "@/components/whatsapp-booking/booking-concierge-widget";
 import { WhatsAppIcon } from "@/components/whatsapp-booking/whatsapp-icon";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -1093,6 +1094,45 @@ function WhatsAppBooking() {
           primaryLabel={mobileDockLabel}
           primaryDisabled={busy || (currentStep === 2 && roomsReq < 1) || (currentStep === 3 && (!estimate || loading))}
           onPrimaryClick={handleMobileDockAction}
+        />
+      )}
+
+      {/* 8. Website AI Sales Concierge Widget */}
+      {!done && (
+        <BookingConciergeWidget
+          propertyId={propertyId}
+          hotelName={hotelName}
+          receptionWa={receptionWa}
+          checkIn={checkIn}
+          checkOut={checkOut}
+          adults={effectiveAdults}
+          children={children}
+          selections={selections}
+          onApplyQuote={(quote) => {
+            setCheckIn(quote.check_in);
+            setCheckOut(quote.check_out);
+            setAdults(quote.adults);
+            setChildren(quote.children);
+            const nextCounts: Record<string, number> = {};
+            const nextGuests: Record<string, number> = {};
+            for (const s of quote.selections) {
+              if (s.rooms > 0) {
+                nextCounts[s.room_type] = s.rooms;
+                if (s.adults_per_room != null) {
+                  nextGuests[s.room_type] = s.adults_per_room;
+                }
+              }
+            }
+            setCounts(nextCounts);
+            if (Object.keys(nextGuests).length > 0) {
+              setGuestsPerRoom((old) => ({ ...old, ...nextGuests }));
+            }
+            if (quote.early_slot !== undefined) setEarlySlot(quote.early_slot ?? null);
+            if (quote.late_slot !== undefined) setLateSlot(quote.late_slot ?? null);
+            if (quote.guest_name) setName(quote.guest_name);
+            if (quote.phone) setPhone(quote.phone);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
         />
       )}
     </div>
