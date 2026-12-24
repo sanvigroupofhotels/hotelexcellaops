@@ -4,7 +4,6 @@ export const FABHOTELS_MANUAL_CHECKIN_FROM_EMAIL = "hotelexcellavizag@gmail.com"
 export const FABHOTELS_MANUAL_CHECKIN_FROM = "Hotel Excella <hotelexcellavizag@gmail.com>";
 export const FABHOTELS_MANUAL_CHECKIN_TO = "inventory@fabhotels.com";
 export const FABHOTELS_MANUAL_CHECKIN_CC = [
-  "hotelexcellavizag@gmail.com",
   "pratibha.tiwari@fabhotels.com",
 ] as const;
 

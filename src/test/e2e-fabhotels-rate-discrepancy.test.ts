@@ -151,7 +151,8 @@ describe("FabHotels Rate Discrepancy & Price Adjustment", () => {
 
     expect(email.subject).toBe("Adjust price per Contract - FAB-998877 (Rohan Sharma)");
     expect(email.to).toBe("inventory@fabhotels.com");
-    expect(email.cc).toEqual([...FABHOTELS_PRICE_ADJUSTMENT_CC]);
+    expect(email.cc).toEqual(["pratibha.tiwari@fabhotels.com"]);
+    expect(email.cc).not.toContain("hotelexcellavizag@gmail.com");
     expect(email.text).toContain("Booking id - FAB-998877");
     expect(email.text).toContain("Guest name - Rohan Sharma");
     expect(email.text).toContain("Stay Dates - 2026-12-24 to 2026-12-26 (2 Night(s))");
