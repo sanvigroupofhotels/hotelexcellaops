@@ -1103,12 +1103,19 @@ function WhatsAppBooking() {
           propertyId={propertyId}
           hotelName={hotelName}
           receptionWa={receptionWa}
+          onlinePayEnabled={onlinePayEnabled}
           checkIn={checkIn}
           checkOut={checkOut}
           adults={effectiveAdults}
           children={children}
+          guestName={name}
+          guestPhone={phone}
           selections={selections}
-          onApplyQuote={(quote) => {
+          onUnlockPhone={(unlockedPhone, unlockedName) => {
+            setPhone(unlockedPhone);
+            if (unlockedName && !name.trim()) setName(unlockedName);
+          }}
+          onPayOnlineQuote={(quote) => {
             setCheckIn(quote.check_in);
             setCheckOut(quote.check_out);
             setAdults(quote.adults);
@@ -1129,9 +1136,18 @@ function WhatsAppBooking() {
             }
             if (quote.early_slot !== undefined) setEarlySlot(quote.early_slot ?? null);
             if (quote.late_slot !== undefined) setLateSlot(quote.late_slot ?? null);
-            if (quote.guest_name) setName(quote.guest_name);
+            if (quote.guest_name && !name.trim()) setName(quote.guest_name);
             if (quote.phone) setPhone(quote.phone);
-            window.scrollTo({ top: 0, behavior: "smooth" });
+            if (
+              quote.check_in === checkIn &&
+              quote.check_out === checkOut &&
+              quote.phone &&
+              (quote.guest_name || name.trim())
+            ) {
+              void handlePayOnline();
+            } else {
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }
           }}
         />
       )}

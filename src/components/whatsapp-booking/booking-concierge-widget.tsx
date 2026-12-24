@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { Sparkles, X, Send, Loader2, ArrowRight, MessageCircle } from "lucide-react";
+import { Sparkles, X, Send, Loader2, CreditCard, MessageCircle, Phone } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { fmtINR } from "@/lib/pricing";
@@ -10,6 +10,8 @@ import {
   type ConciergeSelection,
   type ConciergeTurn,
 } from "@/lib/booking-concierge.functions";
+import { buildWhatsAppQuoteMessage } from "@/lib/booking-engine-catalog";
+import { bookingTimingLabels } from "@/lib/whatsapp-booking-timing";
 import { waLink } from "@/lib/quote-messages";
 
 interface ChatMessage {
@@ -17,6 +19,7 @@ interface ChatMessage {
   role: "user" | "assistant";
   text: string;
   quote?: ConciergeQuote | null;
+  requires_phone?: boolean;
   handoff_whatsapp?: boolean;
 }
 
@@ -31,33 +34,52 @@ export function BookingConciergeWidget({
   propertyId,
   hotelName,
   receptionWa,
+  onlinePayEnabled,
   checkIn,
   checkOut,
   adults,
   children,
+  guestName,
+  guestPhone,
   selections,
-  onApplyQuote,
+  onUnlockPhone,
+  onPayOnlineQuote,
 }: {
   propertyId: string;
   hotelName: string;
   receptionWa: string;
+  onlinePayEnabled: boolean;
   checkIn: string;
   checkOut: string;
   adults: number;
   children: number;
+  guestName: string;
+  guestPhone: string;
   selections: ConciergeSelection[];
-  onApplyQuote: (quote: ConciergeQuote) => void;
+  onUnlockPhone: (phone: string, name?: string) => void;
+  onPayOnlineQuote: (quote: ConciergeQuote) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
+  const [phoneInput, setPhoneInput] = useState(guestPhone);
+  const [nameInput, setNameInput] = useState(guestName);
   const [busy, setBusy] = useState(false);
+  const [sessionId] = useState(() => `web_${Math.random().toString(36).slice(2, 10)}`);
   const [messages, setMessages] = useState<ChatMessage[]>(() => [
     {
       id: "welcome",
       role: "assistant",
-      text: `Welcome to ${hotelName}! Ask me about live room rates, availability, early check-in, or let me build an instant quote for your stay.`,
+      text: `Welcome to ${hotelName}! Ask in English, Telugu, or Hindi about rooms, amenities, or policies — or share your mobile number for an instant GST-inclusive quote.`,
     },
   ]);
+
+  useEffect(() => {
+    if (guestPhone && !phoneInput) setPhoneInput(guestPhone);
+  }, [guestPhone, phoneInput]);
+
+  useEffect(() => {
+    if (guestName && !nameInput) setNameInput(guestName);
+  }, [guestName, nameInput]);
 
   const sendFn = useServerFn(chatBookingConcierge);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -68,7 +90,7 @@ export function BookingConciergeWidget({
     }
   }, [open, messages]);
 
-  async function sendMessage(rawText: string) {
+  async function sendMessage(rawText: string, overridePhone?: string, overrideName?: string) {
     const text = rawText.trim();
     if (!text || busy) return;
 
@@ -87,12 +109,15 @@ export function BookingConciergeWidget({
       const res = await sendFn({
         data: {
           property_id: propertyId,
+          session_id: sessionId,
           turns,
           context: {
             check_in: checkIn,
             check_out: checkOut,
             adults,
             children,
+            guest_name: (overrideName ?? (nameInput || guestName)).trim() || null,
+            phone: (overridePhone ?? (phoneInput || guestPhone)).trim() || null,
             selections,
           },
         },
@@ -105,6 +130,7 @@ export function BookingConciergeWidget({
           role: "assistant",
           text: res.reply,
           quote: res.quote ?? null,
+          requires_phone: res.requires_phone,
           handoff_whatsapp: res.handoff_whatsapp,
         },
       ]);
@@ -121,6 +147,27 @@ export function BookingConciergeWidget({
     } finally {
       setBusy(false);
     }
+  }
+
+  function buildQuoteWhatsAppHref(quote: ConciergeQuote): string {
+    const timing = bookingTimingLabels(quote.early_slot ?? null, quote.late_slot ?? null);
+    const digits = (quote.phone || phoneInput || guestPhone || "").replace(/\D/g, "").slice(-10);
+    const msg = buildWhatsAppQuoteMessage({
+      hotelName,
+      enquiryRef: "CONCIERGE",
+      guestName: quote.guest_name || nameInput || guestName || "Guest",
+      phoneDigits: digits,
+      checkIn: quote.check_in,
+      checkOut: quote.check_out,
+      roomSummary: quote.summary,
+      adults: quote.adults,
+      children: quote.children,
+      extraAdults: 0,
+      grandTotal: quote.grand_total,
+      checkInTimingLabel: timing.checkIn,
+      checkOutTimingLabel: timing.checkOut,
+    });
+    return waLink(receptionWa, msg);
   }
 
   return (
@@ -142,7 +189,7 @@ export function BookingConciergeWidget({
                   {hotelName} Concierge
                 </p>
                 <p className="text-[10px] text-[#FBF9F6]/70">
-                  24/7 Live Rates &amp; Instant Quotes
+                  EN · తెలుగు · हिन्दी · Live Rates
                 </p>
               </div>
             </div>
@@ -176,6 +223,50 @@ export function BookingConciergeWidget({
                   {m.text}
                 </div>
 
+                {m.requires_phone && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const cleanPhone = phoneInput.trim();
+                      if (!cleanPhone) return;
+                      onUnlockPhone(cleanPhone, nameInput.trim() || undefined);
+                      void sendMessage(
+                        `Please share the exact quote for my number ${cleanPhone}`,
+                        cleanPhone,
+                        nameInput.trim() || undefined,
+                      );
+                    }}
+                    className="mt-1.5 w-[90%] rounded-xl border border-[#CFA459]/50 bg-[#fcf8f0] p-3 space-y-2 text-[#1C1B18]"
+                  >
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#7A5814]">
+                      <Phone className="h-3.5 w-3.5" />
+                      <span>Unlock Exact GST-Inclusive Quote</span>
+                    </div>
+                    <Input
+                      type="tel"
+                      value={phoneInput}
+                      onChange={(e) => setPhoneInput(e.target.value)}
+                      placeholder="10-digit mobile number *"
+                      required
+                      className="h-8 text-xs bg-white border-[#d8d1c5]"
+                    />
+                    <Input
+                      value={nameInput}
+                      onChange={(e) => setNameInput(e.target.value)}
+                      placeholder="Your name (optional)"
+                      className="h-8 text-xs bg-white border-[#d8d1c5]"
+                    />
+                    <Button
+                      type="submit"
+                      size="sm"
+                      disabled={busy || !phoneInput.trim()}
+                      className="w-full h-8 rounded-lg bg-[#1C1B18] text-[#FBF9F6] hover:bg-[#1C1B18]/90 text-xs font-semibold"
+                    >
+                      Unlock Live Quote
+                    </Button>
+                  </form>
+                )}
+
                 {m.quote && (
                   <div className="mt-1.5 w-[90%] rounded-xl border border-[#CFA459]/50 bg-[#fcf8f0] p-3 space-y-2 text-[#1C1B18]">
                     <div className="flex items-center justify-between gap-2">
@@ -197,22 +288,37 @@ export function BookingConciergeWidget({
                         {fmtINR(m.quote.grand_total)}
                       </span>
                     </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={() => {
-                        onApplyQuote(m.quote!);
-                        setOpen(false);
-                      }}
-                      className="w-full h-9 rounded-lg bg-[#1C1B18] text-[#FBF9F6] hover:bg-[#1C1B18]/90 text-xs font-semibold"
-                    >
-                      <span>Select &amp; Proceed to Checkout</span>
-                      <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                    </Button>
+                    <div className="grid grid-cols-1 gap-1.5 pt-1">
+                      {onlinePayEnabled && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            onPayOnlineQuote(m.quote!);
+                            setOpen(false);
+                          }}
+                          className="w-full h-9 rounded-lg bg-[#1C1B18] text-[#FBF9F6] hover:bg-[#1C1B18]/90 text-xs font-semibold"
+                        >
+                          <CreditCard className="mr-1.5 h-3.5 w-3.5 text-[#CFA459]" />
+                          <span>Pay Online</span>
+                        </Button>
+                      )}
+                      {receptionWa && (
+                        <a
+                          href={buildQuoteWhatsAppHref(m.quote)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-[#0F7A53]/40 bg-white px-3 text-xs font-semibold text-[#0F7A53] hover:bg-[#0F7A53]/5"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5 text-[#25D366]" />
+                          <span>Chat on WhatsApp</span>
+                        </a>
+                      )}
+                    </div>
                   </div>
                 )}
 
-                {m.handoff_whatsapp && receptionWa && (
+                {m.handoff_whatsapp && !m.quote && receptionWa && (
                   <a
                     href={waLink(
                       receptionWa,
@@ -223,7 +329,7 @@ export function BookingConciergeWidget({
                     className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg border border-[#0F7A53]/30 bg-white px-3 py-1.5 text-[11px] font-semibold text-[#0F7A53] hover:bg-[#0F7A53]/5"
                   >
                     <MessageCircle className="h-3.5 w-3.5 text-[#25D366]" />
-                    Chat with Reception on WhatsApp
+                    Chat on WhatsApp
                   </a>
                 )}
               </div>
@@ -263,7 +369,7 @@ export function BookingConciergeWidget({
             <Input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask about rooms, rates, dates…"
+              placeholder="Ask in English, Telugu, or Hindi…"
               disabled={busy}
               className="h-9 text-xs border-[#d8d1c5]"
             />
