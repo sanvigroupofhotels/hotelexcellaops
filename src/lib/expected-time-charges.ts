@@ -10,7 +10,8 @@
  */
 import { supabase } from "@/integrations/supabase/client";
 import { DEFAULT_OPS, getOpsSettings } from "@/lib/app-settings-api";
-import { listBookingItems } from "@/lib/booking-items-api";
+import { computeBookingItemSubtotal, listBookingItems, rowToLineItem } from "@/lib/booking-items-api";
+import { recomputeBookingAmount } from "@/lib/booking-pricing-sync";
 import {
   listBookingCharges,
   createBookingCharge,
@@ -86,8 +87,13 @@ export async function syncExpectedTimes(
     overrides: opts.overrides ?? [],
   });
 
+  const itemById = new Map((items as any[]).map((it) => [it.id, it]));
   for (const u of plan.itemUpdates) {
-    const { error } = await supabase.from("booking_items" as any).update(u.patch as any).eq("id", u.id);
+    const cur = itemById.get(u.id);
+    const patchWithSubtotal = cur
+      ? { ...u.patch, subtotal: computeBookingItemSubtotal(rowToLineItem({ ...cur, ...u.patch } as any)) }
+      : u.patch;
+    const { error } = await supabase.from("booking_items" as any).update(patchWithSubtotal as any).eq("id", u.id);
     if (error) throw error;
   }
   for (const c of plan.chargeCreates) {
@@ -114,6 +120,9 @@ export async function syncExpectedTimes(
     } as any);
   }
   for (const id of plan.chargeDeletes) await deleteBookingCharge(id);
+  if (plan.itemUpdates.length > 0) {
+    await recomputeBookingAmount(bookingId);
+  }
 
   return plan;
 }

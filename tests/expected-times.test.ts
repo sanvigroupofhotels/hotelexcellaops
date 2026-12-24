@@ -30,21 +30,24 @@ describe("expected-time windows", () => {
     expect(resolveLateCheckOutWindow("18:00")?.slot).toBe("after-4pm");
   });
 
-  it("full-day windows fall back to the room rate", () => {
+  it("full-day windows fall back to the room rate on the room leg", () => {
     const plan = planExpectedTimeSync({
       items: [item("i1", { rate: 5200 })],
       charges: [],
       expectedDeparture: "18:00",
       syncEarly: false,
     });
-    expect(plan.chargeCreates).toHaveLength(1);
-    expect(plan.chargeCreates[0].unit_price).toBe(5200);
-    expect(plan.chargeCreates[0].category).toBe(LATE_CHECK_OUT_CATEGORY);
+    expect(plan.chargeCreates).toHaveLength(0);
+    expect(plan.itemUpdates).toHaveLength(1);
+    expect(plan.itemUpdates[0].patch).toMatchObject({
+      late_check_out: true,
+      late_check_out_slot: "after-4pm",
+    });
   });
 });
 
 describe("planExpectedTimeSync", () => {
-  it("creates one charge per selected room only (multi-room fan-out)", () => {
+  it("applies early check-in slot onto every selected room leg without creating booking_charges", () => {
     const plan = planExpectedTimeSync({
       items: [item("i1"), item("i2"), item("i3")],
       charges: [],
@@ -52,60 +55,64 @@ describe("planExpectedTimeSync", () => {
       applyItemIds: ["i1", "i3"],
       syncLate: false,
     });
-    expect(plan.chargeCreates.map((c) => c.item_id)).toEqual(["i1", "i3"]);
-    expect(plan.chargeCreates.every((c) => c.category === EARLY_CHECK_IN_CATEGORY)).toBe(true);
+    expect(plan.chargeCreates).toHaveLength(0);
+    expect(plan.itemUpdates.map((u) => u.id)).toEqual(["i1", "i3"]);
+    expect(plan.itemUpdates.every((u) => u.patch.early_check_in === true && u.patch.early_check_in_slot === "8-10")).toBe(true);
   });
 
-  it("is idempotent — re-running with the same time creates nothing", () => {
+  it("is idempotent — re-running with the same time updates nothing", () => {
     const first = planExpectedTimeSync({
       items: [item("i1")],
       charges: [],
       expectedArrival: "09:00",
       syncLate: false,
     });
-    const charges = first.chargeCreates.map((c, i) => ({
-      id: `c${i}`,
-      item_id: c.item_id,
-      category: c.category,
-      quantity: c.quantity,
-      unit_price: c.unit_price,
-      standard_unit_price: c.standard_unit_price,
-      price_overridden: c.price_overridden,
-    }));
+    expect(first.itemUpdates).toHaveLength(1);
+    const updatedItem = item("i1", first.itemUpdates[0].patch);
     const second = planExpectedTimeSync({
-      items: [item("i1")],
-      charges,
+      items: [updatedItem],
+      charges: [],
       expectedArrival: "09:00",
       syncLate: false,
     });
+    expect(second.itemUpdates).toHaveLength(0);
     expect(second.chargeCreates).toHaveLength(0);
     expect(second.chargeUpdates).toHaveLength(0);
     expect(second.chargeDeletes).toHaveLength(0);
   });
 
-  it("re-prices in place when the guest changes the expected time", () => {
+  it("migrates legacy booking_charges onto the room leg and queues deletion to avoid double-charging", () => {
     const charges = [
       { id: "c1", item_id: "i1", category: EARLY_CHECK_IN_CATEGORY, quantity: 1, unit_price: 500 },
     ];
     const plan = planExpectedTimeSync({
-      items: [item("i1")],
+      items: [item("i1", { early_check_in: false, early_check_in_slot: null })],
       charges,
-      expectedArrival: "05:00", // full-day window
+      expectedArrival: "05:00",
       syncLate: false,
     });
     expect(plan.chargeCreates).toHaveLength(0);
-    expect(plan.chargeUpdates).toHaveLength(1);
-    expect(plan.chargeUpdates[0].unit_price).toBe(4000);
+    expect(plan.chargeUpdates).toHaveLength(0);
+    expect(plan.chargeDeletes).toEqual(["c1"]);
+    expect(plan.itemUpdates[0].patch).toMatchObject({
+      early_check_in: true,
+      early_check_in_slot: "before-6",
+    });
   });
 
-  it("removes the charge when the time no longer qualifies", () => {
+  it("removes the leg flag and any legacy charge when the time no longer qualifies", () => {
     const plan = planExpectedTimeSync({
-      items: [item("i1")],
+      items: [item("i1", { late_check_out: true, late_check_out_slot: "upto-2pm" })],
       charges: [
         { id: "c1", item_id: "i1", category: LATE_CHECK_OUT_CATEGORY, quantity: 1, unit_price: 1000 },
       ],
       expectedDeparture: "10:00",
       syncEarly: false,
+    });
+    expect(plan.itemUpdates[0].patch).toMatchObject({
+      late_check_out: false,
+      late_check_out_slot: null,
+      late_check_out_override: null,
     });
     expect(plan.chargeDeletes).toEqual(["c1"]);
   });
@@ -118,7 +125,6 @@ describe("planExpectedTimeSync", () => {
       syncEarly: false,
     });
     expect(plan.chargeCreates).toHaveLength(0);
-    // window re-priced on the item instead
     expect(plan.itemUpdates[0].patch).toMatchObject({ late_check_out_slot: "2-4pm" });
   });
 
@@ -129,7 +135,8 @@ describe("planExpectedTimeSync", () => {
       expectedArrival: "09:00",
       syncLate: false,
     });
-    expect(plan.chargeCreates.map((c) => c.item_id)).toEqual(["i2"]);
+    expect(plan.chargeCreates).toHaveLength(0);
+    expect(plan.itemUpdates.map((u) => u.id)).toEqual(["i2"]);
   });
 });
 
@@ -146,7 +153,7 @@ describe("negotiated Early/Late amount (override)", () => {
     expect(chargeFinancials(1000, -50).final).toBe(0);
   });
 
-  it("applies a supplied override and records the standard amount", () => {
+  it("applies a supplied override onto early_check_in_override on the room leg", () => {
     const plan = planExpectedTimeSync({
       items: [item("i1")],
       charges: [],
@@ -154,10 +161,13 @@ describe("negotiated Early/Late amount (override)", () => {
       syncLate: false,
       overrides: [{ itemId: "i1", category: EARLY_CHECK_IN_CATEGORY, unitPrice: 400 }],
     });
-    expect(plan.chargeCreates).toHaveLength(1);
-    expect(plan.chargeCreates[0].unit_price).toBe(400);
-    expect(plan.chargeCreates[0].price_overridden).toBe(true);
-    expect(plan.chargeCreates[0].standard_unit_price).toBeGreaterThan(400);
+    expect(plan.chargeCreates).toHaveLength(0);
+    expect(plan.itemUpdates).toHaveLength(1);
+    expect(plan.itemUpdates[0].patch).toMatchObject({
+      early_check_in: true,
+      early_check_in_slot: "8-10",
+      early_check_in_override: 400,
+    });
   });
 
   it("preserves the override when the expected time changes later", () => {
@@ -168,43 +178,24 @@ describe("negotiated Early/Late amount (override)", () => {
       syncLate: false,
       overrides: [{ itemId: "i1", category: EARLY_CHECK_IN_CATEGORY, unitPrice: 750 }],
     });
-    const std = first.chargeCreates[0].standard_unit_price;
-    const charges = [{
-      id: "c1",
-      item_id: "i1",
-      category: EARLY_CHECK_IN_CATEGORY,
-      quantity: 1,
-      unit_price: 750,
-      standard_unit_price: std,
-      price_overridden: true,
-    }];
     const second = planExpectedTimeSync({
-      items: [item("i1")],
-      charges,
+      items: [item("i1", first.itemUpdates[0].patch)],
+      charges: [],
       expectedArrival: "11:30",
       syncLate: false,
     });
-    // Final amount stays negotiated; only the standard/base is re-derived.
-    for (const u of second.chargeUpdates) {
-      expect(u.unit_price).toBe(750);
-      expect(u.price_overridden).toBe(true);
-    }
+    expect(second.itemUpdates[0].patch).toMatchObject({
+      early_check_in: true,
+      early_check_in_slot: "10-13",
+    });
+    expect(second.itemUpdates[0].patch.early_check_in_override).toBeUndefined();
     expect(second.chargeDeletes).toHaveLength(0);
   });
 
   it("warns when the new standard drops below the negotiated amount", () => {
-    const charges = [{
-      id: "c1",
-      item_id: "i1",
-      category: EARLY_CHECK_IN_CATEGORY,
-      quantity: 1,
-      unit_price: 5000,
-      standard_unit_price: 5000,
-      price_overridden: true,
-    }];
     const plan = planExpectedTimeSync({
-      items: [item("i1")],
-      charges,
+      items: [item("i1", { early_check_in: true, early_check_in_slot: "before-6", early_check_in_override: 5000 })],
+      charges: [],
       expectedArrival: "11:30",
       syncLate: false,
     });
@@ -213,28 +204,18 @@ describe("negotiated Early/Late amount (override)", () => {
   });
 
   it("clearing the override restores automatic pricing", () => {
-    const charges = [{
-      id: "c1",
-      item_id: "i1",
-      category: EARLY_CHECK_IN_CATEGORY,
-      quantity: 1,
-      unit_price: 750,
-      standard_unit_price: 1000,
-      price_overridden: true,
-    }];
     const plan = planExpectedTimeSync({
-      items: [item("i1")],
-      charges,
+      items: [item("i1", { early_check_in: true, early_check_in_slot: "8-10", early_check_in_override: 750 })],
+      charges: [],
       expectedArrival: "09:00",
       syncLate: false,
       overrides: [{ itemId: "i1", category: EARLY_CHECK_IN_CATEGORY, unitPrice: null }],
     });
-    expect(plan.chargeUpdates).toHaveLength(1);
-    expect(plan.chargeUpdates[0].price_overridden).toBe(false);
-    expect(plan.chargeUpdates[0].unit_price).toBe(plan.chargeUpdates[0].standard_unit_price);
+    expect(plan.itemUpdates).toHaveLength(1);
+    expect(plan.itemUpdates[0].patch).toMatchObject({ early_check_in_override: null });
   });
 
-  it("keeps per-room attribution for negotiated multi-room charges", () => {
+  it("keeps per-room override attribution for multi-room early/late requests", () => {
     const plan = planExpectedTimeSync({
       items: [item("i1"), item("i2")],
       charges: [],
@@ -245,7 +226,8 @@ describe("negotiated Early/Late amount (override)", () => {
         { itemId: "i2", category: EARLY_CHECK_IN_CATEGORY, unitPrice: 800 },
       ],
     });
-    expect(plan.chargeCreates.map((c) => [c.item_id, c.unit_price])).toEqual([
+    expect(plan.chargeCreates).toHaveLength(0);
+    expect(plan.itemUpdates.map((u) => [u.id, u.patch.early_check_in_override])).toEqual([
       ["i1", 500], ["i2", 800],
     ]);
   });
@@ -255,7 +237,7 @@ import { planExpectedTimeSync as __plan } from "@/lib/expected-times";
 import { extraAdultRateOf, withExtraAdultRate } from "@/lib/mock-data";
 import { lineSubtotal } from "@/components/line-items-editor";
 describe("edit-save duplicate guard", () => {
-  it("reuses an orphaned early check-in charge instead of creating a second", () => {
+  it("promotes an orphaned early check-in charge onto the room leg and deletes the charge", () => {
     const plan = __plan({
       expectedArrival: "08:00", standardCheckIn: "12:00",
       expectedDeparture: null, standardCheckOut: "11:00",
@@ -263,7 +245,9 @@ describe("edit-save duplicate guard", () => {
       charges: [{ id: "c1", item_id: null, category: "Early Check-In", quantity: 1, unit_price: 1 } as any],
     } as any);
     expect(plan.chargeCreates).toHaveLength(0);
-    expect(plan.chargeUpdates.map((c) => [c.id, c.item_id])).toEqual([["c1", "new"]]);
+    expect(plan.chargeUpdates).toHaveLength(0);
+    expect(plan.chargeDeletes).toEqual(["c1"]);
+    expect(plan.itemUpdates[0].patch).toMatchObject({ early_check_in: true, early_check_in_slot: "8-10" });
   });
 });
 describe("extra adult rate", () => {
