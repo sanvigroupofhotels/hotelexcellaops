@@ -92,5 +92,14 @@ describe("bookings.advance_paid ledger-only enforcement", () => {
       "utf8",
     );
     expect(journal).toContain('"tag": "0090_enforce_ledger_advance_paid"');
+
+    const snap89 = JSON.parse(
+      readFileSync(resolve(process.cwd(), "drizzle/migrations/meta/0089_snapshot.json"), "utf8"),
+    );
+    const snap90 = JSON.parse(
+      readFileSync(resolve(process.cwd(), "drizzle/migrations/meta/0090_snapshot.json"), "utf8"),
+    );
+    expect(snap90.prevId).toBe(snap89.id);
+    expect(snap90.version).toBe("7");
   });
 });
