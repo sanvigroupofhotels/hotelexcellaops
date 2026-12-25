@@ -83,13 +83,21 @@ jobs:
           VITE_PID=$!
           trap "kill $VITE_PID 2>/dev/null || true; rm -f .env.development.local" EXIT
 
+          READY=0
           for i in $(seq 1 45); do
             if curl -fsS http://127.0.0.1:4173 >/dev/null 2>&1; then
               echo "DEV Vite server is ready."
+              READY=1
               break
             fi
             sleep 2
           done
+
+          if [ "$READY" -ne 1 ]; then
+            echo "ERROR: DEV Vite server failed to become ready within 90s."
+            cat /tmp/vite-dev.log || true
+            exit 1
+          fi
 
           node scripts/dev-browser-uat.mjs
 
