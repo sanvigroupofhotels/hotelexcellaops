@@ -81,7 +81,7 @@ function sourceDisplay(rawSource?: string | null, textHint?: string | null): str
   return "Staff";
 }
 
-function ServiceDeskBoard() {
+export function ServiceDeskBoard() {
   const qc = useQueryClient();
   const { requestId: highlightId } = Route.useSearch();
   const activePropertyId = useActivePropertyId();

@@ -256,7 +256,7 @@ vi.mock("@/components/add-booking-payment-modal", () => ({
 
 import { StayItemsList } from "@/components/shared/stay-items-list";
 import { PaymentsReportsPage } from "@/routes/_authenticated/payments-reports";
-import { Route as ServiceDeskRoute } from "@/routes/_authenticated/operations.service-desk";
+import { ServiceDeskBoard } from "@/routes/_authenticated/operations.service-desk";
 
 let activeRoot: ReturnType<typeof createRoot> | null = null;
 
@@ -345,7 +345,6 @@ describe("Phase 3.6 React Hooks order regression (#310 — same-mount transition
     const container = document.createElement("div");
     activeRoot = createRoot(container);
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const ServiceDeskBoard = (ServiceDeskRoute as any).component;
 
     roleState.isKitchen = true;
     await act(async () => {
