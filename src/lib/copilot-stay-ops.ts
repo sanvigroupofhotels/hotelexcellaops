@@ -1319,6 +1319,7 @@ export async function executeStayOp(
     guestName?: string;
     address?: string;
     side?: "front" | "back";
+    overrideReason?: string | null;
     bookingItemId?: string | null;
     roomNumber?: string | null;
     userEmail?: string | null;
@@ -1612,6 +1613,7 @@ export async function executeStayOp(
       notes: notes || undefined,
       uploadedByName: opts.collectedBy || "Front Desk",
       source: "copilot",
+      overrideReason: opts.overrideReason ?? null,
     });
     await logBookingActivity({
       booking_id: op.bookingId,

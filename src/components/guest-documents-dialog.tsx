@@ -18,7 +18,6 @@ import {
   listPortalDocuments, uploadPortalDocument,
 } from "@/lib/portal.functions";
 import {
-  recordFabHotelsIdOverride,
   verifyFabHotelsGuestId,
   type VerifyFabHotelsGuestIdResult,
 } from "@/lib/guest-id-verification.functions";
@@ -69,7 +68,6 @@ export function GuestDocumentsDialog({ bookingId, customerId, portalToken, open,
   const portalList = useServerFn(listPortalDocuments);
   const portalUpload = useServerFn(uploadPortalDocument);
   const verifyFabIdFn = useServerFn(verifyFabHotelsGuestId);
-  const recordOverrideFn = useServerFn(recordFabHotelsIdOverride);
 
   const scopeKey = isPortal
     ? ["guest-documents", "portal", portalToken]
@@ -129,25 +127,13 @@ export function GuestDocumentsDialog({ bookingId, customerId, portalToken, open,
         if (selfie) payload.selfie = await fileToBase64(selfie);
         return portalUpload({ data: payload });
       }
-      if (bookingId && front) {
-        if (opts?.overrideWithReason && verifyFailure) {
-          await recordOverrideFn({
-            data: {
-              bookingId,
-              extractedName: verifyFailure.extractedName,
-              matchStatus: verifyFailure.reason === "unreadable" ? "unreadable" : "mismatch",
-              reason: opts.overrideWithReason,
-              source: "reception",
-            },
-          });
-        } else {
-          const blob = await fileToBase64(front);
-          const imageData = `data:${blob.mime};base64,${blob.base64}`;
-          const res = await verifyFabIdFn({ data: { bookingId, imageData } });
-          if (!res.matched) {
-            setVerifyFailure(res);
-            throw new Error(res.message ?? FABHOTELS_ID_MISMATCH_MESSAGE);
-          }
+      if (bookingId && front && !opts?.overrideWithReason) {
+        const blob = await fileToBase64(front);
+        const imageData = `data:${blob.mime};base64,${blob.base64}`;
+        const res = await verifyFabIdFn({ data: { bookingId, imageData } });
+        if (!res.matched) {
+          setVerifyFailure(res);
+          throw new Error(res.message ?? FABHOTELS_ID_MISMATCH_MESSAGE);
         }
       }
       return createGuestDocument({
@@ -156,6 +142,7 @@ export function GuestDocumentsDialog({ bookingId, customerId, portalToken, open,
         uploadedByName: user?.email ?? "Staff",
         source: source ?? "Reception",
         allowMissingFront: hasExistingFront,
+        overrideReason: opts?.overrideWithReason ?? null,
       });
     },
     onSuccess: () => {

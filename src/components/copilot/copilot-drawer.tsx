@@ -25,7 +25,6 @@ import { useAuth } from "@/lib/auth";
 import { useUserRole } from "@/hooks/use-role";
 import { useServerFn } from "@tanstack/react-start";
 import {
-  recordFabHotelsIdOverride,
   verifyFabHotelsGuestId,
   type VerifyFabHotelsGuestIdResult,
 } from "@/lib/guest-id-verification.functions";
@@ -90,6 +89,7 @@ type StayOpts = {
   guestName?: string;
   address?: string;
   side?: "front" | "back";
+  overrideReason?: string | null;
   bookingItemId?: string | null;
   roomNumber?: string | null;
 };
@@ -127,7 +127,6 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
   const [idOverrideReason, setIdOverrideReason] = useState("");
   const [idVerifyError, setIdVerifyError] = useState<string | null>(null);
   const verifyFabIdFn = useServerFn(verifyFabHotelsGuestId);
-  const recordFabOverrideFn = useServerFn(recordFabHotelsIdOverride);
   const [shiftRoomId, setShiftRoomId] = useState(op.kind === "room_shift" ? (op.toRoomId ?? "") : "");
   const [cancelReason, setCancelReason] = useState(op.kind === "cancel_booking" ? op.reason : "");
   const [foodRoomNumber, setFoodRoomNumber] = useState(op.kind === "food_order" ? op.room_number : "");
@@ -365,16 +364,14 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
                           setBusy(true);
                           setIdVerifyError(null);
                           try {
-                            await recordFabOverrideFn({
-                              data: {
-                                bookingId: op.bookingId,
-                                extractedName: idVerifyFailure.extractedName,
-                                matchStatus: idVerifyFailure.reason === "unreadable" ? "unreadable" : "mismatch",
-                                reason: idOverrideReason.trim(),
-                                source: "copilot",
-                              },
+                            await run({
+                              docType,
+                              docNumber,
+                              guestName: docGuestName,
+                              address: docAddress,
+                              side: docSide,
+                              overrideReason: idOverrideReason.trim(),
                             });
-                            await run({ docType, docNumber, guestName: docGuestName, address: docAddress, side: docSide });
                           } catch (e: any) {
                             setIdVerifyError(e?.message ?? "Override failed");
                           } finally {

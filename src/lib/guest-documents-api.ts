@@ -99,6 +99,22 @@ export interface CreateGuestDocumentInput {
   source?: string | null;
   /** Set true when a previously uploaded doc already has a Front Side on file. */
   allowMissingFront?: boolean;
+  /** Admin/Owner written override reason when FabHotels front ID verification fails. */
+  overrideReason?: string | null;
+}
+
+async function fileToServerPayload(file: File): Promise<{ dataUrl: string; contentType: string; ext: string }> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"));
+    reader.readAsDataURL(file);
+  });
+  return {
+    dataUrl,
+    contentType: file.type || "image/jpeg",
+    ext: extOf(file),
+  };
 }
 
 export async function createGuestDocument(input: CreateGuestDocumentInput): Promise<GuestDocumentRow> {
@@ -109,6 +125,49 @@ export async function createGuestDocument(input: CreateGuestDocumentInput): Prom
   }
   if (!input.front && !input.allowMissingFront) throw new Error("Front side is mandatory");
   if (!input.front && !input.back && !input.selfie) throw new Error("Please choose at least one file to upload");
+
+  // Enforce server-side FabHotels ID verification on booking front-ID uploads
+  // so direct client calls cannot bypass verification.
+  if (input.bookingId && input.front) {
+    const { createVerifiedGuestDocumentFn } = await import("@/lib/guest-id-verification.functions");
+    const [frontPayload, backPayload, selfiePayload] = await Promise.all([
+      fileToServerPayload(input.front),
+      input.back ? fileToServerPayload(input.back) : Promise.resolve(null),
+      input.selfie ? fileToServerPayload(input.selfie) : Promise.resolve(null),
+    ]);
+    const updated = (await createVerifiedGuestDocumentFn({
+      data: {
+        bookingId: input.bookingId,
+        customerId: input.customerId ?? null,
+        docType: String(input.docType),
+        notes: input.notes ?? null,
+        uploadedByName: input.uploadedByName ?? user.email ?? "Staff",
+        source: input.source ?? "Reception",
+        allowMissingFront: Boolean(input.allowMissingFront),
+        front: frontPayload,
+        back: backPayload,
+        selfie: selfiePayload,
+        overrideReason: input.overrideReason ?? null,
+      },
+    })) as unknown as GuestDocumentRow;
+    void logActivity({
+      page: "Guest Documents",
+      action: "customer_documents_uploaded",
+      entity_type: "guest_document",
+      entity_id: updated.id,
+      entity_reference: updated.doc_type,
+      summary: `Uploaded ${updated.doc_type} document`,
+      metadata: {
+        booking_id: updated.booking_id,
+        customer_id: updated.customer_id,
+        has_front: !!updated.front_path,
+        has_back: !!updated.back_path,
+        has_selfie: !!updated.selfie_path,
+      },
+      source: "manual",
+    });
+    return updated;
+  }
 
   const insertRes = await supabase
     .from("guest_documents" as any)
@@ -187,6 +246,7 @@ export async function attachGuestDocumentSide(input: {
   notes?: string;
   uploadedByName?: string;
   source?: string | null;
+  overrideReason?: string | null;
 }): Promise<GuestDocumentRow> {
   if (input.side === "back" && input.bookingId) {
     const existing = await listGuestDocuments(input.bookingId);
@@ -233,6 +293,7 @@ export async function attachGuestDocumentSide(input: {
     notes: input.notes,
     uploadedByName: input.uploadedByName,
     source: input.source ?? "copilot",
+    overrideReason: input.overrideReason ?? null,
   });
 }
 
