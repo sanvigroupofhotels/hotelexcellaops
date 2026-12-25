@@ -967,6 +967,19 @@ export function deriveParentOrderStatusFromKots(kotStatuses: ReadonlyArray<strin
   return "new";
 }
 
+/**
+ * Only auto-post the parent food order to the room folio after a KOT delivery
+ * when all non-cancelled sibling KOT tickets for the order are delivered.
+ */
+export function shouldAutoPostFoodOrderOnKotDelivery(
+  kotStatuses: ReadonlyArray<string>,
+  order: { booking_id?: string | null; folio_charge_id?: string | null; status?: string | null } | null | undefined,
+): boolean {
+  if (!order?.booking_id || order.folio_charge_id) return false;
+  if (order.status === "paid_direct" || order.status === "cancelled") return false;
+  return deriveParentOrderStatusFromKots(kotStatuses) === "delivered";
+}
+
 export type FoodCancellationValidationResult =
   | { allowed: true }
   | {

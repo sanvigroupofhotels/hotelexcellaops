@@ -47,8 +47,8 @@ describe("ReceptionFoodOrderDialog room resolution", () => {
       { id: "it5", booking_id: "b3", assigned_room_id: null, item_status: "Checked-In" },
     ];
     const assignments = [
-      { id: "a1", booking_id: "b3", booking_item_id: "it5", room_id: "r101", ended_reason: "room_change" },
-      { id: "a2", booking_id: "b3", booking_item_id: "it5", room_id: "r305", ended_reason: null },
+      { id: "a1", booking_id: "b3", item_id: "it5", room_id: "r101", ended_reason: "room_change" },
+      { id: "a2", booking_id: "b3", item_id: "it5", room_id: "r305", ended_reason: null },
     ];
 
     const res = buildReceptionFoodBookingOptions(bkRows, itemRows, assignments, rooms);

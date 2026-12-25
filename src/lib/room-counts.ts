@@ -281,7 +281,7 @@ export function computeDailyOccupancyInfoMap(
 
     for (const b of bookings) {
       const status = String(b.status ?? "");
-      if (status === "Cancelled" || status === "No-Show" || status === "Checked-Out" || status === "Stay Completed") {
+      if (status === "Draft" || status === "Cancelled" || status === "No-Show" || status === "Checked-Out" || status === "Stay Completed") {
         continue;
       }
       const rawItems = itemsByBooking.get(b.id) ?? [];

@@ -86,9 +86,9 @@ export function buildReceptionFoodBookingOptions(
   const openAssignmentRoomsByBooking = new Map<string, Array<{ itemId: string; roomId: string }>>();
   for (const a of assignmentRows) {
     if (!a?.room_id || a.ended_reason) continue;
-    if (a.booking_item_id) openAssignmentRoomByItem.set(a.booking_item_id, a.room_id);
+    if (a.item_id) openAssignmentRoomByItem.set(a.item_id, a.room_id);
     const list = openAssignmentRoomsByBooking.get(a.booking_id) ?? [];
-    list.push({ itemId: a.booking_item_id ?? a.id, roomId: a.room_id });
+    list.push({ itemId: a.item_id ?? a.id, roomId: a.room_id });
     openAssignmentRoomsByBooking.set(a.booking_id, list);
   }
 
@@ -220,7 +220,7 @@ export function ReceptionFoodOrderDialog({
           .in("booking_id", bookingIds),
         supabase
           .from("booking_room_assignments" as any)
-          .select("id,booking_id,booking_item_id,room_id,ended_reason")
+          .select("id,booking_id,item_id,room_id,ended_reason")
           .in("booking_id", bookingIds)
           .is("ended_reason", null),
       ]);

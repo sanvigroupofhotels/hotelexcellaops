@@ -59,15 +59,22 @@ export async function handleConversionOutboxDispatchRequest(
       action: "worker_disabled",
       status: "skipped",
     });
-    return Response.json({
-      ok: true,
-      skipped: true,
-      reason: "dispatch_disabled",
-      claimed: 0,
-      sent: 0,
-      failed: 0,
-      skipped_count: 0,
-    });
+    return Response.json(
+      {
+        ok: true,
+        skipped: true,
+        reason: "dispatch_disabled",
+        claimed: 0,
+        sent: 0,
+        failed: 0,
+        skipped_count: 0,
+      },
+      {
+        headers: {
+          "x-conversion-dispatch-status": "skipped",
+        },
+      },
+    );
   }
 
   const body = await request.json().catch(() => ({}));
