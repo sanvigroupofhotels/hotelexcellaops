@@ -123,19 +123,6 @@ export function PaymentsReportsPage() {
   });
   const bookingById = useMemo(() => Object.fromEntries(bookings.map((b: any) => [b.id, b])), [bookings]);
 
-  if (permissionsLoading) return <div className="p-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>;
-  if (!canView) {
-    return (
-      <>
-        <Topbar title="Payments Reports" />
-        <div className="px-4 md:px-8 py-12 text-center">
-          <p className="text-sm text-muted-foreground">Admins only.</p>
-          <Link to="/" className="text-gold text-sm hover:underline">Back to Dashboard</Link>
-        </div>
-      </>
-    );
-  }
-
   const isLoading = lp || lb;
 
   const enriched = useMemo(() => payments.map((p: any) => {
@@ -185,6 +172,19 @@ export function PaymentsReportsPage() {
       .reduce((s: number, b: any) => s + Math.max(0, Number(b.amount) - Number(b.advance_paid || 0)), 0);
     return { total, byMode, outstanding, refunds };
   }, [filtered, bookings]);
+
+  if (permissionsLoading) return <div className="p-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>;
+  if (!canView) {
+    return (
+      <>
+        <Topbar title="Payments Reports" />
+        <div className="px-4 md:px-8 py-12 text-center">
+          <p className="text-sm text-muted-foreground">Admins only.</p>
+          <Link to="/" className="text-gold text-sm hover:underline">Back to Dashboard</Link>
+        </div>
+      </>
+    );
+  }
 
   const onExport = () => {
     try {

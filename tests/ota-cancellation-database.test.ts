@@ -1,15 +1,27 @@
 import { createClient } from "@supabase/supabase-js";
 import { describe, expect, it } from "vitest";
+import { assertIsolatedTestSupabaseEnv } from "@/test/helpers/test-db-preflight";
 
-// Opt-in against a temporary fixture; never change real guest bookings.
-const url = process.env.SUPABASE_URL;
-const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const userId = process.env.OTA_TEST_USER_ID;
-const integrationId = process.env.OTA_TEST_INTEGRATION_ID;
-describe.skipIf(!url || !key || !userId || !integrationId)("OTA cancellation transaction", () => {
+const PRODUCTION_PROJECT_REF = "zkvstlhjrzvdsllasvsx";
+
+// Opt-in ONLY via explicit RUN_OTA_DB_TESTS=1 against an isolated test DB; never touch Production.
+const runDbTests = process.env.RUN_OTA_DB_TESTS === "1";
+
+describe.skipIf(!runDbTests)("OTA cancellation transaction", () => {
   it("offsets a 1890 prepaid receipt once, releases its room, and preserves a separate 100 staff payment", async () => {
-    if (!url || !key || !userId || !integrationId) throw new Error("Missing test setup");
-    const db = createClient(url, key, { auth: { persistSession: false } });
+    if (process.env.RUN_OTA_DB_TESTS !== "1") {
+      throw new Error("Refusing to run OTA database test without RUN_OTA_DB_TESTS=1.");
+    }
+    const userId = process.env.OTA_TEST_USER_ID?.trim();
+    const integrationId = process.env.OTA_TEST_INTEGRATION_ID?.trim();
+    if (!userId || !integrationId) {
+      throw new Error("Missing OTA_TEST_USER_ID or OTA_TEST_INTEGRATION_ID");
+    }
+    const { url, serviceRoleKey, projectRef } = assertIsolatedTestSupabaseEnv();
+    if (projectRef === PRODUCTION_PROJECT_REF || url.includes(PRODUCTION_PROJECT_REF)) {
+      throw new Error(`Refusing to run OTA database test against Production project (${PRODUCTION_PROJECT_REF}).`);
+    }
+    const db = createClient(url, serviceRoleKey, { auth: { persistSession: false } });
     const ref = `OTA-TEST-${Date.now()}`;
     const { data: booking, error } = await db.from("bookings").insert({
       user_id: userId, guest_name: "Temporary OTA cancellation check", check_in: "2099-01-01", check_out: "2099-01-02",

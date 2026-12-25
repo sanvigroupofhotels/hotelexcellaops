@@ -1,3 +1,5 @@
+export const PRODUCTION_PROJECT_REF = "zkvstlhjrzvdsllasvsx";
+
 export interface IsolatedTestDbConfig {
   url: string;
   serviceRoleKey: string;
@@ -33,6 +35,12 @@ export function assertIsolatedTestSupabaseEnv(
     );
   }
 
+  if (projectRef === PRODUCTION_PROJECT_REF || url.includes(PRODUCTION_PROJECT_REF)) {
+    throw new Error(
+      `Refusing to run database integration tests: Production project reference (${PRODUCTION_PROJECT_REF}) is explicitly forbidden.`,
+    );
+  }
+
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -56,6 +64,11 @@ export function assertIsolatedTestSupabaseEnv(
   }
 
   const viteUrl = env.VITE_SUPABASE_URL?.trim();
+  if (viteUrl && viteUrl.includes(PRODUCTION_PROJECT_REF)) {
+    throw new Error(
+      `Refusing to run database integration tests: VITE_SUPABASE_URL targets forbidden Production project (${PRODUCTION_PROJECT_REF}).`,
+    );
+  }
   if (viteUrl && !isLocalHost) {
     try {
       const parsedVite = new URL(viteUrl);

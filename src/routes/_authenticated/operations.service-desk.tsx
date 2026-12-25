@@ -432,14 +432,6 @@ function ServiceDeskBoard() {
     onError: (e: any) => toast.error(e?.message ?? "Could not reassign ticket"),
   });
 
-  if (isKitchen) {
-    return (
-      <div className="p-8 text-sm text-muted-foreground">
-        Service Desk is not available for third-party kitchen accounts.
-      </div>
-    );
-  }
-
   const scopedRows = useMemo(() => {
     if (!isHousekeeping || canManage || !assignedRoomIds || assignedRoomIds.size === 0) return rows;
     return rows.filter((r) => !r.roomId || assignedRoomIds.has(r.roomId));
@@ -506,6 +498,14 @@ function ServiceDeskBoard() {
       return r.bucket === tab;
     });
   }, [scopedRows, deptFilter, tab, now]);
+
+  if (isKitchen) {
+    return (
+      <div className="p-8 text-sm text-muted-foreground">
+        Service Desk is not available for third-party kitchen accounts.
+      </div>
+    );
+  }
 
   return (
     <div>
