@@ -7,10 +7,24 @@ export const FABHOTELS_MANUAL_CHECKIN_CC = [
   "pratibha.tiwari@fabhotels.com",
 ] as const;
 
+const FABHOTELS_PRE_CHECKIN_STATUSES = new Set([
+  "Pending",
+  "Confirmed",
+  "Advance Paid",
+  "Full Paid",
+]);
+
 export function isFabHotelsBooking(
   booking: { lead_source?: string | null } | null | undefined,
 ): boolean {
   return String(booking?.lead_source ?? "").trim().toLowerCase() === "fabhotels";
+}
+
+export function canRequestFabHotelsMobileNumber(
+  booking: { lead_source?: string | null; status?: string | null } | null | undefined,
+): boolean {
+  if (!isFabHotelsBooking(booking)) return false;
+  return FABHOTELS_PRE_CHECKIN_STATUSES.has(String(booking?.status ?? ""));
 }
 
 export function isGuestDocumentUsableForManualCheckin(
@@ -110,6 +124,54 @@ export function buildFabHotelsManualCheckinEmail(externalRef: string, guestName?
   };
 }
 
+export function buildFabHotelsMobileRequestEmail(externalRef: string, guestName?: string | null) {
+  const ref = sanitizeHeaderValue(externalRef);
+  if (!ref) {
+    throw new Error("FabHotels booking ID (external_ref) is missing.");
+  }
+  const guest = sanitizeHeaderValue(guestName ?? "");
+  const subject = sanitizeHeaderValue(
+    guest
+      ? `Request for guest mobile number (${ref}) (${guest})`
+      : `Request for guest mobile number (${ref})`,
+  );
+  const text = [
+    "Dear FabHotels Team,",
+    "",
+    "Please provide the guest mobile number for the following booking.",
+    "",
+    `Booking ID: ${ref}`,
+    ...(guest ? [`Guest Name: ${guest}`] : []),
+    "",
+    "Kindly share the guest contact number so we can coordinate check-in.",
+    "",
+    "Regards,",
+    "Shobhan",
+    "Hotel Excella",
+    "Visakhapatnam",
+  ].join("\n");
+
+  const safeRefHtml = escapeHtml(ref);
+  const safeGuestHtml = guest ? escapeHtml(guest) : "";
+  const html = [
+    `<p>Dear FabHotels Team,</p>`,
+    `<p>Please provide the guest mobile number for the following booking.</p>`,
+    `<p><strong>Booking ID:</strong> ${safeRefHtml}${safeGuestHtml ? `<br/><strong>Guest Name:</strong> ${safeGuestHtml}` : ""}</p>`,
+    `<p>Kindly share the guest contact number so we can coordinate check-in.</p>`,
+    `<p>Regards,<br/>Shobhan<br/>Hotel Excella<br/>Visakhapatnam</p>`,
+  ].join("\n");
+
+  return {
+    from: FABHOTELS_MANUAL_CHECKIN_FROM,
+    fromEmail: FABHOTELS_MANUAL_CHECKIN_FROM_EMAIL,
+    to: FABHOTELS_MANUAL_CHECKIN_TO,
+    cc: [...FABHOTELS_MANUAL_CHECKIN_CC],
+    subject,
+    text,
+    html,
+  };
+}
+
 function foldBase64(b64: string, lineLength = 76): string {
   const lines: string[] = [];
   for (let i = 0; i < b64.length; i += lineLength) {
@@ -126,14 +188,14 @@ function toBase64Url(input: string): string {
     .replace(/=+$/g, "");
 }
 
-export function buildMimeMessageWithAttachment(opts: {
+export function buildMimeMessage(opts: {
   from: string;
   to: string;
   cc?: string[];
   subject: string;
   text: string;
   html: string;
-  attachment: {
+  attachment?: {
     filename: string;
     contentType: string;
     bytes: Uint8Array;
@@ -143,26 +205,9 @@ export function buildMimeMessageWithAttachment(opts: {
   const to = sanitizeHeaderValue(opts.to);
   const ccList = (opts.cc ?? []).map(sanitizeHeaderValue).filter(Boolean);
   const subject = sanitizeHeaderValue(opts.subject);
-  const filename = sanitizeAttachmentFilename(opts.attachment.filename);
-  const contentType = sanitizeHeaderValue(opts.attachment.contentType || "application/octet-stream");
-
-  const mixedBoundary = `mixed_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   const altBoundary = `alt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
-  const attachmentB64 = foldBase64(Buffer.from(opts.attachment.bytes).toString("base64"));
 
-  const headers = [
-    `From: ${from}`,
-    `To: ${to}`,
-    ...(ccList.length > 0 ? [`Cc: ${ccList.join(", ")}`] : []),
-    `Subject: ${subject}`,
-    `MIME-Version: 1.0`,
-    `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`,
-  ];
-
-  const parts = [
-    `--${mixedBoundary}`,
-    `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
-    ``,
+  const altParts = [
     `--${altBoundary}`,
     `Content-Type: text/plain; charset="UTF-8"`,
     `Content-Transfer-Encoding: 7bit`,
@@ -176,6 +221,40 @@ export function buildMimeMessageWithAttachment(opts: {
     opts.html.replace(/\r?\n/g, "\r\n"),
     ``,
     `--${altBoundary}--`,
+  ];
+
+  const baseHeaders = [
+    `From: ${from}`,
+    `To: ${to}`,
+    ...(ccList.length > 0 ? [`Cc: ${ccList.join(", ")}`] : []),
+    `Subject: ${subject}`,
+    `MIME-Version: 1.0`,
+  ];
+
+  if (!opts.attachment) {
+    const headers = [
+      ...baseHeaders,
+      `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+    ];
+    const rawMime = `${headers.join("\r\n")}\r\n\r\n${altParts.join("\r\n")}`;
+    return { rawMime, rawBase64Url: toBase64Url(rawMime) };
+  }
+
+  const filename = sanitizeAttachmentFilename(opts.attachment.filename);
+  const contentType = sanitizeHeaderValue(opts.attachment.contentType || "application/octet-stream");
+  const mixedBoundary = `mixed_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const attachmentB64 = foldBase64(Buffer.from(opts.attachment.bytes).toString("base64"));
+
+  const headers = [
+    ...baseHeaders,
+    `Content-Type: multipart/mixed; boundary="${mixedBoundary}"`,
+  ];
+
+  const parts = [
+    `--${mixedBoundary}`,
+    `Content-Type: multipart/alternative; boundary="${altBoundary}"`,
+    ``,
+    ...altParts,
     ``,
     `--${mixedBoundary}`,
     `Content-Type: ${contentType}; name="${filename}"`,
@@ -192,4 +271,20 @@ export function buildMimeMessageWithAttachment(opts: {
     rawMime,
     rawBase64Url: toBase64Url(rawMime),
   };
+}
+
+export function buildMimeMessageWithAttachment(opts: {
+  from: string;
+  to: string;
+  cc?: string[];
+  subject: string;
+  text: string;
+  html: string;
+  attachment: {
+    filename: string;
+    contentType: string;
+    bytes: Uint8Array;
+  };
+}): { rawMime: string; rawBase64Url: string } {
+  return buildMimeMessage(opts);
 }

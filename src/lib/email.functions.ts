@@ -179,3 +179,24 @@ export const sendFabHotelsManualCheckinEmailFn = createServerFn({ method: "POST"
       context: { supabase: context.supabase, userId: context.userId },
     });
   });
+
+export const sendFabHotelsMobileRequestEmailFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        booking_id: z.string().uuid(),
+        idempotency_key: z.string().trim().min(8).max(128),
+        resend_of_activity_id: z.string().uuid().optional().nullable(),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { executeSendFabHotelsMobileRequestEmail } = await import(
+      "@/lib/fabhotels-manual-checkin-server"
+    );
+    return executeSendFabHotelsMobileRequestEmail({
+      data,
+      context: { supabase: context.supabase, userId: context.userId },
+    });
+  });

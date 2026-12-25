@@ -4,13 +4,19 @@ import {
   FABHOTELS_MANUAL_CHECKIN_FROM,
   FABHOTELS_MANUAL_CHECKIN_TO,
   buildFabHotelsManualCheckinEmail,
+  buildFabHotelsMobileRequestEmail,
+  buildMimeMessage,
   buildMimeMessageWithAttachment,
+  canRequestFabHotelsMobileNumber,
   defaultSideForDocument,
   isFabHotelsBooking,
   isGuestDocumentUsableForManualCheckin,
   sanitizeHeaderValue,
 } from "@/lib/fabhotels-manual-checkin";
-import { executeSendFabHotelsManualCheckinEmail } from "@/lib/fabhotels-manual-checkin-server";
+import {
+  executeSendFabHotelsManualCheckinEmail,
+  executeSendFabHotelsMobileRequestEmail,
+} from "@/lib/fabhotels-manual-checkin-server";
 
 function createFabHotelsTestHarness(opts?: {
   canFrontdesk?: boolean;
@@ -393,5 +399,101 @@ describe("executeSendFabHotelsManualCheckinEmail server enforcement", () => {
       status: "sent",
       provider_message_id: "gmail-msg-retry",
     });
+  });
+});
+
+describe("FabHotels mobile number request email (pre-check-in only)", () => {
+  it("allows mobile number request only for pre-check-in FabHotels bookings", () => {
+    for (const status of ["Pending", "Confirmed", "Advance Paid", "Full Paid"]) {
+      expect(canRequestFabHotelsMobileNumber({ lead_source: "FabHotels", status })).toBe(true);
+    }
+    for (const status of ["Checked-In", "Checked-Out", "Stay Completed", "Cancelled", "No-Show", "Draft"]) {
+      expect(canRequestFabHotelsMobileNumber({ lead_source: "FabHotels", status })).toBe(false);
+    }
+    expect(canRequestFabHotelsMobileNumber({ lead_source: "Walk-In", status: "Confirmed" })).toBe(false);
+  });
+
+  it("builds exact mobile request email template and MIME payload without attachment", () => {
+    const email = buildFabHotelsMobileRequestEmail("JUY1FG", "Rahul Sharma");
+    expect(email.from).toBe(FABHOTELS_MANUAL_CHECKIN_FROM);
+    expect(email.to).toBe(FABHOTELS_MANUAL_CHECKIN_TO);
+    expect(email.cc).toEqual([...FABHOTELS_MANUAL_CHECKIN_CC]);
+    expect(email.subject).toBe("Request for guest mobile number (JUY1FG) (Rahul Sharma)");
+    expect(email.text).toContain("Please provide the guest mobile number for the following booking.");
+    expect(email.text).toContain("Booking ID: JUY1FG\nGuest Name: Rahul Sharma");
+    expect(email.html).toContain("<strong>Booking ID:</strong> JUY1FG<br/><strong>Guest Name:</strong> Rahul Sharma");
+
+    const mime = buildMimeMessage({
+      from: email.from,
+      to: email.to,
+      cc: email.cc,
+      subject: email.subject,
+      text: email.text,
+      html: email.html,
+    });
+    expect(mime.rawMime).toContain("Subject: Request for guest mobile number (JUY1FG) (Rahul Sharma)");
+    expect(mime.rawMime).toContain('Content-Type: multipart/alternative');
+    expect(mime.rawMime).not.toContain("Content-Disposition: attachment");
+    expect(() => buildFabHotelsMobileRequestEmail("JUY1FG", "Rahul\r\nBcc: evil@example.com")).toThrow(/CR\/LF/);
+  });
+
+  it("sends pre-check-in mobile request, deduplicates by idempotency key, and blocks Checked-In bookings", async () => {
+    const h = createFabHotelsTestHarness();
+    const gmailSendFn = vi.fn(async () => ({ id: "gmail-mob-1", threadId: "thread-mob-1" }));
+
+    const res1 = await executeSendFabHotelsMobileRequestEmail({
+      data: {
+        booking_id: "11111111-1111-4111-8111-111111111111",
+        idempotency_key: "mob-idem-key-1234",
+      },
+      context: { supabase: h.callerSupabase, userId: "staff-1" },
+      gmailSendFn,
+      adminDb: h.adminDb,
+    });
+    expect(res1).toMatchObject({
+      ok: true,
+      deduplicated: false,
+      providerMessageId: "gmail-mob-1",
+      externalRef: "JUY1FG",
+      subject: "Request for guest mobile number (JUY1FG) (Rahul Sharma)",
+    });
+    expect(gmailSendFn).toHaveBeenCalledTimes(1);
+    expect(h.activities[0].action).toBe("fabhotels_mobile_request_email");
+    expect(h.activities[0].metadata.status).toBe("sent");
+
+    const res2 = await executeSendFabHotelsMobileRequestEmail({
+      data: {
+        booking_id: "11111111-1111-4111-8111-111111111111",
+        idempotency_key: "mob-idem-key-1234",
+      },
+      context: { supabase: h.callerSupabase, userId: "staff-1" },
+      gmailSendFn,
+      adminDb: h.adminDb,
+    });
+    expect(res2.deduplicated).toBe(true);
+    expect(gmailSendFn).toHaveBeenCalledTimes(1);
+
+    const checkedInHarness = createFabHotelsTestHarness({
+      booking: {
+        id: "11111111-1111-4111-8111-111111111111",
+        property_id: "hotel-excella",
+        booking_reference: "HEXB-9911AA",
+        external_ref: "JUY1FG",
+        guest_name: "Rahul Sharma",
+        lead_source: "FabHotels",
+        status: "Checked-In",
+      },
+    });
+    await expect(
+      executeSendFabHotelsMobileRequestEmail({
+        data: {
+          booking_id: "11111111-1111-4111-8111-111111111111",
+          idempotency_key: "mob-idem-key-5678",
+        },
+        context: { supabase: checkedInHarness.callerSupabase, userId: "staff-1" },
+        gmailSendFn,
+        adminDb: checkedInHarness.adminDb,
+      }),
+    ).rejects.toThrow(/prior to check-in/i);
   });
 });
