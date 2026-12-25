@@ -200,6 +200,10 @@ export async function runCleanup(sb, registry, bpaBaselineIds = null) {
   await delByIds("linen_types", registry.linenTypes);
   await delByIds("housekeeping_tasks", registry.hkTasks);
   await delByIds("booking_payments", registry.bookingPayments);
+  if (registry.bookings.length > 0) {
+    const bpaDelRes = await sb.from("booking_payment_activities").delete().in("booking_id", registry.bookings);
+    if (bpaDelRes.error) errors.push(`booking_payment_activities delete failed: ${bpaDelRes.error.message}`);
+  }
   await delByIds("booking_room_assignments", registry.bookingRoomAssignments);
   await delByIds("booking_items", registry.bookingItems);
   await delByIds("bookings", registry.bookings);
