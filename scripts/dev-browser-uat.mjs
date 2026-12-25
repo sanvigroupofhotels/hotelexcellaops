@@ -12,6 +12,53 @@ export const DEV_REF = "ggfkhtmwiozknbfugdtj";
 export const PROD_REF = "zkvstlhjrzvdsllasvsx";
 export const EXPECTED_DEV_HOST = `${DEV_REF}.supabase.co`;
 
+const HYDRATION_QUERY_PREFIXES = [
+  "/rest/v1/user_roles",
+  "/rest/v1/rpc/my_permissions",
+  "/rest/v1/app_settings",
+  "/rest/v1/properties",
+  "/rest/v1/profiles",
+];
+
+export function classifyRequestFailure(method, url, errorText) {
+  const err = errorText || "unknown";
+  if (err === "net::ERR_ABORTED") {
+    try {
+      const u = new URL(url);
+      if (u.hostname === EXPECTED_DEV_HOST && u.pathname.startsWith("/rest/v1/")) {
+        const isDefaultPropQuery = url.includes("hotel-excella");
+        const isInitialHydrationQuery = HYDRATION_QUERY_PREFIXES.some((p) => u.pathname.startsWith(p));
+        if (isDefaultPropQuery || isInitialHydrationQuery) {
+          return { kind: "known_hydration_abort", detail: `ABORTED ${method} ${url}` };
+        }
+      }
+    } catch {
+      /* fall through to strict failure */
+    }
+  }
+  return { kind: "failure", detail: `REQUEST_FAILED ${method} ${url}: ${err}` };
+}
+
+export function classifyHttpResponse(status, url) {
+  if (status < 400 || url.includes("favicon.ico")) {
+    return { kind: "ok", detail: null };
+  }
+  if (status === 404 && url.includes("/__l5e/assets-v1/")) {
+    return { kind: "known_dev_asset_404", detail: `HTTP_404 ${url}` };
+  }
+  return { kind: "failure", detail: `HTTP_${status} ${url}` };
+}
+
+export function classifyConsoleError(text, hasKnownDevAsset404) {
+  if (
+    hasKnownDevAsset404 &&
+    text === "Failed to load resource: the server responded with a status of 404 ()"
+  ) {
+    return { kind: "known_dev_asset_404_console", detail: text };
+  }
+  return { kind: "failure", detail: text };
+}
+
 export function parseEnv(filePath) {
   const out = {};
   for (const line of fs.readFileSync(filePath, "utf8").split(/\r?\n/)) {
@@ -429,29 +476,32 @@ export async function main() {
           const page = await context.newPage();
           const consoleErrors = [];
           const httpFailures = [];
+          const hydrationAborts = [];
+          const devAsset404s = [];
 
           page.on("pageerror", (e) => consoleErrors.push(e.message));
           page.on("console", (m) => {
             if (m.type() === "error") {
-              const txt = m.text();
-              // Ignore generic 404 console noise caused solely by Lovable CDN /__l5e/assets-v1/ in local vite dev.
-              if (txt !== "Failed to load resource: the server responded with a status of 404 ()") {
-                consoleErrors.push(txt);
+              const c = classifyConsoleError(m.text(), devAsset404s.length > 0);
+              if (c.kind === "failure") {
+                consoleErrors.push(c.detail);
               }
             }
           });
           page.on("requestfailed", (req) => {
-            const errText = req.failure()?.errorText || "unknown";
-            if (errText === "net::ERR_ABORTED") return;
-            httpFailures.push(`REQUEST_FAILED ${req.method()} ${req.url()}: ${errText}`);
+            const c = classifyRequestFailure(req.method(), req.url(), req.failure()?.errorText);
+            if (c.kind === "known_hydration_abort") {
+              hydrationAborts.push(c.detail);
+            } else {
+              httpFailures.push(c.detail);
+            }
           });
           page.on("response", (res) => {
-            if (
-              res.status() >= 400 &&
-              !res.url().includes("favicon.ico") &&
-              !res.url().includes("/__l5e/assets-v1/")
-            ) {
-              httpFailures.push(`HTTP_${res.status()} ${res.url()}`);
+            const c = classifyHttpResponse(res.status(), res.url());
+            if (c.kind === "known_dev_asset_404") {
+              devAsset404s.push(c.detail);
+            } else if (c.kind === "failure") {
+              httpFailures.push(c.detail);
             }
           });
 
@@ -475,6 +525,8 @@ export async function main() {
             for (const rc of group.routes) {
               consoleErrors.length = 0;
               httpFailures.length = 0;
+              hydrationAborts.length = 0;
+              devAsset404s.length = 0;
               const slug = rc.route.replaceAll("/", "_").replace(/^_/, "");
               const shot = path.join(ARTIFACT_DIR, `${vp.name}_${slug}.png`);
               try {
@@ -501,6 +553,12 @@ export async function main() {
                   httpFailureCount: httpFailures.length,
                   consoleErrors: [...new Set(consoleErrors)].slice(0, 15),
                   httpFailures: [...new Set(httpFailures)].slice(0, 25),
+                  environmentWarnings: {
+                    hydrationAbortsCount: hydrationAborts.length,
+                    hydrationAbortsSample: [...new Set(hydrationAborts)].slice(0, 10),
+                    devAsset404Count: devAsset404s.length,
+                    devAsset404Urls: [...new Set(devAsset404s)],
+                  },
                   screenshot: path.basename(shot),
                 });
               } catch (routeErr) {
@@ -515,6 +573,12 @@ export async function main() {
                   httpFailureCount: httpFailures.length,
                   consoleErrors: [...new Set(consoleErrors)].slice(0, 15),
                   httpFailures: [...new Set(httpFailures)].slice(0, 25),
+                  environmentWarnings: {
+                    hydrationAbortsCount: hydrationAborts.length,
+                    hydrationAbortsSample: [...new Set(hydrationAborts)].slice(0, 10),
+                    devAsset404Count: devAsset404s.length,
+                    devAsset404Urls: [...new Set(devAsset404s)],
+                  },
                   screenshot: path.basename(shot),
                 });
                 throw routeErr;

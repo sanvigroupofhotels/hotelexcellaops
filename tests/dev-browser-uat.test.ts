@@ -3,6 +3,9 @@ import {
   assertDevEnvConfig,
   assertSupabaseOk,
   buildFixtureSpec,
+  classifyConsoleError,
+  classifyHttpResponse,
+  classifyRequestFailure,
   runCleanup,
 } from "../scripts/dev-browser-uat.mjs";
 
@@ -163,5 +166,58 @@ describe("dev-browser-uat helpers, URL guard & cleanup safety", () => {
     await expect(runCleanup(makeSb({ baselinePresent: 1 }), registry, ["bpa-1", "bpa-2"])).rejects.toThrow(
       "booking_payment_activities baseline mismatch: expected=2, present=1",
     );
+  });
+
+  it("classifies expected hydration aborts & Lovable dev asset 404s separately from real failures", () => {
+    expect(
+      classifyRequestFailure(
+        "GET",
+        "https://ggfkhtmwiozknbfugdtj.supabase.co/rest/v1/rooms?property_id=eq.hotel-excella",
+        "net::ERR_ABORTED",
+      ).kind,
+    ).toBe("known_hydration_abort");
+
+    expect(
+      classifyRequestFailure(
+        "POST",
+        "https://ggfkhtmwiozknbfugdtj.supabase.co/rest/v1/rpc/my_permissions",
+        "net::ERR_ABORTED",
+      ).kind,
+    ).toBe("known_hydration_abort");
+
+    expect(
+      classifyRequestFailure(
+        "GET",
+        "https://ggfkhtmwiozknbfugdtj.supabase.co/rest/v1/bookings?property_id=eq.qa-mod01-tc009-123-1",
+        "net::ERR_ABORTED",
+      ).kind,
+    ).toBe("failure");
+
+    expect(
+      classifyRequestFailure(
+        "GET",
+        "https://ggfkhtmwiozknbfugdtj.supabase.co/rest/v1/rooms?property_id=eq.hotel-excella",
+        "net::ERR_FAILED",
+      ).kind,
+    ).toBe("failure");
+
+    expect(
+      classifyHttpResponse(
+        404,
+        "http://127.0.0.1:4173/__l5e/assets-v1/796ad29e-fd77-40ca-82ce-7aa6f454bc4f/excella-crown-white-complete.webp",
+      ).kind,
+    ).toBe("known_dev_asset_404");
+
+    expect(
+      classifyHttpResponse(500, "https://ggfkhtmwiozknbfugdtj.supabase.co/rest/v1/bookings").kind,
+    ).toBe("failure");
+
+    expect(
+      classifyConsoleError("Failed to load resource: the server responded with a status of 404 ()", true).kind,
+    ).toBe("known_dev_asset_404_console");
+
+    expect(
+      classifyConsoleError("Failed to load resource: the server responded with a status of 404 ()", false).kind,
+    ).toBe("failure");
   });
 });
