@@ -412,8 +412,9 @@ function GuestPortal() {
 
         {(() => {
           const refunds = b.refunds as {
-            status: "Processed" | "Pending" | "None";
+            status: "Processed" | "Partially Processed" | "Pending" | "None";
             totalRefunded: number;
+            pendingRefundAmount?: number;
             entries: Array<{ amount: number; mode: string; reference: string | null; timestamp: string }>;
           } | undefined;
           const showRefundCard =
@@ -423,10 +424,11 @@ function GuestPortal() {
           if (!showRefundCard) return null;
           const status = refunds?.status ?? (Number(b.balanceDue ?? 0) < 0 ? "Pending" : "None");
           const entries = refunds?.entries ?? [];
+          const pendingRefundAmount = Number(refunds?.pendingRefundAmount ?? 0);
           const badgeClass =
             status === "Processed"
               ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
-              : status === "Pending"
+              : status === "Partially Processed" || status === "Pending"
                 ? "border-amber-500/40 bg-amber-500/15 text-amber-400"
                 : "border-border bg-secondary text-muted-foreground";
           const statusLabel = status === "None" ? "No refund recorded yet" : status;
@@ -455,6 +457,13 @@ function GuestPortal() {
                       )}
                     </div>
                   ))}
+                  {status === "Partially Processed" && (
+                    <p className="text-xs text-amber-400">
+                      {pendingRefundAmount > 0
+                        ? `A remaining refund of ${inr(pendingRefundAmount)} is pending review by our reception team.`
+                        : "A remaining refund or credit adjustment is pending review by our reception team."}
+                    </p>
+                  )}
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground">

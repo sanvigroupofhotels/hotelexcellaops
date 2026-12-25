@@ -157,8 +157,9 @@ export interface PortalRefundEntry {
 }
 
 export interface PortalRefundSummary {
-  status: "Processed" | "Pending" | "None";
+  status: "Processed" | "Partially Processed" | "Pending" | "None";
   totalRefunded: number;
+  pendingRefundAmount: number;
   entries: PortalRefundEntry[];
 }
 
@@ -193,14 +194,25 @@ export function summarizePortalRefunds(
 
   const totalRefunded = Math.round(entries.reduce((s, e) => s + e.amount, 0) * 100) / 100;
   const hasOverpayment = opts.balanceDue < 0 || opts.advancePaid > opts.payable;
+  const stillOwedRefund = hasOverpayment || (opts.isCancelled && opts.advancePaid > 0);
+  const pendingRefundAmount = stillOwedRefund
+    ? opts.isCancelled
+      ? Math.max(0, Math.round(opts.advancePaid * 100) / 100)
+      : Math.round(
+          Math.max(Math.max(0, -opts.balanceDue), Math.max(0, opts.advancePaid - opts.payable)) *
+            100,
+        ) / 100
+    : 0;
   const status: PortalRefundSummary["status"] =
     entries.length > 0
-      ? "Processed"
-      : hasOverpayment || (opts.isCancelled && opts.advancePaid > 0)
+      ? stillOwedRefund
+        ? "Partially Processed"
+        : "Processed"
+      : stillOwedRefund
         ? "Pending"
         : "None";
 
-  return { status, totalRefunded, entries };
+  return { status, totalRefunded, pendingRefundAmount, entries };
 }
 
 export async function executeLookupPortalToken(

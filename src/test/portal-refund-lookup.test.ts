@@ -111,7 +111,7 @@ describe("Portal Self-Service Booking & Refund Lookup", () => {
     expect(db.__ilikeCols).not.toContain("guest_name");
   });
 
-  it("summarizes refund status (Processed / Pending / None) without internal staff fields", () => {
+  it("summarizes refund status (Processed / Partially Processed / Pending / None) without internal staff fields", () => {
     const processed = summarizePortalRefunds(
       [
         {
@@ -124,15 +124,42 @@ describe("Portal Self-Service Booking & Refund Lookup", () => {
           collected_by: "staff-uuid",
         } as any,
       ],
-      { isCancelled: true, balanceDue: 0, advancePaid: 1500, payable: 1500 },
+      { isCancelled: true, balanceDue: 0, advancePaid: 0, payable: 1500 },
     );
     expect(processed.status).toBe("Processed");
     expect(processed.totalRefunded).toBe(1500);
+    expect(processed.pendingRefundAmount).toBe(0);
     expect(processed.entries).toEqual([
       { amount: 1500, mode: "UPI", reference: "UTR123456", timestamp: "2026-12-24T10:00:00.000Z" },
     ]);
     expect(JSON.stringify(processed)).not.toContain("INTERNAL STAFF NOTE");
     expect(JSON.stringify(processed)).not.toContain("staff-uuid");
+
+    // Partial refund on cancelled booking (₹1,500 refunded, ₹500 still owed back)
+    const partialCancelled = summarizePortalRefunds(
+      [{ amount: 1500, is_refund: true, payment_mode: "UPI", utr: "UTR-PART-1" }],
+      { isCancelled: true, balanceDue: 0, advancePaid: 500, payable: 2000 },
+    );
+    expect(partialCancelled.status).toBe("Partially Processed");
+    expect(partialCancelled.totalRefunded).toBe(1500);
+    expect(partialCancelled.pendingRefundAmount).toBe(500);
+
+    // Partial refund on overpaid active/checked-out booking (₹600 refunded, ₹400 still overpaid)
+    const partialOverpaid = summarizePortalRefunds(
+      [{ amount: 600, is_refund: true, payment_mode: "Cash" }],
+      { isCancelled: false, balanceDue: -400, advancePaid: 2400, payable: 2000 },
+    );
+    expect(partialOverpaid.status).toBe("Partially Processed");
+    expect(partialOverpaid.totalRefunded).toBe(600);
+    expect(partialOverpaid.pendingRefundAmount).toBe(400);
+
+    // Full refund on previously overpaid booking -> Processed
+    const fullOverpaidRefund = summarizePortalRefunds(
+      [{ amount: 1000, is_refund: true, payment_mode: "UPI" }],
+      { isCancelled: false, balanceDue: 0, advancePaid: 2000, payable: 2000 },
+    );
+    expect(fullOverpaidRefund.status).toBe("Processed");
+    expect(fullOverpaidRefund.pendingRefundAmount).toBe(0);
 
     const pending = summarizePortalRefunds([], {
       isCancelled: true,
@@ -141,6 +168,7 @@ describe("Portal Self-Service Booking & Refund Lookup", () => {
       payable: 2000,
     });
     expect(pending.status).toBe("Pending");
+    expect(pending.pendingRefundAmount).toBe(2000);
 
     const none = summarizePortalRefunds([], {
       isCancelled: true,
@@ -149,11 +177,13 @@ describe("Portal Self-Service Booking & Refund Lookup", () => {
       payable: 2000,
     });
     expect(none.status).toBe("None");
+    expect(none.pendingRefundAmount).toBe(0);
   });
 
-  it("hides payment/check-in CTAs on Cancelled/Checked-Out portal views and deduplicates Food Orders actions", () => {
+  it("hides payment/check-in CTAs on Cancelled/Checked-Out portal views, supports Partially Processed, and deduplicates Food Orders actions", () => {
     const portalTokenSrc = readFileSync(resolve(process.cwd(), "src/routes/portal.$token.tsx"), "utf8");
     expect(portalTokenSrc).toContain('data-testid="portal-refund-status"');
+    expect(portalTokenSrc).toContain("Partially Processed");
     expect(portalTokenSrc).toContain('!isCancelled && b.status !== "Checked-Out"');
 
     const foodSrc = readFileSync(
