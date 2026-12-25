@@ -1079,7 +1079,7 @@ function HouseView() {
           </select>
         </div>
         <div className="hidden md:block" data-house-desktop-controls>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="shrink-0">{renderNav("desktop")}</div>
             <select
               aria-label="House View day range"
@@ -1093,7 +1093,7 @@ function HouseView() {
                 </option>
               ))}
             </select>
-            <div className="flex-1 min-w-0">{renderSearch("desktop")}</div>
+            <div className="flex-1 min-w-[180px]">{renderSearch("desktop")}</div>
             <Button variant="outline" type="button" onClick={() => setLegendOpen((v) => !v)} aria-expanded={legendOpen} aria-controls="house-view-desktop-legend"
               className="h-9 shrink-0 gap-1 px-2.5 text-xs text-muted-foreground hover:border-gold/40 hover:text-foreground">
               Legend <ChevronDown className={cn("h-3 w-3 transition-transform", legendOpen && "rotate-180")} />

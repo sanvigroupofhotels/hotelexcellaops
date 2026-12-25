@@ -203,14 +203,14 @@ function DuesPage() {
         {/* UAT-026 · Filter chips (left) → Search + Copy Due Summary (right-aligned).
             Force `justify-end` on the trailing cluster so the button visibly
             hugs the right edge even when filter chips wrap. */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+        <div className="flex flex-wrap items-center gap-2" data-dues-filter-toolbar>
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto lg:flex-1 min-w-[260px]">
             {FILTERS.map((f) => (
               <button
                 key={f.key}
                 onClick={() => setFilter(f.key)}
                 className={cn(
-                  "rounded-full px-3 py-1.5 text-xs font-medium border transition",
+                  "shrink-0 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium border transition",
                   filter === f.key
                     ? "border-gold bg-gold-soft text-foreground"
                     : "border-border text-muted-foreground hover:bg-secondary/50",
@@ -220,8 +220,8 @@ function DuesPage() {
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end md:ml-auto">
-            <div className="relative w-full md:w-64">
+          <div className="flex flex-wrap items-center gap-2 w-full lg:w-auto justify-end lg:ml-auto">
+            <div className="relative flex-1 min-w-[200px] sm:flex-initial md:w-64">
               <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
               <input
                 value={search}
