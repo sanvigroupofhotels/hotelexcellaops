@@ -1666,7 +1666,7 @@ function HouseView() {
               <Stat label="Arrivals" value={`${modalInsights.arrivals.totalRooms} (${modalInsights.arrivals.checkedIn} in / ${modalInsights.arrivals.pending} due)`} />
               <Stat label="Departures" value={`${modalInsights.departures.totalRooms} (${modalInsights.departures.scheduled} due / ${modalInsights.departures.checkedOut} out)`} />
               <Stat label="Committed / In-House %" value={`${modalInsights.committedOccupancyPct}% / ${modalInsights.inHouseOccupancyPct}%`} />
-              <Stat label="Extra Beds" value={extraBedsToday} />
+              <Stat label="Extra Beds Today" value={extraBedsToday} />
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
