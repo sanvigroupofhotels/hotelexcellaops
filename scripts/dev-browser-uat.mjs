@@ -427,7 +427,7 @@ export async function main() {
             if (!loginNav || !loginNav.ok()) {
               throw new Error(`Failed to load /login (${vp.name}): status=${loginNav?.status()}`);
             }
-            await page.fill('input[type="email"], input[name="email"]', spec.qaEmail);
+            await page.fill('input[autocomplete="username"], input[type="email"], input[name="email"]', spec.qaEmail);
             await page.fill('input[type="password"]', qaPassword);
             await page.click('button[type="submit"]');
             await page.waitForURL((url) => !url.pathname.includes("/login"), { timeout: 15000 });
