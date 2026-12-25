@@ -110,8 +110,8 @@ describe("dev-browser-uat helpers, URL guard & cleanup safety", () => {
     expect(calls.find((c) => c.op === "getUserById")).toEqual({ op: "getUserById", uid: "u1" });
   });
 
-  it("runCleanup throws if auth user still exists, user_roles remain, or baseline IDs are missing", async () => {
-    const makeSb = ({ authStillExists = false, userRolesRemain = 0, baselinePresent = 2 } = {}) => ({
+  it("runCleanup throws if auth user still exists, getUserById errors, user_roles remain, or baseline IDs are missing", async () => {
+    const makeSb = ({ authStillExists = false, authLookupError = null, userRolesRemain = 0, baselinePresent = 2 } = {}) => ({
       from: (table) => ({
         delete: () => ({
           in: async () => ({ error: null }),
@@ -131,7 +131,7 @@ describe("dev-browser-uat helpers, URL guard & cleanup safety", () => {
           deleteUser: async () => ({ error: null }),
           getUserById: async (uid) => ({
             data: { user: authStillExists ? { id: uid } : null },
-            error: null,
+            error: authLookupError,
           }),
         },
       },
@@ -151,6 +151,12 @@ describe("dev-browser-uat helpers, URL guard & cleanup safety", () => {
     await expect(runCleanup(makeSb({ authStillExists: true }), registry, ["bpa-1", "bpa-2"])).rejects.toThrow(
       "auth.users cleanup incomplete: user u1 still exists",
     );
+    await expect(
+      runCleanup(makeSb({ authLookupError: { status: 500, message: "auth service unavailable" } }), registry, ["bpa-1", "bpa-2"]),
+    ).rejects.toThrow("auth.users verify failed (u1): auth service unavailable");
+    await expect(
+      runCleanup(makeSb({ authLookupError: { status: 404, message: "User not found" } }), registry, ["bpa-1", "bpa-2"]),
+    ).resolves.toBeUndefined();
     await expect(runCleanup(makeSb({ userRolesRemain: 1 }), registry, ["bpa-1", "bpa-2"])).rejects.toThrow(
       "user_roles cleanup incomplete: 1 tracked rows remain",
     );

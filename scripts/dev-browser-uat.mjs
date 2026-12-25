@@ -156,6 +156,13 @@ export async function runCleanup(sb, registry, bpaBaselineIds = null) {
     const userCheck = await sb.auth.admin.getUserById(uid);
     if (userCheck?.data?.user) {
       errors.push(`auth.users cleanup incomplete: user ${uid} still exists`);
+    } else if (userCheck?.error) {
+      const msg = userCheck.error.message || JSON.stringify(userCheck.error);
+      const status = userCheck.error.status;
+      // Supabase returns 404 / "User not found" once deleted; fail closed on any other lookup error.
+      if (status !== 404 && !/user not found/i.test(msg)) {
+        errors.push(`auth.users verify failed (${uid}): ${msg}`);
+      }
     }
   }
 
@@ -254,8 +261,8 @@ export async function main() {
 
     assertSupabaseOk(
       await sb.from("properties").insert([
-        { id: spec.prop1Id, code: `Q1${runId.slice(-3)}`, name: spec.prop1Name },
-        { id: spec.prop2Id, code: `Q2${runId.slice(-3)}`, name: spec.prop2Name },
+        { id: spec.prop1Id, code: `Q1${runId.slice(-3)}`, name: spec.prop1Name, active: true },
+        { id: spec.prop2Id, code: `Q2${runId.slice(-3)}`, name: spec.prop2Name, active: true },
       ]),
       "properties.insert"
     );
@@ -355,6 +362,9 @@ export async function main() {
     try {
       for (const vp of viewports) {
         const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
+        await context.addInitScript((propId) => {
+          window.localStorage.setItem("heos_active_property_id", propId);
+        }, spec.prop1Id);
         const page = await context.newPage();
         const consoleErrors = [];
         const httpFailures = [];
@@ -381,16 +391,24 @@ export async function main() {
         await page.click('button[type="submit"]');
         await page.waitForURL((url) => !url.pathname.includes("/login"), { timeout: 15000 });
         await page.waitForLoadState("networkidle");
+        await page.locator("nav, aside, main").first().waitFor({ timeout: 10000 });
+
+        const selectedProp1 = await page.evaluate(() => window.localStorage.getItem("heos_active_property_id"));
+        if (selectedProp1 !== spec.prop1Id) {
+          throw new Error(`Expected active property ${spec.prop1Id}, got ${selectedProp1}`);
+        }
 
         const routeChecks = [
           {
             route: "/house-view",
+            propertyId: spec.prop1Id,
             assertRendered: async () => {
               await page.getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
             },
           },
           {
             route: `/bookings/${bk1.id}`,
+            propertyId: spec.prop1Id,
             assertRendered: async () => {
               await page.getByText(spec.booking1Guest).first().waitFor({ timeout: 10000 });
               await page.getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
@@ -398,6 +416,7 @@ export async function main() {
           },
           {
             route: "/dues",
+            propertyId: spec.prop2Id,
             assertRendered: async () => {
               await page.getByText(spec.booking2Guest).first().waitFor({ timeout: 10000 });
               const bodyText = await page.locator("body").innerText();
@@ -412,9 +431,21 @@ export async function main() {
           const slug = rc.route.replaceAll("/", "_").replace(/^_/, "");
           const shot = path.join(ARTIFACT_DIR, `${vp.name}_${slug}.png`);
           try {
+            await page.evaluate((pid) => {
+              window.localStorage.setItem("heos_active_property_id", pid);
+            }, rc.propertyId);
+            const activePid = await page.evaluate(() => window.localStorage.getItem("heos_active_property_id"));
+            if (activePid !== rc.propertyId) {
+              throw new Error(`Failed to select active property ${rc.propertyId} (got ${activePid})`);
+            }
+
             const navRes = await page.goto(`${BASE_URL}${rc.route}`, { waitUntil: "networkidle" });
             if (!navRes || !navRes.ok()) {
               throw new Error(`Navigation failed for ${rc.route} (${vp.name}): status=${navRes?.status()}`);
+            }
+            const actualPath = new URL(page.url()).pathname;
+            if (actualPath !== rc.route) {
+              throw new Error(`Unexpected redirect for ${rc.route} (${vp.name}): landed on ${actualPath}`);
             }
             await rc.assertRendered();
             const overflow = await page.evaluate(
