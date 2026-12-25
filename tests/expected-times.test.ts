@@ -262,3 +262,151 @@ describe("extra adult rate", () => {
     expect(lineSubtotal(base) - without).toBe(1950);
   });
 });
+
+import { syncExpectedTimesAdmin } from "@/lib/expected-time-charges.server";
+
+describe("syncExpectedTimesAdmin edge cases (PR #229 follow-up)", () => {
+  function makeMockDb(opts: {
+    taxRate: number | null;
+    item?: Record<string, any>;
+    failBookingTotalUpdate?: boolean;
+  }) {
+    const bookingUpdates: any[] = [];
+    const itemUpdates: any[] = [];
+    const chargeCreates: any[] = [];
+    const baseItem = {
+      id: "item-1",
+      booking_id: "bk-1",
+      room_type: "Oak",
+      rooms: 1,
+      adults: 2,
+      children: 0,
+      check_in: "2026-12-26",
+      check_out: "2026-12-27",
+      rate: 2000,
+      breakfast_included: false,
+      extra_bed: 0,
+      pet_size: "none",
+      extra_adults: 0,
+      drivers: 0,
+      item_status: "Confirmed",
+      early_check_in: false,
+      early_check_in_slot: null,
+      early_check_in_override: null,
+      late_check_out: false,
+      late_check_out_slot: null,
+      late_check_out_override: null,
+      ...opts.item,
+    };
+    const db: any = {
+      from: (table: string) => {
+        if (table === "bookings") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: "bk-1",
+                    property_id: "hotel-excella",
+                    user_id: "u-1",
+                    expected_arrival_at: "2026-12-26T08:30:00",
+                    expected_departure_at: null,
+                    discount: 0,
+                    total_override: null,
+                    taxes_included: false,
+                    tax_rate: opts.taxRate,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+            update: (patch: any) => ({
+              eq: async () => {
+                bookingUpdates.push(patch);
+                if (opts.failBookingTotalUpdate && "amount" in patch) {
+                  return { error: new Error("booking total update failed") };
+                }
+                return { error: null };
+              },
+            }),
+          };
+        }
+        if (table === "booking_items") {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [baseItem], error: null }),
+            }),
+            update: (patch: any) => ({
+              eq: async () => {
+                itemUpdates.push(patch);
+                return { error: null };
+              },
+            }),
+          };
+        }
+        if (table === "booking_charges") {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [], error: null }),
+            }),
+            insert: async (row: any) => {
+              chargeCreates.push(row);
+              return { error: null };
+            },
+          };
+        }
+        if (table === "app_settings") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: null, error: null }),
+              }),
+            }),
+          };
+        }
+        return {};
+      },
+    };
+    return { db, bookingUpdates, itemUpdates, chargeCreates };
+  }
+
+  it("preserves 0% tax_rate when syncing early/late slots onto room legs", async () => {
+    const { db, bookingUpdates } = makeMockDb({ taxRate: 0 });
+    await syncExpectedTimesAdmin(db, "bk-1", {
+      syncEarly: true,
+      syncLate: false,
+    });
+    const totalPatch = bookingUpdates.find((p) => "amount" in p);
+    expect(totalPatch).toBeDefined();
+    expect(totalPatch.tax_rate).toBe(0);
+    expect(totalPatch.taxes).toBe(0);
+    expect(totalPatch.amount).toBe(totalPatch.subtotal);
+  });
+
+  it("preserves custom/negotiated early & late rate overrides without creating duplicate charge rows", async () => {
+    const { db, bookingUpdates, itemUpdates, chargeCreates } = makeMockDb({
+      taxRate: 0.05,
+    });
+    const plan = await syncExpectedTimesAdmin(db, "bk-1", {
+      syncEarly: true,
+      syncLate: false,
+      overrides: [{ itemId: "item-1", category: EARLY_CHECK_IN_CATEGORY, unitPrice: 400 }],
+    });
+    expect(plan.chargeCreates).toHaveLength(0);
+    expect(chargeCreates).toHaveLength(0);
+    expect(itemUpdates[0]).toMatchObject({
+      early_check_in: true,
+      early_check_in_override: 400,
+      subtotal: 2400,
+    });
+    const totalPatch = bookingUpdates.find((p) => "amount" in p);
+    expect(totalPatch.subtotal).toBe(2400);
+  });
+
+  it("throws when booking total update fails", async () => {
+    const { db } = makeMockDb({ taxRate: 0.05, failBookingTotalUpdate: true });
+    await expect(
+      syncExpectedTimesAdmin(db, "bk-1", { syncEarly: true, syncLate: false }),
+    ).rejects.toThrow("booking total update failed");
+  });
+});

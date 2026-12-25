@@ -15,7 +15,8 @@ import { buildBookingChargeRow } from "@/lib/booking-charge-row";
 import { DEFAULT_OPS, type OpsSettings } from "@/lib/app-settings-api";
 import { DEFAULT_PROPERTY_ID, scopedSettingKey } from "@/lib/property-domain";
 import { computeBookingItemSubtotal, rowToLineItem } from "@/lib/booking-items-api";
-import { computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
+import { resolveBookingTaxRate } from "@/lib/booking-pricing-sync";
+import { computePricing } from "@/lib/pricing";
 
 export async function syncExpectedTimesAdmin(
   db: any,
@@ -129,16 +130,17 @@ export async function syncExpectedTimesAdmin(
       const p = computePricing(
         activeRows.map(rowToLineItem),
         Number(booking.discount ?? 0) || 0,
-        Number(booking.tax_rate ?? DEFAULT_TAX_RATE) || DEFAULT_TAX_RATE,
+        resolveBookingTaxRate(booking.tax_rate),
         {
           totalOverride: booking.total_override == null ? null : Number(booking.total_override),
           taxesIncluded: !!booking.taxes_included,
         },
       );
-      await db
+      const { error: updBookingErr } = await db
         .from("bookings")
         .update({ amount: p.total, subtotal: p.subtotal, taxes: p.taxes, tax_rate: p.taxRate })
         .eq("id", bookingId);
+      if (updBookingErr) throw updBookingErr;
     }
   }
 
