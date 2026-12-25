@@ -1,0 +1,102 @@
+name: DEV Browser UAT (Isolated Linux Runner)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mod01-mod02-browser-uat:
+    name: MOD-01 & MOD-02 Browser UAT (Ubuntu / DEV Only)
+    runs-on: ubuntu-latest
+    environment: heos-dev
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Preflight check for isolated DEV environment (ggfkhtmwiozknbfugdtj)
+        env:
+          DEV_SUPABASE_URL: ${{ secrets.DEV_SUPABASE_URL }}
+          DEV_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.DEV_SUPABASE_PUBLISHABLE_KEY }}
+          DEV_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.DEV_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          if [ -z "$DEV_SUPABASE_URL" ] || [ -z "$DEV_SUPABASE_PUBLISHABLE_KEY" ] || [ -z "$DEV_SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "ERROR: Missing required 'heos-dev' secrets (DEV_SUPABASE_URL, DEV_SUPABASE_PUBLISHABLE_KEY, DEV_SUPABASE_SERVICE_ROLE_KEY)."
+            exit 1
+          fi
+          case "$DEV_SUPABASE_URL" in
+            https://ggfkhtmwiozknbfugdtj.supabase.co*)
+              echo "Preflight OK: DEV_SUPABASE_URL targets ggfkhtmwiozknbfugdtj."
+              ;;
+            *)
+              echo "ERROR: Refusing non-DEV SUPABASE_URL."
+              exit 1
+              ;;
+          esac
+          if echo "$DEV_SUPABASE_URL" | grep -q "zkvstlhjrzvdsllasvsx"; then
+            echo "ERROR: Production project reference detected. Aborting."
+            exit 1
+          fi
+
+      - name: Write runner-local .env.development.local (never committed or logged)
+        env:
+          DEV_SUPABASE_URL: ${{ secrets.DEV_SUPABASE_URL }}
+          DEV_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.DEV_SUPABASE_PUBLISHABLE_KEY }}
+          DEV_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.DEV_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          cat > .env.development.local <<EOF
+          HEOS_DEV_ONLY=true
+          VITE_HEOS_DEV_ONLY=true
+          EXPECTED_SUPABASE_PROJECT_REF=ggfkhtmwiozknbfugdtj
+          VITE_EXPECTED_SUPABASE_PROJECT_REF=ggfkhtmwiozknbfugdtj
+          SUPABASE_PROJECT_ID=ggfkhtmwiozknbfugdtj
+          VITE_SUPABASE_PROJECT_ID=ggfkhtmwiozknbfugdtj
+          SUPABASE_URL=${DEV_SUPABASE_URL}
+          VITE_SUPABASE_URL=${DEV_SUPABASE_URL}
+          SUPABASE_PUBLISHABLE_KEY=${DEV_SUPABASE_PUBLISHABLE_KEY}
+          VITE_SUPABASE_PUBLISHABLE_KEY=${DEV_SUPABASE_PUBLISHABLE_KEY}
+          SUPABASE_SERVICE_ROLE_KEY=${DEV_SUPABASE_SERVICE_ROLE_KEY}
+          EOF
+
+      - name: Install dependencies & ephemeral Playwright Chromium
+        run: |
+          bun install --frozen-lockfile
+          npm install --no-save playwright
+          npx playwright install chromium
+
+      - name: Start isolated DEV Vite server & run MOD-01 / MOD-02 browser UAT
+        env:
+          BASE_URL: http://127.0.0.1:4173
+          UAT_ARTIFACT_DIR: /tmp/heos-dev-browser-uat
+        run: |
+          mkdir -p "$UAT_ARTIFACT_DIR"
+          bunx vite dev --mode development --host 127.0.0.1 --port 4173 > /tmp/vite-dev.log 2>&1 &
+          VITE_PID=$!
+          trap "kill $VITE_PID 2>/dev/null || true; rm -f .env.development.local" EXIT
+
+          for i in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:4173 >/dev/null 2>&1; then
+              echo "DEV Vite server is ready."
+              break
+            fi
+            sleep 2
+          done
+
+          node scripts/dev-browser-uat.mjs
+
+      - name: Upload DEV browser UAT screenshots & report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: heos-dev-browser-uat-evidence
+          path: /tmp/heos-dev-browser-uat/
+          retention-days: 14
