@@ -106,6 +106,7 @@ export interface HouseViewInsights {
     totalDueToday: number;
     checkoutsDueToday: PendingDueGroup;
     continuingInHouse: PendingDueGroup;
+    checkInsDueToday: PendingDueGroup;
   };
 }
 
@@ -171,6 +172,7 @@ export function computeHouseViewInsights(params: {
 
   const checkoutsDueItems: PendingDueRow[] = [];
   const continuingDueItems: PendingDueRow[] = [];
+  const checkInsDueItems: PendingDueRow[] = [];
   const seenDueBookings = new Set<string>();
 
   for (const b of bookings) {
@@ -201,6 +203,7 @@ export function computeHouseViewInsights(params: {
     let bookingHasBreakfastToday = false;
     let bookingDepartingToday = false;
     let bookingContinuingInHouse = false;
+    let bookingArrivingPendingToday = false;
     const bookingRoomsToday = new Set<string>();
 
     for (const { slot, roomId } of slotEntries) {
@@ -253,8 +256,14 @@ export function computeHouseViewInsights(params: {
       // Arrivals on targetDate
       if (slot.check_in === targetDate) {
         arrivalBookingIds.add(b.id);
-        if (isCheckedIn(slotStatus) || isCheckedOut(slotStatus)) arrivalsCheckedIn += 1;
-        else arrivalsPending += 1;
+        if (isCheckedIn(slotStatus) || isCheckedOut(slotStatus)) {
+          arrivalsCheckedIn += 1;
+        } else {
+          arrivalsPending += 1;
+          if (RESERVED.has(slotStatus)) {
+            bookingArrivingPendingToday = true;
+          }
+        }
       }
 
       // Departures on targetDate (includes same-day stay check_in === check_out === targetDate)
@@ -272,7 +281,9 @@ export function computeHouseViewInsights(params: {
             });
           }
         } else if (isCheckedIn(slotStatus) || RESERVED.has(slotStatus)) {
-          bookingDepartingToday = true;
+          if (isCheckedIn(slotStatus)) {
+            bookingDepartingToday = true;
+          }
           scheduledForCheckout.push({
             bookingId: b.id,
             bookingReference: String(b.booking_reference ?? ""),
@@ -334,6 +345,17 @@ export function computeHouseViewInsights(params: {
           balanceDue,
           status: bookingStatus,
         });
+      } else if (bookingArrivingPendingToday) {
+        seenDueBookings.add(b.id);
+        checkInsDueItems.push({
+          bookingId: b.id,
+          bookingReference: String(b.booking_reference ?? ""),
+          guestName: String(b.guest_name ?? "Guest"),
+          roomNumbers: ["Unassigned"],
+          checkOut: String(b.check_out ?? targetDate).slice(0, 10),
+          balanceDue,
+          status: bookingStatus,
+        });
       }
     }
   }
@@ -360,6 +382,7 @@ export function computeHouseViewInsights(params: {
 
   const checkoutsTotal = Math.round(checkoutsDueItems.reduce((s, r) => s + r.balanceDue, 0));
   const continuingTotal = Math.round(continuingDueItems.reduce((s, r) => s + r.balanceDue, 0));
+  const checkInsTotal = Math.round(checkInsDueItems.reduce((s, r) => s + r.balanceDue, 0));
 
   return {
     targetDate,
@@ -396,7 +419,7 @@ export function computeHouseViewInsights(params: {
       roomNumbers: Array.from(breakfastRoomNumbers),
     },
     pendingDues: {
-      totalDueToday: checkoutsTotal + continuingTotal,
+      totalDueToday: checkoutsTotal + continuingTotal + checkInsTotal,
       checkoutsDueToday: {
         totalAmount: checkoutsTotal,
         count: checkoutsDueItems.length,
@@ -406,6 +429,11 @@ export function computeHouseViewInsights(params: {
         totalAmount: continuingTotal,
         count: continuingDueItems.length,
         items: continuingDueItems,
+      },
+      checkInsDueToday: {
+        totalAmount: checkInsTotal,
+        count: checkInsDueItems.length,
+        items: checkInsDueItems,
       },
     },
   };

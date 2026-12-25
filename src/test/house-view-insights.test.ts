@@ -193,5 +193,112 @@ describe("computeHouseViewInsights", () => {
     expect(tomorrowRes.occupied).toBe(1);
     expect(tomorrowRes.pendingDues.checkoutsDueToday.totalAmount).toBe(0);
     expect(tomorrowRes.pendingDues.continuingInHouse.totalAmount).toBe(2000);
+    expect(tomorrowRes.pendingDues.checkInsDueToday.totalAmount).toBe(0);
+  });
+
+  it("tracks Check-Ins Today dues with Unassigned room labels, transitions on check-in, and avoids double-counting", () => {
+    const rooms = makeRooms(6);
+    const itemsByBooking = new Map<string, any[]>();
+    const assignmentsByBooking = new Map<string, any[]>();
+    const chargesByBooking = new Map<string, number>([["b-arr-multi", 500]]);
+
+    const bookings: any[] = [
+      // Pre-assigned room r-1, arriving today, balance due ₹2,000 -> must still show ["Unassigned"]
+      { id: "b-arr-1", booking_reference: "HEXB-CI1", guest_name: "Preassigned Arrival", status: "Confirmed", check_in: "2026-12-25", check_out: "2026-12-27", adults: 2, children: 0, amount: 3000, advance_paid: 1000 },
+      // Multi-room arrival today (Pending), balance due ₹5,500 (5000 + 500 - 0) -> counted once
+      { id: "b-arr-multi", booking_reference: "HEXB-CIM", guest_name: "Multi Arrival", status: "Pending", check_in: "2026-12-25", check_out: "2026-12-28", adults: 4, children: 0, amount: 5000, advance_paid: 0 },
+      // Same-day / day-use arrival not yet checked in -> must appear in checkInsDueToday, NOT checkoutsDueToday
+      { id: "b-sameday", booking_reference: "HEXB-SD1", guest_name: "Day Use Pending", status: "Confirmed", check_in: "2026-12-25", check_out: "2026-12-25", adults: 2, children: 0, amount: 1500, advance_paid: 0 },
+      // Fully paid arrival -> must NOT appear
+      { id: "b-paid", booking_reference: "HEXB-PD1", guest_name: "Paid Arrival", status: "Full Paid", check_in: "2026-12-25", check_out: "2026-12-26", adults: 2, children: 0, amount: 2500, advance_paid: 2500 },
+      // Excluded / soft-deleted arrivals -> must contribute ₹0
+      { id: "b-can", booking_reference: "HEXB-CX1", guest_name: "Cancelled Arr", status: "Cancelled", check_in: "2026-12-25", check_out: "2026-12-26", adults: 2, children: 0, amount: 2000, advance_paid: 0 },
+      { id: "b-ns", booking_reference: "HEXB-NS1", guest_name: "NoShow Arr", status: "No-Show", check_in: "2026-12-25", check_out: "2026-12-26", adults: 2, children: 0, amount: 2000, advance_paid: 0 },
+      { id: "b-dr", booking_reference: "HEXB-DR1", guest_name: "Draft Arr", status: "Draft", check_in: "2026-12-25", check_out: "2026-12-26", adults: 2, children: 0, amount: 2000, advance_paid: 0 },
+      { id: "b-del", booking_reference: "HEXB-DL1", guest_name: "Deleted Arr", status: "Confirmed", check_in: "2026-12-25", check_out: "2026-12-26", adults: 2, children: 0, amount: 2000, advance_paid: 0, deleted_at: "2026-12-25T08:00:00Z" },
+      // Checked-in checkout due today -> ₹1,200
+      { id: "b-out", booking_reference: "HEXB-OUT", guest_name: "Checkout Due", status: "Checked-In", check_in: "2026-12-24", check_out: "2026-12-25", adults: 2, children: 0, amount: 2200, advance_paid: 1000 },
+    ];
+
+    assignmentsByBooking.set("b-arr-1", [{ id: "as-1", booking_id: "b-arr-1", room_id: "r-1" }]);
+    itemsByBooking.set("b-arr-multi", [
+      { id: "it-ma1", booking_id: "b-arr-multi", room_type: "Oak Room", rooms: 1, check_in: "2026-12-25", check_out: "2026-12-28", adults: 2, children: 0 },
+      { id: "it-ma2", booking_id: "b-arr-multi", room_type: "Oak Room", rooms: 1, check_in: "2026-12-25", check_out: "2026-12-28", adults: 2, children: 0 },
+    ]);
+    assignmentsByBooking.set("b-arr-multi", [
+      { id: "as-ma1", booking_id: "b-arr-multi", item_id: "it-ma1", room_id: "r-2" },
+      { id: "as-ma2", booking_id: "b-arr-multi", item_id: "it-ma2", room_id: "r-3" },
+    ]);
+    assignmentsByBooking.set("b-out", [{ id: "as-out", booking_id: "b-out", room_id: "r-4" }]);
+
+    const beforeCheckIn = computeHouseViewInsights({
+      targetDate: "2026-12-25",
+      bookings,
+      itemsByBooking,
+      assignmentsByBooking,
+      rooms,
+      blocks: [],
+      chargesByBooking,
+      breakfastByBooking: new Map(),
+      businessDate: "2026-12-25",
+    });
+
+    expect(beforeCheckIn.pendingDues.checkInsDueToday.count).toBe(3);
+    expect(beforeCheckIn.pendingDues.checkInsDueToday.totalAmount).toBe(9000);
+    expect(beforeCheckIn.pendingDues.checkInsDueToday.items.map((i) => ({ ref: i.bookingReference, rooms: i.roomNumbers, due: i.balanceDue }))).toEqual([
+      { ref: "HEXB-CI1", rooms: ["Unassigned"], due: 2000 },
+      { ref: "HEXB-CIM", rooms: ["Unassigned"], due: 5500 },
+      { ref: "HEXB-SD1", rooms: ["Unassigned"], due: 1500 },
+    ]);
+    expect(beforeCheckIn.pendingDues.checkoutsDueToday.count).toBe(1);
+    expect(beforeCheckIn.pendingDues.checkoutsDueToday.totalAmount).toBe(1200);
+    expect(beforeCheckIn.pendingDues.continuingInHouse.count).toBe(0);
+    expect(beforeCheckIn.pendingDues.totalDueToday).toBe(
+      beforeCheckIn.pendingDues.checkoutsDueToday.totalAmount
+      + beforeCheckIn.pendingDues.continuingInHouse.totalAmount
+      + beforeCheckIn.pendingDues.checkInsDueToday.totalAmount,
+    );
+
+    // Check in both b-arr-1 (multi-night -> continuingInHouse) and b-sameday (same-day -> checkoutsDueToday)
+    bookings[0] = { ...bookings[0], status: "Checked-In" };
+    bookings[2] = { ...bookings[2], status: "Checked-In" };
+    assignmentsByBooking.set("b-sameday", [{ id: "as-sd1", booking_id: "b-sameday", room_id: "r-5" }]);
+
+    const afterCheckIn = computeHouseViewInsights({
+      targetDate: "2026-12-25",
+      bookings,
+      itemsByBooking,
+      assignmentsByBooking,
+      rooms,
+      blocks: [],
+      chargesByBooking,
+      breakfastByBooking: new Map(),
+      businessDate: "2026-12-25",
+    });
+
+    expect(afterCheckIn.pendingDues.checkInsDueToday.items.map((i) => i.bookingReference)).toEqual(["HEXB-CIM"]);
+    expect(afterCheckIn.pendingDues.checkInsDueToday.totalAmount).toBe(5500);
+    expect(afterCheckIn.pendingDues.continuingInHouse.items.map((i) => i.bookingReference)).toEqual(["HEXB-CI1"]);
+    expect(afterCheckIn.pendingDues.continuingInHouse.totalAmount).toBe(2000);
+    expect(afterCheckIn.pendingDues.checkoutsDueToday.items.map((i) => i.bookingReference)).toEqual(["HEXB-SD1", "HEXB-OUT"]);
+    expect(afterCheckIn.pendingDues.checkoutsDueToday.totalAmount).toBe(2700);
+    expect(afterCheckIn.pendingDues.totalDueToday).toBe(10200);
+
+    // Next day (2026-12-26): b-out & b-sameday departed; b-arr-multi is an arrival only on Dec 25, not Dec 26; b-arr-1 is still Checked-In & continuing
+    const nextDay = computeHouseViewInsights({
+      targetDate: "2026-12-26",
+      bookings,
+      itemsByBooking,
+      assignmentsByBooking,
+      rooms,
+      blocks: [],
+      chargesByBooking,
+      breakfastByBooking: new Map(),
+      businessDate: "2026-12-25",
+    });
+    expect(nextDay.pendingDues.checkInsDueToday.totalAmount).toBe(0);
+    expect(nextDay.pendingDues.checkoutsDueToday.totalAmount).toBe(0);
+    expect(nextDay.pendingDues.continuingInHouse.items.map((i) => i.bookingReference)).toEqual(["HEXB-CI1"]);
+    expect(nextDay.pendingDues.totalDueToday).toBe(2000);
   });
 });
