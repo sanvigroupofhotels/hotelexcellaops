@@ -159,6 +159,7 @@ export interface PortalRefundEntry {
 export interface PortalRefundSummary {
   status: "Processed" | "Pending" | "None";
   totalRefunded: number;
+  remainingRefundable: number;
   entries: PortalRefundEntry[];
 }
 
@@ -179,10 +180,11 @@ export function summarizePortalRefunds(
   }>,
   opts: { isCancelled: boolean; balanceDue: number; advancePaid: number; payable: number },
 ): PortalRefundSummary {
+  const round2 = (n: number) => Math.round(n * 100) / 100;
   const entries: PortalRefundEntry[] = (paymentRows ?? [])
     .filter((p) => Boolean(p?.is_refund) || Number(p?.amount ?? 0) < 0)
     .map((p) => {
-      const amount = Math.round(Math.abs(Number(p.amount ?? 0)) * 100) / 100;
+      const amount = round2(Math.abs(Number(p.amount ?? 0)));
       const mode = String(p.payment_mode || p.razorpay_method || "Refund").trim() || "Refund";
       const refRaw = p.utr || p.razorpay_payment_id || null;
       const reference = refRaw ? String(refRaw).trim() : null;
@@ -191,16 +193,32 @@ export function summarizePortalRefunds(
     })
     .filter((e) => e.amount > 0);
 
-  const totalRefunded = Math.round(entries.reduce((s, e) => s + e.amount, 0) * 100) / 100;
-  const hasOverpayment = opts.balanceDue < 0 || opts.advancePaid > opts.payable;
+  const totalRefunded = round2(entries.reduce((s, e) => s + e.amount, 0));
+  const totalPaid = round2(
+    (paymentRows ?? [])
+      .filter((p) => !p?.is_refund && Number(p?.amount ?? 0) > 0)
+      .reduce((s, p) => s + Number(p.amount ?? 0), 0),
+  );
+  const netPaid =
+    totalPaid > 0
+      ? Math.max(0, round2(totalPaid - totalRefunded))
+      : Math.max(0, round2(opts.advancePaid - totalRefunded));
+
+  const overpayment = Math.max(
+    0,
+    round2(netPaid - opts.payable),
+    totalPaid === 0 && opts.balanceDue < 0 ? Math.max(0, round2(-opts.balanceDue - totalRefunded)) : 0,
+  );
+  const remainingRefundable = opts.isCancelled ? netPaid : overpayment;
+
   const status: PortalRefundSummary["status"] =
-    entries.length > 0
-      ? "Processed"
-      : hasOverpayment || (opts.isCancelled && opts.advancePaid > 0)
-        ? "Pending"
+    remainingRefundable > 0
+      ? "Pending"
+      : entries.length > 0
+        ? "Processed"
         : "None";
 
-  return { status, totalRefunded, entries };
+  return { status, totalRefunded, remainingRefundable, entries };
 }
 
 export async function executeLookupPortalToken(

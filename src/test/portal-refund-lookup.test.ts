@@ -149,6 +149,86 @@ describe("Portal Self-Service Booking & Refund Lookup", () => {
       payable: 2000,
     });
     expect(none.status).toBe("None");
+    expect(none.remainingRefundable).toBe(0);
+  });
+
+  it("handles no refund, partial refund, full refund, remaining refundable balance, overpayment, and normal advance scenarios (DEF-CDX-238)", () => {
+    // 1. No refund on cancelled booking with ₹2,000 advance
+    const noRefundCancelled = summarizePortalRefunds(
+      [{ amount: 2000, is_refund: false, payment_mode: "UPI" }],
+      { isCancelled: true, balanceDue: 0, advancePaid: 2000, payable: 2000 },
+    );
+    expect(noRefundCancelled.status).toBe("Pending");
+    expect(noRefundCancelled.totalRefunded).toBe(0);
+    expect(noRefundCancelled.remainingRefundable).toBe(2000);
+
+    // 2. Partial refund on cancelled booking (₹1,000 refunded out of ₹2,000 advance -> ₹1,000 still owed)
+    const partialRefundCancelled = summarizePortalRefunds(
+      [
+        { amount: 2000, is_refund: false, payment_mode: "UPI" },
+        { amount: 1000, is_refund: true, payment_mode: "UPI", utr: "UTR_PART_1" },
+      ],
+      { isCancelled: true, balanceDue: 0, advancePaid: 1000, payable: 2000 },
+    );
+    expect(partialRefundCancelled.status).toBe("Pending");
+    expect(partialRefundCancelled.totalRefunded).toBe(1000);
+    expect(partialRefundCancelled.remainingRefundable).toBe(1000);
+    expect(partialRefundCancelled.entries).toHaveLength(1);
+
+    // 3. Full refund on cancelled booking (two ₹1,000 refunds = ₹2,000 total)
+    const fullRefundCancelled = summarizePortalRefunds(
+      [
+        { amount: 2000, is_refund: false, payment_mode: "UPI" },
+        { amount: 1000, is_refund: true, payment_mode: "UPI", utr: "UTR_PART_1" },
+        { amount: 1000, is_refund: true, payment_mode: "UPI", utr: "UTR_PART_2" },
+      ],
+      { isCancelled: true, balanceDue: 0, advancePaid: 0, payable: 2000 },
+    );
+    expect(fullRefundCancelled.status).toBe("Processed");
+    expect(fullRefundCancelled.totalRefunded).toBe(2000);
+    expect(fullRefundCancelled.remainingRefundable).toBe(0);
+    expect(fullRefundCancelled.entries).toHaveLength(2);
+
+    // 4. Overpayment on active booking: ₹2,000 paid against ₹1,500 payable (₹500 overpaid)
+    const overpaidPending = summarizePortalRefunds(
+      [{ amount: 2000, is_refund: false, payment_mode: "Card" }],
+      { isCancelled: false, balanceDue: 0, advancePaid: 2000, payable: 1500 },
+    );
+    expect(overpaidPending.status).toBe("Pending");
+    expect(overpaidPending.remainingRefundable).toBe(500);
+
+    // 5. Partial overpayment refund: ₹200 refunded out of ₹500 overpayment (₹300 still refundable)
+    const overpaidPartial = summarizePortalRefunds(
+      [
+        { amount: 2000, is_refund: false, payment_mode: "Card" },
+        { amount: 200, is_refund: true, payment_mode: "Card", utr: "UTR_OVP_1" },
+      ],
+      { isCancelled: false, balanceDue: 0, advancePaid: 1800, payable: 1500 },
+    );
+    expect(overpaidPartial.status).toBe("Pending");
+    expect(overpaidPartial.totalRefunded).toBe(200);
+    expect(overpaidPartial.remainingRefundable).toBe(300);
+
+    // 6. Full overpayment refund: ₹500 refunded -> netPaid equals ₹1,500 payable
+    const overpaidFull = summarizePortalRefunds(
+      [
+        { amount: 2000, is_refund: false, payment_mode: "Card" },
+        { amount: 500, is_refund: true, payment_mode: "Card", utr: "UTR_OVP_FULL" },
+      ],
+      { isCancelled: false, balanceDue: 0, advancePaid: 1500, payable: 1500 },
+    );
+    expect(overpaidFull.status).toBe("Processed");
+    expect(overpaidFull.totalRefunded).toBe(500);
+    expect(overpaidFull.remainingRefundable).toBe(0);
+
+    // 7. Normal advance payment on active booking (₹1,000 paid against ₹2,000 payable)
+    const normalAdvance = summarizePortalRefunds(
+      [{ amount: 1000, is_refund: false, payment_mode: "UPI" }],
+      { isCancelled: false, balanceDue: 1000, advancePaid: 1000, payable: 2000 },
+    );
+    expect(normalAdvance.status).toBe("None");
+    expect(normalAdvance.totalRefunded).toBe(0);
+    expect(normalAdvance.remainingRefundable).toBe(0);
   });
 
   it("hides payment/check-in CTAs on Cancelled/Checked-Out portal views and deduplicates Food Orders actions", () => {
