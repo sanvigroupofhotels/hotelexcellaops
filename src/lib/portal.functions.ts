@@ -1137,6 +1137,37 @@ export const uploadPortalDocument = createServerFn({ method: "POST" })
     const hasExistingFront = (existing ?? []).some((r: any) => !!r.front_path);
     if (!data.front && !hasExistingFront) throw new Error("Front side is mandatory");
 
+    if (data.front) {
+      const { isFabHotelsChannelBooking } = await import("@/lib/fabhotels-rates");
+      if (isFabHotelsChannelBooking(booking as any)) {
+        const [
+          { verifyGuestIdImageWithAI },
+          {
+            FABHOTELS_ID_MISMATCH_MESSAGE,
+            FABHOTELS_ID_UNREADABLE_MESSAGE,
+            matchGuestIdName,
+          },
+        ] = await Promise.all([
+          import("@/lib/guest-id-verification.server"),
+          import("@/lib/guest-id-name-match"),
+        ]);
+        const dataUrl = `data:${data.front.mime || "image/jpeg"};base64,${data.front.base64}`;
+        const ocr = await verifyGuestIdImageWithAI(dataUrl);
+        const match = matchGuestIdName(String(booking.guest_name ?? ""), ocr.extracted_name, {
+          readable: ocr.readable,
+          isIdDocument: ocr.is_id_document,
+        });
+        if (!match.matched) {
+          if (match.reason === "unreadable") {
+            throw new Error(FABHOTELS_ID_UNREADABLE_MESSAGE);
+          }
+          throw new Error(
+            `${FABHOTELS_ID_MISMATCH_MESSAGE} (Booking: ${booking.guest_name}, ID: ${ocr.extracted_name ?? "Unreadable"})`,
+          );
+        }
+      }
+    }
+
     const insertRes = await supabaseAdmin
       .from("guest_documents")
       .insert({

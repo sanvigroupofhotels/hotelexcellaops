@@ -23,6 +23,12 @@ import { usePaymentModes } from "@/hooks/use-payment-modes";
 import { formatCopilotDisallowedModeMessage } from "@/lib/copilot-payment-verification";
 import { useAuth } from "@/lib/auth";
 import { useUserRole } from "@/hooks/use-role";
+import { useServerFn } from "@tanstack/react-start";
+import {
+  verifyFabHotelsGuestId,
+  type VerifyFabHotelsGuestIdResult,
+} from "@/lib/guest-id-verification.functions";
+import { FABHOTELS_ID_MISMATCH_MESSAGE } from "@/lib/guest-id-name-match";
 import { isSuperAdminPaymentEmail } from "@/lib/payment-ocr-validation";
 
 const COPILOT_MAX_IMAGE_EDGE = 1280;
@@ -83,6 +89,7 @@ type StayOpts = {
   guestName?: string;
   address?: string;
   side?: "front" | "back";
+  overrideReason?: string | null;
   bookingItemId?: string | null;
   roomNumber?: string | null;
 };
@@ -90,7 +97,7 @@ const DOC_TYPES = ["Aadhaar", "Passport", "Driving License", "PAN", "Other"] as 
 
 export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (o: StayOpts) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
   const op = m.stay!;
-  const { canManage } = useUserRole();
+  const { canManage, isAdmin } = useUserRole();
   const { modes: permittedModes, isLoading: modesLoading } = usePaymentModes({ purpose: "collection" });
   const [busy, setBusy] = useState(false);
   const [rooms, setRooms] = useState<Record<string, string>>({});
@@ -116,6 +123,10 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
   const [docGuestName, setDocGuestName] = useState(op.kind === "guest_id_doc" ? op.guest_name : "");
   const [docAddress, setDocAddress] = useState(op.kind === "guest_id_doc" ? (op.address ?? "") : "");
   const [docSide, setDocSide] = useState<"front" | "back">(op.kind === "guest_id_doc" ? op.side : "front");
+  const [idVerifyFailure, setIdVerifyFailure] = useState<VerifyFabHotelsGuestIdResult | null>(null);
+  const [idOverrideReason, setIdOverrideReason] = useState("");
+  const [idVerifyError, setIdVerifyError] = useState<string | null>(null);
+  const verifyFabIdFn = useServerFn(verifyFabHotelsGuestId);
   const [shiftRoomId, setShiftRoomId] = useState(op.kind === "room_shift" ? (op.toRoomId ?? "") : "");
   const [cancelReason, setCancelReason] = useState(op.kind === "cancel_booking" ? op.reason : "");
   const [foodRoomNumber, setFoodRoomNumber] = useState(op.kind === "food_order" ? op.room_number : "");
@@ -315,7 +326,7 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
                   <button
                     key={s}
                     type="button"
-                    onClick={() => setDocSide(s)}
+                    onClick={() => { setDocSide(s); setIdVerifyFailure(null); setIdOverrideReason(""); }}
                     className={`px-2.5 py-1 rounded-full border text-xs capitalize ${docSide === s ? "bg-gold/20 border-gold text-foreground font-medium" : "border-border text-muted-foreground"}`}
                   >
                     {s} side
@@ -326,6 +337,56 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
               <Input value={docNumber} onChange={(e) => setDocNumber(e.target.value)} placeholder="ID Number (optional)" className="h-8 text-xs" />
               {docAddress && (
                 <div className="text-muted-foreground">Address: <span className="text-foreground">{docAddress}</span></div>
+              )}
+              {idVerifyFailure && (
+                <div className="rounded-md border border-destructive/60 bg-destructive/10 p-2.5 space-y-1.5 text-xs">
+                  <div className="font-semibold text-destructive">
+                    {idVerifyFailure.message ?? FABHOTELS_ID_MISMATCH_MESSAGE}
+                  </div>
+                  <div className="text-muted-foreground">
+                    Booking Guest: <span className="text-foreground font-medium">{idVerifyFailure.bookingGuestName || "—"}</span>
+                    {" · "}
+                    Name on ID: <span className="text-foreground font-medium">{idVerifyFailure.extractedName || "Unreadable"}</span>
+                  </div>
+                  {isAdmin && (
+                    <div className="space-y-1.5 pt-1">
+                      <Input
+                        value={idOverrideReason}
+                        onChange={(e) => setIdOverrideReason(e.target.value)}
+                        placeholder="Admin/Owner override reason (min 5 chars)"
+                        className="h-8 text-xs bg-background/80"
+                      />
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={busy || idOverrideReason.trim().length < 5}
+                        onClick={async () => {
+                          setBusy(true);
+                          setIdVerifyError(null);
+                          try {
+                            await run({
+                              docType,
+                              docNumber,
+                              guestName: docGuestName,
+                              address: docAddress,
+                              side: docSide,
+                              overrideReason: idOverrideReason.trim(),
+                            });
+                          } catch (e: any) {
+                            setIdVerifyError(e?.message ?? "Override failed");
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        Override &amp; Attach
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {idVerifyError && (
+                <div className="text-xs text-destructive">{idVerifyError}</div>
               )}
             </>
           ) : (
@@ -543,7 +604,25 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
             <Button
               size="sm"
               disabled={busy || !op.imageData}
-              onClick={() => void run({ docType, docNumber, guestName: docGuestName, address: docAddress, side: docSide })}
+              onClick={async () => {
+                if (docSide === "front" && op.imageData) {
+                  setBusy(true);
+                  setIdVerifyError(null);
+                  try {
+                    const res = await verifyFabIdFn({ data: { bookingId: op.bookingId, imageData: op.imageData } });
+                    if (!res.matched) {
+                      setIdVerifyFailure(res);
+                      return;
+                    }
+                  } catch (e: any) {
+                    setIdVerifyError(e?.message ?? "ID verification failed");
+                    return;
+                  } finally {
+                    setBusy(false);
+                  }
+                }
+                void run({ docType, docNumber, guestName: docGuestName, address: docAddress, side: docSide });
+              }}
             >
               {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Attach to Booking
             </Button>
@@ -615,6 +694,9 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
               >
                 WhatsApp Pratibha
               </Button>
+              {idVerifyError && (
+                <div className="text-xs text-destructive">{idVerifyError}</div>
+              )}
             </>
           )}
           {op.kind === "base_rate_update" && (
