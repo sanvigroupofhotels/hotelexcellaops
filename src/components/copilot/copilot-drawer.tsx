@@ -1,6 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import { openWhatsAppPitch } from "@/components/whatsapp-pitch";
-import { History, BotMessageSquare, Loader2, Mic, MicOff, Paperclip, Pencil, Plus, RotateCcw, Send, Square, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowDown, History, BotMessageSquare, Loader2, Mic, MicOff, Paperclip, Pencil, Plus, RotateCcw, Send, Square, Volume2, VolumeX, X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -1011,8 +1011,10 @@ export function CopilotDrawer() {
   const staff = useCurrentStaff();
   const qc = useQueryClient();
   const endRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isNearBottom, setIsNearBottom] = useState(true);
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [isCompressing, setIsCompressing] = useState(false);
   const vh = useVisualHeight();
@@ -1040,8 +1042,50 @@ export function CopilotDrawer() {
   };
   useEffect(() => { adjustHeight(); }, [draft]);
 
-  const toEnd = () => endRef.current?.scrollIntoView({ block: "end" });
-  useEffect(() => { toEnd(); }, [c.messages, c.interim, c.thinking, vh]);
+  const updateIsNearBottom = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    setIsNearBottom(el.scrollHeight - el.scrollTop - el.clientHeight <= 120);
+  };
+
+  const toEnd = (behavior: ScrollBehavior = "auto") => {
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    } else {
+      endRef.current?.scrollIntoView({ behavior, block: "end" });
+    }
+    setIsNearBottom(true);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const onScroll = () => updateIsNearBottom();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setIsNearBottom(true);
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => toEnd("auto"));
+    });
+    const timer = window.setTimeout(() => toEnd("auto"), 120);
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !isNearBottom) return;
+    toEnd("auto");
+  }, [c.messages, c.interim, c.thinking]);
 
   const processImageFile = async (file: File) => {
     if (!file.type.startsWith("image/")) {
@@ -1101,6 +1145,7 @@ export function CopilotDrawer() {
   const send = (t = draft, img: string | null = attachedImage) => {
     const cleanText = t.trim();
     if ((!cleanText && !img) || c.thinking || isCompressing) return;
+    setIsNearBottom(true);
     void c.sendMessage(t, img);
     setDraft("");
     setAttachedImage(null);
@@ -1183,8 +1228,9 @@ export function CopilotDrawer() {
           </SheetHeader>
 
           <CopilotErrorBoundary onReset={c.clearSession}>
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col">
-            <div className="mt-auto space-y-3">
+          <div className="relative flex-1 min-h-0 flex flex-col">
+            <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col">
+              <div className="mt-auto space-y-3">
               {c.messages.length === 0 && (
                 <div className="text-sm text-muted-foreground">
                   <p className="mb-3">Type or tap the mic and speak in English, Telugu or Hindi. Give guest name, mobile, check-in and check-out.</p>
@@ -1339,6 +1385,20 @@ export function CopilotDrawer() {
               {c.interim && c.interim !== draft && <div className="flex justify-end"><div className="max-w-[85%] rounded-2xl px-3 py-2 text-sm border border-dashed border-border text-muted-foreground">{c.interim}…</div></div>}
               <div ref={endRef} />
             </div>
+            </div>
+            {!isNearBottom && c.messages.length > 0 && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center z-10">
+                <button
+                  type="button"
+                  onClick={() => toEnd("smooth")}
+                  aria-label="Scroll to latest message"
+                  title="Scroll to bottom"
+                  className="pointer-events-auto h-9 w-9 rounded-full bg-card/95 border border-border shadow-md hover:border-gold/60 text-foreground flex items-center justify-center transition-all hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50"
+                >
+                  <ArrowDown className="h-4 w-4" />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="border-t border-border p-3 shrink-0 bg-card/60 backdrop-blur-sm">
@@ -1389,7 +1449,7 @@ export function CopilotDrawer() {
                       ? "Add optional note (or tap Send)..."
                       : "Ask HEOS or paste photo..."
                 }
-                onFocus={() => setTimeout(toEnd, 300)}
+                onFocus={() => setTimeout(() => toEnd(), 300)}
                 onChange={(e) => {
                   setDraft(e.target.value);
                   adjustHeight();
