@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Camera, Upload, Trash2, Eye, Loader2, FileImage } from "lucide-react";
+import { Camera, Upload, Trash2, Eye, Loader2, FileImage, AlertTriangle } from "lucide-react";
 import {
   GUEST_DOC_TYPES, type GuestDocType,
   createGuestDocument, listGuestDocuments, listCustomerGuestDocuments,
@@ -17,6 +17,12 @@ import {
 import {
   listPortalDocuments, uploadPortalDocument,
 } from "@/lib/portal.functions";
+import {
+  recordFabHotelsIdOverride,
+  verifyFabHotelsGuestId,
+  type VerifyFabHotelsGuestIdResult,
+} from "@/lib/guest-id-verification.functions";
+import { FABHOTELS_ID_MISMATCH_MESSAGE } from "@/lib/guest-id-name-match";
 import { useUserRole } from "@/hooks/use-role";
 import { useAuth } from "@/lib/auth";
 import { compressUploadImage } from "@/lib/compress-upload-image";
@@ -59,9 +65,11 @@ export function GuestDocumentsDialog({ bookingId, customerId, portalToken, open,
   const { user } = useAuth();
   const isPortal = !!portalToken;
 
-  // Server functions for portal mode
+  // Server functions for portal mode & FabHotels ID name verification
   const portalList = useServerFn(listPortalDocuments);
   const portalUpload = useServerFn(uploadPortalDocument);
+  const verifyFabIdFn = useServerFn(verifyFabHotelsGuestId);
+  const recordOverrideFn = useServerFn(recordFabHotelsIdOverride);
 
   const scopeKey = isPortal
     ? ["guest-documents", "portal", portalToken]
@@ -88,17 +96,26 @@ export function GuestDocumentsDialog({ bookingId, customerId, portalToken, open,
   const [back, setBack] = useState<File | null>(null);
   const [selfie, setSelfie] = useState<File | null>(null);
   const [notes, setNotes] = useState("");
+  const [verifyFailure, setVerifyFailure] = useState<VerifyFabHotelsGuestIdResult | null>(null);
+  const [overrideReason, setOverrideReason] = useState("");
 
   const hasExistingFront = docs.some((d) => !!d.front_path);
 
   useEffect(() => {
     if (!open) {
       setDocType("Aadhaar"); setFront(null); setBack(null); setSelfie(null); setNotes("");
+      setVerifyFailure(null); setOverrideReason("");
     }
   }, [open]);
 
+  const handleFrontChange = (f: File | null) => {
+    setFront(f);
+    setVerifyFailure(null);
+    setOverrideReason("");
+  };
+
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (opts?: { overrideWithReason?: string }) => {
       if (isPortal) {
         if (!front && !back && !selfie) throw new Error("Please choose at least one file to upload");
         if (!front && !hasExistingFront) throw new Error("Front side is mandatory");
@@ -112,6 +129,27 @@ export function GuestDocumentsDialog({ bookingId, customerId, portalToken, open,
         if (selfie) payload.selfie = await fileToBase64(selfie);
         return portalUpload({ data: payload });
       }
+      if (bookingId && front) {
+        if (opts?.overrideWithReason && verifyFailure) {
+          await recordOverrideFn({
+            data: {
+              bookingId,
+              extractedName: verifyFailure.extractedName,
+              matchStatus: verifyFailure.reason === "unreadable" ? "unreadable" : "mismatch",
+              reason: opts.overrideWithReason,
+              source: "reception",
+            },
+          });
+        } else {
+          const blob = await fileToBase64(front);
+          const imageData = `data:${blob.mime};base64,${blob.base64}`;
+          const res = await verifyFabIdFn({ data: { bookingId, imageData } });
+          if (!res.matched) {
+            setVerifyFailure(res);
+            throw new Error(res.message ?? FABHOTELS_ID_MISMATCH_MESSAGE);
+          }
+        }
+      }
       return createGuestDocument({
         bookingId: bookingId ?? null, customerId: customerId ?? null,
         docType, front, back, selfie, notes,
@@ -124,6 +162,7 @@ export function GuestDocumentsDialog({ bookingId, customerId, portalToken, open,
       qc.invalidateQueries({ queryKey: ["guest-documents"] });
       toast.success("Document uploaded");
       setFront(null); setBack(null); setSelfie(null); setNotes("");
+      setVerifyFailure(null); setOverrideReason("");
       if (mode === "checkin") { onComplete?.(); onClose(); }
     },
     onError: (e: any) => toast.error(e?.message ?? "Upload failed"),
@@ -221,11 +260,46 @@ export function GuestDocumentsDialog({ bookingId, customerId, portalToken, open,
             label="Front Side"
             required={!hasExistingFront}
             value={front}
-            onChange={setFront}
+            onChange={handleFrontChange}
             hint={hasExistingFront ? "Already on file — optional" : undefined}
           />
           <FileSlot label="Back Side" value={back} onChange={setBack} hint="Optional" />
           <FileSlot label="Guest Photo / Selfie" value={selfie} onChange={setSelfie} hint="Optional" />
+
+          {verifyFailure && (
+            <div className="rounded-md border border-destructive/60 bg-destructive/10 p-3 space-y-2 text-xs">
+              <div className="flex items-start gap-2 font-semibold text-destructive">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{verifyFailure.message ?? FABHOTELS_ID_MISMATCH_MESSAGE}</span>
+              </div>
+              <div className="text-muted-foreground space-y-0.5 pl-6">
+                <div>Booking Guest Name: <span className="text-foreground font-medium">{verifyFailure.bookingGuestName || "—"}</span></div>
+                <div>Name Read on ID: <span className="text-foreground font-medium">{verifyFailure.extractedName || "Unreadable"}</span></div>
+              </div>
+              {!isPortal && isAdmin && (
+                <div className="pt-1 pl-6 space-y-2">
+                  <Label className="text-[11px] text-foreground">Admin/Owner Override Reason (min 5 characters)</Label>
+                  <textarea
+                    value={overrideReason}
+                    onChange={(e) => setOverrideReason(e.target.value)}
+                    rows={2}
+                    placeholder="Explain why this ID is accepted for this FabHotels booking..."
+                    className="w-full bg-background/80 border border-border rounded-md px-2.5 py-1.5 text-xs"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="destructive"
+                    disabled={save.isPending || overrideReason.trim().length < 5}
+                    onClick={() => save.mutate({ overrideWithReason: overrideReason.trim() })}
+                  >
+                    {save.isPending && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}
+                    Override &amp; Upload
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
 
           <div>
             <Label className="text-xs">Notes</Label>
@@ -234,7 +308,7 @@ export function GuestDocumentsDialog({ bookingId, customerId, portalToken, open,
               placeholder="Optional — anything to record about the ID" />
           </div>
 
-          <Button type="button" onClick={() => save.mutate()} disabled={!canUpload || save.isPending} className="w-full">
+          <Button type="button" onClick={() => save.mutate(undefined)} disabled={!canUpload || save.isPending} className="w-full">
             {save.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
             Upload Document
           </Button>
