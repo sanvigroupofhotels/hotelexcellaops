@@ -1827,6 +1827,37 @@ function HouseView() {
                   )}
                 </div>
               </div>
+
+              <div className="space-y-1.5 pt-2 border-t border-border/50">
+                <div className="flex items-center justify-between text-xs font-medium">
+                  <span>Check-Ins Today ({modalInsights.pendingDues.checkInsDueToday.count})</span>
+                  <span className="text-amber-400 tabular-nums">
+                    ₹{modalInsights.pendingDues.checkInsDueToday.totalAmount.toLocaleString("en-IN")}
+                  </span>
+                </div>
+                {modalInsights.pendingDues.checkInsDueToday.items.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground italic">None due today.</p>
+                ) : (
+                  <div className="space-y-1 max-h-36 overflow-y-auto">
+                    {modalInsights.pendingDues.checkInsDueToday.items.map((d) => (
+                      <button
+                        key={d.bookingId}
+                        type="button"
+                        onClick={() => { setStatsOpen(false); navigate({ to: "/bookings/$id", params: { id: d.bookingId } }); }}
+                        className="w-full text-left rounded border border-border/60 bg-background/60 px-2.5 py-1.5 text-xs hover:border-gold/50 transition flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="font-medium text-foreground">{d.guestName}</span>
+                          <span className="text-muted-foreground"> · {d.roomNumbers.join(", ")} · {d.bookingReference} · Out {d.checkOut}</span>
+                        </div>
+                        <span className="shrink-0 font-semibold text-amber-400 tabular-nums">
+                          ₹{Math.round(d.balanceDue).toLocaleString("en-IN")}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
