@@ -167,11 +167,16 @@ const { permState, roleState } = vi.hoisted(() => ({
   roleState: { isKitchen: true, isHousekeeping: false, canManage: true },
 }));
 
-vi.mock("@tanstack/react-router", () => ({
-  createFileRoute: () => (opts: any) => ({ ...opts, useSearch: () => ({}) }),
-  Link: ({ children }: any) => createElement("a", null, children),
-  useSearch: () => ({}),
-}));
+vi.mock("@tanstack/react-router", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tanstack/react-router")>();
+  return {
+    ...actual,
+    createFileRoute: () => (opts: any) => ({ ...opts, useSearch: () => ({}) }),
+    lazyRouteComponent: (loader: any) => loader,
+    Link: ({ children }: any) => createElement("a", null, children),
+    useSearch: () => ({}),
+  };
+});
 
 vi.mock("@tanstack/react-start", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tanstack/react-start")>();
