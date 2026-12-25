@@ -22,6 +22,7 @@ import {
 } from "@/lib/ota-import-rules";
 import { authenticateCronRequest } from "@/integrations/supabase/cron-auth";
 import { createClient } from "@supabase/supabase-js";
+import { assertSafeSupabaseProjectConfig, isDevModeEnforced } from "@/lib/supabase-project-guard";
 
 import {
   PARSERS,
@@ -1088,6 +1089,13 @@ export async function handleOtaEmailSyncRequest(request: Request): Promise<Respo
           const publicKey = process.env.SUPABASE_PUBLISHABLE_KEY;
           const dbUrl = process.env.SUPABASE_URL;
           if (!token || !publicKey || !dbUrl) return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+          assertSafeSupabaseProjectConfig({
+            url: dbUrl,
+            projectId: process.env.SUPABASE_PROJECT_ID,
+            expectedProjectRef: process.env.EXPECTED_SUPABASE_PROJECT_REF || process.env.VITE_EXPECTED_SUPABASE_PROJECT_REF,
+            enforceDevMode: isDevModeEnforced(process.env),
+            context: "OTA Sync Auth Caller",
+          });
           const caller = createClient(dbUrl, publicKey, { global: { headers: { Authorization: `Bearer ${token}` } }, auth: { persistSession: false } });
           const { data: claims, error: claimsError } = await caller.auth.getClaims(token);
           if (claimsError || !claims?.claims?.sub) return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });

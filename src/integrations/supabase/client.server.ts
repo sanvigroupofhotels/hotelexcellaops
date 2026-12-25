@@ -4,6 +4,7 @@
 // For user-authenticated queries (with RLS), use the auth middleware instead.
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
+import { assertSafeSupabaseProjectConfig, isDevModeEnforced } from '@/lib/supabase-project-guard';
 
 function createSupabaseAdminClient() {
   const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -18,6 +19,14 @@ function createSupabaseAdminClient() {
     console.error(`[Supabase] ${message}`);
     throw new Error(message);
   }
+
+  assertSafeSupabaseProjectConfig({
+    url: SUPABASE_URL,
+    projectId: process.env.SUPABASE_PROJECT_ID,
+    expectedProjectRef: process.env.EXPECTED_SUPABASE_PROJECT_REF || process.env.VITE_EXPECTED_SUPABASE_PROJECT_REF,
+    enforceDevMode: isDevModeEnforced(process.env),
+    context: 'Supabase Admin',
+  });
 
   return createClient<Database>(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
     auth: {
