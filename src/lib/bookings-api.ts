@@ -246,7 +246,7 @@ export async function createBooking(input: BookingInput, opts: { skipCreatedActi
     status: input.status ?? "Pending",
     payment_status: input.payment_status ?? "None",
     source_channel: input.source_channel ?? "PMS",
-    advance_paid: input.advance_paid ?? 0,
+    advance_paid: 0,
     security_deposit_amount: depositAmount,
     security_deposit_status: depositStatus,
     security_deposit_notes: input.security_deposit_notes ?? null,
@@ -415,9 +415,10 @@ export async function setBookingStatus(
   }
 }
 
-export async function setAdvancePaid(id: string, advance_paid: number) {
-  const { error } = await supabase.from("bookings" as any).update({ advance_paid }).eq("id", id);
-  if (error) throw error;
+export async function setAdvancePaid(_id: string, _advance_paid: number): Promise<never> {
+  throw new Error(
+    "Direct updates to bookings.advance_paid are disabled. Record a payment or refund via createBookingPayment instead.",
+  );
 }
 
 export async function softDeleteBooking(params: {

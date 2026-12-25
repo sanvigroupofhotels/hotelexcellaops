@@ -148,9 +148,10 @@ export type HouseViewSourceBadge = {
 
 /**
  * Resolve at most ONE source/owner badge for a House View chip.
- * `lead_source` is authoritative when explicitly set (non-empty, non-"Direct"),
- * so editing lead_source (e.g. Shobhan -> FabHotels) immediately updates the badge
- * and OTA bookings never show a duplicate creator badge.
+ * `lead_source` is always #1 priority when present (including `"Direct"` or
+ * other explicit channels like Booking Engine / WhatsApp / MakeMyTrip, which
+ * return `null` rather than falling back to creator `S`/`D`/`W`), so editing
+ * `lead_source` immediately updates the badge.
  */
 export function resolveHouseViewBadge(
   b: any,
@@ -163,11 +164,11 @@ export function resolveHouseViewBadge(
   const lead = String(b?.lead_source ?? "").trim();
   const leadLc = lead.toLowerCase();
 
-  if (lead && leadLc !== "direct") {
+  if (lead) {
     if (leadLc.includes("fabhotel") || leadLc.includes("fab hotel") || leadLc.includes("ota:fab") || /\bfab\b/.test(leadLc)) {
       return { code: "FH", label: "FabHotels", title: "FabHotels OTA Booking" };
     }
-    if (leadLc.includes("hotelzify")) {
+    if (leadLc.includes("hotelzify") || leadLc.includes("hotelsify")) {
       return { code: "H", label: "Hotelzify", title: "Hotelzify OTA Booking" };
     }
     if (/\b(dileep|dilip)\b/.test(leadLc)) {
