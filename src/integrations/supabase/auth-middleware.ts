@@ -3,6 +3,7 @@ import { createMiddleware } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { createClient } from '@supabase/supabase-js'
 import type { Database } from './types'
+import { assertSafeSupabaseProjectConfig, isDevModeEnforced } from '@/lib/supabase-project-guard'
 
 
 
@@ -42,6 +43,14 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
     if (!token) {
       throw new Error('Unauthorized: No token provided');
     }
+
+    assertSafeSupabaseProjectConfig({
+      url: SUPABASE_URL,
+      projectId: process.env.SUPABASE_PROJECT_ID,
+      expectedProjectRef: process.env.EXPECTED_SUPABASE_PROJECT_REF || process.env.VITE_EXPECTED_SUPABASE_PROJECT_REF,
+      enforceDevMode: isDevModeEnforced(process.env),
+      context: 'Supabase Auth Middleware',
+    });
 
     const supabase = createClient<Database>(
       SUPABASE_URL!,

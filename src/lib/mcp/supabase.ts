@@ -8,6 +8,7 @@
 import { createClient } from "@supabase/supabase-js";
 import type { ToolContext } from "@lovable.dev/mcp-js";
 import type { Database } from "@/integrations/supabase/types";
+import { assertSafeSupabaseProjectConfig, isDevModeEnforced } from "@/lib/supabase-project-guard";
 
 type RuntimeGlobals = typeof globalThis & {
   Deno?: { env?: { get?: (name: string) => string | undefined } };
@@ -30,6 +31,13 @@ function configuredEnv(names: readonly string[]): string | undefined {
 function supabaseProjectUrl(): string {
   const url = configuredEnv(["SUPABASE_URL", "VITE_SUPABASE_URL"]);
   if (!url) throw new Error("SUPABASE_URL (or VITE_SUPABASE_URL) is required");
+  assertSafeSupabaseProjectConfig({
+    url,
+    projectId: configuredEnv(["SUPABASE_PROJECT_ID", "VITE_SUPABASE_PROJECT_ID"]),
+    expectedProjectRef: configuredEnv(["EXPECTED_SUPABASE_PROJECT_REF", "VITE_EXPECTED_SUPABASE_PROJECT_REF"]),
+    enforceDevMode: isDevModeEnforced(),
+    context: "MCP Supabase",
+  });
   return url;
 }
 

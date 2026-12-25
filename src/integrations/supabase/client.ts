@@ -2,6 +2,7 @@
 import { createClient } from '@supabase/supabase-js';
 import type { Database } from './types';
 import { brokeredPreviewStorage } from './previewAuthStorage';
+import { assertSafeSupabaseProjectConfig, isDevModeEnforced } from '@/lib/supabase-project-guard';
 
 function createSupabaseClient() {
   // Use import.meta.env for client-side (Vite build-time replacement)
@@ -18,6 +19,18 @@ function createSupabaseClient() {
     console.error(`[Supabase] ${message}`);
     throw new Error(message);
   }
+
+  const procEnv = typeof process !== 'undefined' ? process.env : undefined;
+  assertSafeSupabaseProjectConfig({
+    url: SUPABASE_URL,
+    projectId: import.meta.env.VITE_SUPABASE_PROJECT_ID || procEnv?.SUPABASE_PROJECT_ID,
+    expectedProjectRef:
+      import.meta.env.VITE_EXPECTED_SUPABASE_PROJECT_REF ||
+      procEnv?.VITE_EXPECTED_SUPABASE_PROJECT_REF ||
+      procEnv?.EXPECTED_SUPABASE_PROJECT_REF,
+    enforceDevMode: isDevModeEnforced(procEnv),
+    context: 'Supabase Browser/SSR',
+  });
 
   return createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     auth: {
