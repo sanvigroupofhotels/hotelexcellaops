@@ -13,6 +13,12 @@ export const PROD_REF = "zkvstlhjrzvdsllasvsx";
 export const EXPECTED_DEV_HOST = `${DEV_REF}.supabase.co`;
 export const POST_LOGIN_READY_SELECTOR = "main";
 
+export function buildLoginUrl(baseUrl, nextRoute) {
+  const cleanBase = String(baseUrl || "").replace(/\/+$/, "");
+  if (!nextRoute) return `${cleanBase}/login`;
+  return `${cleanBase}/login?next=${encodeURIComponent(nextRoute)}`;
+}
+
 const HYDRATION_QUERY_PREFIXES = [
   "/rest/v1/user_roles",
   "/rest/v1/rpc/my_permissions",
@@ -558,17 +564,20 @@ export async function main() {
           });
 
           try {
-            const loginNav = await page.goto(`${BASE_URL}/login`, { waitUntil: "networkidle" });
+            const firstRoute = group.routes[0]?.route;
+            const loginUrl = buildLoginUrl(BASE_URL, firstRoute);
+            const loginNav = await page.goto(loginUrl, { waitUntil: "networkidle" });
             if (!loginNav || !loginNav.ok()) {
               throw new Error(`Failed to load /login (${vp.name}): status=${loginNav?.status()}`);
             }
+            const logActivitySettled = page
+              .waitForResponse((res) => res.url().includes("/rest/v1/rpc/log_activity"), { timeout: 10000 })
+              .catch(() => null);
             await page.fill('input[autocomplete="username"], input[type="email"], input[name="email"]', spec.qaEmail);
             await page.fill('input[type="password"]', qaPassword);
             await page.click('button[type="submit"]');
             await page.waitForURL((url) => !url.pathname.includes("/login"), { timeout: 15000 });
-            await page.waitForLoadState("networkidle");
-            // Let post-login auth/user and log_activity RPCs settle before navigating away.
-            await page.waitForTimeout(500);
+            await logActivitySettled;
             await page.waitForLoadState("networkidle");
             await page.locator(POST_LOGIN_READY_SELECTOR).first().waitFor({ timeout: 10000 });
 
@@ -585,9 +594,14 @@ export async function main() {
               const slug = rc.route.replaceAll("/", "_").replace(/^_/, "");
               const shot = path.join(ARTIFACT_DIR, `${vp.name}_${slug}.png`);
               try {
-                const navRes = await page.goto(`${BASE_URL}${rc.route}`, { waitUntil: "networkidle" });
-                if (!navRes || !navRes.ok()) {
-                  throw new Error(`Navigation failed for ${rc.route} (${vp.name}): status=${navRes?.status()}`);
+                const currentPath = new URL(page.url()).pathname;
+                if (currentPath !== rc.route) {
+                  const navRes = await page.goto(`${BASE_URL}${rc.route}`, { waitUntil: "networkidle" });
+                  if (!navRes || !navRes.ok()) {
+                    throw new Error(`Navigation failed for ${rc.route} (${vp.name}): status=${navRes?.status()}`);
+                  }
+                } else {
+                  await page.waitForLoadState("networkidle");
                 }
                 const actualPath = new URL(page.url()).pathname;
                 if (actualPath !== rc.route) {
