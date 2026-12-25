@@ -377,6 +377,14 @@ export function planExpectedTimeSync(input: ExpectedTimeSyncInput): ExpectedTime
         continue;
       }
       const standard = windowFee(win, it.rate);
+      // pricing.ts derives un-overridden item extras from EARLY_CHECK_IN_SLOTS /
+      // LATE_CHECK_OUT_SLOTS (not property ops rates). Compare against that base
+      // so promoting a property-configured charge (e.g. ₹900 vs ₹750) preserves
+      // its exact amount instead of silently falling back to the hardcoded slot fee.
+      const pricingBase =
+        flagKey === "early_check_in"
+          ? (EARLY_CHECK_IN_SLOTS.find((s) => s.value === win.slot)?.fee ?? Number(it.rate ?? 0))
+          : (LATE_CHECK_OUT_SLOTS.find((s) => s.value === win.slot)?.fee ?? Number(it.rate ?? 0));
       const itemPatch: Record<string, unknown> = {};
       if (!carriesExtra || it[slotKey] !== win.slot) {
         itemPatch[flagKey] = true;
@@ -393,7 +401,7 @@ export function planExpectedTimeSync(input: ExpectedTimeSyncInput): ExpectedTime
         !carriesExtra &&
         existing &&
         existing.unit_price != null &&
-        (existing.price_overridden || Number(existing.unit_price) !== standard)
+        (existing.price_overridden || Number(existing.unit_price) !== pricingBase)
       ) {
         // Preserve both manual overrides and property-configured charge rates when
         // promoting an existing charge onto the room item without a supplied rate.
