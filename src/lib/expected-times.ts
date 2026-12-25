@@ -389,7 +389,14 @@ export function planExpectedTimeSync(input: ExpectedTimeSyncInput): ExpectedTime
           supplied.unitPrice == null
             ? null
             : Math.max(0, Number(supplied.unitPrice) || 0);
-      } else if (!carriesExtra && existing?.price_overridden) {
+      } else if (
+        !carriesExtra &&
+        existing &&
+        existing.unit_price != null &&
+        (existing.price_overridden || Number(existing.unit_price) !== standard)
+      ) {
+        // Preserve both manual overrides and property-configured charge rates when
+        // promoting an existing charge onto the room item without a supplied rate.
         nextOverride = Math.max(0, Number(existing.unit_price) || 0);
       }
 
