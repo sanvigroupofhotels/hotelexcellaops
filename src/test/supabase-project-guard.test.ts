@@ -18,14 +18,33 @@ describe("supabase-project-guard", () => {
     expect(extractSupabaseProjectRef("not-a-url")).toBeNull();
   });
 
-  it("rejects missing expectedProjectRef in DEV mode", () => {
-    expect(() =>
+  it("defaults to DEV_SUPABASE_PROJECT_REF in DEV mode when expectedProjectRef is omitted", () => {
+    expect(
       assertSafeSupabaseProjectConfig({
-        url: "https://ggfkhtmwiozknbfugdtj.supabase.co",
+        url: `https://${DEV_SUPABASE_PROJECT_REF}.supabase.co`,
         enforceDevMode: true,
         context: "Test",
       }),
-    ).toThrow(/EXPECTED_SUPABASE_PROJECT_REF/);
+    ).toEqual({
+      url: `https://${DEV_SUPABASE_PROJECT_REF}.supabase.co`,
+      projectRef: DEV_SUPABASE_PROJECT_REF,
+    });
+
+    expect(() =>
+      assertSafeSupabaseProjectConfig({
+        url: `https://${PRODUCTION_SUPABASE_PROJECT_REF}.supabase.co`,
+        enforceDevMode: true,
+        context: "Test",
+      }),
+    ).toThrow(/zkvstlhjrzvdsllasvsx.*forbidden/i);
+
+    expect(() =>
+      assertSafeSupabaseProjectConfig({
+        url: "https://someotherproj.supabase.co",
+        enforceDevMode: true,
+        context: "Test",
+      }),
+    ).toThrow(/does not match expected project \(ggfkhtmwiozknbfugdtj\)/);
   });
 
   it("rejects Production project ref in DEV mode even if expectedProjectRef is set to Production", () => {
@@ -115,6 +134,44 @@ describe("supabase-project-guard", () => {
       const clientIdx = src.lastIndexOf("createClient");
       expect(guardIdx, `${rel} must call assertSafeSupabaseProjectConfig`).toBeGreaterThan(-1);
       expect(guardIdx, `${rel} must guard before createClient`).toBeLessThan(clientIdx);
+    }
+  });
+
+  it("runtime: supabaseAdmin and supabaseForUser reject Production when HEOS_DEV_ONLY=true", async () => {
+    const prevUrl = process.env.SUPABASE_URL;
+    const prevKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    const prevPub = process.env.SUPABASE_PUBLISHABLE_KEY;
+    const prevDev = process.env.HEOS_DEV_ONLY;
+    const prevExp = process.env.EXPECTED_SUPABASE_PROJECT_REF;
+    const prevProj = process.env.SUPABASE_PROJECT_ID;
+    try {
+      process.env.SUPABASE_URL = `https://${PRODUCTION_SUPABASE_PROJECT_REF}.supabase.co`;
+      process.env.SUPABASE_SERVICE_ROLE_KEY = "dummy-service-key";
+      process.env.SUPABASE_PUBLISHABLE_KEY = "sb_publishable_dummy";
+      process.env.SUPABASE_PROJECT_ID = PRODUCTION_SUPABASE_PROJECT_REF;
+      process.env.HEOS_DEV_ONLY = "true";
+      delete process.env.EXPECTED_SUPABASE_PROJECT_REF;
+
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      expect(() => (supabaseAdmin as any).from("bookings")).toThrow(/zkvstlhjrzvdsllasvsx.*forbidden/i);
+
+      const { supabaseForUser } = await import("@/lib/mcp/supabase");
+      expect(() =>
+        supabaseForUser({ getToken: () => "tok" } as any),
+      ).toThrow(/zkvstlhjrzvdsllasvsx.*forbidden/i);
+    } finally {
+      if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+      else process.env.SUPABASE_URL = prevUrl;
+      if (prevKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      else process.env.SUPABASE_SERVICE_ROLE_KEY = prevKey;
+      if (prevPub === undefined) delete process.env.SUPABASE_PUBLISHABLE_KEY;
+      else process.env.SUPABASE_PUBLISHABLE_KEY = prevPub;
+      if (prevDev === undefined) delete process.env.HEOS_DEV_ONLY;
+      else process.env.HEOS_DEV_ONLY = prevDev;
+      if (prevExp === undefined) delete process.env.EXPECTED_SUPABASE_PROJECT_REF;
+      else process.env.EXPECTED_SUPABASE_PROJECT_REF = prevExp;
+      if (prevProj === undefined) delete process.env.SUPABASE_PROJECT_ID;
+      else process.env.SUPABASE_PROJECT_ID = prevProj;
     }
   });
 });

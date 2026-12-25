@@ -46,17 +46,13 @@ export function assertSafeSupabaseProjectConfig(opts: SafeSupabaseProjectOptions
     );
   }
 
-  const expected = opts.expectedProjectRef?.trim() || "";
+  const explicitExpected = opts.expectedProjectRef?.trim() || "";
   const devEnforced = Boolean(opts.enforceDevMode);
+  const effectiveExpected = explicitExpected || (devEnforced ? DEV_SUPABASE_PROJECT_REF : "");
 
   if (devEnforced) {
-    if (!expected) {
-      throw new Error(
-        `[${ctx}] Refusing to initialize Supabase client in DEV mode: EXPECTED_SUPABASE_PROJECT_REF / VITE_EXPECTED_SUPABASE_PROJECT_REF is required.`,
-      );
-    }
     if (
-      expected === PRODUCTION_SUPABASE_PROJECT_REF ||
+      effectiveExpected === PRODUCTION_SUPABASE_PROJECT_REF ||
       actualRef === PRODUCTION_SUPABASE_PROJECT_REF ||
       explicitProjectId === PRODUCTION_SUPABASE_PROJECT_REF ||
       parsed.hostname.toLowerCase().includes(PRODUCTION_SUPABASE_PROJECT_REF)
@@ -67,20 +63,20 @@ export function assertSafeSupabaseProjectConfig(opts: SafeSupabaseProjectOptions
     }
   }
 
-  if (expected) {
+  if (effectiveExpected) {
     if (
-      expected !== PRODUCTION_SUPABASE_PROJECT_REF &&
+      effectiveExpected !== PRODUCTION_SUPABASE_PROJECT_REF &&
       (actualRef === PRODUCTION_SUPABASE_PROJECT_REF ||
         explicitProjectId === PRODUCTION_SUPABASE_PROJECT_REF ||
         parsed.hostname.toLowerCase().includes(PRODUCTION_SUPABASE_PROJECT_REF))
     ) {
       throw new Error(
-        `[${ctx}] Refusing to initialize Supabase client: Production project (${PRODUCTION_SUPABASE_PROJECT_REF}) does not match expected project (${expected}).`,
+        `[${ctx}] Refusing to initialize Supabase client: Production project (${PRODUCTION_SUPABASE_PROJECT_REF}) does not match expected project (${effectiveExpected}).`,
       );
     }
-    if (actualRef !== expected) {
+    if (actualRef !== effectiveExpected) {
       throw new Error(
-        `[${ctx}] Refusing to initialize Supabase client: actual project (${actualRef ?? parsed.hostname}) does not match expected project (${expected}).`,
+        `[${ctx}] Refusing to initialize Supabase client: actual project (${actualRef ?? parsed.hostname}) does not match expected project (${effectiveExpected}).`,
       );
     }
   }
