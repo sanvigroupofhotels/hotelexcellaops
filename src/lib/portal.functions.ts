@@ -628,7 +628,7 @@ export const updateGuestPortalDetails = createServerFn({ method: "POST" })
             .from("booking_room_assignments" as any)
             .select("rooms(room_number)")
             .eq("booking_id", bookingId)
-            .is("released_at", null)
+            .is("ended_reason", null)
             .limit(1)
             .maybeSingle(),
           (bookingMeta as any).room_id
@@ -1598,15 +1598,16 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
     const propertyId = String((roomRow as any).property_id);
     const roomNo = String((roomRow as any).room_number);
 
-    // Resolve active Checked-In stay strictly server-side (never accept bookingId from browser).
+    // Resolve active Checked-In stay covering the property's business date strictly server-side (never accept bookingId from browser).
     let booking: any = null;
-    const { data: assignments } = await supabaseAdmin
-      .from("booking_room_assignments" as any)
-      .select("booking_id, bookings!inner(id, user_id, customer_id, status)")
-      .eq("room_id", (roomRow as any).id)
-      .is("released_at", null)
-      .limit(10);
-    for (const a of (assignments ?? []) as any[]) {
+    const { listActiveRoomAssignmentsForBusinessDate } = await import("@/lib/guest-service-desk-server");
+    const { assignments } = await listActiveRoomAssignmentsForBusinessDate(supabaseAdmin, {
+      roomId: (roomRow as any).id,
+      propertyId,
+      select: "booking_id, start_date, end_date, ended_reason, bookings!inner(id, user_id, customer_id, status)",
+      limit: 10,
+    });
+    for (const a of assignments) {
       if (a.bookings?.status === "Checked-In") {
         booking = a.bookings;
         break;

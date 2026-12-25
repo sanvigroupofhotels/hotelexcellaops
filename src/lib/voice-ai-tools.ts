@@ -594,16 +594,17 @@ export async function voiceToolCreateGuestServiceRequest(
   } | null = null;
 
   if (roomRow) {
-    const { data: assignments, error: assignErr } = await client
-      .from("booking_room_assignments")
-      .select("booking_id, bookings!inner(id, user_id, customer_id, booking_reference, phone, status, property_id)")
-      .eq("room_id", roomRow.id)
-      .is("released_at", null)
-      .limit(10);
-    if (assignErr) throw assignErr;
+    const { listActiveRoomAssignmentsForBusinessDate } = await import("@/lib/guest-service-desk-server");
+    const { assignments } = await listActiveRoomAssignmentsForBusinessDate(client, {
+      roomId: roomRow.id,
+      propertyId: session.property_id,
+      select:
+        "booking_id, start_date, end_date, ended_reason, bookings!inner(id, user_id, customer_id, booking_reference, phone, status, property_id)",
+      limit: 10,
+    });
 
     const targetLast10 = phoneDigits.slice(-10);
-    for (const a of (assignments ?? []) as any[]) {
+    for (const a of assignments) {
       const b = a.bookings;
       if (!b || b.status !== "Checked-In" || b.property_id !== session.property_id) continue;
       const rowDigits = normalizeDigits(b.phone);

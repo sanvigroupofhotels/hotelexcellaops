@@ -1,4 +1,46 @@
 import { computeSlaDueAt, getGuestServiceItem } from "@/lib/guest-service-desk";
+import { getBusinessDate } from "@/lib/night-audit-api";
+
+export function isAssignmentActiveOnBusinessDate(
+  assignment:
+    | {
+        ended_reason?: string | null;
+        start_date?: string | null;
+        end_date?: string | null;
+      }
+    | null
+    | undefined,
+  businessDate: string,
+): boolean {
+  if (!assignment || assignment.ended_reason != null) return false;
+  if (!assignment.start_date || !assignment.end_date) return false;
+  return assignment.start_date <= businessDate && businessDate < assignment.end_date;
+}
+
+export async function listActiveRoomAssignmentsForBusinessDate(
+  client: any,
+  opts: {
+    roomId: string;
+    propertyId: string;
+    select: string;
+    limit?: number;
+  },
+): Promise<{ businessDate: string; assignments: any[] }> {
+  const businessDate = await getBusinessDate(client, opts.propertyId);
+  const { data, error } = await client
+    .from("booking_room_assignments")
+    .select(opts.select)
+    .eq("room_id", opts.roomId)
+    .is("ended_reason", null)
+    .lte("start_date", businessDate)
+    .gt("end_date", businessDate)
+    .limit(opts.limit ?? 10);
+  if (error) throw error;
+  const assignments = ((data ?? []) as any[]).filter((a) =>
+    isAssignmentActiveOnBusinessDate(a, businessDate),
+  );
+  return { businessDate, assignments };
+}
 
 export interface CreatePropertyScopedServiceTicketInput {
   propertyId: string;
