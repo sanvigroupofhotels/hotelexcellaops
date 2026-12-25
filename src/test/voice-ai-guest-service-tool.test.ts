@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { createPropertyScopedServiceTicket } from "@/lib/guest-service-desk-server";
+import {
+  createPropertyScopedServiceTicket,
+  isAssignmentActiveOnBusinessDate,
+  listActiveRoomAssignmentsForBusinessDate,
+} from "@/lib/guest-service-desk-server";
+import { toLocalYMD } from "@/lib/utils";
 import { voiceToolCreateGuestServiceRequest } from "@/lib/voice-ai-tools";
+
+function addDaysYmd(ymd: string, days: number): string {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
 
 function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: {
   failAuditUpdate?: boolean;
@@ -103,9 +114,30 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
       },
     ],
     booking_room_assignments: [
-      { id: "bra-1", room_id: "rm-hex-201", booking_id: "bk-hex-201", ended_reason: null },
-      { id: "bra-2", room_id: "rm-hex-202", booking_id: "bk-hex-202", ended_reason: null },
-      { id: "bra-3", room_id: "rm-tsi-101", booking_id: "bk-tsi-101", ended_reason: null },
+      {
+        id: "bra-1",
+        room_id: "rm-hex-201",
+        booking_id: "bk-hex-201",
+        start_date: toLocalYMD(),
+        end_date: addDaysYmd(toLocalYMD(), 2),
+        ended_reason: null,
+      },
+      {
+        id: "bra-2",
+        room_id: "rm-hex-202",
+        booking_id: "bk-hex-202",
+        start_date: toLocalYMD(),
+        end_date: addDaysYmd(toLocalYMD(), 2),
+        ended_reason: null,
+      },
+      {
+        id: "bra-3",
+        room_id: "rm-tsi-101",
+        booking_id: "bk-tsi-101",
+        start_date: toLocalYMD(),
+        end_date: addDaysYmd(toLocalYMD(), 2),
+        ended_reason: null,
+      },
     ],
     user_roles: [{ user_id: "staff-1", role: "admin" }],
     hk_restock_requests: [],
@@ -226,6 +258,10 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
       },
       lte: (col: string, val: any) => {
         filters.push((r) => String(r?.[col] ?? "") <= String(val));
+        return api;
+      },
+      gt: (col: string, val: any) => {
+        filters.push((r) => String(r?.[col] ?? "") > String(val));
         return api;
       },
       ilike: (col: string, pattern: string) => {
@@ -898,9 +934,15 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
     });
   });
 
-  it("14. uses ended_reason IS NULL (never non-existent released_at) across voice-ai-tools, guest-concierge, and portal (DEF-MOD09-001)", async () => {
+  it("14. uses ended_reason IS NULL and business-date bounds (never released_at) across voice-ai-tools, guest-concierge, portal, and guest-service-desk-server (DEF-MOD09-001)", async () => {
     const { readFileSync } = await import("node:fs");
     const { resolve } = await import("node:path");
+    const serverSrc = readFileSync(resolve(process.cwd(), "src/lib/guest-service-desk-server.ts"), "utf8");
+    expect(serverSrc).not.toContain("released_at");
+    expect(serverSrc).toContain('.is("ended_reason", null)');
+    expect(serverSrc).toContain('.lte("start_date", businessDate)');
+    expect(serverSrc).toContain('.gt("end_date", businessDate)');
+
     for (const rel of [
       "src/lib/voice-ai-tools.ts",
       "src/lib/guest-concierge.functions.ts",
@@ -908,7 +950,221 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
     ]) {
       const src = readFileSync(resolve(process.cwd(), rel), "utf8");
       expect(src).not.toContain("released_at");
-      expect(src).toContain('.is("ended_reason", null)');
+      expect(src).toContain("listActiveRoomAssignmentsForBusinessDate");
     }
+  });
+
+  it("15. accepts a current room assignment covering the property business date (start_date <= business_date < end_date)", async () => {
+    const db = createGuestServiceMockDb({
+      app_settings: [{ key: "business_date", value: { date: "2026-06-10" } }],
+      booking_room_assignments: [
+        {
+          id: "bra-current",
+          room_id: "rm-hex-201",
+          booking_id: "bk-hex-201",
+          start_date: "2026-06-10",
+          end_date: "2026-06-11",
+          ended_reason: null,
+        },
+      ],
+    });
+
+    const res = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      {
+        roomNumber: "201",
+        guestPhone: "9833311075",
+        itemKey: "water_bottles",
+        quantity: 1,
+        idempotencyKey: "date-current-1",
+      },
+      db as any,
+    );
+
+    expect(res.created).toBe(true);
+
+    const shared = await listActiveRoomAssignmentsForBusinessDate(db as any, {
+      roomId: "rm-hex-201",
+      propertyId: "hotel-excella",
+      select: "booking_id, start_date, end_date, ended_reason",
+    });
+    expect(shared.businessDate).toBe("2026-06-10");
+    expect(shared.assignments).toHaveLength(1);
+  });
+
+  it("16. rejects a future-dated room assignment (start_date > business_date)", async () => {
+    const db = createGuestServiceMockDb({
+      app_settings: [{ key: "business_date", value: { date: "2026-06-10" } }],
+      booking_room_assignments: [
+        {
+          id: "bra-future",
+          room_id: "rm-hex-201",
+          booking_id: "bk-hex-201",
+          start_date: "2026-06-11",
+          end_date: "2026-06-13",
+          ended_reason: null,
+        },
+      ],
+    });
+
+    const res = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      {
+        roomNumber: "201",
+        guestPhone: "9833311075",
+        itemKey: "water_bottles",
+        quantity: 1,
+        idempotencyKey: "date-future-1",
+      },
+      db as any,
+    );
+
+    expect(res.created).toBe(false);
+    expect(res.verified).toBe(false);
+    expect(res.escalateToReception).toBe(true);
+    expect(db.tables.hk_restock_requests).toHaveLength(0);
+
+    const shared = await listActiveRoomAssignmentsForBusinessDate(db as any, {
+      roomId: "rm-hex-201",
+      propertyId: "hotel-excella",
+      select: "booking_id, start_date, end_date, ended_reason",
+    });
+    expect(shared.assignments).toHaveLength(0);
+  });
+
+  it("17. rejects ended (ended_reason != null) or expired (end_date <= business_date) room assignments", async () => {
+    expect(
+      isAssignmentActiveOnBusinessDate(
+        { start_date: "2026-06-08", end_date: "2026-06-10", ended_reason: null },
+        "2026-06-10",
+      ),
+    ).toBe(false);
+    expect(
+      isAssignmentActiveOnBusinessDate(
+        { start_date: "2026-06-08", end_date: "2026-06-12", ended_reason: "room_move" },
+        "2026-06-10",
+      ),
+    ).toBe(false);
+
+    const db = createGuestServiceMockDb({
+      app_settings: [{ key: "business_date", value: { date: "2026-06-10" } }],
+      booking_room_assignments: [
+        {
+          id: "bra-expired",
+          room_id: "rm-hex-201",
+          booking_id: "bk-hex-201",
+          start_date: "2026-06-08",
+          end_date: "2026-06-10",
+          ended_reason: null,
+        },
+        {
+          id: "bra-ended",
+          room_id: "rm-hex-201",
+          booking_id: "bk-hex-201",
+          start_date: "2026-06-09",
+          end_date: "2026-06-12",
+          ended_reason: "room_move",
+        },
+      ],
+    });
+
+    const res = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      {
+        roomNumber: "201",
+        guestPhone: "9833311075",
+        itemKey: "water_bottles",
+        quantity: 1,
+        idempotencyKey: "date-expired-1",
+      },
+      db as any,
+    );
+
+    expect(res.created).toBe(false);
+    expect(res.verified).toBe(false);
+    expect(db.tables.hk_restock_requests).toHaveLength(0);
+  });
+
+  it("18. accepts a valid room reassignment only on its applicable business date", async () => {
+    const rooms = [
+      { id: "rm-hex-201", property_id: "hotel-excella", room_number: "201", active: true },
+      { id: "rm-hex-203", property_id: "hotel-excella", room_number: "203", active: true },
+    ];
+    const assignments = [
+      {
+        id: "bra-seg-1",
+        room_id: "rm-hex-201",
+        booking_id: "bk-hex-201",
+        start_date: "2026-06-10",
+        end_date: "2026-06-11",
+        ended_reason: null,
+      },
+      {
+        id: "bra-seg-2",
+        room_id: "rm-hex-203",
+        booking_id: "bk-hex-201",
+        start_date: "2026-06-11",
+        end_date: "2026-06-13",
+        ended_reason: null,
+      },
+    ];
+
+    // On 2026-06-10: room 201 is active, room 203 (future reassignment) is rejected
+    const dbDay1 = createGuestServiceMockDb({
+      app_settings: [{ key: "business_date", value: { date: "2026-06-10" } }],
+      rooms,
+      booking_room_assignments: assignments,
+    });
+    const day1OldRoom = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      {
+        roomNumber: "201",
+        guestPhone: "9833311075",
+        itemKey: "water_bottles",
+        idempotencyKey: "reassign-d1-201",
+      },
+      dbDay1 as any,
+    );
+    const day1NewRoom = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      {
+        roomNumber: "203",
+        guestPhone: "9833311075",
+        itemKey: "water_bottles",
+        idempotencyKey: "reassign-d1-203",
+      },
+      dbDay1 as any,
+    );
+    expect(day1OldRoom.created).toBe(true);
+    expect(day1NewRoom.created).toBe(false);
+
+    // On 2026-06-11: room 201 has expired, room 203 is active
+    const dbDay2 = createGuestServiceMockDb({
+      app_settings: [{ key: "business_date", value: { date: "2026-06-11" } }],
+      rooms,
+      booking_room_assignments: assignments,
+    });
+    const day2OldRoom = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      {
+        roomNumber: "201",
+        guestPhone: "9833311075",
+        itemKey: "water_bottles",
+        idempotencyKey: "reassign-d2-201",
+      },
+      dbDay2 as any,
+    );
+    const day2NewRoom = await voiceToolCreateGuestServiceRequest(
+      "call-hex-1",
+      {
+        roomNumber: "203",
+        guestPhone: "9833311075",
+        itemKey: "water_bottles",
+        idempotencyKey: "reassign-d2-203",
+      },
+      dbDay2 as any,
+    );
+    expect(day2OldRoom.created).toBe(false);
+    expect(day2NewRoom.created).toBe(true);
   });
 });

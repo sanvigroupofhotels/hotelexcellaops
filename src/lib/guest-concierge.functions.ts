@@ -362,14 +362,15 @@ export const guestConciergeTurn = createServerFn({ method: "POST" })
     }
 
     if (parsed.intent === "status_query") {
-      // Strictly scope to current active Checked-In stay (never show previous stays)
-      const { data: assignments } = await supabaseAdmin
-        .from("booking_room_assignments" as any)
-        .select("booking_id, bookings!inner(id, status, check_in)")
-        .eq("room_id", roomId)
-        .is("ended_reason", null)
-        .limit(10);
-      const activeStay = ((assignments ?? []) as any[]).find((a) => a.bookings?.status === "Checked-In")?.bookings;
+      // Strictly scope to current active Checked-In stay covering the property's business date (never show previous/future stays)
+      const { listActiveRoomAssignmentsForBusinessDate } = await import("@/lib/guest-service-desk-server");
+      const { assignments } = await listActiveRoomAssignmentsForBusinessDate(supabaseAdmin, {
+        roomId,
+        propertyId,
+        select: "booking_id, start_date, end_date, ended_reason, bookings!inner(id, status, check_in)",
+        limit: 10,
+      });
+      const activeStay = assignments.find((a) => a.bookings?.status === "Checked-In")?.bookings;
 
       if (!activeStay) {
         return {
