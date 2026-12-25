@@ -360,122 +360,131 @@ export async function main() {
 
     const browser = await chromium.launch({ headless: true });
     try {
+      const propertyGroups = [
+        {
+          propertyId: spec.prop1Id,
+          propertyName: spec.prop1Name,
+          routes: [
+            {
+              route: "/house-view",
+              assertRendered: async (page) => {
+                await page.getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
+              },
+            },
+            {
+              route: `/bookings/${bk1.id}`,
+              assertRendered: async (page) => {
+                await page.getByText(spec.booking1Guest).first().waitFor({ timeout: 10000 });
+                await page.getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
+              },
+            },
+          ],
+        },
+        {
+          propertyId: spec.prop2Id,
+          propertyName: spec.prop2Name,
+          routes: [
+            {
+              route: "/dues",
+              assertRendered: async (page) => {
+                await page.getByText(spec.booking2Guest).first().waitFor({ timeout: 10000 });
+                const bodyText = await page.locator("body").innerText();
+                if (!/2,?000/.test(bodyText)) {
+                  throw new Error(`/dues missing expected outstanding balance ${spec.booking2DueFormatted}`);
+                }
+              },
+            },
+          ],
+        },
+      ];
+
       for (const vp of viewports) {
-        const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
-        await context.addInitScript((propId) => {
-          window.localStorage.setItem("heos_active_property_id", propId);
-        }, spec.prop1Id);
-        const page = await context.newPage();
-        const consoleErrors = [];
-        const httpFailures = [];
+        for (const group of propertyGroups) {
+          // Fresh browser context per property so PropertyProvider hydrates activePropertyId on mount.
+          const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height } });
+          await context.addInitScript((propId) => {
+            window.localStorage.setItem("heos_active_property_id", propId);
+          }, group.propertyId);
+          const page = await context.newPage();
+          const consoleErrors = [];
+          const httpFailures = [];
 
-        page.on("pageerror", (e) => consoleErrors.push(e.message));
-        page.on("console", (m) => {
-          if (m.type() === "error") consoleErrors.push(m.text());
-        });
-        page.on("requestfailed", (req) => {
-          httpFailures.push(`REQUEST_FAILED ${req.method()} ${req.url()}: ${req.failure()?.errorText || "unknown"}`);
-        });
-        page.on("response", (res) => {
-          if (res.status() >= 400 && !res.url().includes("favicon.ico")) {
-            httpFailures.push(`HTTP_${res.status()} ${res.url()}`);
-          }
-        });
+          page.on("pageerror", (e) => consoleErrors.push(e.message));
+          page.on("console", (m) => {
+            if (m.type() === "error") consoleErrors.push(m.text());
+          });
+          page.on("requestfailed", (req) => {
+            httpFailures.push(`REQUEST_FAILED ${req.method()} ${req.url()}: ${req.failure()?.errorText || "unknown"}`);
+          });
+          page.on("response", (res) => {
+            if (res.status() >= 400 && !res.url().includes("favicon.ico")) {
+              httpFailures.push(`HTTP_${res.status()} ${res.url()}`);
+            }
+          });
 
-        const loginNav = await page.goto(`${BASE_URL}/login`, { waitUntil: "networkidle" });
-        if (!loginNav || !loginNav.ok()) {
-          throw new Error(`Failed to load /login (${vp.name}): status=${loginNav?.status()}`);
-        }
-        await page.fill('input[type="email"], input[name="email"]', spec.qaEmail);
-        await page.fill('input[type="password"]', qaPassword);
-        await page.click('button[type="submit"]');
-        await page.waitForURL((url) => !url.pathname.includes("/login"), { timeout: 15000 });
-        await page.waitForLoadState("networkidle");
-        await page.locator("nav, aside, main").first().waitFor({ timeout: 10000 });
-
-        const selectedProp1 = await page.evaluate(() => window.localStorage.getItem("heos_active_property_id"));
-        if (selectedProp1 !== spec.prop1Id) {
-          throw new Error(`Expected active property ${spec.prop1Id}, got ${selectedProp1}`);
-        }
-
-        const routeChecks = [
-          {
-            route: "/house-view",
-            propertyId: spec.prop1Id,
-            assertRendered: async () => {
-              await page.getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
-            },
-          },
-          {
-            route: `/bookings/${bk1.id}`,
-            propertyId: spec.prop1Id,
-            assertRendered: async () => {
-              await page.getByText(spec.booking1Guest).first().waitFor({ timeout: 10000 });
-              await page.getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
-            },
-          },
-          {
-            route: "/dues",
-            propertyId: spec.prop2Id,
-            assertRendered: async () => {
-              await page.getByText(spec.booking2Guest).first().waitFor({ timeout: 10000 });
-              const bodyText = await page.locator("body").innerText();
-              if (!/2,?000/.test(bodyText)) {
-                throw new Error(`/dues missing expected outstanding balance ${spec.booking2DueFormatted} on ${vp.name}`);
-              }
-            },
-          },
-        ];
-
-        for (const rc of routeChecks) {
-          const slug = rc.route.replaceAll("/", "_").replace(/^_/, "");
-          const shot = path.join(ARTIFACT_DIR, `${vp.name}_${slug}.png`);
           try {
-            await page.evaluate((pid) => {
-              window.localStorage.setItem("heos_active_property_id", pid);
-            }, rc.propertyId);
+            const loginNav = await page.goto(`${BASE_URL}/login`, { waitUntil: "networkidle" });
+            if (!loginNav || !loginNav.ok()) {
+              throw new Error(`Failed to load /login (${vp.name}): status=${loginNav?.status()}`);
+            }
+            await page.fill('input[type="email"], input[name="email"]', spec.qaEmail);
+            await page.fill('input[type="password"]', qaPassword);
+            await page.click('button[type="submit"]');
+            await page.waitForURL((url) => !url.pathname.includes("/login"), { timeout: 15000 });
+            await page.waitForLoadState("networkidle");
+            await page.locator("nav, aside, main").first().waitFor({ timeout: 10000 });
+
             const activePid = await page.evaluate(() => window.localStorage.getItem("heos_active_property_id"));
-            if (activePid !== rc.propertyId) {
-              throw new Error(`Failed to select active property ${rc.propertyId} (got ${activePid})`);
+            if (activePid !== group.propertyId) {
+              throw new Error(`Expected active property ${group.propertyId}, got ${activePid}`);
             }
 
-            const navRes = await page.goto(`${BASE_URL}${rc.route}`, { waitUntil: "networkidle" });
-            if (!navRes || !navRes.ok()) {
-              throw new Error(`Navigation failed for ${rc.route} (${vp.name}): status=${navRes?.status()}`);
+            for (const rc of group.routes) {
+              const slug = rc.route.replaceAll("/", "_").replace(/^_/, "");
+              const shot = path.join(ARTIFACT_DIR, `${vp.name}_${slug}.png`);
+              try {
+                const navRes = await page.goto(`${BASE_URL}${rc.route}`, { waitUntil: "networkidle" });
+                if (!navRes || !navRes.ok()) {
+                  throw new Error(`Navigation failed for ${rc.route} (${vp.name}): status=${navRes?.status()}`);
+                }
+                const actualPath = new URL(page.url()).pathname;
+                if (actualPath !== rc.route) {
+                  throw new Error(`Unexpected redirect for ${rc.route} (${vp.name}): landed on ${actualPath}`);
+                }
+                await rc.assertRendered(page);
+                const overflow = await page.evaluate(
+                  () => document.documentElement.scrollWidth > window.innerWidth + 2
+                );
+                await page.screenshot({ path: shot, fullPage: true });
+                results.push({
+                  viewport: vp.name,
+                  propertyId: group.propertyId,
+                  route: rc.route,
+                  status: overflow || consoleErrors.length > 0 || httpFailures.length > 0 ? "FAIL" : "PASS",
+                  overflow,
+                  consoleErrorCount: consoleErrors.length,
+                  httpFailureCount: httpFailures.length,
+                  screenshot: path.basename(shot),
+                });
+              } catch (routeErr) {
+                await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
+                results.push({
+                  viewport: vp.name,
+                  propertyId: group.propertyId,
+                  route: rc.route,
+                  status: "FAIL",
+                  error: routeErr?.message || String(routeErr),
+                  consoleErrorCount: consoleErrors.length,
+                  httpFailureCount: httpFailures.length,
+                  screenshot: path.basename(shot),
+                });
+                throw routeErr;
+              }
             }
-            const actualPath = new URL(page.url()).pathname;
-            if (actualPath !== rc.route) {
-              throw new Error(`Unexpected redirect for ${rc.route} (${vp.name}): landed on ${actualPath}`);
-            }
-            await rc.assertRendered();
-            const overflow = await page.evaluate(
-              () => document.documentElement.scrollWidth > window.innerWidth + 2
-            );
-            await page.screenshot({ path: shot, fullPage: true });
-            results.push({
-              viewport: vp.name,
-              route: rc.route,
-              status: overflow || consoleErrors.length > 0 || httpFailures.length > 0 ? "FAIL" : "PASS",
-              overflow,
-              consoleErrorCount: consoleErrors.length,
-              httpFailureCount: httpFailures.length,
-              screenshot: path.basename(shot),
-            });
-          } catch (routeErr) {
-            await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
-            results.push({
-              viewport: vp.name,
-              route: rc.route,
-              status: "FAIL",
-              error: routeErr?.message || String(routeErr),
-              consoleErrorCount: consoleErrors.length,
-              httpFailureCount: httpFailures.length,
-              screenshot: path.basename(shot),
-            });
-            throw routeErr;
+          } finally {
+            await context.close();
           }
         }
-        await context.close();
       }
     } finally {
       await browser.close();
