@@ -5,6 +5,7 @@ import { settleKitchenKots } from "@/lib/food-ordering-api";
 import {
   buildVendorSettlementSummary,
   getKotElapsedSla,
+  shouldAutoPostFoodOrderOnKotDelivery,
   type FoodOrderKotRow,
   type FoodOrderRow,
   type KitchenRow,
@@ -514,5 +515,15 @@ describe("Kitchen Batch 3: Resilience, Delivered-Only Settlement, SAC 996331 & M
     expect(orderFoodSrc).toContain("DiningErrorState");
     expect(orderFoodSrc).toContain("menuQ.isError");
     expect(orderFoodSrc).not.toContain("window.open(");
+  });
+
+  it("7. Auto-posts food order to folio on KOT delivery only when all active sibling KOTs are delivered", () => {
+    const order = { booking_id: "bk-1", folio_charge_id: null, status: "ready" };
+    expect(shouldAutoPostFoodOrderOnKotDelivery(["delivered", "preparing"], order)).toBe(false);
+    expect(shouldAutoPostFoodOrderOnKotDelivery(["delivered", "ready"], order)).toBe(false);
+    expect(shouldAutoPostFoodOrderOnKotDelivery(["delivered", "delivered"], order)).toBe(true);
+    expect(shouldAutoPostFoodOrderOnKotDelivery(["delivered", "cancelled"], order)).toBe(true);
+    expect(shouldAutoPostFoodOrderOnKotDelivery(["delivered"], { ...order, folio_charge_id: "chg-1" })).toBe(false);
+    expect(shouldAutoPostFoodOrderOnKotDelivery(["delivered"], { ...order, status: "paid_direct" })).toBe(false);
   });
 });

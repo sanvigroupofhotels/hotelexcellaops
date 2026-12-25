@@ -607,6 +607,16 @@ export async function updateKotStatus(kotId: string, nextStatus: KotStatus): Pro
   return kot;
 }
 
+export async function areAllActiveKotsDelivered(orderId: string): Promise<boolean> {
+  const { data: siblingKots, error } = await supabase
+    .from("food_order_kots" as any)
+    .select("status")
+    .eq("order_id", orderId);
+  if (error) return false;
+  const statuses = ((siblingKots ?? []) as unknown as Array<{ status: string }>).map((k) => k.status);
+  return deriveParentOrderStatusFromKots(statuses) === "delivered";
+}
+
 export async function linkFoodOrderBooking(orderId: string, bookingId: string): Promise<void> {
   const { error } = await supabase
     .from("food_orders" as any)

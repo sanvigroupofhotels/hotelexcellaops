@@ -131,7 +131,7 @@ export const runConversionOutboxReconciliation = createServerFn({ method: "POST"
 
 /**
  * Verifies caller-scoped authorization before withdrawing analytics consent for a booking:
- * caller must hold `bookings.edit` or `is_admin()` AND be able to read the booking via RLS.
+ * caller must hold `bookings.edit` AND be able to read the booking via RLS.
  */
 export async function assertBookingConsentWithdrawalAuthorized(
   callerSupabase: any,

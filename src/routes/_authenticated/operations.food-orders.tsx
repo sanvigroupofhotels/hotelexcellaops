@@ -52,6 +52,7 @@ import {
   listMenuItems,
   listVendorSettlementSummaries,
   markKotGuestNotified,
+  areAllActiveKotsDelivered,
   markKotSentToKitchen,
   postFoodOrderToFolio,
   toggleMenuItemStock,
@@ -212,7 +213,8 @@ function FoodOrdersOperationsPage() {
         order?.booking_id &&
         !order.folio_charge_id &&
         order.status !== "paid_direct" &&
-        order.status !== "cancelled"
+        order.status !== "cancelled" &&
+        (await areAllActiveKotsDelivered(order.id))
       ) {
         try {
           await postFoodOrderToFolio({

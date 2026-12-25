@@ -130,4 +130,38 @@ describe("House View daily breakfast header count", () => {
     const map = computeDailyOccupancyInfoMap(bookings, itemsByBooking, rooms, ["2026-12-25"]);
     expect(map.get("2026-12-25")?.breakfastCount).toBe(5);
   });
+
+  it("excludes Draft bookings from breakfastCount", () => {
+    const bookings: any[] = [
+      {
+        id: "b-draft",
+        status: "Draft",
+        check_in: "2026-12-25",
+        check_out: "2026-12-26",
+        adults: 2,
+        children: 1,
+        advance_paid: 0,
+      },
+    ];
+    const itemsByBooking = new Map<string, any[]>([
+      [
+        "b-draft",
+        [
+          {
+            id: "i-draft",
+            booking_id: "b-draft",
+            room_id: "r1",
+            check_in: "2026-12-25",
+            check_out: "2026-12-26",
+            breakfast_included: true,
+            adults: 2,
+            children: 1,
+          },
+        ],
+      ],
+    ]);
+
+    const map = computeDailyOccupancyInfoMap(bookings, itemsByBooking, rooms, ["2026-12-25"]);
+    expect(map.get("2026-12-25")?.breakfastCount).toBe(0);
+  });
 });

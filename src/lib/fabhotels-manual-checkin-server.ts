@@ -261,6 +261,8 @@ export async function executeSendFabHotelsManualCheckinEmail({
     .select("*")
     .single();
 
+  let activeReservedRow = reservedRow;
+
   if (reserveErr) {
     if ((reserveErr as any)?.code === "23505") {
       const { data: dupRows } = await adminDb
@@ -273,20 +275,38 @@ export async function executeSendFabHotelsManualCheckinEmail({
         .limit(20);
       const dup = (dupRows ?? []).find((a: any) => a?.metadata?.idempotency_key === data.idempotency_key);
       if (dup) {
-        return {
-          ok: true as const,
-          deduplicated: true,
-          activityId: dup.id as string,
-          providerMessageId: (dup.metadata?.provider_message_id as string) ?? null,
-          providerThreadId: (dup.metadata?.provider_thread_id as string) ?? null,
-          externalRef,
-          to: email.to,
-          cc: email.cc,
-          subject: email.subject,
-        };
+        const dupStatus = dup.metadata?.status;
+        if (dupStatus === "sent" || dupStatus === "sending") {
+          return {
+            ok: true as const,
+            deduplicated: true,
+            activityId: dup.id as string,
+            providerMessageId: (dup.metadata?.provider_message_id as string) ?? null,
+            providerThreadId: (dup.metadata?.provider_thread_id as string) ?? null,
+            externalRef,
+            to: email.to,
+            cc: email.cc,
+            subject: email.subject,
+          };
+        }
+        if (dupStatus === "failed") {
+          const { data: retriedRow, error: retryErr } = await adminDb
+            .from("booking_activities")
+            .update({
+              notes: `Sending FabHotels manual check-in email to ${email.to} (${externalRef})`,
+              metadata: baseMetadata,
+            })
+            .eq("id", dup.id)
+            .select("*")
+            .single();
+          if (retryErr || !retriedRow) {
+            throw retryErr || new Error("Failed to re-reserve failed FabHotels manual check-in email row.");
+          }
+          activeReservedRow = retriedRow;
+        }
       }
     }
-    throw reserveErr;
+    if (!activeReservedRow) throw reserveErr;
   }
 
   // 9. Dispatch via Gmail API and update audit row.
@@ -307,12 +327,12 @@ export async function executeSendFabHotelsManualCheckinEmail({
           sent_at: new Date().toISOString(),
         },
       })
-      .eq("id", reservedRow.id);
+      .eq("id", activeReservedRow.id);
 
     return {
       ok: true as const,
       deduplicated: false,
-      activityId: reservedRow.id as string,
+      activityId: activeReservedRow.id as string,
       providerMessageId: sent.id,
       providerThreadId: sent.threadId ?? null,
       externalRef,
@@ -333,7 +353,7 @@ export async function executeSendFabHotelsManualCheckinEmail({
           failed_at: new Date().toISOString(),
         },
       })
-      .eq("id", reservedRow.id);
+      .eq("id", activeReservedRow.id);
     throw new Error(message);
   }
 }

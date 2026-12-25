@@ -80,12 +80,14 @@ function createFabHotelsTestHarness(opts?: {
         return { data: item, error: null };
       }
       if (pendingUpdate) {
+        const updated: any[] = [];
         for (let i = 0; i < rows.length; i++) {
           if (filters.every((f) => f(rows[i]))) {
             rows[i] = { ...rows[i], ...pendingUpdate };
+            updated.push(rows[i]);
           }
         }
-        return { data: null, error: null };
+        return { data: updated, error: null };
       }
       return { data: rows.filter((r) => filters.every((f) => f(r))), error: null };
     };
@@ -366,6 +368,27 @@ describe("executeSendFabHotelsManualCheckinEmail server enforcement", () => {
     expect(h.activities[0].metadata).toMatchObject({
       status: "failed",
       external_ref: "JUY1FG",
+    });
+
+    // Retrying with the same idempotency_key after a "failed" attempt should re-dispatch instead of deduplicating.
+    const retryGmail = vi.fn(async () => ({ id: "gmail-msg-retry", threadId: "gmail-thread-retry" }));
+    const retryRes = await executeSendFabHotelsManualCheckinEmail({
+      data: baseInput,
+      context: { supabase: h.callerSupabase, userId: "staff-1" },
+      gmailSendFn: retryGmail,
+      adminDb: h.adminDb,
+    });
+    expect(retryRes).toMatchObject({
+      ok: true,
+      deduplicated: false,
+      providerMessageId: "gmail-msg-retry",
+      providerThreadId: "gmail-thread-retry",
+    });
+    expect(retryGmail).toHaveBeenCalledTimes(1);
+    expect(h.activities).toHaveLength(1);
+    expect(h.activities[0].metadata).toMatchObject({
+      status: "sent",
+      provider_message_id: "gmail-msg-retry",
     });
   });
 });
