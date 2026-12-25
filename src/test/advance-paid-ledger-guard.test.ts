@@ -65,18 +65,32 @@ describe("bookings.advance_paid ledger-only enforcement", () => {
     expect(otaSrc).toContain('rpc("record_ota_prepaid"');
   });
 
-  it("DB migration enforces transaction-local recompute_booking_advance flag and blocks direct advance_paid writes", () => {
-    const sql = readFileSync(
+  it("DB migration enforces SECURITY INVOKER, resets transaction flag, and blocks direct advance_paid writes", () => {
+    const supaSql = readFileSync(
       resolve(process.cwd(), "supabase/migrations/20261225120000_enforce_ledger_advance_paid.sql"),
       "utf8",
     );
-    expect(sql).toContain("PERFORM set_config('heos.allow_advance_paid_write', '1', true);");
-    expect(sql).toContain("CREATE OR REPLACE FUNCTION public.guard_booking_advance_paid()");
-    expect(sql).toContain("BEFORE INSERT OR UPDATE OF advance_paid ON public.bookings");
-    expect(sql).toContain("SET search_path TO 'public'");
-    expect(sql).toContain("RAISE EXCEPTION 'Direct non-zero advance_paid on INSERT is not permitted");
-    expect(sql).toContain("RAISE EXCEPTION 'Direct update to bookings.advance_paid is not permitted");
+    const drizzleSql = readFileSync(
+      resolve(process.cwd(), "drizzle/migrations/0090_enforce_ledger_advance_paid.sql"),
+      "utf8",
+    );
+    expect(supaSql).toBe(drizzleSql);
+    expect(supaSql).toContain("SECURITY INVOKER");
+    expect(supaSql).not.toContain("SECURITY DEFINER");
+    expect(supaSql).toContain("PERFORM set_config('heos.allow_advance_paid_write', '1', true);");
+    expect(supaSql).toContain("PERFORM set_config('heos.allow_advance_paid_write', '0', true);");
+    expect(supaSql).toContain("CREATE OR REPLACE FUNCTION public.guard_booking_advance_paid()");
+    expect(supaSql).toContain("BEFORE INSERT OR UPDATE OF advance_paid ON public.bookings");
+    expect(supaSql).toContain("SET search_path TO 'public'");
+    expect(supaSql).toContain("RAISE EXCEPTION 'Direct non-zero advance_paid on INSERT is not permitted");
+    expect(supaSql).toContain("RAISE EXCEPTION 'Direct update to bookings.advance_paid is not permitted");
     // Must not touch or backfill historical bookings
-    expect(sql.toLowerCase()).not.toContain("hexb-c2b6f9");
+    expect(supaSql.toLowerCase()).not.toContain("hexb-c2b6f9");
+
+    const journal = readFileSync(
+      resolve(process.cwd(), "drizzle/migrations/meta/_journal.json"),
+      "utf8",
+    );
+    expect(journal).toContain('"tag": "0090_enforce_ledger_advance_paid"');
   });
 });
