@@ -1,12 +1,12 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import { openWhatsAppPitch } from "@/components/whatsapp-pitch";
-import { History, BotMessageSquare, Loader2, Mic, MicOff, Paperclip, Plus, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
+import { History, BotMessageSquare, Loader2, Mic, MicOff, Paperclip, Pencil, Plus, RotateCcw, Send, Square, Volume2, VolumeX, X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { COPILOT_SESSION_KEY, useCopilotChat, type CopilotLang, type CopilotMessage } from "@/hooks/use-copilot-chat";
+import { COPILOT_SESSION_KEY, getLastUserMessageEditState, useCopilotChat, type CopilotLang, type CopilotMessage } from "@/hooks/use-copilot-chat";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { listRecentBookings, bookingLabel } from "@/lib/copilot-update";
@@ -1078,6 +1078,26 @@ export function CopilotDrawer() {
     }
   };
 
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const editState = getLastUserMessageEditState(c.messages, c.thinking);
+
+  useEffect(() => {
+    if (!editState.canEdit && editingMsgId) {
+      setEditingMsgId(null);
+      setEditingText("");
+    }
+  }, [editState.canEdit, editingMsgId]);
+
+  const submitInlineEdit = async () => {
+    if (!editState.canEdit || !editingMsgId) return;
+    const ok = await c.editLastUserMessage(editingText);
+    if (ok) {
+      setEditingMsgId(null);
+      setEditingText("");
+    }
+  };
+
   const send = (t = draft, img: string | null = attachedImage) => {
     const cleanText = t.trim();
     if ((!cleanText && !img) || c.thinking || isCompressing) return;
@@ -1176,8 +1196,12 @@ export function CopilotDrawer() {
                   </div>
                 </div>
               )}
-              {c.messages.map((m) => (
-                <div key={m.id} className={m.role === "user" ? "flex justify-end" : ""}>
+              {c.messages.map((m, idx) => {
+                const isLastUser = m.role === "user" && m.id === editState.lastUserMessageId;
+                const isEditingThis = isLastUser && editingMsgId === m.id;
+                const hasFollowingAssistant = c.messages.slice(idx + 1).some((x) => x.role === "assistant");
+                return (
+                <div key={m.id} className={m.role === "user" ? "flex flex-col items-end gap-1" : ""}>
                   <div className={m.role === "user"
                     ? "max-w-[85%] rounded-2xl rounded-br-sm bg-primary text-primary-foreground px-3 py-2 text-sm"
                     : "max-w-[95%] text-sm text-foreground"}>
@@ -1186,7 +1210,50 @@ export function CopilotDrawer() {
                         <img src={m.image} alt="User attachment" className="max-h-48 max-w-full rounded object-cover" />
                       </div>
                     )}
-                    {m.text && <span>{m.text}</span>}
+                    {isEditingThis ? (
+                      <div className="space-y-2 min-w-[220px]">
+                        <Textarea
+                          value={editingText}
+                          onChange={(e) => setEditingText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              void submitInlineEdit();
+                            } else if (e.key === "Escape") {
+                              setEditingMsgId(null);
+                              setEditingText("");
+                            }
+                          }}
+                          rows={2}
+                          className="min-h-[54px] bg-background text-foreground text-sm"
+                        />
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-xs text-primary-foreground/90 hover:bg-primary-foreground/15"
+                            onClick={() => {
+                              setEditingMsgId(null);
+                              setEditingText("");
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="h-7 px-2.5 text-xs bg-gold text-charcoal hover:bg-gold/90"
+                            disabled={!editingText.trim() && !m.image}
+                            onClick={() => void submitInlineEdit()}
+                          >
+                            Save &amp; Send
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      m.text && <span>{m.text}</span>
+                    )}
                     {m.role === "assistant" && m.text && (
                       <button aria-label="Listen" onClick={() => c.speak(m.text)} className="ml-1.5 inline-flex items-center gap-1 align-middle text-xs text-muted-foreground hover:text-gold">
                         <Volume2 className="h-3.5 w-3.5" /> Listen
@@ -1244,8 +1311,30 @@ export function CopilotDrawer() {
                       </div>
                     )}
                   </div>
+                  {isLastUser && !isEditingThis && (
+                    <div className="flex items-center gap-2 text-[11px] text-muted-foreground pr-1">
+                      {m.stopped && !hasFollowingAssistant && (
+                        <span className="italic">Stopped</span>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="Edit message"
+                        title={editState.disabledReason ?? "Edit & resend"}
+                        disabled={!editState.canEdit}
+                        onClick={() => {
+                          if (!editState.canEdit) return;
+                          setEditingMsgId(m.id);
+                          setEditingText(m.text);
+                        }}
+                        className="inline-flex items-center gap-1 hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit
+                      </button>
+                    </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
               {c.thinking && <div className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Thinking…</div>}
               {c.interim && c.interim !== draft && <div className="flex justify-end"><div className="max-w-[85%] rounded-2xl px-3 py-2 text-sm border border-dashed border-border text-muted-foreground">{c.interim}…</div></div>}
               <div ref={endRef} />
@@ -1356,17 +1445,31 @@ export function CopilotDrawer() {
                     {c.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                   </Button>
 
-                  <Button
-                    type="button"
-                    size="icon"
-                    className="h-8 w-8 rounded-lg bg-gold hover:bg-gold/90 text-primary-foreground disabled:opacity-40 shadow-2xs transition-all"
-                    onClick={() => send()}
-                    disabled={(!draft.trim() && !attachedImage) || c.thinking || isCompressing}
-                    aria-label="Send message"
-                    title="Send (Enter)"
-                  >
-                    <Send className="h-4 w-4" />
-                  </Button>
+                  {c.thinking ? (
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="destructive"
+                      className="h-8 w-8 rounded-lg shadow-2xs transition-all"
+                      onClick={() => c.stopThinking()}
+                      aria-label="Stop generating"
+                      title="Stop"
+                    >
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="icon"
+                      className="h-8 w-8 rounded-lg bg-gold hover:bg-gold/90 text-primary-foreground disabled:opacity-40 shadow-2xs transition-all"
+                      onClick={() => send()}
+                      disabled={(!draft.trim() && !attachedImage) || isCompressing}
+                      aria-label="Send message"
+                      title="Send (Enter)"
+                    >
+                      <Send className="h-4 w-4" />
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>

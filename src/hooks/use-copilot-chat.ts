@@ -97,7 +97,60 @@ export type CopilotMessage = {
   update?: CopilotUpdatePreview; matches?: CopilotMatch[]; pendingUpdate?: CopilotUpdate;
   stay?: CopilotStayOp; pendingOp?: CopilotOp;
   foodOrderResult?: CopilotFoodOrderResult;
+  stopped?: boolean;
+  actionCompleted?: boolean;
+  snapshot?: { draft: CopilotDraft | null; active: CopilotActive };
 };
+
+export interface LastUserEditState {
+  lastUserMessageId: string | null;
+  canEdit: boolean;
+  disabledReason: string | null;
+}
+
+/**
+ * Computes whether the latest user message in `messages` is eligible for
+ * inline Edit & Resend. Earlier user messages are never editable.
+ */
+export function getLastUserMessageEditState(
+  messages: CopilotMessage[],
+  thinking: boolean,
+): LastUserEditState {
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === "user") {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  if (lastUserIdx === -1) {
+    return { lastUserMessageId: null, canEdit: false, disabledReason: null };
+  }
+  const lastUser = messages[lastUserIdx];
+  if (thinking) {
+    return {
+      lastUserMessageId: lastUser.id,
+      canEdit: false,
+      disabledReason: "Stop processing first",
+    };
+  }
+  const after = messages.slice(lastUserIdx + 1);
+  const confirmed = after.some(
+    (m) =>
+      m.actionCompleted === true ||
+      m.status === "created" ||
+      (m.status === "applied" &&
+        Boolean(m.preview || m.update || m.stay || m.matches || m.foodOrderResult)),
+  );
+  if (confirmed) {
+    return {
+      lastUserMessageId: lastUser.id,
+      canEdit: false,
+      disabledReason: "Action already confirmed for this message",
+    };
+  }
+  return { lastUserMessageId: lastUser.id, canEdit: true, disabledReason: null };
+}
 
 export const COPILOT_SESSION_KEY = "heos-copilot-session-v1";
 
@@ -143,6 +196,12 @@ export function sanitizeCopilotMessage(raw: unknown): CopilotMessage | null {
     image: typeof m.image === "string" && m.image.startsWith("data:image/") ? m.image : undefined,
     at: typeof m.at === "number" ? m.at : Date.now(),
     preview,
+    stopped: typeof m.stopped === "boolean" ? m.stopped : undefined,
+    actionCompleted: typeof m.actionCompleted === "boolean" ? m.actionCompleted : undefined,
+    snapshot:
+      m.snapshot && typeof m.snapshot === "object"
+        ? { draft: m.snapshot.draft ?? null, active: m.snapshot.active ?? null }
+        : undefined,
   };
 }
 
@@ -215,6 +274,12 @@ export function useCopilotChat() {
   const [voiceOn, setVoiceOn] = useState(false);
   const langRef = useRef(lang); langRef.current = lang;
   const voiceRef = useRef(voiceOn); voiceRef.current = voiceOn;
+  const messagesRef = useRef(messages); messagesRef.current = messages;
+  const draftRef = useRef(draft); draftRef.current = draft;
+  const activeRef = useRef(active); activeRef.current = active;
+  const thinkingRef = useRef(thinking); thinkingRef.current = thinking;
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   /** Browser text-to-speech in the selected language. */
   const speak = useCallback((text: string) => {
@@ -250,49 +315,89 @@ export function useCopilotChat() {
     if (m.role === "assistant" && voiceRef.current) speak(m.text);
   };
 
-  const sendMessage = useCallback(async (text: string, image?: string | null) => {
+  const stopThinking = useCallback(() => {
+    requestIdRef.current += 1;
+    try { abortControllerRef.current?.abort(); } catch {}
+    abortControllerRef.current = null;
+    setThinking(false);
+    setMessages((prev) => {
+      let lastUserIdx = -1;
+      for (let i = prev.length - 1; i >= 0; i--) {
+        if (prev[i].role === "user") {
+          lastUserIdx = i;
+          break;
+        }
+      }
+      if (lastUserIdx === -1 || prev.slice(lastUserIdx + 1).some((m) => m.role === "assistant")) {
+        return prev;
+      }
+      return prev.map((m, idx) => (idx === lastUserIdx ? { ...m, stopped: true } : m));
+    });
+  }, []);
+
+  const sendMessage = useCallback(async (
+    text: string,
+    image?: string | null,
+    override?: { baseMessages?: CopilotMessage[]; baseDraft?: CopilotDraft | null; baseActive?: CopilotActive },
+  ) => {
     const t = text.trim();
     const img = typeof image === "string" && image.trim().startsWith("data:image/") ? image.trim() : null;
-    if ((!t && !img) || thinking) return;
+    if ((!t && !img) || (thinkingRef.current && !override)) return;
+    const baseMessages = override?.baseMessages ?? messagesRef.current;
+    const baseDraft = override !== undefined ? (override.baseDraft ?? null) : draftRef.current;
+    const baseActive = override !== undefined ? (override.baseActive ?? null) : activeRef.current;
     const user: CopilotMessage = {
       id: makeId(),
       role: "user",
       text: t || (img ? "Attached photo" : ""),
       ...(img ? { image: img } : {}),
       at: Date.now(),
+      snapshot: { draft: baseDraft, active: baseActive },
     };
-    const history = [...messages, user].map((m) => ({
+    const history = [...baseMessages, user].map((m) => ({
       role: m.role,
       text: m.text,
       image: m.image ?? null,
     }));
-    setMessages((m) => [...m, user]);
+    setMessages([...baseMessages, user]);
     setThinking(true);
+    const myReqId = ++requestIdRef.current;
+    const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+    abortControllerRef.current = ac;
+    const isStale = () => requestIdRef.current !== myReqId;
     const concretePropertyId = resolveConcretePropertyId(activePropertyId);
     try {
       const r: any = await parse({
         data: {
           turns: history,
           today: toLocalYMD(),
-          draft,
-          active,
+          draft: baseDraft,
+          active: baseActive,
           property_id: concretePropertyId,
           property_name: activeProperty?.name ?? "Hotel Excella",
           booking_prefix: activeProperty?.booking_prefix ?? "HEXB-",
           room_categories: roomCategoryNames,
         },
       });
+      if (isStale()) return;
       if (r?.interactionId) lastInteractionIdRef.current = String(r.interactionId);
       if (r.query) {
         const { answerCopilotQuery } = await import("@/lib/copilot-queries");
         const a = await answerCopilotQuery(r.query, concretePropertyId);
+        if (isStale()) return;
         if (a.bookingId && a.label) setActive({ id: a.bookingId, label: a.label });
-        push({ role: "assistant", text: a.text, bookingId: a.bookingId, status: a.bookingId ? "applied" : undefined });
+        push({
+          role: "assistant",
+          text: a.text,
+          bookingId: a.bookingId,
+          status: a.bookingId ? "applied" : undefined,
+          actionCompleted: false,
+        });
         return;
       }
-      if (r.op) { await runOp(r.op, r.reply, img); return; }
+      if (r.op) { await runOp(r.op, r.reply, img, isStale); return; }
       if (r.intent === "update" && r.update) {
-        await runUpdate(r.update, r.reply);
+        await runUpdate(r.update, r.reply, isStale);
         return;
       }
       const localParsed = parseBookingText(t, { today: toLocalYMD(), roomCategories: roomCategoryNames });
@@ -323,6 +428,7 @@ export function useCopilotChat() {
             advance_mode: r.draft.advance_mode ?? localParsed.advance_mode ?? null,
           }
         : null;
+      if (isStale()) return;
       setDraft(mergedDraft);
       const isReady = !!(r.ready || (mergedDraft?.guest_name && mergedDraft?.phone?.length === 10 && (mergedDraft?.legs?.length || (mergedDraft?.check_in && mergedDraft?.check_out && (mergedDraft?.agreed_total != null || mergedDraft?.agreed_rate != null)))));
       let preview: CopilotPreviewWithDoc | undefined;
@@ -333,6 +439,7 @@ export function useCopilotChat() {
             propertyId: concretePropertyId,
             roomCategories: roomCategoryNames,
           });
+          if (isStale()) return;
           let nextPreview: CopilotPreviewWithDoc = img && mergedDraft.doc_type
             ? {
                 ...built,
@@ -356,6 +463,7 @@ export function useCopilotChat() {
               userEmail: authUser?.email ?? null,
               extractOcr: ({ imageData }) => extractOcrFn({ data: { imageData } }) as any,
             });
+            if (isStale()) return;
             if (verifyRes.needsScreenshot) {
               nextPreview = {
                 ...nextPreview,
@@ -379,24 +487,52 @@ export function useCopilotChat() {
 
           preview = nextPreview;
         } catch (e: any) {
+          if (isStale()) return;
           push({ role: "assistant", text: e?.message ?? `Couldn't verify booking: ${e}` });
           return;
         }
       }
+      if (isStale()) return;
       const dupNote = preview?.duplicates?.length ? " Note: an active booking already exists for this guest on overlapping dates. You can review it or proceed anyway." : "";
       push({ role: "assistant", text: (r.reply || (preview ? "Here's the booking. Tap Confirm to create." : "Okay.")) + extraReplyNote + dupNote, preview, status: preview ? "pending" : undefined });
     } catch (e: any) {
+      if (isStale()) return;
       push({ role: "assistant", text: `Sorry, something went wrong: ${e?.message ?? "try again"}` });
     } finally {
-      setThinking(false);
+      if (requestIdRef.current === myReqId) {
+        setThinking(false);
+        abortControllerRef.current = null;
+      }
     }
-  }, [messages, draft, active, thinking, parse, extractOcrFn, authUser?.email, activePropertyId, activeProperty?.name, activeProperty?.booking_prefix, roomCategoryNames.join("|")]);
+  }, [parse, extractOcrFn, authUser?.email, activePropertyId, activeProperty?.name, activeProperty?.booking_prefix, roomCategoryNames.join("|")]);
+
+  const editLastUserMessage = useCallback(async (newText: string) => {
+    const state = getLastUserMessageEditState(messagesRef.current, thinkingRef.current);
+    if (!state.canEdit || !state.lastUserMessageId) return false;
+    const idx = messagesRef.current.findIndex((m) => m.id === state.lastUserMessageId);
+    if (idx === -1) return false;
+    const target = messagesRef.current[idx];
+    const trimmed = newText.trim();
+    if (!trimmed && !target.image) return false;
+    const priorMessages = messagesRef.current.slice(0, idx);
+    const restoredDraft = target.snapshot ? target.snapshot.draft : null;
+    const restoredActive = target.snapshot ? target.snapshot.active : null;
+    setDraft(restoredDraft);
+    setActive(restoredActive);
+    await sendMessage(trimmed, target.image ?? null, {
+      baseMessages: priorMessages,
+      baseDraft: restoredDraft,
+      baseActive: restoredActive,
+    });
+    return true;
+  }, [sendMessage]);
 
   /** Resolve target booking, then show an update preview card. */
-  const runUpdate = async (u: CopilotUpdate, reply?: string) => {
+  const runUpdate = async (u: CopilotUpdate, reply?: string, isStale?: () => boolean) => {
     let id = active?.id ?? null;
     if (u.target) {
       const m = await findCopilotMatches(u.target, activePropertyId);
+      if (isStale?.()) return;
       if (m.length === 0) { push({ role: "assistant", text: `I couldn't find an open booking for "${u.target}".` }); return; }
       if (m.length > 1) { push({ role: "assistant", text: "Which booking? Tap one:", matches: m, pendingUpdate: u }); return; }
       id = m[0].id;
@@ -404,12 +540,16 @@ export function useCopilotChat() {
     if (!id) { push({ role: "assistant", text: "Which booking should I change? Tell me the guest name or mobile number." }); return; }
     try {
       const pv = await buildUpdatePreview(id, u);
+      if (isStale?.()) return;
       setActive({ id, label: pv.label });
       push({ role: "assistant", text: reply || "Here are the changes. Tap Confirm to apply.", update: pv, status: "pending" });
-    } catch (e: any) { push({ role: "assistant", text: e?.message ?? "Couldn't prepare that change." }); }
+    } catch (e: any) {
+      if (isStale?.()) return;
+      push({ role: "assistant", text: e?.message ?? "Couldn't prepare that change." });
+    }
   };
 
-  const opPreview = async (id: string, o: CopilotOp, reply?: string, imageData?: string | null) => {
+  const opPreview = async (id: string, o: CopilotOp, reply?: string, imageData?: string | null, isStale?: () => boolean) => {
     try {
       let op: CopilotStayOp;
       switch (o.kind) {
@@ -508,15 +648,19 @@ export function useCopilotChat() {
           op = await buildOverrideCheckoutPreview(id, o.reason);
           break;
       }
+      if (isStale?.()) return;
       if (op.bookingId) {
         setActive({ id: op.bookingId, label: op.label });
       }
       push({ role: "assistant", text: reply || "Please review and confirm.", stay: op, status: "pending" });
-    } catch (e: any) { push({ role: "assistant", text: e?.message ?? "Couldn't prepare that." }); }
+    } catch (e: any) {
+      if (isStale?.()) return;
+      push({ role: "assistant", text: e?.message ?? "Couldn't prepare that." });
+    }
   };
 
   /** Resolve target booking (or room for housekeeping) before showing Action Preview Card. */
-  const runOp = async (o: CopilotOp, reply?: string, imageData?: string | null) => {
+  const runOp = async (o: CopilotOp, reply?: string, imageData?: string | null, isStale?: () => boolean) => {
     if (isCopilotAdminOnlyOpKind(o.kind) && !canManage) {
       push({ role: "assistant", text: COPILOT_ADMIN_REQUIRED_MESSAGE });
       return;
@@ -529,7 +673,7 @@ export function useCopilotChat() {
       o.kind === "restore_booking" ||
       o.kind === "room_maintenance"
     ) {
-      await opPreview("", o, reply, imageData);
+      await opPreview("", o, reply, imageData, isStale);
       return;
     }
     const opWithImg: CopilotOp =
@@ -541,12 +685,13 @@ export function useCopilotChat() {
     let id = active?.id ?? null;
     if (opWithImg.target) {
       const m = await findCopilotMatches(opWithImg.target, activePropertyId);
+      if (isStale?.()) return;
       if (m.length === 0) { push({ role: "assistant", text: `I couldn't find an open booking for "${opWithImg.target}".` }); return; }
       if (m.length > 1) { push({ role: "assistant", text: "Which booking? Tap one:", matches: m, pendingOp: opWithImg }); return; }
       id = m[0].id;
     }
     if (!id) { push({ role: "assistant", text: "Which booking? Tell me the guest name, room or mobile number." }); return; }
-    await opPreview(id, opWithImg, reply, imageData);
+    await opPreview(id, opWithImg, reply, imageData, isStale);
   };
 
   const confirmStay = useCallback(async (
@@ -783,5 +928,5 @@ export function useCopilotChat() {
 
   const setActiveBooking = useCallback((id: string, label: string) => setActive({ id, label }), []);
 
-  return { active, setActiveBooking, voiceOn, setVoiceOn, speak, messages, lang, setLang, listening, thinking, interim, sendMessage, confirmPreview, dismissPreview, confirmUpdate, confirmStay, pickMatch, clearSession, speechSupported, startListening, stopListening };
+  return { active, setActiveBooking, voiceOn, setVoiceOn, speak, messages, lang, setLang, listening, thinking, interim, sendMessage, stopThinking, editLastUserMessage, confirmPreview, dismissPreview, confirmUpdate, confirmStay, pickMatch, clearSession, speechSupported, startListening, stopListening };
 }
