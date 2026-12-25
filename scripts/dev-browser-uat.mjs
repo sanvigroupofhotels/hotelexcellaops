@@ -180,6 +180,8 @@ export function buildFixtureSpec(runId, baseDate = new Date()) {
     booking1Guest: `QA_MOD01_TC009_${runId}`,
     booking2Guest: `QA_MOD02_TC006_${runId}`,
     booking2DueFormatted: "2,000",
+    linenName: `QA_MOD03_TC004_${runId}_LINEN`,
+    laundryVendorName: `QA_MOD03_TC004_${runId}_VENDOR`,
   };
 }
 
@@ -187,11 +189,16 @@ export async function runCleanup(sb, registry, bpaBaselineIds = null) {
   const errors = [];
 
   const delByIds = async (table, ids) => {
-    if (!ids.length) return;
+    if (!ids?.length) return;
     const res = await sb.from(table).delete().in("id", ids);
     if (res.error) errors.push(`${table} delete failed: ${res.error.message}`);
   };
 
+  await delByIds("laundry_batch_lines", registry.laundryBatchLines);
+  await delByIds("laundry_batches", registry.laundryBatches);
+  await delByIds("vendors", registry.vendors);
+  await delByIds("linen_types", registry.linenTypes);
+  await delByIds("housekeeping_tasks", registry.hkTasks);
   await delByIds("booking_room_assignments", registry.bookingRoomAssignments);
   await delByIds("booking_items", registry.bookingItems);
   await delByIds("bookings", registry.bookings);
@@ -212,7 +219,7 @@ export async function runCleanup(sb, registry, bpaBaselineIds = null) {
   }
 
   const verifyZeroByIds = async (table, col, ids) => {
-    if (!ids.length) return;
+    if (!ids?.length) return;
     const res = await sb.from(table).select(col, { count: "exact", head: true }).in(col, ids);
     if (res.error) {
       errors.push(`${table} verify failed: ${res.error.message}`);
@@ -221,6 +228,11 @@ export async function runCleanup(sb, registry, bpaBaselineIds = null) {
     }
   };
 
+  await verifyZeroByIds("laundry_batch_lines", "id", registry.laundryBatchLines);
+  await verifyZeroByIds("laundry_batches", "id", registry.laundryBatches);
+  await verifyZeroByIds("vendors", "id", registry.vendors);
+  await verifyZeroByIds("linen_types", "id", registry.linenTypes);
+  await verifyZeroByIds("housekeeping_tasks", "id", registry.hkTasks);
   await verifyZeroByIds("booking_room_assignments", "id", registry.bookingRoomAssignments);
   await verifyZeroByIds("booking_items", "id", registry.bookingItems);
   await verifyZeroByIds("bookings", "id", registry.bookings);
@@ -307,6 +319,11 @@ export async function main() {
   const registry = {
     authUsers: [],
     userRoles: [],
+    laundryBatchLines: [],
+    laundryBatches: [],
+    vendors: [],
+    linenTypes: [],
+    hkTasks: [],
     bookings: [],
     bookingItems: [],
     bookingRoomAssignments: [],
@@ -447,6 +464,74 @@ export async function main() {
     );
     registry.bookingRoomAssignments.push(segRow.id);
 
+    // MOD-03 synthetic fixtures (Housekeeping task & Laundry batch)
+    const hkTaskRow = assertSupabaseOk(
+      await sb
+        .from("housekeeping_tasks")
+        .insert({
+          room_id: r1.id,
+          business_date: spec.checkIn,
+          type: "checkout_clean",
+          booking_id: bk1.id,
+        })
+        .select("id")
+        .single(),
+      "housekeeping_tasks.insert"
+    );
+    registry.hkTasks.push(hkTaskRow.id);
+
+    const linenRow = assertSupabaseOk(
+      await sb
+        .from("linen_types")
+        .insert({ name: spec.linenName, active: true })
+        .select("id,name")
+        .single(),
+      "linen_types.insert"
+    );
+    registry.linenTypes.push(linenRow.id);
+
+    const vendorRow = assertSupabaseOk(
+      await sb
+        .from("vendors")
+        .insert({ name: spec.laundryVendorName, contact_person: "QA Vendor", phone: "9000000009" })
+        .select("id,name")
+        .single(),
+      "vendors.insert"
+    );
+    registry.vendors.push(vendorRow.id);
+
+    const batchRow = assertSupabaseOk(
+      await sb
+        .from("laundry_batches")
+        .insert({
+          business_date: spec.checkIn,
+          vendor_id: vendorRow.id,
+          vendor_name_at_time: vendorRow.name,
+          property_id: spec.prop1Id,
+        })
+        .select("id")
+        .single(),
+      "laundry_batches.insert"
+    );
+    registry.laundryBatches.push(batchRow.id);
+
+    const batchLineRow = assertSupabaseOk(
+      await sb
+        .from("laundry_batch_lines")
+        .insert({
+          batch_id: batchRow.id,
+          linen_type_id: linenRow.id,
+          linen_name_at_time: linenRow.name,
+          qty_heos_queue: 4,
+          qty_sent: 4,
+          qty_returned_ok: 0,
+        })
+        .select("id")
+        .single(),
+      "laundry_batch_lines.insert"
+    );
+    registry.laundryBatchLines.push(batchLineRow.id);
+
     const waitForVisibleMainText = async (page, text) => {
       await page.waitForFunction(
         (target) => {
@@ -502,6 +587,18 @@ export async function main() {
               assertRendered: async (page) => {
                 await waitForVisibleMainText(page, spec.booking1Guest);
                 await waitForVisibleMainText(page, spec.room1Number);
+              },
+            },
+            {
+              route: "/housekeeping",
+              assertRendered: async (page) => {
+                await waitForVisibleMainText(page, spec.room1Number);
+              },
+            },
+            {
+              route: "/laundry",
+              assertRendered: async (page) => {
+                await waitForVisibleMainText(page, "Laundry");
               },
             },
           ],
