@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   defaultLeadSourceForCreator,
   resolveBookingLeadSource,
@@ -93,5 +95,40 @@ describe("House View Circled Badges & Auto Lead Source Attribution", () => {
     expect(resolveHouseViewBadge({ lead_source: "Hotelzify", user_id: "u-shobhan" }, sets)?.code).toBe("H");
     expect(resolveHouseViewBadge({ lead_source: "Dileep", user_id: "u-shobhan" }, sets)?.code).toBe("D");
     expect(resolveHouseViewBadge({ lead_source: "Walk-In", user_id: "u-shobhan" }, sets)?.code).toBe("W");
+
+    // Explicit Direct or other named channels (WhatsApp / Booking Engine) return null (never fall back to S/D/W)
+    expect(resolveHouseViewBadge({ lead_source: "Direct", user_id: "u-shobhan" }, sets)).toBeNull();
+    expect(resolveHouseViewBadge({ lead_source: "WhatsApp", user_id: "u-shobhan" }, sets)).toBeNull();
+    expect(resolveHouseViewBadge({ lead_source: "Booking Engine", user_id: "u-dilip" }, sets)).toBeNull();
+
+    // Null / empty lead_source falls back to creator attribution
+    expect(resolveHouseViewBadge({ lead_source: null, user_id: "u-shobhan" }, sets)?.code).toBe("S");
+    expect(resolveHouseViewBadge({ lead_source: "", user_id: "u-shobhan" }, sets)?.code).toBe("S");
+
+    // Created by Dileep + explicit Hotelzify -> H (not D)
+    expect(resolveHouseViewBadge({ lead_source: "Hotelzify", user_id: "u-dilip" }, sets)?.code).toBe("H");
+
+    // Case / spelling variants
+    expect(resolveHouseViewBadge({ lead_source: "Hotelsify", user_id: "u-shobhan" }, sets)?.code).toBe("H");
+    expect(resolveHouseViewBadge({ lead_source: "Fab Hotels", user_id: "u-shobhan" }, sets)?.code).toBe("FH");
+    expect(resolveHouseViewBadge({ lead_source: "Dilip", user_id: "u-shobhan" }, sets)?.code).toBe("D");
+
+    // Mutating lead_source on a booking object immediately updates resolved badge
+    const mutable = { lead_source: "Shobhan", user_id: "u-shobhan" };
+    expect(resolveHouseViewBadge(mutable, sets)?.code).toBe("S");
+    mutable.lead_source = "Direct";
+    expect(resolveHouseViewBadge(mutable, sets)).toBeNull();
+  });
+
+  it("5. Edit Booking loads, logs, saves, and invalidates House View for lead_source", () => {
+    const editSrc = readFileSync(
+      resolve(process.cwd(), "src/routes/_authenticated/bookings_.$id_.edit.tsx"),
+      "utf8",
+    );
+    expect(editSrc).toContain('lead_source: (b as any).lead_source ?? "Direct"');
+    expect(editSrc).toContain('["lead_source", (b as any).lead_source, stay.lead_source || "Direct"]');
+    expect(editSrc).toContain('lead_source: stay.lead_source || "Direct"');
+    expect(editSrc).toContain('qc.invalidateQueries({ queryKey: ["bookings"] })');
+    expect(editSrc).toContain('qc.invalidateQueries({ queryKey: ["house-view"] })');
   });
 });

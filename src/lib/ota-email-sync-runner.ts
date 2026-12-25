@@ -754,7 +754,7 @@ async function processIntegration(
           tax_rate: effectiveTaxRate,
           taxes_included: true,
           total_override: totalPayable,
-          advance_paid: existing?.advance_paid ?? 0,
+          advance_paid: 0,
           status: mapStatus(parsed.booking_status),
           lead_source: leadSource,
           integration_id: intg.id,
@@ -799,11 +799,6 @@ async function processIntegration(
                 incomingStatus: mapStatus(parsed.booking_status),
               }),
             };
-            // Follow-up OTA emails (e.g. FabHotels payment update) may only RAISE the
-            // advance collected; staff-owned fields are never touched.
-            const incomingAdv = Number(bookingPayload.advance_paid ?? 0);
-            const currentAdv = Number((existing as any).advance_paid ?? 0);
-            if (incomingAdv > currentAdv) (contactRepairPayload as any).advance_paid = incomingAdv;
             if (
               provider === "fabhotels" &&
               (!(existing as any).lead_source || String((existing as any).lead_source).trim().toLowerCase() === "direct")
@@ -867,7 +862,6 @@ async function processIntegration(
                 total_override: staffEdited && currentBooking?.total_override != null
                   ? currentBooking.total_override
                   : bookingPayload.total_override,
-                advance_paid: Math.max(Number(bookingPayload.advance_paid ?? 0), Number((existing as any).advance_paid ?? 0)),
                 status: ["Checked-In", "Checked-Out", "Stay Completed", "No-Show", "Cancelled"].includes(String((existing as any).status))
                   ? (existing as any).status
                   : bookingPayload.status,
@@ -993,18 +987,6 @@ async function processIntegration(
               notes: `Updated via ${leadSource} Sync · Linked Booking #${parsed.external_ref} to existing stay`,
               metadata: { source: "ota_import", changes: contactRepairPayload, gmail_message_id: m.id },
             } as any);
-            const adv = (contactRepairPayload as any).advance_paid;
-            if (adv != null) {
-              const paymentPropId = (existing as any).property_id || otaPropertyId;
-              await supabaseAdmin.from("notifications").insert({
-                type: "payment_received",
-                title: `Payment Updated · ${leadSource} (#${parsed.external_ref})`,
-                body: `Advance paid updated to ₹${adv} via ${leadSource} follow-up email.`,
-                entity_type: "booking", entity_id: bookingIdForExternal, entity_reference: parsed.external_ref,
-                priority: "normal", audience_role: "operations", property_id: paymentPropId, status: "unread",
-                metadata: { booking_id: bookingIdForExternal, property_id: paymentPropId, source: leadSource, advance_paid: adv },
-              } as any).then(({ error }: any) => { if (error) console.warn("[ota notify]", error.message); });
-            }
           }
         }
         await markProcessed(m.id, existing ? "updated" : "created", parsed.external_ref);
