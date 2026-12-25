@@ -21,6 +21,12 @@ import { supabase } from "@/integrations/supabase/client";
 import { listBookingItems, rowToLineItem } from "@/lib/booking-items-api";
 import { computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
 
+export function resolveBookingTaxRate(rawTaxRate: unknown): number {
+  if (rawTaxRate === null || rawTaxRate === undefined || rawTaxRate === "") return DEFAULT_TAX_RATE;
+  const parsed = Number(rawTaxRate);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : DEFAULT_TAX_RATE;
+}
+
 export function summarizeActiveBookingRoomDetails(
   items: Array<{
     room_type?: string | null;
@@ -86,7 +92,7 @@ export async function recomputeBookingAmount(bookingId: string): Promise<{
 
     const items = activeRows.map(rowToLineItem);
     const roomDetails = summarizeActiveBookingRoomDetails(rows ?? []);
-    const taxRate = Number((b as any).tax_rate ?? DEFAULT_TAX_RATE) || DEFAULT_TAX_RATE;
+    const taxRate = resolveBookingTaxRate((b as any).tax_rate);
     const discount = Number((b as any).discount ?? 0) || 0;
     const totalOverride =
       (b as any).total_override == null ? null : Number((b as any).total_override);
