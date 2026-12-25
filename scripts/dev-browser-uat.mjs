@@ -601,6 +601,18 @@ export async function main() {
                 await waitForVisibleMainText(page, "Laundry");
               },
             },
+            {
+              route: "/operations/voice-ai",
+              assertRendered: async (page) => {
+                await waitForVisibleMainText(page, "Simulation mode");
+              },
+            },
+            {
+              route: "/operations/copilot-log",
+              assertRendered: async (page) => {
+                await waitForVisibleMainText(page, "Copilot Staff Interactions");
+              },
+            },
           ],
         },
         {

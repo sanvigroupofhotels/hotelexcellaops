@@ -282,4 +282,14 @@ describe("dev-browser-uat helpers, URL guard & cleanup safety", () => {
       "http://127.0.0.1:4173/login?next=%2Fhouse-view",
     );
   });
+
+  it("includes MOD-09 /operations/voice-ai and /operations/copilot-log routes with visible-main assertions", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const runnerSrc = readFileSync(resolve(process.cwd(), "scripts/dev-browser-uat.mjs"), "utf8");
+    expect(runnerSrc).toContain('route: "/operations/voice-ai"');
+    expect(runnerSrc).toContain('waitForVisibleMainText(page, "Simulation mode")');
+    expect(runnerSrc).toContain('route: "/operations/copilot-log"');
+    expect(runnerSrc).toContain('waitForVisibleMainText(page, "Copilot Staff Interactions")');
+  });
 });
