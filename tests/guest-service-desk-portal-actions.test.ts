@@ -47,14 +47,15 @@ describe("Guest Service Desk & Portal Enhancements", () => {
     });
   });
 
-  it("preserves legacy ?room= search param on /portal layout and supports guest_name lookup", () => {
+  it("preserves legacy ?room= search param on /portal layout and restricts lookup to ref/phone/token", () => {
     const portalLayout = fs.readFileSync(path.resolve(process.cwd(), "src/routes/portal.tsx"), "utf8");
     expect(portalLayout).toContain("validateSearch");
     expect(portalLayout).toContain("roomToken");
     expect(portalLayout).toContain("room:");
 
     const portalFns = fs.readFileSync(path.resolve(process.cwd(), "src/lib/portal.functions.ts"), "utf8");
-    expect(portalFns).toContain('.ilike("guest_name"');
+    expect(portalFns).not.toContain('.ilike("guest_name"');
+    expect(portalFns).toContain("PORTAL_LOOKUP_ALLOWED_STATUSES");
   });
 
   it("wires In-Room Food Menu bridge, Ready to Check Out, and Inform Late Check-out in InRoomServiceDesk", () => {

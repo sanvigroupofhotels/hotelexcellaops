@@ -402,16 +402,81 @@ function GuestPortal() {
           </div>
         )}
 
+        {b.status === "Checked-Out" && (
+          <div className="luxe-card rounded-xl p-5 text-center space-y-1">
+            <CheckCircle2 className="h-8 w-8 text-emerald-500 mx-auto" />
+            <h3 className="font-display text-lg">Stay Completed</h3>
+            <p className="text-xs text-muted-foreground">You have checked out from this stay. Thank you for visiting {propertyName}.</p>
+          </div>
+        )}
+
+        {(() => {
+          const refunds = b.refunds as {
+            status: "Processed" | "Pending" | "None";
+            totalRefunded: number;
+            entries: Array<{ amount: number; mode: string; reference: string | null; timestamp: string }>;
+          } | undefined;
+          const showRefundCard =
+            isCancelled ||
+            Boolean(refunds && (refunds.entries.length > 0 || refunds.status !== "None")) ||
+            Number(b.balanceDue ?? 0) < 0;
+          if (!showRefundCard) return null;
+          const status = refunds?.status ?? (Number(b.balanceDue ?? 0) < 0 ? "Pending" : "None");
+          const entries = refunds?.entries ?? [];
+          const badgeClass =
+            status === "Processed"
+              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-400"
+              : status === "Pending"
+                ? "border-amber-500/40 bg-amber-500/15 text-amber-400"
+                : "border-border bg-secondary text-muted-foreground";
+          const statusLabel = status === "None" ? "No refund recorded yet" : status;
+          return (
+            <div className="luxe-card rounded-xl p-5 space-y-3" data-testid="portal-refund-status">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-base">Refund Status</h3>
+                <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${badgeClass}`}>
+                  {statusLabel}
+                </span>
+              </div>
+              {entries.length > 0 ? (
+                <div className="space-y-2">
+                  {entries.map((e, idx) => (
+                    <div key={idx} className="rounded-lg border border-border/60 bg-background/40 px-3 py-2 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-foreground">{inr(e.amount)} · {e.mode}</div>
+                        {e.reference && (
+                          <div className="text-[11px] text-muted-foreground font-mono">Ref: {e.reference}</div>
+                        )}
+                      </div>
+                      {e.timestamp && (
+                        <div className="text-[11px] text-muted-foreground">
+                          {new Date(e.timestamp).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  {status === "Pending"
+                    ? "A refund or credit adjustment is pending review by our reception team."
+                    : "No refund has been recorded for this booking."}
+                </p>
+              )}
+            </div>
+          );
+        })()}
+
         {/* 2. Profile Completion */}
-        {!isCancelled && <ProfileCompletion pct={score.pct} missing={score.missing} />}
+        {!isCancelled && b.status !== "Checked-Out" && <ProfileCompletion pct={score.pct} missing={score.missing} />}
 
         {/* 3. Your Details (includes Expected Arrival inside) */}
-        {!isCancelled && (
+        {!isCancelled && b.status !== "Checked-Out" && (
           <GuestDetailsForm token={token} initial={b} onSaved={() => q.refetch()} />
         )}
 
         {/* 3. Complete Your Booking — payment */}
-        {!isCancelled && (
+        {!isCancelled && b.status !== "Checked-Out" && (
           <section id="portal-payment" className="space-y-3">
             <h2 className="font-display text-base flex items-center gap-2 px-1">
               <CreditCard className="h-4 w-4 text-gold" /> Complete Your Booking
@@ -506,7 +571,7 @@ function GuestPortal() {
 
         {/* Post-payment sequence — UAT-041 */}
         {/* 1. Order Food (Website dining link when configured, otherwise WhatsApp room dining request) */}
-        {!isCancelled && (
+        {!isCancelled && b.status !== "Checked-Out" && (
           <OrderFoodCard
             token={token}
             bookingReference={b.reference}
@@ -521,7 +586,7 @@ function GuestPortal() {
         )}
 
         {/* 2. Manage Documents */}
-        {!isCancelled && (
+        {!isCancelled && b.status !== "Checked-Out" && (
           <DocumentsCard
             token={token}
             count={docs.length}

@@ -104,7 +104,7 @@ function PortalLanding() {
     setError(null);
     setMatches([]);
     if (!query.trim()) {
-      setError("Please enter your booking link, token, reference, or mobile number.");
+      setError("Please enter your booking reference or mobile number.");
       return;
     }
     setSearching(true);
@@ -223,13 +223,13 @@ function PortalLanding() {
             <Search className="h-5 w-5 text-gold" /> Find my booking
           </p>
           <p className="text-xs text-muted-foreground mt-1">
-            Enter your 10-digit mobile number, guest name, or booking reference to access your stay.
+            Enter your booking reference or 10-digit mobile number to view your booking or refund status.
           </p>
           <form onSubmit={findBooking} className="mt-3 grid grid-cols-1 gap-2">
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Mobile number, guest name, or booking reference"
+              placeholder="Booking reference (e.g. HEXB-1234) or 10-digit mobile number"
               autoComplete="off"
             />
             <Button
@@ -244,7 +244,7 @@ function PortalLanding() {
           {error && <p className="mt-2 text-xs text-destructive">{error}</p>}
           {matches.length > 0 && (
             <div className="mt-4 space-y-2">
-              <p className="text-xs text-muted-foreground">Multiple active bookings found. Choose the booking you want to open.</p>
+              <p className="text-xs text-muted-foreground">Multiple bookings found. Choose the booking you want to open.</p>
               {matches.map((m) => (
                 <button
                   key={m.token}

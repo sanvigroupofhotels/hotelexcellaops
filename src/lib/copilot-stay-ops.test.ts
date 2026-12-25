@@ -171,9 +171,13 @@ vi.mock("@/lib/booking-activities-api", () => ({
   logBookingActivity: state.fns.logBookingActivity,
 }));
 
-vi.mock("@/lib/booking-pricing-sync", () => ({
-  refreshAfterBookingMutation: state.fns.refreshAfterBookingMutation,
-}));
+vi.mock("@/lib/booking-pricing-sync", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/booking-pricing-sync")>();
+  return {
+    ...actual,
+    refreshAfterBookingMutation: state.fns.refreshAfterBookingMutation,
+  };
+});
 
 vi.mock("@/lib/payment-links.functions", () => ({
   createPaymentLink: state.fns.createPaymentLink,

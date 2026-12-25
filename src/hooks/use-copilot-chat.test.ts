@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, to }: any) => createElement("a", { href: to }, children),
+  useRouter: () => ({}),
 }));
 
 vi.mock("@/integrations/supabase/client", () => ({
