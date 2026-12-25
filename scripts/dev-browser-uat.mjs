@@ -49,6 +49,41 @@ export function classifyHttpResponse(status, url) {
   return { kind: "failure", detail: `HTTP_${status} ${url}` };
 }
 
+export function isElementActuallyVisible(el, win = globalThis.window) {
+  if (!el) return false;
+  let cur = el;
+  while (cur) {
+    const style = win?.getComputedStyle ? win.getComputedStyle(cur) : null;
+    if (style) {
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
+        return false;
+      }
+    }
+    cur = cur.parentElement || null;
+  }
+  const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+  const rects = typeof el.getClientRects === "function" ? el.getClientRects() : null;
+  if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+  if (rects && rects.length === 0) return false;
+  return true;
+}
+
+export function hasVisibleTextInRoot(rootEl, target, doc = globalThis.document, win = globalThis.window) {
+  if (!rootEl || !doc?.createTreeWalker) return false;
+  const showText = typeof NodeFilter !== "undefined" ? NodeFilter.SHOW_TEXT : 4;
+  const walker = doc.createTreeWalker(rootEl, showText);
+  let node = walker.nextNode();
+  while (node) {
+    if ((node.nodeValue || "").includes(target)) {
+      if (isElementActuallyVisible(node.parentElement, win)) {
+        return true;
+      }
+    }
+    node = walker.nextNode();
+  }
+  return false;
+}
+
 export function classifyConsoleError(text, hasKnownDevAsset404) {
   if (
     hasKnownDevAsset404 &&
@@ -410,12 +445,28 @@ export async function main() {
         (target) => {
           const main = document.querySelector("main");
           if (!main) return false;
-          const walker = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT);
-          let node = walker.currentNode;
+          const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+          let node = walker.nextNode();
           while (node) {
-            const el = node;
-            if (el.offsetParent !== null && (el.textContent || "").includes(target)) {
-              return true;
+            if ((node.nodeValue || "").includes(target)) {
+              let cur = node.parentElement;
+              let visible = Boolean(cur);
+              const leaf = cur;
+              while (cur && visible) {
+                const st = window.getComputedStyle(cur);
+                if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) {
+                  visible = false;
+                  break;
+                }
+                cur = cur.parentElement;
+              }
+              if (visible && leaf) {
+                const rect = leaf.getBoundingClientRect();
+                const rects = leaf.getClientRects();
+                if (rect.width > 0 && rect.height > 0 && rects.length > 0) {
+                  return true;
+                }
+              }
             }
             node = walker.nextNode();
           }
