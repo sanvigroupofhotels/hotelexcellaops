@@ -566,6 +566,9 @@ export async function main() {
             await page.click('button[type="submit"]');
             await page.waitForURL((url) => !url.pathname.includes("/login"), { timeout: 15000 });
             await page.waitForLoadState("networkidle");
+            // Let post-login auth/user and log_activity RPCs settle before navigating away.
+            await page.waitForTimeout(500);
+            await page.waitForLoadState("networkidle");
             await page.locator("nav, aside, main").first().waitFor({ timeout: 10000 });
 
             const activePid = await page.evaluate(() => window.localStorage.getItem("heos_active_property_id"));
@@ -590,6 +593,8 @@ export async function main() {
                   throw new Error(`Unexpected redirect for ${rc.route} (${vp.name}): landed on ${actualPath}`);
                 }
                 await rc.assertRendered(page);
+                await page.waitForTimeout(300);
+                await page.waitForLoadState("networkidle");
                 const overflow = await page.evaluate(
                   () => document.documentElement.scrollWidth > window.innerWidth + 2
                 );
@@ -632,7 +637,6 @@ export async function main() {
                   },
                   screenshot: path.basename(shot),
                 });
-                throw routeErr;
               }
             }
           } finally {
