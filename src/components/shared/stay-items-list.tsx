@@ -20,8 +20,8 @@ export function StayItemsList({
   expectedArrivalAt?: string | null;
   expectedDepartureAt?: string | null;
 }) {
-  if (!items?.length) return null;
   const t = useOpsTimeLabels();
+  if (!items?.length) return null;
   const fmtDate = (s: string) =>
     new Date(s).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 

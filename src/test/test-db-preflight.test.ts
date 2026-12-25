@@ -46,4 +46,33 @@ describe("assertIsolatedTestSupabaseEnv preflight guard", () => {
       }),
     ).toThrow(/matches VITE_SUPABASE_URL/);
   });
+
+  it("explicitly rejects Production project reference even when env vars are internally consistent", () => {
+    expect(() =>
+      assertIsolatedTestSupabaseEnv({
+        HEOS_ISOLATED_TEST_DB: "true",
+        TEST_SUPABASE_PROJECT_REF: "zkvstlhjrzvdsllasvsx",
+        SUPABASE_URL: "https://zkvstlhjrzvdsllasvsx.supabase.co",
+        SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
+      }),
+    ).toThrow(/zkvstlhjrzvdsllasvsx/);
+  });
+
+  it("explicitly rejects Production URL even when TEST_SUPABASE_PROJECT_REF is non-production", () => {
+    expect(() =>
+      assertIsolatedTestSupabaseEnv({
+        ...validEnv,
+        SUPABASE_URL: "https://zkvstlhjrzvdsllasvsx.supabase.co",
+      }),
+    ).toThrow(/zkvstlhjrzvdsllasvsx/);
+  });
+
+  it("explicitly rejects VITE_SUPABASE_URL pointing to Production", () => {
+    expect(() =>
+      assertIsolatedTestSupabaseEnv({
+        ...validEnv,
+        VITE_SUPABASE_URL: "https://zkvstlhjrzvdsllasvsx.supabase.co",
+      }),
+    ).toThrow(/zkvstlhjrzvdsllasvsx/);
+  });
 });
