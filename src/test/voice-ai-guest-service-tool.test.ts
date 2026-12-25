@@ -379,22 +379,37 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
                     ? {}
                     : { sla_minutes: args.p_sla_minutes, sla_due_at: args.p_sla_due_at, request_source: args.p_request_source }),
                 }
-              : {
-                  id: ticketId,
-                  user_id: args.p_owner_user_id,
-                  property_id: args.p_property_id,
-                  complaint_type: "General",
-                  booking_id: args.p_booking_id,
-                  customer_id: args.p_customer_id,
-                  category: args.p_category,
-                  priority: args.p_priority,
-                  status: "Open",
-                  entered_by_name: args.p_requested_by_name,
-                  description: args.p_description,
-                  ...(opts?.simulate42703
-                    ? {}
-                    : { sla_minutes: args.p_sla_minutes, sla_due_at: args.p_sla_due_at, request_source: args.p_request_source }),
-                };
+              : (() => {
+                  const priorityKey = String(args.p_priority ?? "normal").trim().toLowerCase() || "normal";
+                  const complaintPriorityMap: Record<string, string> = {
+                    urgent: "Critical",
+                    critical: "Critical",
+                    high: "High",
+                    medium: "Medium",
+                    normal: "Medium",
+                    low: "Low",
+                  };
+                  const mappedPriority = complaintPriorityMap[priorityKey];
+                  if (!mappedPriority) {
+                    throw new Error(`Invalid complaint priority: ${args.p_priority}`);
+                  }
+                  return {
+                    id: ticketId,
+                    user_id: args.p_owner_user_id,
+                    property_id: args.p_property_id,
+                    complaint_type: "General",
+                    booking_id: args.p_booking_id,
+                    customer_id: args.p_customer_id,
+                    category: args.p_category,
+                    priority: mappedPriority,
+                    status: "Open",
+                    entered_by_name: args.p_requested_by_name,
+                    description: args.p_description,
+                    ...(opts?.simulate42703
+                      ? {}
+                      : { sla_minutes: args.p_sla_minutes, sla_due_at: args.p_sla_due_at, request_source: args.p_request_source }),
+                  };
+                })();
         rows.push(row);
         claim.status = "succeeded";
         claim.entity_type = tbl;
@@ -1166,5 +1181,77 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
     );
     expect(day2OldRoom.created).toBe(false);
     expect(day2NewRoom.created).toBe(true);
+  });
+
+  it("19. enforces complaint_priority enum casting and urgent -> Critical mapping in migration 0092 (DEF-MOD09-002)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const sql = readFileSync(
+      resolve(process.cwd(), "drizzle/migrations/0092_fix_voice_fenced_complaint_priority.sql"),
+      "utf8",
+    );
+
+    expect(sql).toContain("v_complaint_priority public.complaint_priority;");
+    expect(sql).toContain("WHEN 'urgent' THEN 'Critical'::public.complaint_priority");
+    expect(sql).toContain("WHEN 'critical' THEN 'Critical'::public.complaint_priority");
+    expect(sql).toContain("WHEN 'high' THEN 'High'::public.complaint_priority");
+    expect(sql).toContain("WHEN 'medium' THEN 'Medium'::public.complaint_priority");
+    expect(sql).toContain("WHEN 'normal' THEN 'Medium'::public.complaint_priority");
+    expect(sql).toContain("WHEN 'low' THEN 'Low'::public.complaint_priority");
+    expect(sql).toContain("RAISE EXCEPTION 'Invalid complaint priority: %', p_priority;");
+    expect(sql).toContain("PERFORM pg_advisory_xact_lock");
+    expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.create_fenced_voice_service_ticket");
+
+    const db = createGuestServiceMockDb();
+    for (const [inputPriority, expectedEnum] of [
+      ["normal", "Medium"],
+      ["high", "High"],
+      ["urgent", "Critical"],
+    ] as const) {
+      const claimId = `claim-${inputPriority}`;
+      const leaseToken = `lease-${inputPriority}`;
+      db.tables.voice_actions.push({
+        id: claimId,
+        call_id: "call-hex-1",
+        property_id: "hotel-excella",
+        action_type: "create_guest_service_request",
+        status: "pending",
+        error_code: leaseToken,
+      });
+      const res = await createPropertyScopedServiceTicket(db as any, {
+        propertyId: "hotel-excella",
+        roomId: "rm-hex-201",
+        roomNumber: "201",
+        booking: { id: "bk-hex-201", user_id: "staff-1", customer_id: "cust-1" },
+        itemKey: "ac_issue",
+        priority: inputPriority,
+        requestSource: "guest_voice",
+        fencedClaim: { claimId, callId: "call-hex-1", leaseToken },
+      });
+      expect(res.ok).toBe(true);
+      const saved = db.tables.complaints.at(-1);
+      expect(saved.priority).toBe(expectedEnum);
+    }
+
+    db.tables.voice_actions.push({
+      id: "claim-invalid",
+      call_id: "call-hex-1",
+      property_id: "hotel-excella",
+      action_type: "create_guest_service_request",
+      status: "pending",
+      error_code: "lease-invalid",
+    });
+    await expect(
+      createPropertyScopedServiceTicket(db as any, {
+        propertyId: "hotel-excella",
+        roomId: "rm-hex-201",
+        roomNumber: "201",
+        booking: { id: "bk-hex-201", user_id: "staff-1", customer_id: "cust-1" },
+        itemKey: "ac_issue",
+        priority: "bogus" as any,
+        requestSource: "guest_voice",
+        fencedClaim: { claimId: "claim-invalid", callId: "call-hex-1", leaseToken: "lease-invalid" },
+      }),
+    ).rejects.toThrow("Invalid complaint priority");
   });
 });
