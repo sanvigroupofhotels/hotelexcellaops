@@ -88,6 +88,7 @@ describe("matchGuestIdName", () => {
 });
 
 import {
+  FABHOTELS_ACTIVE_VERIFICATION_STATUSES,
   executeCreateVerifiedGuestDocument,
   executeVerifyFabHotelsGuestId,
 } from "@/lib/guest-id-verification.functions";
@@ -278,19 +279,29 @@ describe("FabHotels ID verification scoping, Portal enforcement & Admin override
     );
     expect(dialogSrc).toContain("(bookingId || customerId) && front && !opts?.overrideWithReason");
 
+    const apiSrc = readFileSync(resolve(process.cwd(), "src/lib/guest-documents-api.ts"), "utf8");
+    expect(apiSrc).toContain("(input.bookingId || input.customerId) && input.front");
+    expect(apiSrc).toContain("bookingId: input.bookingId ?? null");
+
     const makeCustomerCtx = (role: "fo_staff" | "owner", customerBookings: any[]) => {
       const inserts: any[] = [];
       const activityInserts: any[] = [];
       const supabase: any = {
         from: (table: string) => {
           if (table === "bookings") {
+            let filtered = [...customerBookings];
             const chain: any = {
               select: () => chain,
               eq: (_col: string, _val: string) => chain,
               is: () => chain,
-              not: () => chain,
+              in: (col: string, vals: string[]) => {
+                if (col === "status") {
+                  filtered = filtered.filter((b) => vals.includes(b.status));
+                }
+                return chain;
+              },
               order: () => chain,
-              then: (res: any) => Promise.resolve({ data: customerBookings, error: null }).then(res),
+              then: (res: any) => Promise.resolve({ data: filtered, error: null }).then(res),
             };
             return chain;
           }
@@ -499,5 +510,43 @@ describe("FabHotels ID verification scoping, Portal enforcement & Admin override
       verifyFn: matchVerify,
     });
     expect(multiSameCheck.matched).toBe(true);
+
+    // 8. Unauthorized (fo_staff) override attempt on customer profile upload -> rejected, 0 inserts, 0 audit rows
+    const staffOverrideCtx = makeCustomerCtx("fo_staff", [fabBooking]);
+    await expect(
+      executeCreateVerifiedGuestDocument({
+        data: { ...baseProfileUpload, overrideReason: "Staff trying to bypass verification" },
+        context: { supabase: staffOverrideCtx.supabase, userId: "u-staff" },
+        verifyFn: mismatchVerify,
+        adminDb: staffOverrideCtx.adminDb,
+      }),
+    ).rejects.toThrow(/Only Admin or Owner can override/i);
+    expect(staffOverrideCtx.inserts).toHaveLength(0);
+    expect(staffOverrideCtx.activityInserts).toHaveLength(0);
+
+    // 9. Customer whose only FabHotels bookings are Draft or Stay Completed -> excluded by allowlist
+    expect(FABHOTELS_ACTIVE_VERIFICATION_STATUSES).not.toContain("Draft");
+    expect(FABHOTELS_ACTIVE_VERIFICATION_STATUSES).not.toContain("Stay Completed");
+    const staleFabCtx = makeCustomerCtx("fo_staff", [
+      { ...fabBooking, id: "55555555-5555-4555-8555-555555555555", status: "Draft" },
+      { ...fabBooking, id: "66666666-6666-4666-8666-666666666666", status: "Stay Completed" },
+    ]);
+    const staleCheck = await executeVerifyFabHotelsGuestId({
+      data: { bookingId: null, customerId: baseProfileUpload.customerId, imageData: baseProfileUpload.front.dataUrl },
+      context: { supabase: staleFabCtx.supabase },
+      verifyFn: mismatchVerify,
+    });
+    expect(staleCheck.required).toBe(false);
+    expect(staleCheck.skipped).toBe(true);
+    expect(staleCheck.matched).toBe(true);
+
+    const staleDoc = await executeCreateVerifiedGuestDocument({
+      data: { ...baseProfileUpload, overrideReason: null },
+      context: { supabase: staleFabCtx.supabase, userId: "u-staff" },
+      verifyFn: mismatchVerify,
+      adminDb: staleFabCtx.adminDb,
+    });
+    expect(staleDoc.id).toBe("doc-cust-1");
+    expect(staleFabCtx.inserts).toHaveLength(1);
   });
 });

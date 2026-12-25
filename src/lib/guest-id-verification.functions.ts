@@ -23,6 +23,14 @@ export interface VerifyFabHotelsGuestIdResult {
   message: string | null;
 }
 
+export const FABHOTELS_ACTIVE_VERIFICATION_STATUSES = [
+  "Pending",
+  "Confirmed",
+  "Advance Paid",
+  "Full Paid",
+  "Checked-In",
+] as const;
+
 async function resolveFabHotelsVerificationBookings(
   supabase: any,
   opts: { bookingId?: string | null; customerId?: string | null },
@@ -44,7 +52,7 @@ async function resolveFabHotelsVerificationBookings(
       .select("id, property_id, guest_name, lead_source, source_channel, booking_reference, status, check_in, created_at")
       .eq("customer_id", opts.customerId)
       .is("deleted_at", null)
-      .not("status", "in", '("Cancelled","No-Show","Checked-Out")')
+      .in("status", [...FABHOTELS_ACTIVE_VERIFICATION_STATUSES])
       .order("check_in", { ascending: true })
       .order("created_at", { ascending: false });
     if (error) throw error;

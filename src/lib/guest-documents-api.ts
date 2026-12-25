@@ -126,9 +126,10 @@ export async function createGuestDocument(input: CreateGuestDocumentInput): Prom
   if (!input.front && !input.allowMissingFront) throw new Error("Front side is mandatory");
   if (!input.front && !input.back && !input.selfie) throw new Error("Please choose at least one file to upload");
 
-  // Enforce server-side FabHotels ID verification on booking front-ID uploads
-  // so direct client calls cannot bypass verification.
-  if (input.bookingId && input.front) {
+  // Enforce server-side FabHotels ID verification on all front-ID uploads
+  // (both booking-linked and customer-profile uploads) so direct client calls
+  // cannot bypass verification or Admin/Owner override authorization.
+  if ((input.bookingId || input.customerId) && input.front) {
     const { createVerifiedGuestDocumentFn } = await import("@/lib/guest-id-verification.functions");
     const [frontPayload, backPayload, selfiePayload] = await Promise.all([
       fileToServerPayload(input.front),
@@ -137,7 +138,7 @@ export async function createGuestDocument(input: CreateGuestDocumentInput): Prom
     ]);
     const updated = (await createVerifiedGuestDocumentFn({
       data: {
-        bookingId: input.bookingId,
+        bookingId: input.bookingId ?? null,
         customerId: input.customerId ?? null,
         docType: String(input.docType),
         notes: input.notes ?? null,
