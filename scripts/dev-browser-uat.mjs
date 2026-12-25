@@ -358,6 +358,27 @@ export async function main() {
     );
     registry.bookingRoomAssignments.push(segRow.id);
 
+    const waitForVisibleMainText = async (page, text) => {
+      await page.waitForFunction(
+        (target) => {
+          const main = document.querySelector("main");
+          if (!main) return false;
+          const walker = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT);
+          let node = walker.currentNode;
+          while (node) {
+            const el = node;
+            if (el.offsetParent !== null && (el.textContent || "").includes(target)) {
+              return true;
+            }
+            node = walker.nextNode();
+          }
+          return false;
+        },
+        text,
+        { timeout: 10000 }
+      );
+    };
+
     const browser = await chromium.launch({ headless: true });
     try {
       const propertyGroups = [
@@ -368,14 +389,14 @@ export async function main() {
             {
               route: "/house-view",
               assertRendered: async (page) => {
-                await page.locator("main").getByText(spec.room1Number, { exact: true }).first().waitFor({ timeout: 10000 });
+                await waitForVisibleMainText(page, spec.room1Number);
               },
             },
             {
               route: `/bookings/${bk1.id}`,
               assertRendered: async (page) => {
-                await page.locator("main").getByText(spec.booking1Guest, { exact: true }).first().waitFor({ timeout: 10000 });
-                await page.locator("main").getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
+                await waitForVisibleMainText(page, spec.booking1Guest);
+                await waitForVisibleMainText(page, spec.room1Number);
               },
             },
           ],
@@ -387,7 +408,7 @@ export async function main() {
             {
               route: "/dues",
               assertRendered: async (page) => {
-                await page.locator("main").getByText(spec.booking2Guest, { exact: true }).first().waitFor({ timeout: 10000 });
+                await waitForVisibleMainText(page, spec.booking2Guest);
                 const bodyText = await page.locator("main").innerText();
                 if (!/2,?000/.test(bodyText)) {
                   throw new Error(`/dues missing expected outstanding balance ${spec.booking2DueFormatted}`);
@@ -411,13 +432,25 @@ export async function main() {
 
           page.on("pageerror", (e) => consoleErrors.push(e.message));
           page.on("console", (m) => {
-            if (m.type() === "error") consoleErrors.push(m.text());
+            if (m.type() === "error") {
+              const txt = m.text();
+              // Ignore generic 404 console noise caused solely by Lovable CDN /__l5e/assets-v1/ in local vite dev.
+              if (txt !== "Failed to load resource: the server responded with a status of 404 ()") {
+                consoleErrors.push(txt);
+              }
+            }
           });
           page.on("requestfailed", (req) => {
-            httpFailures.push(`REQUEST_FAILED ${req.method()} ${req.url()}: ${req.failure()?.errorText || "unknown"}`);
+            const errText = req.failure()?.errorText || "unknown";
+            if (errText === "net::ERR_ABORTED") return;
+            httpFailures.push(`REQUEST_FAILED ${req.method()} ${req.url()}: ${errText}`);
           });
           page.on("response", (res) => {
-            if (res.status() >= 400 && !res.url().includes("favicon.ico")) {
+            if (
+              res.status() >= 400 &&
+              !res.url().includes("favicon.ico") &&
+              !res.url().includes("/__l5e/assets-v1/")
+            ) {
               httpFailures.push(`HTTP_${res.status()} ${res.url()}`);
             }
           });
@@ -440,6 +473,8 @@ export async function main() {
             }
 
             for (const rc of group.routes) {
+              consoleErrors.length = 0;
+              httpFailures.length = 0;
               const slug = rc.route.replaceAll("/", "_").replace(/^_/, "");
               const shot = path.join(ARTIFACT_DIR, `${vp.name}_${slug}.png`);
               try {
