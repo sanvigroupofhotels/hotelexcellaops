@@ -199,6 +199,11 @@ export async function runCleanup(sb, registry, bpaBaselineIds = null) {
   await delByIds("vendors", registry.vendors);
   await delByIds("linen_types", registry.linenTypes);
   await delByIds("housekeeping_tasks", registry.hkTasks);
+  await delByIds("booking_payments", registry.bookingPayments);
+  if (registry.bookings.length > 0) {
+    const bpaDelRes = await sb.from("booking_payment_activities").delete().in("booking_id", registry.bookings);
+    if (bpaDelRes.error) errors.push(`booking_payment_activities delete failed: ${bpaDelRes.error.message}`);
+  }
   await delByIds("booking_room_assignments", registry.bookingRoomAssignments);
   await delByIds("booking_items", registry.bookingItems);
   await delByIds("bookings", registry.bookings);
@@ -233,6 +238,7 @@ export async function runCleanup(sb, registry, bpaBaselineIds = null) {
   await verifyZeroByIds("vendors", "id", registry.vendors);
   await verifyZeroByIds("linen_types", "id", registry.linenTypes);
   await verifyZeroByIds("housekeeping_tasks", "id", registry.hkTasks);
+  await verifyZeroByIds("booking_payments", "id", registry.bookingPayments);
   await verifyZeroByIds("booking_room_assignments", "id", registry.bookingRoomAssignments);
   await verifyZeroByIds("booking_items", "id", registry.bookingItems);
   await verifyZeroByIds("bookings", "id", registry.bookings);
@@ -325,6 +331,7 @@ export async function main() {
     linenTypes: [],
     hkTasks: [],
     bookings: [],
+    bookingPayments: [],
     bookingItems: [],
     bookingRoomAssignments: [],
     customers: [],
@@ -409,7 +416,7 @@ export async function main() {
             check_out: spec.checkOut,
             status: "Confirmed",
             amount: 4000,
-            advance_paid: 1000,
+            advance_paid: 0,
             user_id: uid,
           },
           {
@@ -420,7 +427,7 @@ export async function main() {
             check_out: spec.checkOut,
             status: "Checked-In",
             amount: 2500,
-            advance_paid: 500,
+            advance_paid: 0,
             user_id: uid,
           },
         ])
@@ -429,6 +436,19 @@ export async function main() {
     );
     for (const b of bkRows) registry.bookings.push(b.id);
     const bk1 = bkRows.find((b) => b.guest_name === spec.booking1Guest);
+    const bk2 = bkRows.find((b) => b.guest_name === spec.booking2Guest);
+
+    const payRows = assertSupabaseOk(
+      await sb
+        .from("booking_payments")
+        .insert([
+          { booking_id: bk1.id, amount: 1000, payment_mode: "Cash", collected_by: "QA", user_id: uid },
+          { booking_id: bk2.id, amount: 500, payment_mode: "Cash", collected_by: "QA", user_id: uid },
+        ])
+        .select("id"),
+      "booking_payments.insert"
+    );
+    for (const p of payRows) registry.bookingPayments.push(p.id);
 
     const itemRow = assertSupabaseOk(
       await sb
