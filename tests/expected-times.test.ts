@@ -410,3 +410,219 @@ describe("syncExpectedTimesAdmin edge cases (PR #229 follow-up)", () => {
     ).rejects.toThrow("booking total update failed");
   });
 });
+
+describe("DEF-CDX-229: preserve property-configured charge rates on promotion", () => {
+  it("preserves existing charge unit_price when supplied is omitted and price_overridden is false", () => {
+    const plan = __plan({
+      expectedArrival: "08:00",
+      standardCheckIn: "13:00",
+      expectedDeparture: null,
+      standardCheckOut: "11:00",
+      items: [{ id: "i1", rate: 4000 } as any],
+      charges: [
+        {
+          id: "c1",
+          item_id: "i1",
+          category: EARLY_CHECK_IN_CATEGORY,
+          quantity: 1,
+          unit_price: 900,
+          price_overridden: false,
+        } as any,
+      ],
+    } as any);
+
+    expect(plan.chargeDeletes).toEqual(["c1"]);
+    expect(plan.itemUpdates[0].patch).toMatchObject({
+      early_check_in: true,
+      early_check_in_slot: "8-10",
+      early_check_in_override: 900,
+    });
+  });
+
+  it("preserves existing manual override (price_overridden=true) when supplied is omitted", () => {
+    const plan = __plan({
+      expectedArrival: "08:00",
+      standardCheckIn: "13:00",
+      expectedDeparture: null,
+      standardCheckOut: "11:00",
+      items: [{ id: "i1", rate: 4000 } as any],
+      charges: [
+        {
+          id: "c1",
+          item_id: "i1",
+          category: EARLY_CHECK_IN_CATEGORY,
+          quantity: 1,
+          unit_price: 600,
+          price_overridden: true,
+        } as any,
+      ],
+    } as any);
+
+    expect(plan.chargeDeletes).toEqual(["c1"]);
+    expect(plan.itemUpdates[0].patch).toMatchObject({
+      early_check_in: true,
+      early_check_in_override: 600,
+    });
+  });
+
+  it("preserves property-configured early rate (₹900 vs ₹750 default) as override so pricing.ts total stays identical", () => {
+    const item: any = {
+      id: "i1",
+      room_type: "Oak",
+      rooms: 1,
+      adults: 2,
+      children: 0,
+      check_in: "2026-10-01",
+      check_out: "2026-10-02",
+      rate: 4000,
+      breakfast_included: false,
+      extra_bed: 0,
+      pet_size: "none",
+      extra_adults: 0,
+      drivers: 0,
+    };
+    const beforeTotal = lineSubtotal(item) + 900; // room + existing ₹900 charge
+
+    const plan = __plan({
+      expectedArrival: "08:00",
+      standardCheckIn: "13:00",
+      expectedDeparture: null,
+      standardCheckOut: "11:00",
+      earlyRates: { "8-10": 900 },
+      items: [item],
+      charges: [
+        {
+          id: "c1",
+          item_id: "i1",
+          category: EARLY_CHECK_IN_CATEGORY,
+          quantity: 1,
+          unit_price: 900,
+          price_overridden: false,
+        } as any,
+      ],
+    } as any);
+
+    expect(plan.chargeDeletes).toEqual(["c1"]);
+    expect(plan.itemUpdates[0].patch).toMatchObject({
+      early_check_in: true,
+      early_check_in_slot: "8-10",
+      early_check_in_override: 900,
+    });
+    const afterTotal = lineSubtotal({ ...item, ...plan.itemUpdates[0].patch });
+    expect(afterTotal).toBe(beforeTotal);
+  });
+
+  it("preserves property-configured late check-out rate (₹650 vs ₹500 default) so pricing.ts total stays identical", () => {
+    const item: any = {
+      id: "i1",
+      room_type: "Oak",
+      rooms: 1,
+      adults: 2,
+      children: 0,
+      check_in: "2026-10-01",
+      check_out: "2026-10-02",
+      rate: 4000,
+      breakfast_included: false,
+      extra_bed: 0,
+      pet_size: "none",
+      extra_adults: 0,
+      drivers: 0,
+    };
+    const beforeTotal = lineSubtotal(item) + 650;
+
+    const plan = __plan({
+      expectedArrival: null,
+      standardCheckIn: "13:00",
+      expectedDeparture: "14:00",
+      standardCheckOut: "11:00",
+      lateRates: { "upto-2pm": 650 },
+      items: [item],
+      charges: [
+        {
+          id: "c2",
+          item_id: "i1",
+          category: LATE_CHECK_OUT_CATEGORY,
+          quantity: 1,
+          unit_price: 650,
+          price_overridden: false,
+        } as any,
+      ],
+    } as any);
+
+    expect(plan.chargeDeletes).toEqual(["c2"]);
+    expect(plan.itemUpdates[0].patch).toMatchObject({
+      late_check_out: true,
+      late_check_out_slot: "upto-2pm",
+      late_check_out_override: 650,
+    });
+    const afterTotal = lineSubtotal({ ...item, ...plan.itemUpdates[0].patch });
+    expect(afterTotal).toBe(beforeTotal);
+  });
+
+  it("does not emit redundant override when existing unit_price matches hardcoded slot default (₹750)", () => {
+    const plan = __plan({
+      expectedArrival: "08:00",
+      standardCheckIn: "13:00",
+      expectedDeparture: null,
+      standardCheckOut: "11:00",
+      items: [{ id: "i1", rate: 4000 } as any],
+      charges: [
+        {
+          id: "c1",
+          item_id: "i1",
+          category: EARLY_CHECK_IN_CATEGORY,
+          quantity: 1,
+          unit_price: 750,
+          price_overridden: false,
+        } as any,
+      ],
+    } as any);
+
+    expect(plan.chargeDeletes).toEqual(["c1"]);
+    expect(plan.itemUpdates[0].patch.early_check_in_override).toBeUndefined();
+  });
+
+  it("respects explicit supplied.unitPrice (including null to clear) over existing charge", () => {
+    const withSupplied = __plan({
+      expectedArrival: "08:00",
+      standardCheckIn: "13:00",
+      expectedDeparture: null,
+      standardCheckOut: "11:00",
+      items: [{ id: "i1", rate: 4000 } as any],
+      charges: [
+        {
+          id: "c1",
+          item_id: "i1",
+          category: EARLY_CHECK_IN_CATEGORY,
+          quantity: 1,
+          unit_price: 900,
+          price_overridden: false,
+        } as any,
+      ],
+      overrides: [{ itemId: "i1", category: EARLY_CHECK_IN_CATEGORY, unitPrice: 1100 }],
+    } as any);
+
+    expect(withSupplied.itemUpdates[0].patch.early_check_in_override).toBe(1100);
+
+    const withCleared = __plan({
+      expectedArrival: "08:00",
+      standardCheckIn: "13:00",
+      expectedDeparture: null,
+      standardCheckOut: "11:00",
+      items: [{ id: "i1", rate: 4000, early_check_in_override: 900 } as any],
+      charges: [
+        {
+          id: "c1",
+          item_id: "i1",
+          category: EARLY_CHECK_IN_CATEGORY,
+          quantity: 1,
+          unit_price: 900,
+          price_overridden: false,
+        } as any,
+      ],
+      overrides: [{ itemId: "i1", category: EARLY_CHECK_IN_CATEGORY, unitPrice: null }],
+    } as any);
+
+    expect(withCleared.itemUpdates[0].patch.early_check_in_override).toBeNull();
+  });
+});
