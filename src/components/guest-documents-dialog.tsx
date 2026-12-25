@@ -127,10 +127,16 @@ export function GuestDocumentsDialog({ bookingId, customerId, portalToken, open,
         if (selfie) payload.selfie = await fileToBase64(selfie);
         return portalUpload({ data: payload });
       }
-      if (bookingId && front && !opts?.overrideWithReason) {
+      if ((bookingId || customerId) && front && !opts?.overrideWithReason) {
         const blob = await fileToBase64(front);
         const imageData = `data:${blob.mime};base64,${blob.base64}`;
-        const res = await verifyFabIdFn({ data: { bookingId, imageData } });
+        const res = await verifyFabIdFn({
+          data: {
+            bookingId: bookingId ?? null,
+            customerId: customerId ?? null,
+            imageData,
+          },
+        });
         if (!res.matched) {
           setVerifyFailure(res);
           throw new Error(res.message ?? FABHOTELS_ID_MISMATCH_MESSAGE);

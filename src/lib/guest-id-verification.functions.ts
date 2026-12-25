@@ -23,69 +23,144 @@ export interface VerifyFabHotelsGuestIdResult {
   message: string | null;
 }
 
+export const FABHOTELS_ACTIVE_VERIFICATION_STATUSES = [
+  "Pending",
+  "Confirmed",
+  "Advance Paid",
+  "Full Paid",
+  "Checked-In",
+] as const;
+
+async function resolveFabHotelsVerificationBookings(
+  supabase: any,
+  opts: { bookingId?: string | null; customerId?: string | null },
+): Promise<{ bookings: any[]; isFabHotels: boolean }> {
+  if (opts.bookingId) {
+    const { data: booking, error } = await supabase
+      .from("bookings")
+      .select("id, property_id, guest_name, lead_source, source_channel, booking_reference")
+      .eq("id", opts.bookingId)
+      .maybeSingle();
+    if (error) throw error;
+    if (!booking) throw new Error("Booking not found or access denied.");
+    return { bookings: [booking], isFabHotels: isFabHotelsChannelBooking(booking as any) };
+  }
+
+  if (opts.customerId) {
+    const { data: rows, error } = await supabase
+      .from("bookings")
+      .select("id, property_id, guest_name, lead_source, source_channel, booking_reference, status, check_in, created_at")
+      .eq("customer_id", opts.customerId)
+      .is("deleted_at", null)
+      .in("status", [...FABHOTELS_ACTIVE_VERIFICATION_STATUSES])
+      .order("check_in", { ascending: true })
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    const fabBookings = ((rows as any[]) ?? []).filter((b) => isFabHotelsChannelBooking(b));
+    return { bookings: fabBookings, isFabHotels: fabBookings.length > 0 };
+  }
+
+  return { bookings: [], isFabHotels: false };
+}
+
+function evaluateFabHotelsBookingsMatch(
+  fabBookings: ReadonlyArray<any>,
+  ocr: GuestIdOcrResult,
+) {
+  const failures: Array<{ booking: any; reason: GuestIdMatchReason }> = [];
+  const distinctNames: string[] = [];
+  for (const b of fabBookings) {
+    const name = String(b?.guest_name ?? "").trim();
+    if (name && !distinctNames.includes(name)) distinctNames.push(name);
+    const match = matchGuestIdName(name, ocr.extracted_name, {
+      readable: ocr.readable,
+      isIdDocument: ocr.is_id_document,
+    });
+    if (!match.matched) {
+      failures.push({ booking: b, reason: match.reason });
+    }
+  }
+  const primaryReason: GuestIdMatchReason = failures[0]?.reason ?? "exact";
+  return {
+    matched: failures.length === 0,
+    reason: primaryReason,
+    bookingGuestName: distinctNames.join(" / "),
+    failures,
+  };
+}
+
+export async function executeVerifyFabHotelsGuestId({
+  data,
+  context,
+  verifyFn = verifyGuestIdImageWithAI,
+}: {
+  data: { bookingId?: string | null; customerId?: string | null; imageData: string };
+  context: { supabase: any };
+  verifyFn?: (imageDataUrl: string) => Promise<GuestIdOcrResult>;
+}): Promise<VerifyFabHotelsGuestIdResult> {
+  const { bookings, isFabHotels } = await resolveFabHotelsVerificationBookings(context.supabase, {
+    bookingId: data.bookingId,
+    customerId: data.customerId,
+  });
+
+  if (bookings.length === 0 || !isFabHotels) {
+    const bookingGuestName = String(bookings[0]?.guest_name ?? "").trim();
+    return {
+      required: false,
+      skipped: true,
+      matched: true,
+      reason: "non_fabhotels",
+      bookingGuestName,
+      extractedName: null,
+      docTypeDetected: null,
+      confidence: null,
+      ocrReason: null,
+      message: null,
+    };
+  }
+
+  const ocr = await verifyFn(data.imageData.trim());
+  const evalRes = evaluateFabHotelsBookingsMatch(bookings, ocr);
+
+  const message = evalRes.matched
+    ? null
+    : evalRes.reason === "unreadable"
+      ? FABHOTELS_ID_UNREADABLE_MESSAGE
+      : FABHOTELS_ID_MISMATCH_MESSAGE;
+
+  return {
+    required: true,
+    skipped: false,
+    matched: evalRes.matched,
+    reason: evalRes.reason,
+    bookingGuestName: evalRes.bookingGuestName,
+    extractedName: ocr.extracted_name,
+    docTypeDetected: ocr.doc_type_detected,
+    confidence: ocr.confidence,
+    ocrReason: ocr.reason,
+    message,
+  };
+}
+
 export const verifyFabHotelsGuestId = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
     z
       .object({
-        bookingId: z.string().uuid(),
+        bookingId: z.string().uuid().nullable().optional(),
+        customerId: z.string().uuid().nullable().optional(),
         imageData: z.string().min(20).refine((s) => s.trim().startsWith("data:image/"), {
           message: "imageData must be an image data URL",
         }),
       })
+      .refine((v) => Boolean(v.bookingId || v.customerId), {
+        message: "bookingId or customerId is required",
+      })
       .parse(input),
   )
-  .handler(async ({ data, context }): Promise<VerifyFabHotelsGuestIdResult> => {
-    const { data: booking, error } = await context.supabase
-      .from("bookings")
-      .select("id, property_id, guest_name, lead_source, source_channel, booking_reference")
-      .eq("id", data.bookingId)
-      .maybeSingle();
-
-    if (error) throw error;
-    if (!booking) throw new Error("Booking not found or access denied.");
-
-    const bookingGuestName = String((booking as any).guest_name ?? "").trim();
-    if (!isFabHotelsChannelBooking(booking as any)) {
-      return {
-        required: false,
-        skipped: true,
-        matched: true,
-        reason: "non_fabhotels",
-        bookingGuestName,
-        extractedName: null,
-        docTypeDetected: null,
-        confidence: null,
-        ocrReason: null,
-        message: null,
-      };
-    }
-
-    const ocr = await verifyGuestIdImageWithAI(data.imageData.trim());
-    const match = matchGuestIdName(bookingGuestName, ocr.extracted_name, {
-      readable: ocr.readable,
-      isIdDocument: ocr.is_id_document,
-    });
-
-    const message = match.matched
-      ? null
-      : match.reason === "unreadable"
-        ? FABHOTELS_ID_UNREADABLE_MESSAGE
-        : FABHOTELS_ID_MISMATCH_MESSAGE;
-
-    return {
-      required: true,
-      skipped: false,
-      matched: match.matched,
-      reason: match.reason,
-      bookingGuestName,
-      extractedName: ocr.extracted_name,
-      docTypeDetected: ocr.doc_type_detected,
-      confidence: ocr.confidence,
-      ocrReason: ocr.reason,
-      message,
-    };
-  });
+  .handler(async ({ data, context }): Promise<VerifyFabHotelsGuestIdResult> =>
+    executeVerifyFabHotelsGuestId({ data, context }),
+  );
 
 export const recordFabHotelsIdOverride = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -209,31 +284,22 @@ export async function executeCreateVerifiedGuestDocument({
     throw new Error("Please choose at least one file to upload");
   }
 
-  let booking: any = null;
-  if (data.bookingId) {
-    const { data: bRow, error: bErr } = await context.supabase
-      .from("bookings")
-      .select("id, property_id, guest_name, lead_source, source_channel, booking_reference")
-      .eq("id", data.bookingId)
-      .maybeSingle();
-    if (bErr) throw bErr;
-    if (!bRow) throw new Error("Booking not found or access denied.");
-    booking = bRow;
-  }
+  const { bookings, isFabHotels } = data.front
+    ? await resolveFabHotelsVerificationBookings(context.supabase, {
+        bookingId: data.bookingId,
+        customerId: data.customerId,
+      })
+    : { bookings: [], isFabHotels: false };
 
-  if (booking && data.front && isFabHotelsChannelBooking(booking)) {
-    const bookingGuestName = String(booking.guest_name ?? "").trim();
+  if (bookings.length > 0 && data.front && isFabHotels) {
     const ocr = await verifyFn(data.front.dataUrl.trim());
-    const match = matchGuestIdName(bookingGuestName, ocr.extracted_name, {
-      readable: ocr.readable,
-      isIdDocument: ocr.is_id_document,
-    });
+    const evalRes = evaluateFabHotelsBookingsMatch(bookings, ocr);
 
-    if (!match.matched) {
+    if (!evalRes.matched) {
       const reasonTrimmed = String(data.overrideReason ?? "").trim();
       if (reasonTrimmed.length < 5) {
         throw new Error(
-          match.reason === "unreadable"
+          evalRes.reason === "unreadable"
             ? FABHOTELS_ID_UNREADABLE_MESSAGE
             : FABHOTELS_ID_MISMATCH_MESSAGE,
         );
@@ -265,22 +331,26 @@ export async function executeCreateVerifiedGuestDocument({
       const actorRole = roles.includes("owner") ? "owner" : "admin";
       const resolvedAdmin =
         adminDb ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
-      const { error: actErr } = await resolvedAdmin.from("booking_activities" as any).insert({
-        booking_id: booking.id,
-        actor_id: context.userId,
-        actor_name: actorName,
-        actor_role: actorRole,
-        action: "fabhotels_id_name_override",
-        notes: `FabHotels ID name override (${match.reason === "unreadable" ? "unreadable" : "mismatch"}) by ${actorName}: ${reasonTrimmed}`,
-        metadata: {
-          match_status: match.reason === "unreadable" ? "unreadable" : "mismatch",
-          booking_guest_name: bookingGuestName,
-          extracted_name: ocr.extracted_name ?? null,
-          reason: reasonTrimmed,
-          source: data.source === "copilot" ? "copilot" : "reception",
-        },
-      } as any);
-      if (actErr) throw actErr;
+      for (const failure of evalRes.failures) {
+        const failedGuestName = String(failure.booking?.guest_name ?? "").trim();
+        const matchStatus = failure.reason === "unreadable" ? "unreadable" : "mismatch";
+        const { error: actErr } = await resolvedAdmin.from("booking_activities" as any).insert({
+          booking_id: failure.booking.id,
+          actor_id: context.userId,
+          actor_name: actorName,
+          actor_role: actorRole,
+          action: "fabhotels_id_name_override",
+          notes: `FabHotels ID name override (${matchStatus}) by ${actorName}: ${reasonTrimmed}`,
+          metadata: {
+            match_status: matchStatus,
+            booking_guest_name: failedGuestName,
+            extracted_name: ocr.extracted_name ?? null,
+            reason: reasonTrimmed,
+            source: data.source === "copilot" ? "copilot" : "reception",
+          },
+        } as any);
+        if (actErr) throw actErr;
+      }
     }
   }
 
