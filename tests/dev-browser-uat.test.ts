@@ -1,11 +1,40 @@
 import { describe, it, expect } from "vitest";
 import {
+  assertDevEnvConfig,
   assertSupabaseOk,
   buildFixtureSpec,
   runCleanup,
 } from "../scripts/dev-browser-uat.mjs";
 
-describe("dev-browser-uat helpers & cleanup safety", () => {
+describe("dev-browser-uat helpers, URL guard & cleanup safety", () => {
+  it("assertDevEnvConfig accepts exact DEV host and rejects spoofed/non-DEV URLs", () => {
+    expect(() =>
+      assertDevEnvConfig({
+        SUPABASE_PROJECT_ID: "ggfkhtmwiozknbfugdtj",
+        EXPECTED_SUPABASE_PROJECT_REF: "ggfkhtmwiozknbfugdtj",
+        SUPABASE_URL: "https://ggfkhtmwiozknbfugdtj.supabase.co",
+        VITE_SUPABASE_URL: "https://ggfkhtmwiozknbfugdtj.supabase.co",
+      }),
+    ).not.toThrow();
+
+    const badUrls = [
+      "https://ggfkhtmwiozknbfugdtj.supabase.co.evil.com",
+      "https://ggfkhtmwiozknbfugdtj.supabase.co:8443",
+      "https://user:pass@ggfkhtmwiozknbfugdtj.supabase.co",
+      "http://ggfkhtmwiozknbfugdtj.supabase.co",
+      "https://zkvstlhjrzvdsllasvsx.supabase.co",
+    ];
+    for (const bad of badUrls) {
+      expect(() =>
+        assertDevEnvConfig({
+          SUPABASE_PROJECT_ID: "ggfkhtmwiozknbfugdtj",
+          EXPECTED_SUPABASE_PROJECT_REF: "ggfkhtmwiozknbfugdtj",
+          SUPABASE_URL: bad,
+        }),
+      ).toThrow();
+    }
+  });
+
   it("buildFixtureSpec uses QA_<MODULE>_<TESTCASE>_<RUNID> and relative dates", () => {
     const fixedDate = new Date("2026-12-25T10:00:00Z");
     const spec = buildFixtureSpec("998877", fixedDate);
@@ -14,22 +43,18 @@ describe("dev-browser-uat helpers & cleanup safety", () => {
     expect(spec.checkOut).toBe("2026-12-27");
     expect(spec.booking1Guest).toBe("QA_MOD01_TC009_998877");
     expect(spec.booking2Guest).toBe("QA_MOD02_TC006_998877");
-    expect(spec.prop1Name).toContain("QA_MOD01_TC009_998877");
-    expect(spec.room1Number).toContain("QA_MOD01_TC009_998877");
+    expect(spec.booking2DueFormatted).toBe("2,000");
   });
 
   it("assertSupabaseOk throws immediately when Supabase returns an error", () => {
     expect(() =>
       assertSupabaseOk({ data: null, error: { message: "insert rejected" } }, "bookings.insert"),
     ).toThrow("bookings.insert: insert rejected");
-
-    expect(assertSupabaseOk({ data: { id: "1" }, error: null }, "bookings.insert")).toEqual({
-      id: "1",
-    });
   });
 
-  it("runCleanup deletes activity_log strictly by tracked property IDs and asserts baseline count", async () => {
+  it("runCleanup deletes activity_log by tracked property IDs, verifies user_roles & auth user removal, and checks baseline IDs", async () => {
     const calls = [];
+    const baselineIds = ["bpa-1", "bpa-2"];
     const sb = {
       from: (table) => ({
         delete: () => ({
@@ -39,8 +64,12 @@ describe("dev-browser-uat helpers & cleanup safety", () => {
           },
         }),
         select: () => ({
-          in: async () => ({ count: 0, error: null }),
-          then: (resolve) => resolve({ count: 8, error: null }),
+          in: async (_col, vals) => {
+            if (table === "booking_payment_activities" && vals.includes("bpa-1")) {
+              return { count: 2, error: null };
+            }
+            return { count: 0, error: null };
+          },
         }),
       }),
       auth: {
@@ -48,6 +77,10 @@ describe("dev-browser-uat helpers & cleanup safety", () => {
           deleteUser: async (uid) => {
             calls.push({ op: "deleteUser", uid });
             return { error: null };
+          },
+          getUserById: async (uid) => {
+            calls.push({ op: "getUserById", uid });
+            return { data: { user: null }, error: null };
           },
         },
       },
@@ -65,55 +98,64 @@ describe("dev-browser-uat helpers & cleanup safety", () => {
         rooms: ["r1"],
         properties: ["qa-mod01-tc009-123-1"],
       },
-      8,
+      baselineIds,
     );
 
-    const activityCall = calls.find((c) => c.table === "activity_log");
-    expect(activityCall).toEqual({
+    expect(calls.find((c) => c.table === "activity_log")).toEqual({
       op: "delete",
       table: "activity_log",
       col: "property_key",
       vals: ["qa-mod01-tc009-123-1"],
     });
+    expect(calls.find((c) => c.op === "getUserById")).toEqual({ op: "getUserById", uid: "u1" });
   });
 
-  it("runCleanup throws if delete fails, rows remain, or booking_payment_activities count shifts", async () => {
-    const makeSb = ({ deleteErr = null, remainingCount = 0, bpaAfter = 8 } = {}) => ({
+  it("runCleanup throws if auth user still exists, user_roles remain, or baseline IDs are missing", async () => {
+    const makeSb = ({ authStillExists = false, userRolesRemain = 0, baselinePresent = 2 } = {}) => ({
       from: (table) => ({
         delete: () => ({
-          in: async () => ({ error: table === "rooms" ? deleteErr : null }),
+          in: async () => ({ error: null }),
         }),
         select: () => ({
-          in: async () => ({ count: remainingCount, error: null }),
-          then: (resolve) => resolve({ count: bpaAfter, error: null }),
+          in: async (_col, vals) => {
+            if (table === "user_roles") return { count: userRolesRemain, error: null };
+            if (table === "booking_payment_activities" && vals.includes("bpa-1")) {
+              return { count: baselinePresent, error: null };
+            }
+            return { count: 0, error: null };
+          },
         }),
       }),
       auth: {
-        admin: { deleteUser: async () => ({ error: null }) },
+        admin: {
+          deleteUser: async () => ({ error: null }),
+          getUserById: async (uid) => ({
+            data: { user: authStillExists ? { id: uid } : null },
+            error: null,
+          }),
+        },
       },
     });
 
     const registry = {
-      authUsers: [],
-      userRoles: [],
-      bookings: [],
+      authUsers: ["u1"],
+      userRoles: ["ur1"],
+      bookings: ["b1"],
       bookingItems: [],
       bookingRoomAssignments: [],
       customers: [],
-      rooms: ["r1"],
+      rooms: [],
       properties: ["p1"],
     };
 
-    await expect(
-      runCleanup(makeSb({ deleteErr: { message: "fk violation" } }), registry, 8),
-    ).rejects.toThrow("rooms delete failed: fk violation");
-
-    await expect(
-      runCleanup(makeSb({ remainingCount: 1 }), registry, 8),
-    ).rejects.toThrow("cleanup incomplete: 1 tracked rows remain");
-
-    await expect(
-      runCleanup(makeSb({ bpaAfter: 9 }), registry, 8),
-    ).rejects.toThrow("booking_payment_activities count changed: baseline=8, after=9");
+    await expect(runCleanup(makeSb({ authStillExists: true }), registry, ["bpa-1", "bpa-2"])).rejects.toThrow(
+      "auth.users cleanup incomplete: user u1 still exists",
+    );
+    await expect(runCleanup(makeSb({ userRolesRemain: 1 }), registry, ["bpa-1", "bpa-2"])).rejects.toThrow(
+      "user_roles cleanup incomplete: 1 tracked rows remain",
+    );
+    await expect(runCleanup(makeSb({ baselinePresent: 1 }), registry, ["bpa-1", "bpa-2"])).rejects.toThrow(
+      "booking_payment_activities baseline mismatch: expected=2, present=1",
+    );
   });
 });

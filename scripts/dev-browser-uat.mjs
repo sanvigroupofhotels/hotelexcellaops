@@ -1,7 +1,7 @@
 /**
  * Ephemeral DEV Browser UAT runner (TC-MOD01-009 & TC-MOD02-006)
  * Executes strictly against isolated DEV (ggfkhtmwiozknbfugdtj) via .env.development.local.
- * Cleans up only this run's tracked QA_<MODULE>_<TESTCASE>_<RUNID> fixtures and fails on any cleanup/count mismatch.
+ * Cleans up only this run's tracked QA_<MODULE>_<TESTCASE>_<RUNID> fixtures and fails on any cleanup/preservation mismatch.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -10,6 +10,7 @@ import { pathToFileURL } from "node:url";
 
 export const DEV_REF = "ggfkhtmwiozknbfugdtj";
 export const PROD_REF = "zkvstlhjrzvdsllasvsx";
+export const EXPECTED_DEV_HOST = `${DEV_REF}.supabase.co`;
 
 export function parseEnv(filePath) {
   const out = {};
@@ -22,14 +23,39 @@ export function parseEnv(filePath) {
   return out;
 }
 
+export function assertExactDevUrl(rawUrl, label) {
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl || ""));
+  } catch {
+    throw new Error(`ABORT: ${label} is not a valid URL.`);
+  }
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.hostname !== EXPECTED_DEV_HOST ||
+    parsed.port !== "" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    (parsed.pathname !== "" && parsed.pathname !== "/") ||
+    parsed.search !== "" ||
+    parsed.hash !== ""
+  ) {
+    throw new Error(
+      `ABORT: ${label} must be exact https://${EXPECTED_DEV_HOST} (got ${parsed.origin}).`
+    );
+  }
+}
+
 export function assertDevEnvConfig(env) {
   if (
     env.SUPABASE_PROJECT_ID !== DEV_REF ||
-    env.EXPECTED_SUPABASE_PROJECT_REF !== DEV_REF ||
-    !String(env.SUPABASE_URL || "").includes(DEV_REF) ||
-    String(env.SUPABASE_URL || "").includes(PROD_REF)
+    env.EXPECTED_SUPABASE_PROJECT_REF !== DEV_REF
   ) {
-    throw new Error("ABORT: Non-DEV Supabase target detected.");
+    throw new Error("ABORT: Non-DEV SUPABASE_PROJECT_ID or EXPECTED_SUPABASE_PROJECT_REF.");
+  }
+  assertExactDevUrl(env.SUPABASE_URL, "SUPABASE_URL");
+  if (env.VITE_SUPABASE_URL) {
+    assertExactDevUrl(env.VITE_SUPABASE_URL, "VITE_SUPABASE_URL");
   }
 }
 
@@ -64,10 +90,11 @@ export function buildFixtureSpec(runId, baseDate = new Date()) {
     customerName: `QA_MOD01_TC009_${runId}_GUEST`,
     booking1Guest: `QA_MOD01_TC009_${runId}`,
     booking2Guest: `QA_MOD02_TC006_${runId}`,
+    booking2DueFormatted: "2,000",
   };
 }
 
-export async function runCleanup(sb, registry, bpaBaselineCount) {
+export async function runCleanup(sb, registry, bpaBaselineIds = null) {
   const errors = [];
 
   const delByIds = async (table, ids) => {
@@ -95,7 +122,6 @@ export async function runCleanup(sb, registry, bpaBaselineCount) {
     if (authRes.error) errors.push(`auth.users delete failed (${uid}): ${authRes.error.message}`);
   }
 
-  // Verify 0 tracked rows remain
   const verifyZeroByIds = async (table, col, ids) => {
     if (!ids.length) return;
     const res = await sb.from(table).select(col, { count: "exact", head: true }).in(col, ids);
@@ -112,6 +138,8 @@ export async function runCleanup(sb, registry, bpaBaselineCount) {
   await verifyZeroByIds("customers", "id", registry.customers);
   await verifyZeroByIds("rooms", "id", registry.rooms);
   await verifyZeroByIds("properties", "id", registry.properties);
+  await verifyZeroByIds("user_roles", "id", registry.userRoles);
+
   if (registry.properties.length > 0) {
     const actCheck = await sb
       .from("activity_log")
@@ -124,13 +152,35 @@ export async function runCleanup(sb, registry, bpaBaselineCount) {
     }
   }
 
-  if (bpaBaselineCount != null) {
-    const bpaAfter = await sb.from("booking_payment_activities").select("id", { count: "exact", head: true });
-    if (bpaAfter.error) {
-      errors.push(`booking_payment_activities verify failed: ${bpaAfter.error.message}`);
-    } else if (bpaAfter.count !== bpaBaselineCount) {
+  for (const uid of registry.authUsers) {
+    const userCheck = await sb.auth.admin.getUserById(uid);
+    if (userCheck?.data?.user) {
+      errors.push(`auth.users cleanup incomplete: user ${uid} still exists`);
+    }
+  }
+
+  if (registry.bookings.length > 0) {
+    const qaBpa = await sb
+      .from("booking_payment_activities")
+      .select("id", { count: "exact", head: true })
+      .in("booking_id", registry.bookings);
+    if (qaBpa.error) {
+      errors.push(`booking_payment_activities QA check failed: ${qaBpa.error.message}`);
+    } else if ((qaBpa.count ?? 0) !== 0) {
+      errors.push(`booking_payment_activities leaked ${qaBpa.count} QA rows`);
+    }
+  }
+
+  if (Array.isArray(bpaBaselineIds) && bpaBaselineIds.length > 0) {
+    const bpaPreserved = await sb
+      .from("booking_payment_activities")
+      .select("id", { count: "exact", head: true })
+      .in("id", bpaBaselineIds);
+    if (bpaPreserved.error) {
+      errors.push(`booking_payment_activities baseline verify failed: ${bpaPreserved.error.message}`);
+    } else if ((bpaPreserved.count ?? 0) !== bpaBaselineIds.length) {
       errors.push(
-        `booking_payment_activities count changed: baseline=${bpaBaselineCount}, after=${bpaAfter.count}`
+        `booking_payment_activities baseline mismatch: expected=${bpaBaselineIds.length}, present=${bpaPreserved.count}`
       );
     }
   }
@@ -169,9 +219,11 @@ export async function main() {
     properties: [],
   };
 
-  const bpaBeforeRes = await sb.from("booking_payment_activities").select("id", { count: "exact", head: true });
-  if (bpaBeforeRes.error) throw new Error(`Pre-check failed: ${bpaBeforeRes.error.message}`);
-  const bpaBaselineCount = bpaBeforeRes.count ?? 0;
+  const bpaBeforeRows = assertSupabaseOk(
+    await sb.from("booking_payment_activities").select("id"),
+    "booking_payment_activities.baseline"
+  );
+  const bpaBaselineIds = (bpaBeforeRows ?? []).map((r) => r.id);
 
   const results = [];
   const viewports = [
@@ -334,46 +386,63 @@ export async function main() {
           {
             route: "/house-view",
             assertRendered: async () => {
-              const text = await page.locator("body").innerText();
-              if (!text.includes(spec.room1Number) && !text.includes("House View")) {
-                throw new Error(`/house-view missing expected content on ${vp.name}`);
-              }
+              await page.getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
             },
           },
           {
             route: `/bookings/${bk1.id}`,
             assertRendered: async () => {
               await page.getByText(spec.booking1Guest).first().waitFor({ timeout: 10000 });
+              await page.getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
             },
           },
           {
             route: "/dues",
             assertRendered: async () => {
               await page.getByText(spec.booking2Guest).first().waitFor({ timeout: 10000 });
+              const bodyText = await page.locator("body").innerText();
+              if (!/2,?000/.test(bodyText)) {
+                throw new Error(`/dues missing expected outstanding balance ${spec.booking2DueFormatted} on ${vp.name}`);
+              }
             },
           },
         ];
 
         for (const rc of routeChecks) {
-          const navRes = await page.goto(`${BASE_URL}${rc.route}`, { waitUntil: "networkidle" });
-          if (!navRes || !navRes.ok()) {
-            throw new Error(`Navigation failed for ${rc.route} (${vp.name}): status=${navRes?.status()}`);
-          }
-          await rc.assertRendered();
-          const overflow = await page.evaluate(
-            () => document.documentElement.scrollWidth > window.innerWidth + 2
-          );
           const slug = rc.route.replaceAll("/", "_").replace(/^_/, "");
           const shot = path.join(ARTIFACT_DIR, `${vp.name}_${slug}.png`);
-          await page.screenshot({ path: shot, fullPage: true });
-          results.push({
-            viewport: vp.name,
-            route: rc.route,
-            overflow,
-            consoleErrorCount: consoleErrors.length,
-            httpFailureCount: httpFailures.length,
-            screenshot: path.basename(shot),
-          });
+          try {
+            const navRes = await page.goto(`${BASE_URL}${rc.route}`, { waitUntil: "networkidle" });
+            if (!navRes || !navRes.ok()) {
+              throw new Error(`Navigation failed for ${rc.route} (${vp.name}): status=${navRes?.status()}`);
+            }
+            await rc.assertRendered();
+            const overflow = await page.evaluate(
+              () => document.documentElement.scrollWidth > window.innerWidth + 2
+            );
+            await page.screenshot({ path: shot, fullPage: true });
+            results.push({
+              viewport: vp.name,
+              route: rc.route,
+              status: overflow || consoleErrors.length > 0 || httpFailures.length > 0 ? "FAIL" : "PASS",
+              overflow,
+              consoleErrorCount: consoleErrors.length,
+              httpFailureCount: httpFailures.length,
+              screenshot: path.basename(shot),
+            });
+          } catch (routeErr) {
+            await page.screenshot({ path: shot, fullPage: true }).catch(() => {});
+            results.push({
+              viewport: vp.name,
+              route: rc.route,
+              status: "FAIL",
+              error: routeErr?.message || String(routeErr),
+              consoleErrorCount: consoleErrors.length,
+              httpFailureCount: httpFailures.length,
+              screenshot: path.basename(shot),
+            });
+            throw routeErr;
+          }
         }
         await context.close();
       }
@@ -381,17 +450,17 @@ export async function main() {
       await browser.close();
     }
 
-    fs.writeFileSync(path.join(ARTIFACT_DIR, "uat_results.json"), JSON.stringify(results, null, 2));
-    console.log("Browser UAT results:", JSON.stringify(results, null, 2));
-    const failed = results.filter((r) => r.overflow || r.consoleErrorCount > 0 || r.httpFailureCount > 0);
+    const failed = results.filter((r) => r.status !== "PASS");
     if (failed.length > 0) {
       throw new Error(`Browser UAT failed checks: ${JSON.stringify(failed)}`);
     }
   } catch (err) {
     mainError = err;
   } finally {
+    fs.writeFileSync(path.join(ARTIFACT_DIR, "uat_results.json"), JSON.stringify(results, null, 2));
+    console.log("Browser UAT results:", JSON.stringify(results, null, 2));
     try {
-      await runCleanup(sb, registry, bpaBaselineCount);
+      await runCleanup(sb, registry, bpaBaselineIds);
     } catch (cleanupErr) {
       if (mainError) {
         throw new Error(`${mainError.message}\n\n${cleanupErr.message}`);
