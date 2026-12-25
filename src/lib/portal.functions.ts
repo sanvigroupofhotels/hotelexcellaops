@@ -628,7 +628,7 @@ export const updateGuestPortalDetails = createServerFn({ method: "POST" })
             .from("booking_room_assignments" as any)
             .select("rooms(room_number)")
             .eq("booking_id", bookingId)
-            .is("released_at", null)
+            .is("ended_reason", null)
             .limit(1)
             .maybeSingle(),
           (bookingMeta as any).room_id
@@ -1604,7 +1604,7 @@ export const submitRoomServiceRequest = createServerFn({ method: "POST" })
       .from("booking_room_assignments" as any)
       .select("booking_id, bookings!inner(id, user_id, customer_id, status)")
       .eq("room_id", (roomRow as any).id)
-      .is("released_at", null)
+      .is("ended_reason", null)
       .limit(10);
     for (const a of (assignments ?? []) as any[]) {
       if (a.bookings?.status === "Checked-In") {

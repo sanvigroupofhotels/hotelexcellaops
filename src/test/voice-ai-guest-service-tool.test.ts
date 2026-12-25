@@ -103,9 +103,9 @@ function createGuestServiceMockDb(seed?: Partial<Record<string, any[]>>, opts?: 
       },
     ],
     booking_room_assignments: [
-      { id: "bra-1", room_id: "rm-hex-201", booking_id: "bk-hex-201", released_at: null },
-      { id: "bra-2", room_id: "rm-hex-202", booking_id: "bk-hex-202", released_at: null },
-      { id: "bra-3", room_id: "rm-tsi-101", booking_id: "bk-tsi-101", released_at: null },
+      { id: "bra-1", room_id: "rm-hex-201", booking_id: "bk-hex-201", ended_reason: null },
+      { id: "bra-2", room_id: "rm-hex-202", booking_id: "bk-hex-202", ended_reason: null },
+      { id: "bra-3", room_id: "rm-tsi-101", booking_id: "bk-tsi-101", ended_reason: null },
     ],
     user_roles: [{ user_id: "staff-1", role: "admin" }],
     hk_restock_requests: [],
@@ -896,5 +896,19 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
       quantity: 2,
       status: "pending",
     });
+  });
+
+  it("14. uses ended_reason IS NULL (never non-existent released_at) across voice-ai-tools, guest-concierge, and portal (DEF-MOD09-001)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    for (const rel of [
+      "src/lib/voice-ai-tools.ts",
+      "src/lib/guest-concierge.functions.ts",
+      "src/lib/portal.functions.ts",
+    ]) {
+      const src = readFileSync(resolve(process.cwd(), rel), "utf8");
+      expect(src).not.toContain("released_at");
+      expect(src).toContain('.is("ended_reason", null)');
+    }
   });
 });

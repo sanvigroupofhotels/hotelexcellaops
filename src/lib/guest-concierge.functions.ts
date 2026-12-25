@@ -367,7 +367,7 @@ export const guestConciergeTurn = createServerFn({ method: "POST" })
         .from("booking_room_assignments" as any)
         .select("booking_id, bookings!inner(id, status, check_in)")
         .eq("room_id", roomId)
-        .is("released_at", null)
+        .is("ended_reason", null)
         .limit(10);
       const activeStay = ((assignments ?? []) as any[]).find((a) => a.bookings?.status === "Checked-In")?.bookings;
 

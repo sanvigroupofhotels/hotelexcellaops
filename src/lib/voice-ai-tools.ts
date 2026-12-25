@@ -598,7 +598,7 @@ export async function voiceToolCreateGuestServiceRequest(
       .from("booking_room_assignments")
       .select("booking_id, bookings!inner(id, user_id, customer_id, booking_reference, phone, status, property_id)")
       .eq("room_id", roomRow.id)
-      .is("released_at", null)
+      .is("ended_reason", null)
       .limit(10);
     if (assignErr) throw assignErr;
 
