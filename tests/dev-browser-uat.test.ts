@@ -3,6 +3,7 @@ import {
   assertDevEnvConfig,
   assertSupabaseOk,
   buildFixtureSpec,
+  buildLoginUrl,
   classifyConsoleError,
   classifyHttpResponse,
   classifyRequestFailure,
@@ -271,5 +272,14 @@ describe("dev-browser-uat helpers, URL guard & cleanup safety", () => {
   it("post-login readiness selector targets main only so mobile-hidden aside cannot satisfy it", () => {
     expect(POST_LOGIN_READY_SELECTOR).toBe("main");
     expect(POST_LOGIN_READY_SELECTOR).not.toContain("aside");
+  });
+
+  it("buildLoginUrl encodes next route so /dues lands directly after sign-in", () => {
+    expect(buildLoginUrl("http://127.0.0.1:4173", "/dues")).toBe(
+      "http://127.0.0.1:4173/login?next=%2Fdues",
+    );
+    expect(buildLoginUrl("http://127.0.0.1:4173/", "/house-view")).toBe(
+      "http://127.0.0.1:4173/login?next=%2Fhouse-view",
+    );
   });
 });
