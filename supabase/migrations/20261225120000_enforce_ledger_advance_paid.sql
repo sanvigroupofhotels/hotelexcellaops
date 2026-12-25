@@ -1,12 +1,13 @@
 -- Enforce bookings.advance_paid as strictly ledger-derived from booking_payments.
 -- Only recompute_booking_advance() may write non-zero/updated values by setting
--- the transaction-local flag heos.allow_advance_paid_write = '1'.
+-- the transaction-local flag heos.allow_advance_paid_write = '1' and resetting
+-- it immediately afterward.
 -- No historical booking rows are modified or backfilled by this migration.
 
 CREATE OR REPLACE FUNCTION public.recompute_booking_advance(p_booking_id uuid)
  RETURNS void
  LANGUAGE plpgsql
- SECURITY DEFINER
+ SECURITY INVOKER
  SET search_path TO 'public'
 AS $function$
 BEGIN
@@ -19,6 +20,11 @@ BEGIN
     WHERE booking_id = p_booking_id
   ), 0)
   WHERE b.id = p_booking_id;
+  PERFORM set_config('heos.allow_advance_paid_write', '0', true);
+EXCEPTION
+  WHEN OTHERS THEN
+    PERFORM set_config('heos.allow_advance_paid_write', '0', true);
+    RAISE;
 END $function$;
 
 CREATE OR REPLACE FUNCTION public.guard_booking_advance_paid()

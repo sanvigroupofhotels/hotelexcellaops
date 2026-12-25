@@ -631,6 +631,13 @@
       "when": 1798084800001,
       "tag": "0089_record_pending_conversion_events_fk_set_null",
       "breakpoints": true
+    },
+    {
+      "idx": 90,
+      "version": "7",
+      "when": 1798171200000,
+      "tag": "0090_enforce_ledger_advance_paid",
+      "breakpoints": true
     }
   ]
 }
