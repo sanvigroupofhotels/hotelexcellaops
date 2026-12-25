@@ -1,12 +1,12 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import { openWhatsAppPitch } from "@/components/whatsapp-pitch";
-import { History, BotMessageSquare, Loader2, Mic, MicOff, Paperclip, Plus, RotateCcw, Send, Volume2, VolumeX, X } from "lucide-react";
+import { ArrowDown, History, BotMessageSquare, Loader2, Mic, MicOff, Paperclip, Pencil, Plus, RotateCcw, Send, Square, Volume2, VolumeX, X } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { COPILOT_SESSION_KEY, useCopilotChat, type CopilotLang, type CopilotMessage } from "@/hooks/use-copilot-chat";
+import { COPILOT_SESSION_KEY, getLastUserMessageEditState, useCopilotChat, type CopilotLang, type CopilotMessage } from "@/hooks/use-copilot-chat";
 import { toast } from "sonner";
 import { useQuery } from "@tanstack/react-query";
 import { listRecentBookings, bookingLabel } from "@/lib/copilot-update";
@@ -1011,8 +1011,10 @@ export function CopilotDrawer() {
   const staff = useCurrentStaff();
   const qc = useQueryClient();
   const endRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [isNearBottom, setIsNearBottom] = useState(true);
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
   const [isCompressing, setIsCompressing] = useState(false);
   const vh = useVisualHeight();
@@ -1040,8 +1042,50 @@ export function CopilotDrawer() {
   };
   useEffect(() => { adjustHeight(); }, [draft]);
 
-  const toEnd = () => endRef.current?.scrollIntoView({ block: "end" });
-  useEffect(() => { toEnd(); }, [c.messages, c.interim, c.thinking, vh]);
+  const updateIsNearBottom = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    setIsNearBottom(el.scrollHeight - el.scrollTop - el.clientHeight <= 120);
+  };
+
+  const toEnd = (behavior: ScrollBehavior = "auto") => {
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    } else {
+      endRef.current?.scrollIntoView({ behavior, block: "end" });
+    }
+    setIsNearBottom(true);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const onScroll = () => updateIsNearBottom();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setIsNearBottom(true);
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => toEnd("auto"));
+    });
+    const timer = window.setTimeout(() => toEnd("auto"), 120);
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      window.clearTimeout(timer);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open || !isNearBottom) return;
+    toEnd("auto");
+  }, [c.messages, c.interim, c.thinking]);
 
   const processImageFile = async (file: File) => {
     if (!file.type.startsWith("image/")) {
@@ -1078,9 +1122,30 @@ export function CopilotDrawer() {
     }
   };
 
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const editState = getLastUserMessageEditState(c.messages, c.thinking);
+
+  useEffect(() => {
+    if (!editState.canEdit && editingMsgId) {
+      setEditingMsgId(null);
+      setEditingText("");
+    }
+  }, [editState.canEdit, editingMsgId]);
+
+  const submitInlineEdit = async () => {
+    if (!editState.canEdit || !editingMsgId) return;
+    const ok = await c.editLastUserMessage(editingText);
+    if (ok) {
+      setEditingMsgId(null);
+      setEditingText("");
+    }
+  };
+
   const send = (t = draft, img: string | null = attachedImage) => {
     const cleanText = t.trim();
     if ((!cleanText && !img) || c.thinking || isCompressing) return;
+    setIsNearBottom(true);
     void c.sendMessage(t, img);
     setDraft("");
     setAttachedImage(null);
@@ -1163,8 +1228,9 @@ export function CopilotDrawer() {
           </SheetHeader>
 
           <CopilotErrorBoundary onReset={c.clearSession}>
-          <div className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col">
-            <div className="mt-auto space-y-3">
+          <div className="relative flex-1 min-h-0 flex flex-col">
+            <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col">
+              <div className="mt-auto space-y-3">
               {c.messages.length === 0 && (
                 <div className="text-sm text-muted-foreground">
                   <p className="mb-3">Type or tap the mic and speak in English, Telugu or Hindi. Give guest name, mobile, check-in and check-out.</p>
@@ -1176,8 +1242,12 @@ export function CopilotDrawer() {
                   </div>
                 </div>
               )}
-              {c.messages.map((m) => (
-                <div key={m.id} className={m.role === "user" ? "flex justify-end" : ""}>
+              {c.messages.map((m, idx) => {
+                const isLastUser = m.role === "user" && m.id === editState.lastUserMessageId;
+                const isEditingThis = isLastUser && editingMsgId === m.id;
+                const hasFollowingAssistant = c.messages.slice(idx + 1).some((x) => x.role === "assistant");
+                return (
+                <div key={m.id} className={m.role === "user" ? "flex flex-col items-end gap-1" : ""}>
                   <div className={m.role === "user"
                     ? "max-w-[85%] rounded-2xl rounded-br-sm bg-primary text-primary-foreground px-3 py-2 text-sm"
                     : "max-w-[95%] text-sm text-foreground"}>
@@ -1186,7 +1256,50 @@ export function CopilotDrawer() {
                         <img src={m.image} alt="User attachment" className="max-h-48 max-w-full rounded object-cover" />
                       </div>
                     )}
-                    {m.text && <span>{m.text}</span>}
+                    {isEditingThis ? (
+                      <div className="space-y-2 min-w-[220px]">
+                        <Textarea
+                          value={editingText}
+                          onChange={(e) => setEditingText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              void submitInlineEdit();
+                            } else if (e.key === "Escape") {
+                              setEditingMsgId(null);
+                              setEditingText("");
+                            }
+                          }}
+                          rows={2}
+                          className="min-h-[54px] bg-background text-foreground text-sm"
+                        />
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-xs text-primary-foreground/90 hover:bg-primary-foreground/15"
+                            onClick={() => {
+                              setEditingMsgId(null);
+                              setEditingText("");
+                            }}
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="h-7 px-2.5 text-xs bg-gold text-charcoal hover:bg-gold/90"
+                            disabled={!editingText.trim() && !m.image}
+                            onClick={() => void submitInlineEdit()}
+                          >
+                            Save &amp; Send
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      m.text && <span>{m.text}</span>
+                    )}
                     {m.role === "assistant" && m.text && (
                       <button aria-label="Listen" onClick={() => c.speak(m.text)} className="ml-1.5 inline-flex items-center gap-1 align-middle text-xs text-muted-foreground hover:text-gold">
                         <Volume2 className="h-3.5 w-3.5" /> Listen
@@ -1244,12 +1357,48 @@ export function CopilotDrawer() {
                       </div>
                     )}
                   </div>
+                  {isLastUser && !isEditingThis && (
+                    <div className="flex items-center gap-2 text-[11px] text-muted-foreground pr-1">
+                      {m.stopped && !hasFollowingAssistant && (
+                        <span className="italic">Stopped</span>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="Edit message"
+                        title={editState.disabledReason ?? "Edit & resend"}
+                        disabled={!editState.canEdit}
+                        onClick={() => {
+                          if (!editState.canEdit) return;
+                          setEditingMsgId(m.id);
+                          setEditingText(m.text);
+                        }}
+                        className="inline-flex items-center gap-1 hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <Pencil className="h-3 w-3" /> Edit
+                      </button>
+                    </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
               {c.thinking && <div className="text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Thinking…</div>}
               {c.interim && c.interim !== draft && <div className="flex justify-end"><div className="max-w-[85%] rounded-2xl px-3 py-2 text-sm border border-dashed border-border text-muted-foreground">{c.interim}…</div></div>}
               <div ref={endRef} />
             </div>
+            </div>
+            {!isNearBottom && c.messages.length > 0 && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center z-10">
+                <button
+                  type="button"
+                  onClick={() => toEnd("smooth")}
+                  aria-label="Scroll to latest message"
+                  title="Scroll to bottom"
+                  className="pointer-events-auto h-9 w-9 rounded-full bg-card/95 border border-border shadow-md hover:border-gold/60 text-foreground flex items-center justify-center transition-all hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50"
+                >
+                  <ArrowDown className="h-4 w-4" />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="border-t border-border p-3 shrink-0 bg-card/60 backdrop-blur-sm">
@@ -1300,7 +1449,7 @@ export function CopilotDrawer() {
                       ? "Add optional note (or tap Send)..."
                       : "Ask HEOS or paste photo..."
                 }
-                onFocus={() => setTimeout(toEnd, 300)}
+                onFocus={() => setTimeout(() => toEnd(), 300)}
                 onChange={(e) => {
                   setDraft(e.target.value);
                   adjustHeight();
@@ -1356,17 +1505,31 @@ export function CopilotDrawer() {
                     {c.listening ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
                   </Button>
 
-                  <Button
-                    type="button"
-                    size="icon"
-                    className="h-8 w-8 rounded-lg bg-gold hover:bg-gold/90 text-primary-foreground disabled:opacity-40 shadow-2xs transition-all"
-                    onClick={() => send()}
-                    disabled={(!draft.trim() && !attachedImage) || c.thinking || isCompressing}
-                    aria-label="Send message"
-                    title="Send (Enter)"
-                  >
-                    <Send className="h-4 w-4" />
-                  </Button>
+                  {c.thinking ? (
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="destructive"
+                      className="h-8 w-8 rounded-lg shadow-2xs transition-all"
+                      onClick={() => c.stopThinking()}
+                      aria-label="Stop generating"
+                      title="Stop"
+                    >
+                      <Square className="h-3.5 w-3.5 fill-current" />
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="icon"
+                      className="h-8 w-8 rounded-lg bg-gold hover:bg-gold/90 text-primary-foreground disabled:opacity-40 shadow-2xs transition-all"
+                      onClick={() => send()}
+                      disabled={(!draft.trim() && !attachedImage) || isCompressing}
+                      aria-label="Send message"
+                      title="Send (Enter)"
+                    >
+                      <Send className="h-4 w-4" />
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>

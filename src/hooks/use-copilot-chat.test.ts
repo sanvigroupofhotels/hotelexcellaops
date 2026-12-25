@@ -15,10 +15,13 @@ vi.mock("@/integrations/supabase/client", () => ({
 import {
   COPILOT_SESSION_KEY,
   copilotSessionKey,
+  getLastUserMessageEditState,
   loadCopilotSession,
   sanitizeCopilotMessage,
   type CopilotMessage,
 } from "@/hooks/use-copilot-chat";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { CopilotErrorBoundary, PreviewCard, StayCard } from "@/components/copilot/copilot-drawer";
 
 describe("Copilot session deserialization & PreviewCard resilience", () => {
@@ -255,5 +258,88 @@ describe("Copilot session deserialization & PreviewCard resilience", () => {
       );
       expect(html).toContain(msg.stay!.guest_name);
     }
+  });
+
+  it("enforces strict edit eligibility on only the latest user message", () => {
+    const u1: CopilotMessage = { id: "u1", role: "user", text: "First", at: 1 };
+    const a1: CopilotMessage = { id: "a1", role: "assistant", text: "Done", at: 2, status: "created" };
+    const u2: CopilotMessage = { id: "u2", role: "user", text: "Second", at: 3 };
+
+    expect(getLastUserMessageEditState([u1, a1, u2], true)).toEqual({
+      lastUserMessageId: "u2",
+      canEdit: false,
+      disabledReason: "Stop processing first",
+    });
+
+    expect(
+      getLastUserMessageEditState([u1, a1, { ...u2, stopped: true }], false),
+    ).toEqual({
+      lastUserMessageId: "u2",
+      canEdit: true,
+      disabledReason: null,
+    });
+
+    // Read-only query lookup link (bookingId + status: "applied", no actionCompleted / card) stays editable
+    expect(
+      getLastUserMessageEditState(
+        [
+          u1,
+          a1,
+          u2,
+          { id: "a2", role: "assistant", text: "Ravi is in 201", at: 4, bookingId: "b1", status: "applied", actionCompleted: false },
+        ],
+        false,
+      ),
+    ).toEqual({
+      lastUserMessageId: "u2",
+      canEdit: true,
+      disabledReason: null,
+    });
+
+    // Pending or dismissed preview stays editable
+    expect(
+      getLastUserMessageEditState(
+        [u1, a1, u2, { id: "a2", role: "assistant", text: "Tap Confirm", at: 4, status: "pending", preview: {} as any }],
+        false,
+      ).canEdit,
+    ).toBe(true);
+    expect(
+      getLastUserMessageEditState(
+        [u1, a1, u2, { id: "a2", role: "assistant", text: "Dismissed", at: 4, status: "dismissed", preview: {} as any }],
+        false,
+      ).canEdit,
+    ).toBe(true);
+
+    // Confirmed booking creation, update, stay op, or match selection blocks edit
+    for (const blockedReply of [
+      { id: "a2", role: "assistant", text: "Created", at: 4, status: "created", preview: {} as any },
+      { id: "a2", role: "assistant", text: "Updated", at: 4, status: "applied", update: {} as any },
+      { id: "a2", role: "assistant", text: "Applied", at: 4, status: "applied", stay: {} as any },
+      { id: "a2", role: "assistant", text: "Selected", at: 4, status: "applied", matches: [] },
+    ] as CopilotMessage[]) {
+      expect(getLastUserMessageEditState([u1, a1, u2, blockedReply], false)).toEqual({
+        lastUserMessageId: "u2",
+        canEdit: false,
+        disabledReason: "Action already confirmed for this message",
+      });
+    }
+  });
+
+  it("wires stopThinking request cancellation, pre-turn snapshot restore, and Stop/Edit controls", () => {
+    const hookSrc = readFileSync(resolve(process.cwd(), "src/hooks/use-copilot-chat.ts"), "utf8");
+    expect(hookSrc).toContain("requestIdRef.current += 1");
+    expect(hookSrc).toContain("abortControllerRef.current?.abort()");
+    expect(hookSrc).toContain("snapshot: { draft: baseDraft, active: baseActive }");
+    expect(hookSrc).toContain("target.image ?? null");
+
+    const drawerSrc = readFileSync(resolve(process.cwd(), "src/components/copilot/copilot-drawer.tsx"), "utf8");
+    expect(drawerSrc).toContain('aria-label="Stop generating"');
+    expect(drawerSrc).toContain('aria-label="Edit message"');
+    expect(drawerSrc).toContain("isLastUser && !isEditingThis");
+    expect(drawerSrc).toContain("ArrowDown");
+    expect(drawerSrc).toContain('aria-label="Scroll to latest message"');
+    expect(drawerSrc).toContain("el.scrollHeight - el.scrollTop - el.clientHeight <= 120");
+    expect(drawerSrc).toContain("}, [open]);");
+    expect(drawerSrc).toContain("if (!open || !isNearBottom) return;");
   });
 });

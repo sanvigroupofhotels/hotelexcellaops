@@ -43,6 +43,7 @@ import {
   groupStayAssignments, groupStayItems, pairStaySlotsToRooms,
   segmentCoversDate, segmentOverlapsRange, segmentsOverlap, stayRoomTypesMatch, slotEndExclusive,
 } from "@/lib/stay-segments";
+import { computeHouseViewInsights } from "@/lib/house-view-insights";
 import { countOccupiedRoomsOnDate, sumCommittedRoomsOnDate, computeDailyOccupancyInfoMap } from "@/lib/room-counts";
 import { earlyCheckInFraction, placeHouseViewChips, resolveHouseViewChipRoomLabel } from "@/lib/house-view-placement";
 import { houseViewGroupLayout } from "@/lib/house-view-group-layout";
@@ -387,6 +388,7 @@ function HouseView() {
   const [editBlock, setEditBlock] = useState<any | null>(null);
   const [vacantAction, setVacantAction] = useState<{ room: any; date: string } | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
+  const [insightsDate, setInsightsDate] = useState<string | null>(null);
   const [searchQ, setSearchQ] = useState("");
   const [highlightId, setHighlightId] = useState<string | null>(null);
   const [auditOpen, setAuditOpen] = useState(false);
@@ -873,26 +875,13 @@ function HouseView() {
 
 
 
-  // -------- House Overview stats (for selected date = today) --------
+  // -------- House Overview stats (for selected insightsDate, defaulting to businessDate) --------
   const todayKey = businessDate ?? dateKey(new Date());
-  // Shared room-count helper — single source of truth for occupancy across
-  // Home / Owner Dashboard / House View / Night Audit.
-  const { occupied: occupiedRooms, inHouseBookings } = countOccupiedRoomsOnDate(
-    bookings as any[],
-    itemsByBooking,
-    assignmentsByBooking,
-    rooms as any[],
-    todayKey,
-  );
-  let arrivalsToday = 0, departuresToday = 0;
-  for (const b of (bookings as any[])) {
-    if (b.status === "Cancelled" || b.status === "No-Show") continue;
-    if (b.check_in === todayKey) arrivalsToday++;
-    if (b.check_out === todayKey) departuresToday++;
-  }
-  const totalRooms = rooms.length;
-  const vacant = totalRooms - occupiedRooms.size;
-  const occPct = totalRooms ? Math.round((occupiedRooms.size / totalRooms) * 100) : 0;
+  const effectiveInsightsDate = insightsDate ?? todayKey;
+  const insightsDateObj = new Date(effectiveInsightsDate + "T00:00:00");
+  const insightsDateLabel = isNaN(insightsDateObj.getTime())
+    ? effectiveInsightsDate
+    : insightsDateObj.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 
   const occupancyByDay = useMemo(
     () => computeDailyOccupancyMap(bookings as any[], itemsByBooking, assignmentsByBooking, rooms as any[], dayKeys),
@@ -903,31 +892,41 @@ function HouseView() {
     [bookings, itemsByBooking, rooms, dayKeys],
   );
 
+  const todayInsights = useMemo(
+    () =>
+      computeHouseViewInsights({
+        targetDate: todayKey,
+        bookings: bookings as any[],
+        itemsByBooking,
+        assignmentsByBooking,
+        rooms: rooms as any[],
+        blocks: blocks as any[],
+        chargesByBooking,
+        breakfastByBooking,
+        businessDate: businessDate ?? null,
+      }),
+    [todayKey, bookings, itemsByBooking, assignmentsByBooking, rooms, blocks, chargesByBooking, breakfastByBooking, businessDate],
+  );
 
-  const extraBedsToday = occupancyInfoByDay.get(todayKey)?.extraAdults ?? 0;
+  const modalInsights = useMemo(
+    () =>
+      effectiveInsightsDate === todayKey
+        ? todayInsights
+        : computeHouseViewInsights({
+            targetDate: effectiveInsightsDate,
+            bookings: bookings as any[],
+            itemsByBooking,
+            assignmentsByBooking,
+            rooms: rooms as any[],
+            blocks: blocks as any[],
+            chargesByBooking,
+            breakfastByBooking,
+            businessDate: businessDate ?? null,
+          }),
+    [effectiveInsightsDate, todayKey, todayInsights, bookings, itemsByBooking, assignmentsByBooking, rooms, blocks, chargesByBooking, breakfastByBooking, businessDate],
+  );
 
-  const adultsInHouse = inHouseBookings.reduce((s, b: any) => s + (Number(b.adults) || 0), 0);
-  const childrenInHouse = inHouseBookings.reduce((s, b: any) => s + (Number(b.children) || 0), 0);
-
-  const breakfastBookings = inHouseBookings.filter((b: any) => breakfastByBooking.get(b.id));
-  const adultsBreakfast = breakfastBookings.reduce((s, b: any) => s + (Number(b.adults) || 0), 0);
-  const childrenBreakfast = breakfastBookings.reduce((s, b: any) => s + (Number(b.children) || 0), 0);
-
-
-  const roomNumber = (id: string | null) => {
-    if (!id) return null;
-    const r = rooms.find((x: any) => x.id === id);
-    return r ? r.room_number : null;
-  };
-  const roomNumbersFor = (b: any): string[] =>
-    pairStaySlotsToRooms(withoutLegacyRoomId(b), itemsByBooking, assignmentsByBooking, rooms as any[], {
-      businessDate: businessDate ?? null,
-      includeItemAssignmentFallback: true,
-    }).paired
-      .filter(({ slot }) => segmentCoversDate(slot, todayKey))
-      .map(({ room_id }) => roomNumber(room_id)).filter(Boolean) as string[];
-  const breakfastRoomNumbers = breakfastBookings.flatMap(roomNumbersFor);
-  const inHouseRoomNumbers = inHouseBookings.flatMap(roomNumbersFor);
+  const extraBedsToday = occupancyInfoByDay.get(effectiveInsightsDate)?.extraAdults ?? 0;
 
   // ---------- Search (shared search service) ----------
   // House View does not implement search semantics — it consumes the shared
@@ -1099,9 +1098,20 @@ function HouseView() {
               className="h-9 shrink-0 gap-1 px-2.5 text-xs text-muted-foreground hover:border-gold/40 hover:text-foreground">
               Legend <ChevronDown className={cn("h-3 w-3 transition-transform", legendOpen && "rotate-180")} />
             </Button>
-            <Button variant="outline" size="icon" onClick={() => setStatsOpen(true)} title="House Overview Stats" aria-label="House Overview Stats"
-              className="h-9 w-9 shrink-0 border-gold/40 bg-gold-soft/30 hover:bg-gold-soft/50">
+            <Button
+              variant="outline"
+              size={todayInsights.pendingDues.totalDueToday > 0 ? "sm" : "icon"}
+              onClick={() => { setInsightsDate(todayKey); setStatsOpen(true); }}
+              title={`House Overview Stats · Due Today ₹${todayInsights.pendingDues.totalDueToday.toLocaleString("en-IN")}`}
+              aria-label="House Overview Stats"
+              className="h-9 shrink-0 border-gold/40 bg-gold-soft/30 hover:bg-gold-soft/50 gap-1.5"
+            >
               <BarChart3 className="h-4 w-4 text-gold" />
+              {todayInsights.pendingDues.totalDueToday > 0 && (
+                <span className="text-[11px] font-semibold text-amber-300 tabular-nums">
+                  Due ₹{todayInsights.pendingDues.totalDueToday.toLocaleString("en-IN")}
+                </span>
+              )}
             </Button>
           </div>
           {legendOpen && (
@@ -1595,34 +1605,228 @@ function HouseView() {
       )}
 
       {statsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm" onClick={() => setStatsOpen(false)}>
-          <div className="luxe-card rounded-xl w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h3 className="font-display text-xl flex items-center gap-2"><Hotel className="h-5 w-5 text-gold" /> House Overview</h3>
-              <button onClick={() => setStatsOpen(false)} className="p-1 text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm" onClick={() => setStatsOpen(false)}>
+          <div className="luxe-card rounded-xl w-full max-w-3xl p-4 sm:p-5 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-lg sm:text-xl flex items-center gap-2">
+                  <Hotel className="h-5 w-5 text-gold" /> House Overview · {insightsDateLabel}
+                </h3>
+                <div className="text-[11px] text-muted-foreground mt-0.5">
+                  In-House ({modalInsights.occupied}) + Yet to Check In ({modalInsights.reserved}) + Blocked ({modalInsights.blocked}) + Vacant ({modalInsights.trulyVacant}) = {modalInsights.totalRooms} Rooms
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="outline"
+                  className="h-7 w-7"
+                  aria-label="Insights previous day"
+                  onClick={() => setInsightsDate(dateKey(addDays(new Date(effectiveInsightsDate + "T00:00:00"), -1)))}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setInsightsDate(todayKey)}
+                >
+                  Business Date
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="outline"
+                  className="h-7 w-7"
+                  aria-label="Insights next day"
+                  onClick={() => setInsightsDate(dateKey(addDays(new Date(effectiveInsightsDate + "T00:00:00"), 1)))}
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+                <button onClick={() => setStatsOpen(false)} className="p-1 text-muted-foreground hover:text-foreground" aria-label="Close House Overview">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-              <Stat label="Occupied" value={occupiedRooms.size} />
-              <Stat label="Vacant" value={vacant} />
-              <Stat label="Arrivals Today" value={arrivalsToday} />
-              <Stat label="Departures Today" value={departuresToday} />
-              <Stat label="Occupancy" value={`${occPct}%`} />
+
+            {effectiveInsightsDate < queryWindow.start || effectiveInsightsDate > queryWindow.end ? (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+                Selected date is outside the currently loaded House View window ({queryWindow.start} to {queryWindow.end}). Navigate the grid to load bookings for this date.
+              </div>
+            ) : null}
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <Stat label="In-House (Checked-In)" value={modalInsights.occupied} />
+              <Stat label="Yet to Check In" value={modalInsights.reserved} />
+              <Stat label="Blocked (Maint.)" value={modalInsights.blocked} />
+              <Stat label="Truly Vacant" value={modalInsights.trulyVacant} />
+              <Stat label="Arrivals" value={`${modalInsights.arrivals.totalRooms} (${modalInsights.arrivals.checkedIn} in / ${modalInsights.arrivals.pending} due)`} />
+              <Stat label="Departures" value={`${modalInsights.departures.totalRooms} (${modalInsights.departures.scheduled} due / ${modalInsights.departures.checkedOut} out)`} />
+              <Stat label="Committed / In-House %" value={`${modalInsights.committedOccupancyPct}% / ${modalInsights.inHouseOccupancyPct}%`} />
               <Stat label="Extra Beds Today" value={extraBedsToday} />
             </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <MetricCard
-                label="Guests In-House"
-                value={`${adultsInHouse}A, ${childrenInHouse}C`}
+                label="Guests In-House (Checked-In)"
+                value={`${modalInsights.guestsInHouse.adults}A, ${modalInsights.guestsInHouse.children}C`}
                 tone="gold"
-                sublabel={inHouseRoomNumbers.length > 0 ? `Rooms: ${inHouseRoomNumbers.join(", ")}` : undefined}
+                sublabel={[
+                  modalInsights.guestsInHouse.roomNumbers.length > 0 ? `Rooms: ${modalInsights.guestsInHouse.roomNumbers.join(", ")}` : null,
+                  (modalInsights.guestsInHouse.expectedAdults + modalInsights.guestsInHouse.expectedChildren) > 0
+                    ? `Expected (not checked in): ${modalInsights.guestsInHouse.expectedAdults}A, ${modalInsights.guestsInHouse.expectedChildren}C`
+                    : null,
+                ].filter(Boolean).join(" · ") || undefined}
               />
               <MetricCard
-                label="Breakfast Count"
-                value={`${adultsBreakfast}A, ${childrenBreakfast}C`}
+                label="Breakfast Count (Checked-In)"
+                value={`${modalInsights.breakfastCount.adults}A, ${modalInsights.breakfastCount.children}C`}
                 tone="gold"
                 icon={<UtensilsCrossed className="h-3.5 w-3.5" />}
-                sublabel={breakfastRoomNumbers.length > 0 ? `Rooms: ${breakfastRoomNumbers.join(", ")}` : undefined}
+                sublabel={modalInsights.breakfastCount.roomNumbers.length > 0 ? `Rooms: ${modalInsights.breakfastCount.roomNumbers.join(", ")}` : undefined}
               />
+            </div>
+
+            {/* Operational Lists: Scheduled for Checkout & Rooms for Housekeeping */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-lg border border-border bg-background/40 p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-foreground">Scheduled for Checkout</span>
+                  <span className="text-xs text-muted-foreground">{modalInsights.scheduledForCheckout.length}</span>
+                </div>
+                {modalInsights.scheduledForCheckout.length === 0 ? (
+                  <p className="text-xs text-muted-foreground italic">No rooms pending checkout on this date.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                    {modalInsights.scheduledForCheckout.map((row, idx) => (
+                      <button
+                        key={`${row.bookingId}-${row.roomNumber}-${idx}`}
+                        type="button"
+                        onClick={() => { setStatsOpen(false); navigate({ to: "/bookings/$id", params: { id: row.bookingId } }); }}
+                        className="w-full text-left rounded-md border border-border/60 bg-card/60 px-2.5 py-1.5 text-xs hover:border-gold/50 transition flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="font-semibold text-gold">{row.roomNumber === "Unassigned" ? "Unassigned" : `Room ${row.roomNumber}`}</span>
+                          {" · "}
+                          <span className="text-foreground">{row.guestName}</span>
+                          {row.bookingReference && <span className="text-muted-foreground"> ({row.bookingReference})</span>}
+                        </div>
+                        {row.balanceDue > 0 && (
+                          <span className="shrink-0 font-semibold text-amber-400 tabular-nums">
+                            Due ₹{Math.round(row.balanceDue).toLocaleString("en-IN")}
+                          </span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-lg border border-border bg-background/40 p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-foreground">Rooms for Housekeeping</span>
+                  <span className="text-xs text-muted-foreground">{modalInsights.roomsForHousekeeping.length}</span>
+                </div>
+                {modalInsights.roomsForHousekeeping.length === 0 ? (
+                  <p className="text-xs text-muted-foreground italic">No checked-out turnover rooms on this date.</p>
+                ) : (
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                    {modalInsights.roomsForHousekeeping.map((row) => (
+                      <button
+                        key={row.roomId}
+                        type="button"
+                        onClick={() => { setStatsOpen(false); navigate({ to: "/bookings/$id", params: { id: row.bookingId } }); }}
+                        className="w-full text-left rounded-md border border-border/60 bg-card/60 px-2.5 py-1.5 text-xs hover:border-gold/50 transition flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 truncate">
+                          <span className="font-semibold text-foreground">Room {row.roomNumber}</span>
+                          {" · "}
+                          <span className="text-muted-foreground">{row.guestName} ({row.bookingReference})</span>
+                        </div>
+                        <span className="shrink-0 rounded-full border border-border px-2 py-0.5 text-[10px] capitalize text-muted-foreground">
+                          {row.housekeepingStatus}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Pending Dues Breakdown */}
+            <div className="rounded-lg border border-gold/30 bg-gold-soft/10 p-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wider text-gold">Pending Dues to Collect</span>
+                <span className="text-sm font-bold text-foreground tabular-nums">
+                  Total: ₹{modalInsights.pendingDues.totalDueToday.toLocaleString("en-IN")}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-medium">
+                    <span>Checkouts Due Today ({modalInsights.pendingDues.checkoutsDueToday.count})</span>
+                    <span className="text-amber-400 tabular-nums">
+                      ₹{modalInsights.pendingDues.checkoutsDueToday.totalAmount.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  {modalInsights.pendingDues.checkoutsDueToday.items.length === 0 ? (
+                    <p className="text-[11px] text-muted-foreground italic">None due today.</p>
+                  ) : (
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {modalInsights.pendingDues.checkoutsDueToday.items.map((d) => (
+                        <button
+                          key={d.bookingId}
+                          type="button"
+                          onClick={() => { setStatsOpen(false); navigate({ to: "/bookings/$id", params: { id: d.bookingId } }); }}
+                          className="w-full text-left rounded border border-border/60 bg-background/60 px-2.5 py-1.5 text-xs hover:border-gold/50 transition flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 truncate">
+                            <span className="font-medium text-foreground">{d.guestName}</span>
+                            <span className="text-muted-foreground"> · {d.roomNumbers.join(", ")} · {d.bookingReference}</span>
+                          </div>
+                          <span className="shrink-0 font-semibold text-amber-400 tabular-nums">
+                            ₹{Math.round(d.balanceDue).toLocaleString("en-IN")}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs font-medium">
+                    <span>Continuing In-House ({modalInsights.pendingDues.continuingInHouse.count})</span>
+                    <span className="text-amber-400 tabular-nums">
+                      ₹{modalInsights.pendingDues.continuingInHouse.totalAmount.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  {modalInsights.pendingDues.continuingInHouse.items.length === 0 ? (
+                    <p className="text-[11px] text-muted-foreground italic">None pending.</p>
+                  ) : (
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {modalInsights.pendingDues.continuingInHouse.items.map((d) => (
+                        <button
+                          key={d.bookingId}
+                          type="button"
+                          onClick={() => { setStatsOpen(false); navigate({ to: "/bookings/$id", params: { id: d.bookingId } }); }}
+                          className="w-full text-left rounded border border-border/60 bg-background/60 px-2.5 py-1.5 text-xs hover:border-gold/50 transition flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0 truncate">
+                            <span className="font-medium text-foreground">{d.guestName}</span>
+                            <span className="text-muted-foreground"> · {d.roomNumbers.join(", ")} · Out {d.checkOut}</span>
+                          </div>
+                          <span className="shrink-0 font-semibold text-amber-400 tabular-nums">
+                            ₹{Math.round(d.balanceDue).toLocaleString("en-IN")}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
         </div>
