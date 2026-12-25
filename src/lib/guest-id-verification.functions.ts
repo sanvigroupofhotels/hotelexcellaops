@@ -23,69 +23,113 @@ export interface VerifyFabHotelsGuestIdResult {
   message: string | null;
 }
 
+async function resolveFabHotelsVerificationBooking(
+  supabase: any,
+  opts: { bookingId?: string | null; customerId?: string | null },
+): Promise<{ booking: any | null; isFabHotels: boolean }> {
+  if (opts.bookingId) {
+    const { data: booking, error } = await supabase
+      .from("bookings")
+      .select("id, property_id, guest_name, lead_source, source_channel, booking_reference")
+      .eq("id", opts.bookingId)
+      .maybeSingle();
+    if (error) throw error;
+    if (!booking) throw new Error("Booking not found or access denied.");
+    return { booking, isFabHotels: isFabHotelsChannelBooking(booking as any) };
+  }
+
+  if (opts.customerId) {
+    const { data: rows, error } = await supabase
+      .from("bookings")
+      .select("id, property_id, guest_name, lead_source, source_channel, booking_reference, status, check_in, created_at")
+      .eq("customer_id", opts.customerId)
+      .is("deleted_at", null)
+      .not("status", "in", '("Cancelled","No-Show","Checked-Out")')
+      .order("check_in", { ascending: true })
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    const fabBooking = ((rows as any[]) ?? []).find((b) => isFabHotelsChannelBooking(b)) ?? null;
+    return { booking: fabBooking, isFabHotels: Boolean(fabBooking) };
+  }
+
+  return { booking: null, isFabHotels: false };
+}
+
+export async function executeVerifyFabHotelsGuestId({
+  data,
+  context,
+  verifyFn = verifyGuestIdImageWithAI,
+}: {
+  data: { bookingId?: string | null; customerId?: string | null; imageData: string };
+  context: { supabase: any };
+  verifyFn?: (imageDataUrl: string) => Promise<GuestIdOcrResult>;
+}): Promise<VerifyFabHotelsGuestIdResult> {
+  const { booking, isFabHotels } = await resolveFabHotelsVerificationBooking(context.supabase, {
+    bookingId: data.bookingId,
+    customerId: data.customerId,
+  });
+
+  const bookingGuestName = String(booking?.guest_name ?? "").trim();
+  if (!booking || !isFabHotels) {
+    return {
+      required: false,
+      skipped: true,
+      matched: true,
+      reason: "non_fabhotels",
+      bookingGuestName,
+      extractedName: null,
+      docTypeDetected: null,
+      confidence: null,
+      ocrReason: null,
+      message: null,
+    };
+  }
+
+  const ocr = await verifyFn(data.imageData.trim());
+  const match = matchGuestIdName(bookingGuestName, ocr.extracted_name, {
+    readable: ocr.readable,
+    isIdDocument: ocr.is_id_document,
+  });
+
+  const message = match.matched
+    ? null
+    : match.reason === "unreadable"
+      ? FABHOTELS_ID_UNREADABLE_MESSAGE
+      : FABHOTELS_ID_MISMATCH_MESSAGE;
+
+  return {
+    required: true,
+    skipped: false,
+    matched: match.matched,
+    reason: match.reason,
+    bookingGuestName,
+    extractedName: ocr.extracted_name,
+    docTypeDetected: ocr.doc_type_detected,
+    confidence: ocr.confidence,
+    ocrReason: ocr.reason,
+    message,
+  };
+}
+
 export const verifyFabHotelsGuestId = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
     z
       .object({
-        bookingId: z.string().uuid(),
+        bookingId: z.string().uuid().nullable().optional(),
+        customerId: z.string().uuid().nullable().optional(),
         imageData: z.string().min(20).refine((s) => s.trim().startsWith("data:image/"), {
           message: "imageData must be an image data URL",
         }),
       })
+      .refine((v) => Boolean(v.bookingId || v.customerId), {
+        message: "bookingId or customerId is required",
+      })
       .parse(input),
   )
-  .handler(async ({ data, context }): Promise<VerifyFabHotelsGuestIdResult> => {
-    const { data: booking, error } = await context.supabase
-      .from("bookings")
-      .select("id, property_id, guest_name, lead_source, source_channel, booking_reference")
-      .eq("id", data.bookingId)
-      .maybeSingle();
-
-    if (error) throw error;
-    if (!booking) throw new Error("Booking not found or access denied.");
-
-    const bookingGuestName = String((booking as any).guest_name ?? "").trim();
-    if (!isFabHotelsChannelBooking(booking as any)) {
-      return {
-        required: false,
-        skipped: true,
-        matched: true,
-        reason: "non_fabhotels",
-        bookingGuestName,
-        extractedName: null,
-        docTypeDetected: null,
-        confidence: null,
-        ocrReason: null,
-        message: null,
-      };
-    }
-
-    const ocr = await verifyGuestIdImageWithAI(data.imageData.trim());
-    const match = matchGuestIdName(bookingGuestName, ocr.extracted_name, {
-      readable: ocr.readable,
-      isIdDocument: ocr.is_id_document,
-    });
-
-    const message = match.matched
-      ? null
-      : match.reason === "unreadable"
-        ? FABHOTELS_ID_UNREADABLE_MESSAGE
-        : FABHOTELS_ID_MISMATCH_MESSAGE;
-
-    return {
-      required: true,
-      skipped: false,
-      matched: match.matched,
-      reason: match.reason,
-      bookingGuestName,
-      extractedName: ocr.extracted_name,
-      docTypeDetected: ocr.doc_type_detected,
-      confidence: ocr.confidence,
-      ocrReason: ocr.reason,
-      message,
-    };
-  });
+  .handler(async ({ data, context }): Promise<VerifyFabHotelsGuestIdResult> =>
+    executeVerifyFabHotelsGuestId({ data, context }),
+  );
 
 export const recordFabHotelsIdOverride = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -209,19 +253,14 @@ export async function executeCreateVerifiedGuestDocument({
     throw new Error("Please choose at least one file to upload");
   }
 
-  let booking: any = null;
-  if (data.bookingId) {
-    const { data: bRow, error: bErr } = await context.supabase
-      .from("bookings")
-      .select("id, property_id, guest_name, lead_source, source_channel, booking_reference")
-      .eq("id", data.bookingId)
-      .maybeSingle();
-    if (bErr) throw bErr;
-    if (!bRow) throw new Error("Booking not found or access denied.");
-    booking = bRow;
-  }
+  const { booking, isFabHotels } = data.front
+    ? await resolveFabHotelsVerificationBooking(context.supabase, {
+        bookingId: data.bookingId,
+        customerId: data.customerId,
+      })
+    : { booking: null, isFabHotels: false };
 
-  if (booking && data.front && isFabHotelsChannelBooking(booking)) {
+  if (booking && data.front && isFabHotels) {
     const bookingGuestName = String(booking.guest_name ?? "").trim();
     const ocr = await verifyFn(data.front.dataUrl.trim());
     const match = matchGuestIdName(bookingGuestName, ocr.extracted_name, {

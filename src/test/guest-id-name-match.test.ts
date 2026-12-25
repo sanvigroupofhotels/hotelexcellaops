@@ -87,7 +87,10 @@ describe("matchGuestIdName", () => {
   });
 });
 
-import { executeCreateVerifiedGuestDocument } from "@/lib/guest-id-verification.functions";
+import {
+  executeCreateVerifiedGuestDocument,
+  executeVerifyFabHotelsGuestId,
+} from "@/lib/guest-id-verification.functions";
 import { vi } from "vitest";
 
 describe("FabHotels ID verification scoping, Portal enforcement & Admin override", () => {
@@ -266,5 +269,185 @@ describe("FabHotels ID verification scoping, Portal enforcement & Admin override
     expect(ownerCtx.inserts).toHaveLength(1);
     expect(ownerCtx.activityInserts).toHaveLength(1);
     expect(ownerCtx.activityInserts[0].action).toBe("fabhotels_id_name_override");
+  });
+
+  it("enforces FabHotels guest-name verification on Customer Profile uploads (bookingId === null) and skips non-FabHotels customers (DEF-CDX-234)", async () => {
+    const dialogSrc = readFileSync(
+      resolve(process.cwd(), "src/components/guest-documents-dialog.tsx"),
+      "utf8",
+    );
+    expect(dialogSrc).toContain("(bookingId || customerId) && front && !opts?.overrideWithReason");
+
+    const makeCustomerCtx = (role: "fo_staff" | "owner", customerBookings: any[]) => {
+      const inserts: any[] = [];
+      const activityInserts: any[] = [];
+      const supabase: any = {
+        from: (table: string) => {
+          if (table === "bookings") {
+            const chain: any = {
+              select: () => chain,
+              eq: (_col: string, _val: string) => chain,
+              is: () => chain,
+              not: () => chain,
+              order: () => chain,
+              then: (res: any) => Promise.resolve({ data: customerBookings, error: null }).then(res),
+            };
+            return chain;
+          }
+          if (table === "user_roles") {
+            return { select: () => ({ eq: async () => ({ data: [{ role }], error: null }) }) };
+          }
+          if (table === "profiles") {
+            return {
+              select: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: { display_name: "Owner User", email: "owner@hotel.test" },
+                    error: null,
+                  }),
+                }),
+              }),
+            };
+          }
+          if (table === "guest_documents") {
+            return {
+              insert: (row: any) => {
+                inserts.push(row);
+                return { select: () => ({ single: async () => ({ data: { id: "doc-cust-1", ...row }, error: null }) }) };
+              },
+              update: (patch: any) => ({
+                eq: () => ({ select: () => ({ single: async () => ({ data: { id: "doc-cust-1", ...patch }, error: null }) }) }),
+              }),
+              delete: () => ({ eq: async () => ({ error: null }) }),
+            };
+          }
+          return {};
+        },
+        storage: { from: () => ({ upload: async () => ({ error: null }) }) },
+      };
+      const adminDb: any = {
+        from: () => ({
+          insert: async (row: any) => {
+            activityInserts.push(row);
+            return { error: null };
+          },
+        }),
+      };
+      return { supabase, adminDb, inserts, activityInserts };
+    };
+
+    const fabBooking = {
+      id: "22222222-2222-4222-8222-222222222222",
+      property_id: "hotel-excella",
+      guest_name: "Ashish Behura",
+      lead_source: "FabHotels",
+      source_channel: "OTA",
+      booking_reference: "FAB-CUST-1",
+      status: "Confirmed",
+    };
+
+    const baseProfileUpload = {
+      bookingId: null,
+      customerId: "33333333-3333-4333-8333-333333333333",
+      docType: "Aadhaar",
+      notes: null,
+      uploadedByName: "Staff",
+      source: "Reception",
+      allowMissingFront: false,
+      front: {
+        dataUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/",
+        contentType: "image/jpeg",
+        ext: "jpg",
+      },
+      back: null,
+      selfie: null,
+    };
+
+    const mismatchVerify = vi.fn(async () => ({
+      extracted_name: "Ravi Kumar",
+      doc_type_detected: "Aadhaar",
+      readable: true,
+      is_id_document: true,
+      confidence: "high" as const,
+      reason: null,
+    }));
+
+    const matchVerify = vi.fn(async () => ({
+      extracted_name: "Ashish Behura",
+      doc_type_detected: "Aadhaar",
+      readable: true,
+      is_id_document: true,
+      confidence: "high" as const,
+      reason: null,
+    }));
+
+    // 1. Pre-check verifyFabHotelsGuestId with customerId & mismatch -> blocked
+    const verifyCtx = makeCustomerCtx("fo_staff", [fabBooking]);
+    const preCheck = await executeVerifyFabHotelsGuestId({
+      data: { bookingId: null, customerId: baseProfileUpload.customerId, imageData: baseProfileUpload.front.dataUrl },
+      context: { supabase: verifyCtx.supabase },
+      verifyFn: mismatchVerify,
+    });
+    expect(preCheck.required).toBe(true);
+    expect(preCheck.matched).toBe(false);
+    expect(preCheck.message).toBe(FABHOTELS_ID_MISMATCH_MESSAGE);
+
+    // 2. Customer profile upload with mismatched ID & no override -> blocked, no DB insert
+    const staffCtx = makeCustomerCtx("fo_staff", [fabBooking]);
+    await expect(
+      executeCreateVerifiedGuestDocument({
+        data: { ...baseProfileUpload, overrideReason: null },
+        context: { supabase: staffCtx.supabase, userId: "u-staff" },
+        verifyFn: mismatchVerify,
+        adminDb: staffCtx.adminDb,
+      }),
+    ).rejects.toThrow(FABHOTELS_ID_MISMATCH_MESSAGE);
+    expect(staffCtx.inserts).toHaveLength(0);
+
+    // 3. Customer profile upload with matching ID -> succeeds
+    const matchCtx = makeCustomerCtx("fo_staff", [fabBooking]);
+    const matchedDoc = await executeCreateVerifiedGuestDocument({
+      data: { ...baseProfileUpload, overrideReason: null },
+      context: { supabase: matchCtx.supabase, userId: "u-staff" },
+      verifyFn: matchVerify,
+      adminDb: matchCtx.adminDb,
+    });
+    expect(matchedDoc.id).toBe("doc-cust-1");
+    expect(matchCtx.inserts).toHaveLength(1);
+
+    // 4. Customer profile upload with Owner audited override -> succeeds & logs audit against FabHotels booking
+    const ownerCtx = makeCustomerCtx("owner", [fabBooking]);
+    const overriddenDoc = await executeCreateVerifiedGuestDocument({
+      data: { ...baseProfileUpload, overrideReason: "Corporate companion check-in verified" },
+      context: { supabase: ownerCtx.supabase, userId: "u-owner" },
+      verifyFn: mismatchVerify,
+      adminDb: ownerCtx.adminDb,
+    });
+    expect(overriddenDoc.id).toBe("doc-cust-1");
+    expect(ownerCtx.activityInserts).toHaveLength(1);
+    expect(ownerCtx.activityInserts[0].booking_id).toBe(fabBooking.id);
+    expect(ownerCtx.activityInserts[0].action).toBe("fabhotels_id_name_override");
+
+    // 5. Customer with only non-FabHotels bookings -> verification skipped & upload succeeds
+    const nonFabCtx = makeCustomerCtx("fo_staff", [
+      { ...fabBooking, booking_reference: "HEXB-WALKIN-1", lead_source: "Walk-In", source_channel: "PMS" },
+    ]);
+    const nonFabCheck = await executeVerifyFabHotelsGuestId({
+      data: { bookingId: null, customerId: baseProfileUpload.customerId, imageData: baseProfileUpload.front.dataUrl },
+      context: { supabase: nonFabCtx.supabase },
+      verifyFn: mismatchVerify,
+    });
+    expect(nonFabCheck.required).toBe(false);
+    expect(nonFabCheck.skipped).toBe(true);
+    expect(nonFabCheck.matched).toBe(true);
+
+    const nonFabDoc = await executeCreateVerifiedGuestDocument({
+      data: { ...baseProfileUpload, overrideReason: null },
+      context: { supabase: nonFabCtx.supabase, userId: "u-staff" },
+      verifyFn: mismatchVerify,
+      adminDb: nonFabCtx.adminDb,
+    });
+    expect(nonFabDoc.id).toBe("doc-cust-1");
+    expect(nonFabCtx.inserts).toHaveLength(1);
   });
 });
