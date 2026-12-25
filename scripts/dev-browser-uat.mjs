@@ -368,14 +368,14 @@ export async function main() {
             {
               route: "/house-view",
               assertRendered: async (page) => {
-                await page.getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
+                await page.locator("main").getByText(spec.room1Number, { exact: true }).first().waitFor({ timeout: 10000 });
               },
             },
             {
               route: `/bookings/${bk1.id}`,
               assertRendered: async (page) => {
-                await page.getByText(spec.booking1Guest).first().waitFor({ timeout: 10000 });
-                await page.getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
+                await page.locator("main").getByText(spec.booking1Guest, { exact: true }).first().waitFor({ timeout: 10000 });
+                await page.locator("main").getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
               },
             },
           ],
@@ -387,8 +387,8 @@ export async function main() {
             {
               route: "/dues",
               assertRendered: async (page) => {
-                await page.getByText(spec.booking2Guest).first().waitFor({ timeout: 10000 });
-                const bodyText = await page.locator("body").innerText();
+                await page.locator("main").getByText(spec.booking2Guest, { exact: true }).first().waitFor({ timeout: 10000 });
+                const bodyText = await page.locator("main").innerText();
                 if (!/2,?000/.test(bodyText)) {
                   throw new Error(`/dues missing expected outstanding balance ${spec.booking2DueFormatted}`);
                 }
@@ -464,6 +464,8 @@ export async function main() {
                   overflow,
                   consoleErrorCount: consoleErrors.length,
                   httpFailureCount: httpFailures.length,
+                  consoleErrors: [...new Set(consoleErrors)].slice(0, 15),
+                  httpFailures: [...new Set(httpFailures)].slice(0, 25),
                   screenshot: path.basename(shot),
                 });
               } catch (routeErr) {
@@ -476,6 +478,8 @@ export async function main() {
                   error: routeErr?.message || String(routeErr),
                   consoleErrorCount: consoleErrors.length,
                   httpFailureCount: httpFailures.length,
+                  consoleErrors: [...new Set(consoleErrors)].slice(0, 15),
+                  httpFailures: [...new Set(httpFailures)].slice(0, 25),
                   screenshot: path.basename(shot),
                 });
                 throw routeErr;
