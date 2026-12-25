@@ -907,6 +907,16 @@ function BookingDetail() {
               className="shrink-0 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 sm:px-4 py-2 text-xs sm:text-sm hover:border-gold/40">
               <Pencil className="h-4 w-4 text-gold" /> Edit
             </Link>
+            {isFabHotelsBooking(b) && b.status === "Checked-In" && (
+              <button
+                type="button"
+                onClick={() => setManualCheckinOpen(true)}
+                className="shrink-0 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 sm:px-4 py-2 text-xs sm:text-sm hover:border-gold/40"
+                title="Send FabHotels manual check-in email"
+              >
+                <Mail className="h-4 w-4 text-gold" /> Fab Checkin
+              </button>
+            )}
             {(canRequestFabHotelsMobileNumber(b) || (isFabHotelsBooking(b) && b.status === "Checked-In")) && (
               <button
                 type="button"
@@ -925,16 +935,6 @@ function BookingDetail() {
                 }
               >
                 <Phone className="h-4 w-4 text-gold" /> Request Mobile Number
-              </button>
-            )}
-            {isFabHotelsBooking(b) && b.status === "Checked-In" && (
-              <button
-                type="button"
-                onClick={() => setManualCheckinOpen(true)}
-                className="shrink-0 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 sm:px-4 py-2 text-xs sm:text-sm hover:border-gold/40"
-                title="Send FabHotels manual check-in email"
-              >
-                <Mail className="h-4 w-4 text-gold" /> Fab Checkin
               </button>
             )}
             <button
