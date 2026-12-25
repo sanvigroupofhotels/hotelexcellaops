@@ -11,6 +11,7 @@ import { pathToFileURL } from "node:url";
 export const DEV_REF = "ggfkhtmwiozknbfugdtj";
 export const PROD_REF = "zkvstlhjrzvdsllasvsx";
 export const EXPECTED_DEV_HOST = `${DEV_REF}.supabase.co`;
+export const POST_LOGIN_READY_SELECTOR = "main";
 
 const HYDRATION_QUERY_PREFIXES = [
   "/rest/v1/user_roles",
@@ -569,7 +570,7 @@ export async function main() {
             // Let post-login auth/user and log_activity RPCs settle before navigating away.
             await page.waitForTimeout(500);
             await page.waitForLoadState("networkidle");
-            await page.locator("nav, aside, main").first().waitFor({ timeout: 10000 });
+            await page.locator(POST_LOGIN_READY_SELECTOR).first().waitFor({ timeout: 10000 });
 
             const activePid = await page.evaluate(() => window.localStorage.getItem("heos_active_property_id"));
             if (activePid !== group.propertyId) {

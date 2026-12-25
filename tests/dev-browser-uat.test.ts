@@ -7,6 +7,7 @@ import {
   classifyHttpResponse,
   classifyRequestFailure,
   hasVisibleTextInRoot,
+  POST_LOGIN_READY_SELECTOR,
   runCleanup,
 } from "../scripts/dev-browser-uat.mjs";
 
@@ -265,5 +266,10 @@ describe("dev-browser-uat helpers, URL guard & cleanup safety", () => {
 
     const visibleCase = makeDom(true);
     expect(hasVisibleTextInRoot(visibleCase.mainEl, "QA_MOD01_TC009_123456", visibleCase.doc, visibleCase.win)).toBe(true);
+  });
+
+  it("post-login readiness selector targets main only so mobile-hidden aside cannot satisfy it", () => {
+    expect(POST_LOGIN_READY_SELECTOR).toBe("main");
+    expect(POST_LOGIN_READY_SELECTOR).not.toContain("aside");
   });
 });
