@@ -897,16 +897,13 @@ function FoodOrdersOperationsPage() {
                                 </button>
                               )}
                             </div>
-                            <div className="flex flex-wrap items-center gap-2 pt-1">
-                              {o.folio_charge_id && (
+                            {o.folio_charge_id && (
+                              <div className="flex flex-wrap items-center gap-2 pt-1">
                                 <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
                                   <Receipt className="h-3.5 w-3.5" /> Billed to room folio
                                 </span>
-                              )}
-                              {o.status !== "paid_direct" && (
-                                <FoodOrderNotificationActions orderId={o.id} propertyId={o.property_id} compact />
-                              )}
-                            </div>
+                              </div>
+                            )}
                           </>
                         )}
                       </div>

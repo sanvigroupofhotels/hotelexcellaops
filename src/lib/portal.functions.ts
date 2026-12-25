@@ -138,11 +138,144 @@ export const issueBookingToken = createServerFn({ method: "POST" })
     return { token };
   });
 
+export const PORTAL_LOOKUP_ALLOWED_STATUSES = [
+  "Pending",
+  "Confirmed",
+  "Advance Paid",
+  "Full Paid",
+  "Checked-In",
+  "Draft",
+  "Cancelled",
+  "Checked-Out",
+] as const;
+
+export interface PortalRefundEntry {
+  amount: number;
+  mode: string;
+  reference: string | null;
+  timestamp: string;
+}
+
+export interface PortalRefundSummary {
+  status: "Processed" | "Pending" | "None";
+  totalRefunded: number;
+  entries: PortalRefundEntry[];
+}
+
+/**
+ * Pure, guest-safe refund summary from `booking_payments` rows.
+ * Never exposes internal staff notes, collector IDs, or raw gateway payloads.
+ */
+export function summarizePortalRefunds(
+  paymentRows: Array<{
+    amount?: number | null;
+    is_refund?: boolean | null;
+    payment_mode?: string | null;
+    razorpay_method?: string | null;
+    razorpay_payment_id?: string | null;
+    utr?: string | null;
+    occurred_at?: string | null;
+    created_at?: string | null;
+  }>,
+  opts: { isCancelled: boolean; balanceDue: number; advancePaid: number; payable: number },
+): PortalRefundSummary {
+  const entries: PortalRefundEntry[] = (paymentRows ?? [])
+    .filter((p) => Boolean(p?.is_refund) || Number(p?.amount ?? 0) < 0)
+    .map((p) => {
+      const amount = Math.round(Math.abs(Number(p.amount ?? 0)) * 100) / 100;
+      const mode = String(p.payment_mode || p.razorpay_method || "Refund").trim() || "Refund";
+      const refRaw = p.utr || p.razorpay_payment_id || null;
+      const reference = refRaw ? String(refRaw).trim() : null;
+      const timestamp = String(p.occurred_at || p.created_at || "");
+      return { amount, mode, reference, timestamp };
+    })
+    .filter((e) => e.amount > 0);
+
+  const totalRefunded = Math.round(entries.reduce((s, e) => s + e.amount, 0) * 100) / 100;
+  const hasOverpayment = opts.balanceDue < 0 || opts.advancePaid > opts.payable;
+  const status: PortalRefundSummary["status"] =
+    entries.length > 0
+      ? "Processed"
+      : hasOverpayment || (opts.isCancelled && opts.advancePaid > 0)
+        ? "Pending"
+        : "None";
+
+  return { status, totalRefunded, entries };
+}
+
+export async function executeLookupPortalToken(
+  supabaseAdmin: any,
+  data: { reference?: string; phone?: string; query?: string },
+) {
+  const raw = (data.query || data.reference || data.phone || "").trim();
+  const NOT_FOUND = "We could not find a booking matching those details.";
+  if (!raw) throw new Error("Please enter your booking reference or mobile number.");
+
+  const tokenFromUrl = raw.replace(/^.*\/portal\//i, "").replace(/^.*\/(?=[a-f0-9]{16,})/i, "").split(/[?#]/)[0].trim();
+  if (/^[a-f0-9]{16,64}$/i.test(tokenFromUrl)) {
+    const { data: tok } = await supabaseAdmin
+      .from("booking_tokens")
+      .select("token, expires_at, revoked_at")
+      .eq("token", tokenFromUrl)
+      .maybeSingle();
+    if (!tok || (tok as any).revoked_at || ((tok as any).expires_at && new Date((tok as any).expires_at).getTime() < Date.now())) {
+      throw new Error("This portal link is invalid or expired.");
+    }
+    return { token: (tok as any).token, matches: [] };
+  }
+
+  const phoneDigits = raw.replace(/\D/g, "");
+  const looksLikePhone = phoneDigits.length >= 6 && phoneDigits.length >= raw.replace(/[^a-z0-9]/gi, "").length - 2;
+
+  if (looksLikePhone) {
+    const last10 = phoneDigits.slice(-10);
+    if (last10.length < 10) throw new Error(NOT_FOUND);
+    const { data: rows, error } = await supabaseAdmin
+      .from("bookings")
+      .select("id, booking_reference, guest_name, phone, check_in, check_out, room_details, guests, amount, status, created_at")
+      .in("status", [...PORTAL_LOOKUP_ALLOWED_STATUSES])
+      .is("deleted_at", null)
+      .order("check_in", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(30);
+    if (error) throw error;
+    const matches = (rows ?? []).filter((b: any) => String(b.phone ?? "").replace(/\D/g, "").slice(-10) === last10);
+    if (matches.length === 0) throw new Error(NOT_FOUND);
+    const withTokens = await Promise.all(matches.map(async (b: any) => ({
+      token: await ensurePortalToken(supabaseAdmin, b.id),
+      reference: b.booking_reference,
+      guestName: b.guest_name,
+      checkIn: b.check_in,
+      checkOut: b.check_out,
+      roomType: b.room_details ?? "",
+      guests: Number(b.guests ?? 0),
+      amount: Number(b.amount ?? 0),
+      status: b.status,
+    })));
+    if (withTokens.length === 1) return { token: withTokens[0].token, matches: [] };
+    return { token: null, matches: withTokens };
+  }
+
+  // Exact booking reference (case-insensitive) against allowed statuses
+  const refTrim = raw.toUpperCase();
+  const { data: b, error } = await supabaseAdmin
+    .from("bookings")
+    .select("id, status")
+    .ilike("booking_reference", refTrim)
+    .in("status", [...PORTAL_LOOKUP_ALLOWED_STATUSES])
+    .is("deleted_at", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  if (!b) throw new Error(NOT_FOUND);
+  return { token: await ensurePortalToken(supabaseAdmin, (b as any).id), matches: [] };
+}
+
 // ---------------------------------------------------------------------------
 // lookupPortalToken (public) — guest self-service "Find my booking"
-// Accepts ANY ONE of: full URL/token, booking reference, or mobile number.
-// Mobile lookups return the latest active booking directly, or a short
-// selection list when multiple active bookings exist.
+// Accepts: full URL/token, booking reference, or 10-digit mobile number.
+// Broad guest-name search is intentionally disabled for guest privacy.
 // ---------------------------------------------------------------------------
 export const lookupPortalToken = createServerFn({ method: "POST" })
   .inputValidator((input) =>
@@ -154,96 +287,7 @@ export const lookupPortalToken = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const raw = (data.query || data.reference || data.phone || "").trim();
-    const NOT_FOUND = "We could not find an active booking matching those details.";
-    if (!raw) throw new Error("Please enter a booking link, token, reference, or mobile number.");
-
-    const tokenFromUrl = raw.replace(/^.*\/portal\//i, "").replace(/^.*\/(?=[a-f0-9]{16,})/i, "").split(/[?#]/)[0].trim();
-    if (/^[a-f0-9]{16,64}$/i.test(tokenFromUrl)) {
-      const { data: tok } = await supabaseAdmin
-        .from("booking_tokens")
-        .select("token, expires_at, revoked_at")
-        .eq("token", tokenFromUrl)
-        .maybeSingle();
-      if (!tok || (tok as any).revoked_at || ((tok as any).expires_at && new Date((tok as any).expires_at).getTime() < Date.now())) {
-        throw new Error("This portal link is invalid or expired.");
-      }
-      return { token: (tok as any).token, matches: [] };
-    }
-
-    const activeStatuses = ["Pending", "Confirmed", "Advance Paid", "Full Paid", "Checked-In", "Draft"] as const;
-    const phoneDigits = raw.replace(/\D/g, "");
-    const looksLikePhone = phoneDigits.length >= 6 && phoneDigits.length >= raw.replace(/[^a-z0-9]/gi, "").length - 2;
-
-    if (looksLikePhone) {
-      const last10 = phoneDigits.slice(-10);
-      const { data: rows, error } = await supabaseAdmin
-        .from("bookings")
-        .select("id, booking_reference, guest_name, phone, check_in, check_out, room_details, guests, amount, status, created_at")
-        .in("status", activeStatuses)
-        .order("check_in", { ascending: false })
-        .order("created_at", { ascending: false })
-        .limit(20);
-      if (error) throw error;
-      const matches = (rows ?? []).filter((b: any) => String(b.phone ?? "").replace(/\D/g, "").slice(-10) === last10);
-      if (matches.length === 0) throw new Error(NOT_FOUND);
-      const withTokens = await Promise.all(matches.map(async (b: any) => ({
-        token: await ensurePortalToken(supabaseAdmin, b.id),
-        reference: b.booking_reference,
-        guestName: b.guest_name,
-        checkIn: b.check_in,
-        checkOut: b.check_out,
-        roomType: b.room_details ?? "",
-        guests: Number(b.guests ?? 0),
-        amount: Number(b.amount ?? 0),
-        status: b.status,
-      })));
-      if (withTokens.length === 1) return { token: withTokens[0].token, matches: [] };
-      return { token: null, matches: withTokens };
-    }
-
-    // 2. Case-insensitive guest name against active stays
-    const nameQuery = raw.replace(/[%_]/g, "").trim();
-    if (nameQuery.length >= 2) {
-      const { data: nameRows, error: nameErr } = await supabaseAdmin
-        .from("bookings")
-        .select("id, booking_reference, guest_name, phone, check_in, check_out, room_details, guests, amount, status, created_at")
-        .in("status", activeStatuses)
-        .ilike("guest_name", `%${nameQuery}%`)
-        .order("check_in", { ascending: false })
-        .order("created_at", { ascending: false })
-        .limit(10);
-      if (nameErr) throw nameErr;
-      if (nameRows && nameRows.length > 0) {
-        const withTokens = await Promise.all(nameRows.map(async (b: any) => ({
-          token: await ensurePortalToken(supabaseAdmin, b.id),
-          reference: b.booking_reference,
-          guestName: b.guest_name,
-          checkIn: b.check_in,
-          checkOut: b.check_out,
-          roomType: b.room_details ?? "",
-          guests: Number(b.guests ?? 0),
-          amount: Number(b.amount ?? 0),
-          status: b.status,
-        })));
-        if (withTokens.length === 1) return { token: withTokens[0].token, matches: [] };
-        return { token: null, matches: withTokens };
-      }
-    }
-
-    // 3. Exact booking reference (case-insensitive) against active stays
-    const refTrim = raw.toUpperCase();
-    const { data: b, error } = await supabaseAdmin
-      .from("bookings")
-      .select("id, status")
-      .ilike("booking_reference", refTrim)
-      .in("status", activeStatuses)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (error) throw error;
-    if (!b) throw new Error(NOT_FOUND);
-    return { token: await ensurePortalToken(supabaseAdmin, (b as any).id), matches: [] };
+    return executeLookupPortalToken(supabaseAdmin, data);
   });
 
 // ---------------------------------------------------------------------------
@@ -385,14 +429,25 @@ export const getPortalBooking = createServerFn({ method: "POST" })
     else if (ptype === "percent") minPartPayment = Math.round((payable * pval) / 100);
 
     const propertyId = ((b as any).property_id as string | null) || DEFAULT_PROPERTY_ID;
-    const [presentation, propRes] = await Promise.all([
+    const [presentation, propRes, payRes] = await Promise.all([
       getPortalPresentationSettings(supabaseAdmin, propertyId),
       supabaseAdmin
         .from("properties" as any)
         .select("*")
         .eq("id", propertyId)
         .maybeSingle(),
+      supabaseAdmin
+        .from("booking_payments" as any)
+        .select("id, amount, is_refund, payment_mode, razorpay_method, razorpay_payment_id, utr, occurred_at, created_at")
+        .eq("booking_id", (b as any).id)
+        .order("occurred_at", { ascending: false }),
     ]);
+    const refunds = summarizePortalRefunds((payRes?.data ?? []) as any[], {
+      isCancelled: (b as any).status === "Cancelled",
+      balanceDue: balance,
+      advancePaid: advance,
+      payable,
+    });
     const propRow = (propRes?.data ?? null) as PropertyBrandingRecord | null;
     const mergedIdentity = mergePropertyBranding(
       presentation.resolvedBranding,
@@ -463,6 +518,7 @@ export const getPortalBooking = createServerFn({ method: "POST" })
       specialRequests: (b as any).special_requests ?? "",
       checkInTime: presentation.checkInTime,
       checkOutTime: presentation.checkOutTime,
+      refunds,
     };
   });
 
