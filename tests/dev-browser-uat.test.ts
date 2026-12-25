@@ -3,6 +3,10 @@ import {
   assertDevEnvConfig,
   assertSupabaseOk,
   buildFixtureSpec,
+  classifyConsoleError,
+  classifyHttpResponse,
+  classifyRequestFailure,
+  hasVisibleTextInRoot,
   runCleanup,
 } from "../scripts/dev-browser-uat.mjs";
 
@@ -163,5 +167,103 @@ describe("dev-browser-uat helpers, URL guard & cleanup safety", () => {
     await expect(runCleanup(makeSb({ baselinePresent: 1 }), registry, ["bpa-1", "bpa-2"])).rejects.toThrow(
       "booking_payment_activities baseline mismatch: expected=2, present=1",
     );
+  });
+
+  it("classifies expected hydration aborts & Lovable dev asset 404s separately from real failures", () => {
+    expect(
+      classifyRequestFailure(
+        "GET",
+        "https://ggfkhtmwiozknbfugdtj.supabase.co/rest/v1/rooms?property_id=eq.hotel-excella",
+        "net::ERR_ABORTED",
+      ).kind,
+    ).toBe("known_hydration_abort");
+
+    expect(
+      classifyRequestFailure(
+        "POST",
+        "https://ggfkhtmwiozknbfugdtj.supabase.co/rest/v1/rpc/my_permissions",
+        "net::ERR_ABORTED",
+      ).kind,
+    ).toBe("known_hydration_abort");
+
+    expect(
+      classifyRequestFailure(
+        "GET",
+        "https://ggfkhtmwiozknbfugdtj.supabase.co/rest/v1/bookings?property_id=eq.qa-mod01-tc009-123-1",
+        "net::ERR_ABORTED",
+      ).kind,
+    ).toBe("failure");
+
+    expect(
+      classifyRequestFailure(
+        "GET",
+        "https://ggfkhtmwiozknbfugdtj.supabase.co/rest/v1/rooms?property_id=eq.hotel-excella",
+        "net::ERR_FAILED",
+      ).kind,
+    ).toBe("failure");
+
+    expect(
+      classifyHttpResponse(
+        404,
+        "http://127.0.0.1:4173/__l5e/assets-v1/796ad29e-fd77-40ca-82ce-7aa6f454bc4f/excella-crown-white-complete.webp",
+      ).kind,
+    ).toBe("known_dev_asset_404");
+
+    expect(
+      classifyHttpResponse(500, "https://ggfkhtmwiozknbfugdtj.supabase.co/rest/v1/bookings").kind,
+    ).toBe("failure");
+
+    expect(
+      classifyConsoleError("Failed to load resource: the server responded with a status of 404 ()", true).kind,
+    ).toBe("known_dev_asset_404_console");
+
+    expect(
+      classifyConsoleError("Failed to load resource: the server responded with a status of 404 ()", false).kind,
+    ).toBe("failure");
+  });
+
+  it("hasVisibleTextInRoot fails when target text is only in a CSS-hidden child and passes when leaf is visible", () => {
+    const makeDom = (leafVisible) => {
+      const mainEl = {
+        style: { display: "block", visibility: "visible", opacity: "1" },
+        parentElement: null,
+        getBoundingClientRect: () => ({ width: 1200, height: 800 }),
+        getClientRects: () => [{ width: 1200, height: 800 }],
+      };
+      const hiddenOrVisibleLeaf = {
+        style: leafVisible
+          ? { display: "block", visibility: "visible", opacity: "1" }
+          : { display: "none", visibility: "visible", opacity: "1" },
+        parentElement: mainEl,
+        getBoundingClientRect: () => (leafVisible ? { width: 140, height: 20 } : { width: 0, height: 0 }),
+        getClientRects: () => (leafVisible ? [{ width: 140, height: 20 }] : []),
+      };
+      const textNode = {
+        nodeValue: "QA_MOD01_TC009_123456",
+        parentElement: hiddenOrVisibleLeaf,
+      };
+      const doc = {
+        createTreeWalker: () => {
+          let yielded = false;
+          return {
+            nextNode: () => {
+              if (yielded) return null;
+              yielded = true;
+              return textNode;
+            },
+          };
+        },
+      };
+      const win = {
+        getComputedStyle: (el) => el.style,
+      };
+      return { mainEl, doc, win };
+    };
+
+    const hiddenCase = makeDom(false);
+    expect(hasVisibleTextInRoot(hiddenCase.mainEl, "QA_MOD01_TC009_123456", hiddenCase.doc, hiddenCase.win)).toBe(false);
+
+    const visibleCase = makeDom(true);
+    expect(hasVisibleTextInRoot(visibleCase.mainEl, "QA_MOD01_TC009_123456", visibleCase.doc, visibleCase.win)).toBe(true);
   });
 });

@@ -12,6 +12,88 @@ export const DEV_REF = "ggfkhtmwiozknbfugdtj";
 export const PROD_REF = "zkvstlhjrzvdsllasvsx";
 export const EXPECTED_DEV_HOST = `${DEV_REF}.supabase.co`;
 
+const HYDRATION_QUERY_PREFIXES = [
+  "/rest/v1/user_roles",
+  "/rest/v1/rpc/my_permissions",
+  "/rest/v1/app_settings",
+  "/rest/v1/properties",
+  "/rest/v1/profiles",
+];
+
+export function classifyRequestFailure(method, url, errorText) {
+  const err = errorText || "unknown";
+  if (err === "net::ERR_ABORTED") {
+    try {
+      const u = new URL(url);
+      if (u.hostname === EXPECTED_DEV_HOST && u.pathname.startsWith("/rest/v1/")) {
+        const isDefaultPropQuery = url.includes("hotel-excella");
+        const isInitialHydrationQuery = HYDRATION_QUERY_PREFIXES.some((p) => u.pathname.startsWith(p));
+        if (isDefaultPropQuery || isInitialHydrationQuery) {
+          return { kind: "known_hydration_abort", detail: `ABORTED ${method} ${url}` };
+        }
+      }
+    } catch {
+      /* fall through to strict failure */
+    }
+  }
+  return { kind: "failure", detail: `REQUEST_FAILED ${method} ${url}: ${err}` };
+}
+
+export function classifyHttpResponse(status, url) {
+  if (status < 400 || url.includes("favicon.ico")) {
+    return { kind: "ok", detail: null };
+  }
+  if (status === 404 && url.includes("/__l5e/assets-v1/")) {
+    return { kind: "known_dev_asset_404", detail: `HTTP_404 ${url}` };
+  }
+  return { kind: "failure", detail: `HTTP_${status} ${url}` };
+}
+
+export function isElementActuallyVisible(el, win = globalThis.window) {
+  if (!el) return false;
+  let cur = el;
+  while (cur) {
+    const style = win?.getComputedStyle ? win.getComputedStyle(cur) : null;
+    if (style) {
+      if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
+        return false;
+      }
+    }
+    cur = cur.parentElement || null;
+  }
+  const rect = typeof el.getBoundingClientRect === "function" ? el.getBoundingClientRect() : null;
+  const rects = typeof el.getClientRects === "function" ? el.getClientRects() : null;
+  if (!rect || rect.width <= 0 || rect.height <= 0) return false;
+  if (rects && rects.length === 0) return false;
+  return true;
+}
+
+export function hasVisibleTextInRoot(rootEl, target, doc = globalThis.document, win = globalThis.window) {
+  if (!rootEl || !doc?.createTreeWalker) return false;
+  const showText = typeof NodeFilter !== "undefined" ? NodeFilter.SHOW_TEXT : 4;
+  const walker = doc.createTreeWalker(rootEl, showText);
+  let node = walker.nextNode();
+  while (node) {
+    if ((node.nodeValue || "").includes(target)) {
+      if (isElementActuallyVisible(node.parentElement, win)) {
+        return true;
+      }
+    }
+    node = walker.nextNode();
+  }
+  return false;
+}
+
+export function classifyConsoleError(text, hasKnownDevAsset404) {
+  if (
+    hasKnownDevAsset404 &&
+    text === "Failed to load resource: the server responded with a status of 404 ()"
+  ) {
+    return { kind: "known_dev_asset_404_console", detail: text };
+  }
+  return { kind: "failure", detail: text };
+}
+
 export function parseEnv(filePath) {
   const out = {};
   for (const line of fs.readFileSync(filePath, "utf8").split(/\r?\n/)) {
@@ -358,6 +440,43 @@ export async function main() {
     );
     registry.bookingRoomAssignments.push(segRow.id);
 
+    const waitForVisibleMainText = async (page, text) => {
+      await page.waitForFunction(
+        (target) => {
+          const main = document.querySelector("main");
+          if (!main) return false;
+          const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+          let node = walker.nextNode();
+          while (node) {
+            if ((node.nodeValue || "").includes(target)) {
+              let cur = node.parentElement;
+              let visible = Boolean(cur);
+              const leaf = cur;
+              while (cur && visible) {
+                const st = window.getComputedStyle(cur);
+                if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) {
+                  visible = false;
+                  break;
+                }
+                cur = cur.parentElement;
+              }
+              if (visible && leaf) {
+                const rect = leaf.getBoundingClientRect();
+                const rects = leaf.getClientRects();
+                if (rect.width > 0 && rect.height > 0 && rects.length > 0) {
+                  return true;
+                }
+              }
+            }
+            node = walker.nextNode();
+          }
+          return false;
+        },
+        text,
+        { timeout: 10000 }
+      );
+    };
+
     const browser = await chromium.launch({ headless: true });
     try {
       const propertyGroups = [
@@ -368,14 +487,14 @@ export async function main() {
             {
               route: "/house-view",
               assertRendered: async (page) => {
-                await page.locator("main").getByText(spec.room1Number, { exact: true }).first().waitFor({ timeout: 10000 });
+                await waitForVisibleMainText(page, spec.room1Number);
               },
             },
             {
               route: `/bookings/${bk1.id}`,
               assertRendered: async (page) => {
-                await page.locator("main").getByText(spec.booking1Guest, { exact: true }).first().waitFor({ timeout: 10000 });
-                await page.locator("main").getByText(spec.room1Number).first().waitFor({ timeout: 10000 });
+                await waitForVisibleMainText(page, spec.booking1Guest);
+                await waitForVisibleMainText(page, spec.room1Number);
               },
             },
           ],
@@ -387,7 +506,7 @@ export async function main() {
             {
               route: "/dues",
               assertRendered: async (page) => {
-                await page.locator("main").getByText(spec.booking2Guest, { exact: true }).first().waitFor({ timeout: 10000 });
+                await waitForVisibleMainText(page, spec.booking2Guest);
                 const bodyText = await page.locator("main").innerText();
                 if (!/2,?000/.test(bodyText)) {
                   throw new Error(`/dues missing expected outstanding balance ${spec.booking2DueFormatted}`);
@@ -408,17 +527,32 @@ export async function main() {
           const page = await context.newPage();
           const consoleErrors = [];
           const httpFailures = [];
+          const hydrationAborts = [];
+          const devAsset404s = [];
 
           page.on("pageerror", (e) => consoleErrors.push(e.message));
           page.on("console", (m) => {
-            if (m.type() === "error") consoleErrors.push(m.text());
+            if (m.type() === "error") {
+              const c = classifyConsoleError(m.text(), devAsset404s.length > 0);
+              if (c.kind === "failure") {
+                consoleErrors.push(c.detail);
+              }
+            }
           });
           page.on("requestfailed", (req) => {
-            httpFailures.push(`REQUEST_FAILED ${req.method()} ${req.url()}: ${req.failure()?.errorText || "unknown"}`);
+            const c = classifyRequestFailure(req.method(), req.url(), req.failure()?.errorText);
+            if (c.kind === "known_hydration_abort") {
+              hydrationAborts.push(c.detail);
+            } else {
+              httpFailures.push(c.detail);
+            }
           });
           page.on("response", (res) => {
-            if (res.status() >= 400 && !res.url().includes("favicon.ico")) {
-              httpFailures.push(`HTTP_${res.status()} ${res.url()}`);
+            const c = classifyHttpResponse(res.status(), res.url());
+            if (c.kind === "known_dev_asset_404") {
+              devAsset404s.push(c.detail);
+            } else if (c.kind === "failure") {
+              httpFailures.push(c.detail);
             }
           });
 
@@ -440,6 +574,10 @@ export async function main() {
             }
 
             for (const rc of group.routes) {
+              consoleErrors.length = 0;
+              httpFailures.length = 0;
+              hydrationAborts.length = 0;
+              devAsset404s.length = 0;
               const slug = rc.route.replaceAll("/", "_").replace(/^_/, "");
               const shot = path.join(ARTIFACT_DIR, `${vp.name}_${slug}.png`);
               try {
@@ -466,6 +604,12 @@ export async function main() {
                   httpFailureCount: httpFailures.length,
                   consoleErrors: [...new Set(consoleErrors)].slice(0, 15),
                   httpFailures: [...new Set(httpFailures)].slice(0, 25),
+                  environmentWarnings: {
+                    hydrationAbortsCount: hydrationAborts.length,
+                    hydrationAbortsSample: [...new Set(hydrationAborts)].slice(0, 10),
+                    devAsset404Count: devAsset404s.length,
+                    devAsset404Urls: [...new Set(devAsset404s)],
+                  },
                   screenshot: path.basename(shot),
                 });
               } catch (routeErr) {
@@ -480,6 +624,12 @@ export async function main() {
                   httpFailureCount: httpFailures.length,
                   consoleErrors: [...new Set(consoleErrors)].slice(0, 15),
                   httpFailures: [...new Set(httpFailures)].slice(0, 25),
+                  environmentWarnings: {
+                    hydrationAbortsCount: hydrationAborts.length,
+                    hydrationAbortsSample: [...new Set(hydrationAborts)].slice(0, 10),
+                    devAsset404Count: devAsset404s.length,
+                    devAsset404Urls: [...new Set(devAsset404s)],
+                  },
                   screenshot: path.basename(shot),
                 });
                 throw routeErr;
