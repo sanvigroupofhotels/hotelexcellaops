@@ -1060,15 +1060,6 @@ export function CopilotDrawer() {
 
   useEffect(() => {
     if (!open) return;
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const onScroll = () => updateIsNearBottom();
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => el.removeEventListener("scroll", onScroll);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
     setIsNearBottom(true);
     let raf2 = 0;
     const raf1 = requestAnimationFrame(() => {
@@ -1229,7 +1220,7 @@ export function CopilotDrawer() {
 
           <CopilotErrorBoundary onReset={c.clearSession}>
           <div className="relative flex-1 min-h-0 flex flex-col">
-            <div ref={scrollContainerRef} className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col">
+            <div ref={scrollContainerRef} onScroll={updateIsNearBottom} className="flex-1 min-h-0 overflow-y-auto p-4 flex flex-col">
               <div className="mt-auto space-y-3">
               {c.messages.length === 0 && (
                 <div className="text-sm text-muted-foreground">

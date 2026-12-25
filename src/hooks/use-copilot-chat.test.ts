@@ -338,6 +338,7 @@ describe("Copilot session deserialization & PreviewCard resilience", () => {
     expect(drawerSrc).toContain("isLastUser && !isEditingThis");
     expect(drawerSrc).toContain("ArrowDown");
     expect(drawerSrc).toContain('aria-label="Scroll to latest message"');
+    expect(drawerSrc).toContain("onScroll={updateIsNearBottom}");
     expect(drawerSrc).toContain("el.scrollHeight - el.scrollTop - el.clientHeight <= 120");
     expect(drawerSrc).toContain("}, [open]);");
     expect(drawerSrc).toContain("if (!open || !isNearBottom) return;");
