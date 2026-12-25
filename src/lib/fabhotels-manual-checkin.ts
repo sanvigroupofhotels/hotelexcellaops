@@ -61,18 +61,22 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-export function buildFabHotelsManualCheckinEmail(externalRef: string) {
+export function buildFabHotelsManualCheckinEmail(externalRef: string, guestName?: string | null) {
   const ref = sanitizeHeaderValue(externalRef);
   if (!ref) {
     throw new Error("FabHotels booking ID (external_ref) is missing.");
   }
-  const subject = sanitizeHeaderValue(`Please provide checkin - ${ref}`);
+  const guest = sanitizeHeaderValue(guestName ?? "");
+  const subject = sanitizeHeaderValue(
+    guest ? `Please provide checkin - ${ref} (${guest})` : `Please provide checkin - ${ref}`,
+  );
   const text = [
     "Dear FabHotels Team,",
     "",
     "Please provide check-in for the following booking.",
     "",
     `Booking ID: ${ref}`,
+    ...(guest ? [`Guest Name: ${guest}`] : []),
     "",
     "Guest ID document is attached for verification.",
     "",
@@ -85,10 +89,11 @@ export function buildFabHotelsManualCheckinEmail(externalRef: string) {
   ].join("\n");
 
   const safeRefHtml = escapeHtml(ref);
+  const safeGuestHtml = guest ? escapeHtml(guest) : "";
   const html = [
     `<p>Dear FabHotels Team,</p>`,
     `<p>Please provide check-in for the following booking.</p>`,
-    `<p><strong>Booking ID:</strong> ${safeRefHtml}</p>`,
+    `<p><strong>Booking ID:</strong> ${safeRefHtml}${safeGuestHtml ? `<br/><strong>Guest Name:</strong> ${safeGuestHtml}` : ""}</p>`,
     `<p>Guest ID document is attached for verification.</p>`,
     `<p>Kindly confirm once the check-in has been completed.</p>`,
     `<p>Regards,<br/>Shobhan<br/>Hotel Excella<br/>Visakhapatnam</p>`,

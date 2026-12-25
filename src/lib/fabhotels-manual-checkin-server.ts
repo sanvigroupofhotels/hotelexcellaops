@@ -216,7 +216,8 @@ export async function executeSendFabHotelsManualCheckinEmail({
   );
 
   // 7. Build email & MIME payload.
-  const email = buildFabHotelsManualCheckinEmail(externalRef);
+  const guestName = String((booking as any).guest_name ?? "").trim() || "Guest";
+  const email = buildFabHotelsManualCheckinEmail(externalRef, guestName);
   const { rawBase64Url } = buildMimeMessageWithAttachment({
     from: email.from,
     to: email.to,

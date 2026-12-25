@@ -31,6 +31,7 @@ function createFabHotelsTestHarness(opts?: {
           customer_id: "cust-1",
           booking_reference: "HEXB-9911AA",
           external_ref: "JUY1FG",
+          guest_name: "Rahul Sharma",
           lead_source: "FabHotels",
           status: "Confirmed",
         };
@@ -212,15 +213,15 @@ describe("FabHotels manual check-in email helpers", () => {
   });
 
   it("builds exact email template, MIME attachment, and rejects CR/LF header injection", () => {
-    const email = buildFabHotelsManualCheckinEmail("JUY1FG");
+    const email = buildFabHotelsManualCheckinEmail("JUY1FG", "Rahul Sharma");
     expect(email.from).toBe(FABHOTELS_MANUAL_CHECKIN_FROM);
     expect(email.to).toBe("inventory@fabhotels.com");
     expect(email.cc).toEqual(["pratibha.tiwari@fabhotels.com"]);
     expect(email.cc).not.toContain("hotelexcellavizag@gmail.com");
-    expect(email.subject).toBe("Please provide checkin - JUY1FG");
-    expect(email.text).toContain("Booking ID: JUY1FG");
+    expect(email.subject).toBe("Please provide checkin - JUY1FG (Rahul Sharma)");
+    expect(email.text).toContain("Booking ID: JUY1FG\nGuest Name: Rahul Sharma");
     expect(email.text).toContain("Shobhan\nHotel Excella\nVisakhapatnam");
-    expect(email.html).toContain("<strong>Booking ID:</strong> JUY1FG");
+    expect(email.html).toContain("<strong>Booking ID:</strong> JUY1FG<br/><strong>Guest Name:</strong> Rahul Sharma");
 
     const mime = buildMimeMessageWithAttachment({
       from: email.from,
@@ -237,9 +238,10 @@ describe("FabHotels manual check-in email helpers", () => {
     });
     expect(mime.rawMime).toContain("To: inventory@fabhotels.com");
     expect(mime.rawMime).toContain("Cc: pratibha.tiwari@fabhotels.com");
-    expect(mime.rawMime).toContain("Subject: Please provide checkin - JUY1FG");
+    expect(mime.rawMime).toContain("Subject: Please provide checkin - JUY1FG (Rahul Sharma)");
     expect(mime.rawMime).toContain('filename="fabhotels-JUY1FG-Aadhaar-front.jpg"');
     expect(() => sanitizeHeaderValue("JUY1FG\r\nBcc: evil@example.com")).toThrow(/CR\/LF/);
+    expect(() => buildFabHotelsManualCheckinEmail("JUY1FG", "Rahul\r\nBcc: evil@example.com")).toThrow(/CR\/LF/);
   });
 });
 
@@ -308,6 +310,7 @@ describe("executeSendFabHotelsManualCheckinEmail server enforcement", () => {
       providerMessageId: "gmail-msg-1",
       providerThreadId: "gmail-thread-1",
       externalRef: "JUY1FG",
+      subject: "Please provide checkin - JUY1FG (Rahul Sharma)",
     });
     expect(gmailMock).toHaveBeenCalledTimes(1);
     expect(h.booking.status).toBe("Confirmed");
