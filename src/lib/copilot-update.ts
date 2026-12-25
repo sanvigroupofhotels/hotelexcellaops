@@ -9,11 +9,11 @@ import { supabase } from "@/integrations/supabase/client";
 import type { CopilotUpdate } from "@/lib/copilot.functions";
 import { getBooking } from "@/lib/bookings-api";
 import { listBookingItems, rowToLineItem, computeBookingItemSubtotal } from "@/lib/booking-items-api";
-import { computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
+import { computePricing } from "@/lib/pricing";
 import { searchBookings, type BookingSearchResult } from "@/lib/booking-search";
 import { updateBookingStay, humanizeStayError } from "@/lib/booking-stay";
 import { syncExpectedTimes } from "@/lib/expected-time-charges";
-import { refreshAfterBookingMutation } from "@/lib/booking-pricing-sync";
+import { refreshAfterBookingMutation, resolveBookingTaxRate } from "@/lib/booking-pricing-sync";
 import { to12h, STANDARD_CHECK_IN, STANDARD_CHECK_OUT } from "@/lib/expected-times";
 import { getActivePropertyIdSnapshot } from "@/context/property-context";
 
@@ -102,7 +102,7 @@ export async function buildUpdatePreview(bookingId: string, u: CopilotUpdate): P
     const cur = rows[0]?.rate ?? 0;
     changes.push({ label: "Rate / night", from: inr(cur), to: inr(u.rate) });
     const items = rows.map((r) => ({ ...rowToLineItem(r), rate: u.rate! }));
-    const p = computePricing(items, Number(b.discount ?? 0) || 0, Number(b.tax_rate ?? DEFAULT_TAX_RATE) || DEFAULT_TAX_RATE, {
+    const p = computePricing(items, Number(b.discount ?? 0) || 0, resolveBookingTaxRate(b.tax_rate), {
       totalOverride: null, taxesIncluded: !!b.taxes_included,
     });
     newTotal = p.total;
