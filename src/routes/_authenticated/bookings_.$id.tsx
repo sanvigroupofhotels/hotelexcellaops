@@ -102,11 +102,12 @@ import { RoomAssignmentDialog } from "@/components/room-assignment-dialog";
 import { BulkCheckInDialog } from "@/components/bulk-check-in-dialog";
 import { GuestDocumentsDialog } from "@/components/guest-documents-dialog";
 import { ManualCheckinRequestDialog } from "@/components/bookings/manual-checkin-request-dialog";
+import { FabHotelsMobileRequestDialog } from "@/components/bookings/mobile-request-dialog";
 import {
   FabHotelsPriceAdjustmentDialog,
   FabHotelsResolveDiscrepancyDialog,
 } from "@/components/bookings/fabhotels-price-adjustment-dialog";
-import { isFabHotelsBooking } from "@/lib/fabhotels-manual-checkin";
+import { canRequestFabHotelsMobileNumber, isFabHotelsBooking } from "@/lib/fabhotels-manual-checkin";
 import { computeFabHotelsRateDiscrepancy } from "@/lib/fabhotels-rates";
 import { usePermissions } from "@/hooks/use-permissions";
 import { useCurrentStaff } from "@/hooks/use-current-staff";
@@ -463,6 +464,7 @@ function BookingDetail() {
   const [activityOpen, setActivityOpen] = useState(false);
   const [guestDocsOpen, setGuestDocsOpen] = useState(false);
   const [manualCheckinOpen, setManualCheckinOpen] = useState(false);
+  const [mobileRequestOpen, setMobileRequestOpen] = useState(false);
   const [priceAdjOpen, setPriceAdjOpen] = useState(false);
   const [resolveDiscrepancyOpen, setResolveDiscrepancyOpen] = useState(false);
   const { has: hasPerm } = usePermissions();
@@ -905,6 +907,26 @@ function BookingDetail() {
               className="shrink-0 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 sm:px-4 py-2 text-xs sm:text-sm hover:border-gold/40">
               <Pencil className="h-4 w-4 text-gold" /> Edit
             </Link>
+            {(canRequestFabHotelsMobileNumber(b) || (isFabHotelsBooking(b) && b.status === "Checked-In")) && (
+              <button
+                type="button"
+                disabled={!canRequestFabHotelsMobileNumber(b)}
+                onClick={() => setMobileRequestOpen(true)}
+                className={cn(
+                  "shrink-0 inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 sm:px-4 py-2 text-xs sm:text-sm",
+                  canRequestFabHotelsMobileNumber(b)
+                    ? "hover:border-gold/40"
+                    : "opacity-50 cursor-not-allowed",
+                )}
+                title={
+                  canRequestFabHotelsMobileNumber(b)
+                    ? "Send FabHotels email requesting guest mobile number"
+                    : "Available only prior to check-in"
+                }
+              >
+                <Phone className="h-4 w-4 text-gold" /> Request Mobile Number
+              </button>
+            )}
             {isFabHotelsBooking(b) && b.status === "Checked-In" && (
               <button
                 type="button"
@@ -1156,6 +1178,26 @@ function BookingDetail() {
                         className="w-full inline-flex items-center justify-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2.5 text-xs font-medium text-amber-200 hover:border-amber-400 hover:bg-amber-500/20"
                       >
                         <Mail className="h-3.5 w-3.5 text-amber-400" /> Request Price Adjustment
+                      </button>
+                    )}
+                    {(canRequestFabHotelsMobileNumber(b) || (isFabHotelsBooking(b) && b.status === "Checked-In")) && (
+                      <button
+                        type="button"
+                        disabled={!canRequestFabHotelsMobileNumber(b)}
+                        onClick={() => setMobileRequestOpen(true)}
+                        title={
+                          canRequestFabHotelsMobileNumber(b)
+                            ? "Send FabHotels email requesting guest mobile number"
+                            : "Available only prior to check-in"
+                        }
+                        className={cn(
+                          "w-full inline-flex items-center justify-center gap-2 rounded-md border border-gold/40 bg-card px-3 py-2.5 text-xs font-medium text-foreground",
+                          canRequestFabHotelsMobileNumber(b)
+                            ? "hover:border-gold hover:bg-gold/5"
+                            : "opacity-50 cursor-not-allowed",
+                        )}
+                      >
+                        <Phone className="h-3.5 w-3.5 text-gold" /> Request Mobile Number
                       </button>
                     )}
                     {isFabHotelsBooking(b) && b.status === "Checked-In" && (
@@ -1733,6 +1775,12 @@ function BookingDetail() {
         guestDocs={guestDocs}
         activities={bookingActivities}
       />
+      <FabHotelsMobileRequestDialog
+        open={mobileRequestOpen}
+        onClose={() => setMobileRequestOpen(false)}
+        booking={b}
+        activities={bookingActivities}
+      />
       {fabDiscrepancy && (
         <>
           <FabHotelsPriceAdjustmentDialog
@@ -1787,6 +1835,13 @@ function formatActivity(a: any): string {
       if (st === "sent") return `FabHotels Manual Check-in Requested${ref}`;
       if (st === "failed") return `FabHotels Manual Check-in Email Failed${ref}`;
       return `FabHotels Manual Check-in Request${ref}`;
+    }
+    case "fabhotels_mobile_request_email": {
+      const st = String(a.metadata?.status ?? "").toLowerCase();
+      const ref = a.metadata?.external_ref ? ` (${a.metadata.external_ref})` : "";
+      if (st === "sent") return `FabHotels Mobile Number Requested${ref}`;
+      if (st === "failed") return `FabHotels Mobile Number Email Failed${ref}`;
+      return `FabHotels Mobile Number Request${ref}`;
     }
     case "fabhotels_price_adjustment_email": {
       const st = String(a.metadata?.status ?? "").toLowerCase();
