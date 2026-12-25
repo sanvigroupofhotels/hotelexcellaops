@@ -449,5 +449,55 @@ describe("FabHotels ID verification scoping, Portal enforcement & Admin override
     });
     expect(nonFabDoc.id).toBe("doc-cust-1");
     expect(nonFabCtx.inserts).toHaveLength(1);
+
+    // 6. Multiple active FabHotels bookings with DIFFERENT guest names -> ambiguous ID cannot bypass
+    const fabBooking2 = {
+      ...fabBooking,
+      id: "44444444-4444-4444-8444-444444444444",
+      guest_name: "Ravi Kumar",
+      booking_reference: "FAB-CUST-2",
+    };
+    const multiDiffCtx = makeCustomerCtx("fo_staff", [fabBooking, fabBooking2]);
+    const multiDiffPreCheck = await executeVerifyFabHotelsGuestId({
+      data: { bookingId: null, customerId: baseProfileUpload.customerId, imageData: baseProfileUpload.front.dataUrl },
+      context: { supabase: multiDiffCtx.supabase },
+      verifyFn: matchVerify, // matches fabBooking ("Ashish Behura"), mismatches fabBooking2 ("Ravi Kumar")
+    });
+    expect(multiDiffPreCheck.matched).toBe(false);
+    expect(multiDiffPreCheck.reason).toBe("mismatch");
+    expect(multiDiffPreCheck.bookingGuestName).toBe("Ashish Behura / Ravi Kumar");
+    expect(multiDiffPreCheck.message).toBe(FABHOTELS_ID_MISMATCH_MESSAGE);
+
+    await expect(
+      executeCreateVerifiedGuestDocument({
+        data: { ...baseProfileUpload, overrideReason: null },
+        context: { supabase: multiDiffCtx.supabase, userId: "u-staff" },
+        verifyFn: matchVerify,
+        adminDb: multiDiffCtx.adminDb,
+      }),
+    ).rejects.toThrow(FABHOTELS_ID_MISMATCH_MESSAGE);
+    expect(multiDiffCtx.inserts).toHaveLength(0);
+
+    // Owner override on ambiguous multi-booking logs audit entry specifically for mismatching booking
+    const multiDiffOwnerCtx = makeCustomerCtx("owner", [fabBooking, fabBooking2]);
+    const multiDiffOverrideDoc = await executeCreateVerifiedGuestDocument({
+      data: { ...baseProfileUpload, overrideReason: "Primary booker ID covers both rooms" },
+      context: { supabase: multiDiffOwnerCtx.supabase, userId: "u-owner" },
+      verifyFn: matchVerify,
+      adminDb: multiDiffOwnerCtx.adminDb,
+    });
+    expect(multiDiffOverrideDoc.id).toBe("doc-cust-1");
+    expect(multiDiffOwnerCtx.activityInserts).toHaveLength(1);
+    expect(multiDiffOwnerCtx.activityInserts[0].booking_id).toBe(fabBooking2.id);
+
+    // 7. Multiple active FabHotels bookings with SAME guest name -> matching ID succeeds
+    const fabBookingSame = { ...fabBooking2, guest_name: "Ashish Behura" };
+    const multiSameCtx = makeCustomerCtx("fo_staff", [fabBooking, fabBookingSame]);
+    const multiSameCheck = await executeVerifyFabHotelsGuestId({
+      data: { bookingId: null, customerId: baseProfileUpload.customerId, imageData: baseProfileUpload.front.dataUrl },
+      context: { supabase: multiSameCtx.supabase },
+      verifyFn: matchVerify,
+    });
+    expect(multiSameCheck.matched).toBe(true);
   });
 });

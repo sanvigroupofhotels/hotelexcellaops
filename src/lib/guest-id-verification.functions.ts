@@ -23,10 +23,10 @@ export interface VerifyFabHotelsGuestIdResult {
   message: string | null;
 }
 
-async function resolveFabHotelsVerificationBooking(
+async function resolveFabHotelsVerificationBookings(
   supabase: any,
   opts: { bookingId?: string | null; customerId?: string | null },
-): Promise<{ booking: any | null; isFabHotels: boolean }> {
+): Promise<{ bookings: any[]; isFabHotels: boolean }> {
   if (opts.bookingId) {
     const { data: booking, error } = await supabase
       .from("bookings")
@@ -35,7 +35,7 @@ async function resolveFabHotelsVerificationBooking(
       .maybeSingle();
     if (error) throw error;
     if (!booking) throw new Error("Booking not found or access denied.");
-    return { booking, isFabHotels: isFabHotelsChannelBooking(booking as any) };
+    return { bookings: [booking], isFabHotels: isFabHotelsChannelBooking(booking as any) };
   }
 
   if (opts.customerId) {
@@ -48,11 +48,37 @@ async function resolveFabHotelsVerificationBooking(
       .order("check_in", { ascending: true })
       .order("created_at", { ascending: false });
     if (error) throw error;
-    const fabBooking = ((rows as any[]) ?? []).find((b) => isFabHotelsChannelBooking(b)) ?? null;
-    return { booking: fabBooking, isFabHotels: Boolean(fabBooking) };
+    const fabBookings = ((rows as any[]) ?? []).filter((b) => isFabHotelsChannelBooking(b));
+    return { bookings: fabBookings, isFabHotels: fabBookings.length > 0 };
   }
 
-  return { booking: null, isFabHotels: false };
+  return { bookings: [], isFabHotels: false };
+}
+
+function evaluateFabHotelsBookingsMatch(
+  fabBookings: ReadonlyArray<any>,
+  ocr: GuestIdOcrResult,
+) {
+  const failures: Array<{ booking: any; reason: GuestIdMatchReason }> = [];
+  const distinctNames: string[] = [];
+  for (const b of fabBookings) {
+    const name = String(b?.guest_name ?? "").trim();
+    if (name && !distinctNames.includes(name)) distinctNames.push(name);
+    const match = matchGuestIdName(name, ocr.extracted_name, {
+      readable: ocr.readable,
+      isIdDocument: ocr.is_id_document,
+    });
+    if (!match.matched) {
+      failures.push({ booking: b, reason: match.reason });
+    }
+  }
+  const primaryReason: GuestIdMatchReason = failures[0]?.reason ?? "exact";
+  return {
+    matched: failures.length === 0,
+    reason: primaryReason,
+    bookingGuestName: distinctNames.join(" / "),
+    failures,
+  };
 }
 
 export async function executeVerifyFabHotelsGuestId({
@@ -64,13 +90,13 @@ export async function executeVerifyFabHotelsGuestId({
   context: { supabase: any };
   verifyFn?: (imageDataUrl: string) => Promise<GuestIdOcrResult>;
 }): Promise<VerifyFabHotelsGuestIdResult> {
-  const { booking, isFabHotels } = await resolveFabHotelsVerificationBooking(context.supabase, {
+  const { bookings, isFabHotels } = await resolveFabHotelsVerificationBookings(context.supabase, {
     bookingId: data.bookingId,
     customerId: data.customerId,
   });
 
-  const bookingGuestName = String(booking?.guest_name ?? "").trim();
-  if (!booking || !isFabHotels) {
+  if (bookings.length === 0 || !isFabHotels) {
+    const bookingGuestName = String(bookings[0]?.guest_name ?? "").trim();
     return {
       required: false,
       skipped: true,
@@ -86,23 +112,20 @@ export async function executeVerifyFabHotelsGuestId({
   }
 
   const ocr = await verifyFn(data.imageData.trim());
-  const match = matchGuestIdName(bookingGuestName, ocr.extracted_name, {
-    readable: ocr.readable,
-    isIdDocument: ocr.is_id_document,
-  });
+  const evalRes = evaluateFabHotelsBookingsMatch(bookings, ocr);
 
-  const message = match.matched
+  const message = evalRes.matched
     ? null
-    : match.reason === "unreadable"
+    : evalRes.reason === "unreadable"
       ? FABHOTELS_ID_UNREADABLE_MESSAGE
       : FABHOTELS_ID_MISMATCH_MESSAGE;
 
   return {
     required: true,
     skipped: false,
-    matched: match.matched,
-    reason: match.reason,
-    bookingGuestName,
+    matched: evalRes.matched,
+    reason: evalRes.reason,
+    bookingGuestName: evalRes.bookingGuestName,
     extractedName: ocr.extracted_name,
     docTypeDetected: ocr.doc_type_detected,
     confidence: ocr.confidence,
@@ -253,26 +276,22 @@ export async function executeCreateVerifiedGuestDocument({
     throw new Error("Please choose at least one file to upload");
   }
 
-  const { booking, isFabHotels } = data.front
-    ? await resolveFabHotelsVerificationBooking(context.supabase, {
+  const { bookings, isFabHotels } = data.front
+    ? await resolveFabHotelsVerificationBookings(context.supabase, {
         bookingId: data.bookingId,
         customerId: data.customerId,
       })
-    : { booking: null, isFabHotels: false };
+    : { bookings: [], isFabHotels: false };
 
-  if (booking && data.front && isFabHotels) {
-    const bookingGuestName = String(booking.guest_name ?? "").trim();
+  if (bookings.length > 0 && data.front && isFabHotels) {
     const ocr = await verifyFn(data.front.dataUrl.trim());
-    const match = matchGuestIdName(bookingGuestName, ocr.extracted_name, {
-      readable: ocr.readable,
-      isIdDocument: ocr.is_id_document,
-    });
+    const evalRes = evaluateFabHotelsBookingsMatch(bookings, ocr);
 
-    if (!match.matched) {
+    if (!evalRes.matched) {
       const reasonTrimmed = String(data.overrideReason ?? "").trim();
       if (reasonTrimmed.length < 5) {
         throw new Error(
-          match.reason === "unreadable"
+          evalRes.reason === "unreadable"
             ? FABHOTELS_ID_UNREADABLE_MESSAGE
             : FABHOTELS_ID_MISMATCH_MESSAGE,
         );
@@ -304,22 +323,26 @@ export async function executeCreateVerifiedGuestDocument({
       const actorRole = roles.includes("owner") ? "owner" : "admin";
       const resolvedAdmin =
         adminDb ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
-      const { error: actErr } = await resolvedAdmin.from("booking_activities" as any).insert({
-        booking_id: booking.id,
-        actor_id: context.userId,
-        actor_name: actorName,
-        actor_role: actorRole,
-        action: "fabhotels_id_name_override",
-        notes: `FabHotels ID name override (${match.reason === "unreadable" ? "unreadable" : "mismatch"}) by ${actorName}: ${reasonTrimmed}`,
-        metadata: {
-          match_status: match.reason === "unreadable" ? "unreadable" : "mismatch",
-          booking_guest_name: bookingGuestName,
-          extracted_name: ocr.extracted_name ?? null,
-          reason: reasonTrimmed,
-          source: data.source === "copilot" ? "copilot" : "reception",
-        },
-      } as any);
-      if (actErr) throw actErr;
+      for (const failure of evalRes.failures) {
+        const failedGuestName = String(failure.booking?.guest_name ?? "").trim();
+        const matchStatus = failure.reason === "unreadable" ? "unreadable" : "mismatch";
+        const { error: actErr } = await resolvedAdmin.from("booking_activities" as any).insert({
+          booking_id: failure.booking.id,
+          actor_id: context.userId,
+          actor_name: actorName,
+          actor_role: actorRole,
+          action: "fabhotels_id_name_override",
+          notes: `FabHotels ID name override (${matchStatus}) by ${actorName}: ${reasonTrimmed}`,
+          metadata: {
+            match_status: matchStatus,
+            booking_guest_name: failedGuestName,
+            extracted_name: ocr.extracted_name ?? null,
+            reason: reasonTrimmed,
+            source: data.source === "copilot" ? "copilot" : "reception",
+          },
+        } as any);
+        if (actErr) throw actErr;
+      }
     }
   }
 
