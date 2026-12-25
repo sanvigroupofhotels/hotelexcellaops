@@ -36,7 +36,7 @@ import { attachGuestDocumentSide, type GuestDocType } from "@/lib/guest-document
 import { createBookingCharge } from "@/lib/booking-charges-api";
 import { computePerNightRoomDemand, updateBookingStay } from "@/lib/booking-stay";
 import { getRoomTypeAvailability } from "@/lib/room-inventory";
-import { applyTaxes, computePricing, DEFAULT_TAX_RATE } from "@/lib/pricing";
+import { applyTaxes, computePricing } from "@/lib/pricing";
 import { isFabHotelsChannelBooking } from "@/lib/fabhotels-rates";
 import { getFabHotelsRates, setFabHotelsRates } from "@/lib/app-settings-api";
 import { bulkApplyOverrides, listRoomRates, upsertRoomRate } from "@/lib/rates-api";
@@ -46,7 +46,7 @@ import { normalizeCopilotRoomType } from "@/lib/copilot.functions";
 import { setRoomHousekeepingStatus, mapDisplayHkStatus, type HousekeepingStatus } from "@/lib/hk-status";
 import { assertBookingCancellationAllowed } from "@/lib/booking-cancellation-access";
 import { logBookingActivity } from "@/lib/booking-activities-api";
-import { refreshAfterBookingMutation } from "@/lib/booking-pricing-sync";
+import { refreshAfterBookingMutation, resolveBookingTaxRate } from "@/lib/booking-pricing-sync";
 import { bookingLabel } from "@/lib/copilot-update";
 import { confirmationMessage, paymentLinkMessage, bookingWhatsAppLink } from "@/lib/booking-messages";
 import { getGuestPortalUrl, getPropertyDisplayName } from "@/lib/property-domain";
@@ -678,7 +678,7 @@ export async function buildExtendStayPreview(
     }
   }
 
-  const taxRate = Number(b.tax_rate ?? DEFAULT_TAX_RATE) || DEFAULT_TAX_RATE;
+  const taxRate = resolveBookingTaxRate(b.tax_rate);
   const discount = Number(b.discount ?? 0) || 0;
   const p = computePricing(resizedItems, discount, taxRate, {
     totalOverride: null,
@@ -729,7 +729,7 @@ export async function buildDiscountPreview(
   const { b, rows } = await base(bookingId);
   if (["Checked-Out", "Cancelled", "No-Show"].includes(b.status)) throw new Error(`This booking is ${b.status}.`);
   const items = rows.map(rowToLineItem);
-  const taxRate = Number(b.tax_rate ?? DEFAULT_TAX_RATE) || DEFAULT_TAX_RATE;
+  const taxRate = resolveBookingTaxRate(b.tax_rate);
   const basePricing = computePricing(items, 0, taxRate, {
     totalOverride: null,
     taxesIncluded: !!b.taxes_included,

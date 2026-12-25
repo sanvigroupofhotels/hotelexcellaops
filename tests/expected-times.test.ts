@@ -309,7 +309,7 @@ describe("syncExpectedTimesAdmin edge cases (PR #229 follow-up)", () => {
                     id: "bk-1",
                     property_id: "hotel-excella",
                     user_id: "u-1",
-                    expected_arrival_at: "2026-12-26T08:30:00",
+                    expected_arrival_at: "2026-12-26T08:30:00+05:30",
                     expected_departure_at: null,
                     discount: 0,
                     total_override: null,
