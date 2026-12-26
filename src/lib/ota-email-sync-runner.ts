@@ -16,6 +16,7 @@ import {
   applyManualOtaPhoneOverride,
   buildOtaGmailQuery,
   buildOtaImport,
+  defaultRoomCategoryMapForProperty,
   normalizeSenderEmails,
   otaCategoryMapSchema,
   sanitizeOtaItemForDb,
@@ -757,7 +758,11 @@ async function processIntegration(
           }
         }
 
-        const plan = buildOtaImport(parsed, configuredTaxRate, cfg.room_category_mappings == null ? undefined : otaCategoryMapSchema.parse(cfg.room_category_mappings));
+        const effectiveMappings =
+          cfg.room_category_mappings == null
+            ? defaultRoomCategoryMapForProperty(otaPropertyId)
+            : otaCategoryMapSchema.parse(cfg.room_category_mappings);
+        const plan = buildOtaImport(parsed, configuredTaxRate, effectiveMappings, otaPropertyId);
         const totalPayable = plan.pricing.total;
         const roomChargesBase = plan.pricing.subtotal;
         const taxAmount = plan.pricing.taxes;
