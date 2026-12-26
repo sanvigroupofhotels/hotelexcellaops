@@ -339,7 +339,8 @@ function FaceKioskPage() {
           },
         });
         best = res.matched;
-        attestationToken = res.attestationToken ?? null;
+        const rawToken = (res as { attestationToken?: unknown }).attestationToken;
+        attestationToken = typeof rawToken === "string" ? rawToken : null;
         setFaceVerificationUnavailable(false);
       } catch (verifyErr) {
         if (
