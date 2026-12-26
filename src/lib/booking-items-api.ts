@@ -192,7 +192,7 @@ export async function replaceBookingItems(booking_id: string, items: BookingItem
   return listBookingItems(booking_id);
 }
 
-function normTimestampIso(value: unknown): string {
+export function normTimestampIso(value: unknown): string {
   if (!value) return "";
   const ms = new Date(String(value)).getTime();
   return Number.isFinite(ms) ? new Date(ms).toISOString() : String(value);

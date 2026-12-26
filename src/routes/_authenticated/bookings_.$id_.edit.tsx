@@ -232,20 +232,22 @@ function EditBooking() {
         ? new Date(`${stay.check_out}T${stay.expected_departure_time}`).toISOString()
         : null;
       if (b) {
-        const { buildBookingUpdateDiff } = await import("@/lib/booking-items-api");
-        const changes = buildBookingUpdateDiff(b as any, {
-          check_in: masterDates.check_in,
-          check_out: masterDates.check_out,
-          guest_name: stay.guest_name,
-          phone: stay.phone,
-          email: stay.email,
-          lead_source: stay.lead_source || "Direct",
-          guests: stay.guests,
-          amount,
-          expected_arrival_at: nextExpectedArrivalIso,
-          expected_departure_at: nextExpectedDepartureIso,
-          room_details: roomDetails,
-        });
+        const { normTimestampIso } = await import("@/lib/booking-items-api");
+        const changes: Record<string, { from: any; to: any }> = {};
+        const cmp: [string, any, any][] = [
+          ["check_in", b.check_in, masterDates.check_in], ["check_out", b.check_out, masterDates.check_out],
+          ["guest_name", b.guest_name, stay.guest_name], ["phone", b.phone, stay.phone], ["email", (b as any).email, stay.email],
+          ["lead_source", (b as any).lead_source, stay.lead_source || "Direct"],
+          ["guests", (b as any).guests, stay.guests], ["amount", Number(b.amount), amount],
+          ["room_details", (b as any).room_details, roomDetails],
+        ];
+        for (const [k, f, t] of cmp) if ((f ?? "") !== (t ?? "")) changes[k] = { from: f ?? null, to: t ?? null };
+        if (normTimestampIso((b as any).expected_arrival_at) !== normTimestampIso(nextExpectedArrivalIso)) {
+          changes.expected_arrival_at = { from: (b as any).expected_arrival_at ?? null, to: nextExpectedArrivalIso };
+        }
+        if (normTimestampIso((b as any).expected_departure_at) !== normTimestampIso(nextExpectedDepartureIso)) {
+          changes.expected_departure_at = { from: (b as any).expected_departure_at ?? null, to: nextExpectedDepartureIso };
+        }
         if (Object.keys(changes).length) {
           const { logBookingActivity } = await import("@/lib/booking-activities-api");
           void logBookingActivity({
