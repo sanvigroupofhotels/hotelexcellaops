@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { assertMyHrFaceMutationAllowed } from "@/lib/my-hr-helpers";
+import { assertMyHrFaceMutationAllowed, assertSelfKioskStaffOwnership } from "@/lib/my-hr-helpers";
+import { signKioskFaceAttestation, verifyKioskFaceAttestationToken } from "@/lib/kiosk-attestation";
 import { assertIsolatedTestSupabaseEnv, PRODUCTION_PROJECT_REF } from "@/test/helpers/test-db-preflight";
 
-describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re-registration & Test Preflight", () => {
-  it("drops direct PostgREST kiosk attendance INSERT/UPDATE policies in identical Drizzle 0095 & Supabase 20261226110000 migrations", () => {
+describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re-registration, Server Attestation & Test Preflight", () => {
+  it("drops direct PostgREST kiosk attendance INSERT/UPDATE policies and creates kiosk_face_attestations in identical 0095 & 20261226110000 migrations", () => {
     const drizzleSql = readFileSync(
       resolve(process.cwd(), "drizzle/migrations/0095_harden_kiosk_attendance_and_self_face_rls.sql"),
       "utf8",
@@ -18,6 +19,8 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
 
     expect(drizzleSql).toContain('DROP POLICY IF EXISTS "attendance_insert_kiosk" ON public.staff_attendance;');
     expect(drizzleSql).toContain('DROP POLICY IF EXISTS "attendance_update_kiosk" ON public.staff_attendance;');
+    expect(drizzleSql).toContain("CREATE TABLE IF NOT EXISTS public.kiosk_face_attestations");
+    expect(drizzleSql).toContain("ALTER TABLE public.kiosk_face_attestations ENABLE ROW LEVEL SECURITY;");
     expect(drizzleSql).not.toContain("CREATE POLICY");
 
     const journal = JSON.parse(
@@ -35,14 +38,28 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
     expect(snap95.prevId).toBe(snap94.id);
   });
 
-  it("aligns enrollMyFaceFn and clearMyFaceFn with 0094 re-registration restrictions (staff.master required)", () => {
+  it("aligns enrollMyFaceFn and clearMyFaceFn with 0094 re-registration restrictions without blocking bank-profile or document uploads", () => {
     const myHrSrc = readFileSync(resolve(process.cwd(), "src/lib/my-hr.functions.ts"), "utf8");
-    expect(myHrSrc).toContain("assertMyHrFaceMutationAllowed({");
+
+    // Must ONLY be called in enrollMyFaceFn and clearMyFaceFn (2 times total), NOT in updateMyHrProfileFn or uploadMyDocumentFn
+    const faceGuardCalls = myHrSrc.match(/assertMyHrFaceMutationAllowed\(\{/g) ?? [];
+    expect(faceGuardCalls).toHaveLength(2);
+
+    const updateSlice = myHrSrc.slice(
+      myHrSrc.indexOf("export const updateMyHrProfileFn"),
+      myHrSrc.indexOf("export const enrollMyFaceFn"),
+    );
+    expect(updateSlice).not.toContain("assertMyHrFaceMutationAllowed");
+
+    const uploadSlice = myHrSrc.slice(
+      myHrSrc.indexOf("export const uploadMyDocumentFn"),
+      myHrSrc.indexOf("export const getMyDocumentUrlFn"),
+    );
+    expect(uploadSlice).not.toContain("assertMyHrFaceMutationAllowed");
 
     const selfPermsOnly = new Set(["staff.self_service"]);
     const masterAndSelf = new Set(["staff.self_service", "staff.master"]);
 
-    // First-time enrollment on active staff succeeds with staff.self_service
     expect(() =>
       assertMyHrFaceMutationAllowed({
         isActive: true,
@@ -52,7 +69,6 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
       }),
     ).not.toThrow();
 
-    // Inactive staff cannot enroll
     expect(() =>
       assertMyHrFaceMutationAllowed({
         isActive: false,
@@ -62,7 +78,6 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
       }),
     ).toThrow(/active staff/);
 
-    // Re-registering or clearing existing face without staff.master is blocked
     expect(() =>
       assertMyHrFaceMutationAllowed({
         isActive: true,
@@ -81,7 +96,6 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
       }),
     ).toThrow(/Admin or Owner to clear/);
 
-    // Admin/Owner with staff.master can re-register and clear
     expect(() =>
       assertMyHrFaceMutationAllowed({
         isActive: true,
@@ -110,7 +124,6 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
     });
     expect(devCfg.projectRef).toBe("ggfkhtmwiozknbfugdtj");
 
-    // Still strictly rejects Production in TEST_SUPABASE_URL or TEST_SUPABASE_PROJECT_REF
     expect(() =>
       assertIsolatedTestSupabaseEnv({
         HEOS_ISOLATED_TEST_DB: "true",
@@ -119,5 +132,66 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
         TEST_SUPABASE_SERVICE_ROLE_KEY: "sb_secret_prod",
       }),
     ).toThrow(/forbidden/i);
+  });
+
+  it("enforces single-use, caller/staff/property-bound server attestation for kiosk_face punches and blocks offline face spoofing", () => {
+    const secret = "test-attestation-secret-key";
+    const now = 1_800_000_000_000;
+    const tokenForEmpA = signKioskFaceAttestation(
+      {
+        id: "att-1",
+        callerUserId: "fo-user-1",
+        staffId: "emp-A",
+        propertyId: "prop-1",
+        expiresAtMs: now + 90_000,
+      },
+      secret,
+    );
+
+    const verified = verifyKioskFaceAttestationToken(
+      tokenForEmpA,
+      { callerUserId: "fo-user-1", staffId: "emp-A", propertyId: "prop-1", nowMs: now + 1_000 },
+      secret,
+    );
+    expect(verified.id).toBe("att-1");
+
+    expect(() =>
+      verifyKioskFaceAttestationToken(
+        tokenForEmpA,
+        { callerUserId: "fo-user-1", staffId: "emp-B", propertyId: "prop-1", nowMs: now + 1_000 },
+        secret,
+      ),
+    ).toThrow(/does not match target employee/);
+
+    expect(() =>
+      verifyKioskFaceAttestationToken(
+        tokenForEmpA,
+        { callerUserId: "fo-user-2", staffId: "emp-A", propertyId: "prop-1", nowMs: now + 1_000 },
+        secret,
+      ),
+    ).toThrow(/belongs to another caller/);
+
+    expect(() =>
+      verifyKioskFaceAttestationToken(
+        tokenForEmpA,
+        { callerUserId: "fo-user-1", staffId: "emp-A", propertyId: "prop-1", nowMs: now + 91_000 },
+        secret,
+      ),
+    ).toThrow(/expired/);
+
+    expect(() =>
+      assertSelfKioskStaffOwnership({ method: "self_kiosk", callerUserId: "emp-u1", targetAuthUserId: "emp-u2" }),
+    ).toThrow(/own staff profile/);
+
+    const myHrSrc = readFileSync(resolve(process.cwd(), "src/lib/my-hr.functions.ts"), "utf8");
+    expect(myHrSrc).toContain("if (!data.faceAttestationToken)");
+    expect(myHrSrc).toContain('.from("kiosk_face_attestations")');
+    expect(myHrSrc).toContain('.is("consumed_at", null)');
+    expect(myHrSrc).toContain("face_distance: authoritativeFaceDistance");
+    expect(myHrSrc).not.toContain("data.faceDistance ?? existingToday?.face_distance");
+
+    const kioskSrc = readFileSync(resolve(process.cwd(), "src/routes/_authenticated/staff-management.kiosk.tsx"), "utf8");
+    expect(kioskSrc).toContain('if (opts.method === "kiosk_face")');
+    expect(kioskSrc).toContain('opts.method !== "kiosk_face" && isNetworkErrorForOfflineQueue(err)');
   });
 });

@@ -1,0 +1,69 @@
+import crypto from "node:crypto";
+
+export const KIOSK_FACE_ATTESTATION_TTL_MS = 90_000;
+
+export function getKioskAttestationSecret(): string {
+  const secret = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (!secret) {
+    throw new Error("Server misconfiguration: SUPABASE_SERVICE_ROLE_KEY is required for kiosk attestation.");
+  }
+  return secret;
+}
+
+export function signKioskFaceAttestation(
+  opts: {
+    id: string;
+    callerUserId: string;
+    staffId: string;
+    propertyId: string;
+    expiresAtMs: number;
+  },
+  secret: string,
+): string {
+  const payload = `${opts.id}.${opts.callerUserId}.${opts.staffId}.${opts.propertyId}.${opts.expiresAtMs}`;
+  const sig = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+export function verifyKioskFaceAttestationToken(
+  token: string,
+  expected: {
+    callerUserId: string;
+    staffId: string;
+    propertyId: string;
+    nowMs?: number;
+  },
+  secret: string,
+): { id: string; expiresAtMs: number } {
+  const parts = token.split(".");
+  if (parts.length !== 6) {
+    throw new Error("Forbidden: malformed face verification attestation.");
+  }
+  const [id, callerUserId, staffId, propertyId, expiresAtStr, sig] = parts;
+  const payload = `${id}.${callerUserId}.${staffId}.${propertyId}.${expiresAtStr}`;
+  const expectedSig = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
+
+  const sigBuf = Buffer.from(sig, "utf8");
+  const expectedBuf = Buffer.from(expectedSig, "utf8");
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    throw new Error("Forbidden: invalid face verification attestation signature.");
+  }
+
+  if (callerUserId !== expected.callerUserId) {
+    throw new Error("Forbidden: face verification attestation belongs to another caller.");
+  }
+  if (staffId !== expected.staffId) {
+    throw new Error("Forbidden: face verification attestation does not match target employee.");
+  }
+  if (propertyId !== expected.propertyId) {
+    throw new Error("Forbidden: face verification attestation does not match target property.");
+  }
+
+  const expiresAtMs = Number(expiresAtStr);
+  const nowMs = expected.nowMs ?? Date.now();
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) {
+    throw new Error("Forbidden: face verification attestation has expired. Please scan again.");
+  }
+
+  return { id, expiresAtMs };
+}

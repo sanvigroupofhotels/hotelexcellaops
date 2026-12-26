@@ -22,7 +22,14 @@ import {
   canAccessHomepageFaceKiosk,
   parseMyHrBankProfilePatch,
 } from "@/lib/my-hr-helpers";
+import crypto from "node:crypto";
 import { findBestFaceMatch, type FaceCandidate } from "@/lib/face-recognition";
+import {
+  getKioskAttestationSecret,
+  KIOSK_FACE_ATTESTATION_TTL_MS,
+  signKioskFaceAttestation,
+  verifyKioskFaceAttestationToken,
+} from "@/lib/kiosk-attestation";
 
 const STAFF_DOC_BUCKET = "staff-documents";
 const ALLOWED_ROLES_PRIORITY = ["admin", "owner", "fo_staff", "housekeeping", "kitchen"] as const;
@@ -187,15 +194,9 @@ export const updateMyHrProfileFn = createServerFn({ method: "POST" })
     return parseMyHrBankProfilePatch(parsed as Record<string, unknown>);
   })
   .handler(async ({ data, context }) => {
-    const permSet = await requireMyHrSelfServicePermission(context);
+    await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Your login is not linked to a staff profile yet. Ask your Admin.");
-    assertMyHrFaceMutationAllowed({
-      isActive: s.active !== false,
-      hasExistingDescriptor: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0,
-      permSet,
-      action: "enroll",
-    });
 
     const { data: updated, error } = await (supabaseAdmin as any)
       .from("staff")
@@ -330,15 +331,9 @@ export const uploadMyDocumentFn = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    const permSet = await requireMyHrSelfServicePermission(context);
+    await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Your login is not linked to a staff profile yet. Ask your Admin.");
-    assertMyHrFaceMutationAllowed({
-      isActive: s.active !== false,
-      hasExistingDescriptor: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0,
-      permSet,
-      action: "enroll",
-    });
 
     const bytes = base64ToUint8Array(data.base64Data);
     const safeName = data.fileName.replace(/[^A-Za-z0-9._-]/g, "_");
@@ -654,12 +649,38 @@ export const verifyKioskFaceDescriptorFn = createServerFn({ method: "POST" })
       }));
 
     if (candidates.length === 0) {
-      return { hasEnrolledFaces: false, matched: null };
+      return { hasEnrolledFaces: false, matched: null, attestationToken: null };
     }
 
     const threshold = hrSettings.face_match_threshold ?? 0.45;
     const matched = findBestFaceMatch(data.descriptor, candidates, threshold);
-    return { hasEnrolledFaces: true, matched };
+    if (!matched) {
+      return { hasEnrolledFaces: true, matched: null, attestationToken: null };
+    }
+
+    const attestationId = crypto.randomUUID();
+    const expiresAtMs = Date.now() + KIOSK_FACE_ATTESTATION_TTL_MS;
+    const { error: attInsErr } = await dbAdmin.from("kiosk_face_attestations").insert({
+      id: attestationId,
+      caller_user_id: context.userId,
+      staff_id: matched.staffId,
+      property_id: concreteProp,
+      face_distance: matched.distance,
+      expires_at: new Date(expiresAtMs).toISOString(),
+    });
+    if (attInsErr) throw attInsErr;
+
+    const attestationToken = signKioskFaceAttestation(
+      {
+        id: attestationId,
+        callerUserId: context.userId,
+        staffId: matched.staffId,
+        propertyId: concreteProp,
+        expiresAtMs,
+      },
+      getKioskAttestationSecret(),
+    );
+    return { hasEnrolledFaces: true, matched, attestationToken };
   });
 
 /**
@@ -803,6 +824,7 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
       gpsVerified: z.boolean().optional(),
       distanceMeters: z.number().nullable().optional(),
       faceDistance: z.number().nullable().optional(),
+      faceAttestationToken: z.string().min(10).max(512).optional().nullable(),
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
@@ -834,6 +856,40 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
     const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
     if (!canSelectProperty && targetStaff.property_id !== caller.assignedPropertyId) {
       throw new Error("Staff member belongs to another property");
+    }
+
+    let authoritativeFaceDistance: number | null = null;
+    if (data.method === "kiosk_face") {
+      if (!data.faceAttestationToken) {
+        throw new Error("Forbidden: server-side face verification attestation is required.");
+      }
+      const verified = verifyKioskFaceAttestationToken(
+        data.faceAttestationToken,
+        {
+          callerUserId: context.userId,
+          staffId: targetStaff.id,
+          propertyId: targetStaff.property_id,
+        },
+        getKioskAttestationSecret(),
+      );
+      const nowIso = new Date().toISOString();
+      const { data: consumed, error: attErr } = await dbAdmin
+        .from("kiosk_face_attestations")
+        .update({ consumed_at: nowIso })
+        .eq("id", verified.id)
+        .eq("caller_user_id", context.userId)
+        .eq("staff_id", targetStaff.id)
+        .eq("property_id", targetStaff.property_id)
+        .is("consumed_at", null)
+        .gt("expires_at", nowIso)
+        .select("id, face_distance")
+        .maybeSingle();
+      if (attErr) throw attErr;
+      if (!consumed) {
+        throw new Error("Forbidden: face verification attestation is invalid, expired, or already used.");
+      }
+      authoritativeFaceDistance =
+        typeof consumed.face_distance === "number" ? consumed.face_distance : null;
     }
 
     const nowIst = new Date();
@@ -937,7 +993,10 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
       punch_lat: data.lat ?? existingToday?.punch_lat ?? null,
       punch_lng: data.lng ?? existingToday?.punch_lng ?? null,
       geo_verified: geoVerified || !!existingToday?.geo_verified,
-      face_distance: data.faceDistance ?? existingToday?.face_distance ?? null,
+      face_distance:
+        data.method === "kiosk_face"
+          ? authoritativeFaceDistance
+          : (existingToday?.face_distance ?? null),
       notes: existingToday?.notes ?? null,
     };
 
@@ -958,7 +1017,7 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
         date: effectiveDateYmd,
         method: data.method,
         geo_verified: geoVerified,
-        face_distance: data.faceDistance ?? null,
+        face_distance: authoritativeFaceDistance,
         worked_minutes: workedMinutes,
       },
     });
