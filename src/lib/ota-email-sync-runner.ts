@@ -233,6 +233,7 @@ export async function fetchMessagesFromAllInboxes(opts: {
   gatewayKey: string;
   connectionKeys: GmailConnectionEntry[];
   gmailQuery: string;
+  targetInboxEmail?: string | null;
   senders?: string[];
   subjectFilters?: string[];
   fetchFn?: (path: string, gatewayKey: string, connectionKey: string) => Promise<any>;
@@ -244,6 +245,8 @@ export async function fetchMessagesFromAllInboxes(opts: {
   inboxErrors: string[];
   allMetadataOnly: boolean;
   metadataFallback: { scanned: number; matched: number; samples: HeaderSample[] } | null;
+  matchedTargetInbox: boolean;
+  effectiveQuery: string;
 }> {
   const fetchFn = opts.fetchFn ?? gmailFetch;
   const getProfileFn = opts.getProfileFn ?? getGmailProfile;
@@ -256,14 +259,31 @@ export async function fetchMessagesFromAllInboxes(opts: {
   let totalFailures = 0;
   let metadataFallback: { scanned: number; matched: number; samples: HeaderSample[] } | null = null;
 
-  for (const entry of opts.connectionKeys) {
-    const profileEmail = await getProfileFn(opts.gatewayKey, entry.key);
-    const accountEmail = profileEmail || entry.envVarName;
+  const targetInbox = (opts.targetInboxEmail ?? "").trim().toLowerCase();
+  const resolvedEntries = await Promise.all(
+    opts.connectionKeys.map(async (entry) => {
+      const profileEmail = await getProfileFn(opts.gatewayKey, entry.key);
+      const accountEmail = profileEmail || entry.envVarName;
+      return { entry, profileEmail, accountEmail };
+    }),
+  );
+
+  const matchingEntries = targetInbox
+    ? resolvedEntries.filter((r) => (r.profileEmail ?? "").trim().toLowerCase() === targetInbox)
+    : [];
+  const matchedTargetInbox = !targetInbox || matchingEntries.length > 0;
+  const entriesToScan = matchingEntries.length > 0 ? matchingEntries : resolvedEntries;
+  const effectiveQuery =
+    targetInbox && matchingEntries.length === 0 && opts.gmailQuery
+      ? `${opts.gmailQuery} (to:${targetInbox} OR deliveredto:${targetInbox})`
+      : opts.gmailQuery;
+
+  for (const { entry, accountEmail } of entriesToScan) {
     if (!accounts.includes(accountEmail)) accounts.push(accountEmail);
 
     try {
       const list = await fetchFn(
-        `/users/me/messages?maxResults=50&q=${encodeURIComponent(opts.gmailQuery)}`,
+        `/users/me/messages?maxResults=50&q=${encodeURIComponent(effectiveQuery)}`,
         opts.gatewayKey,
         entry.key,
       );
@@ -303,7 +323,7 @@ export async function fetchMessagesFromAllInboxes(opts: {
     totalFailures === opts.connectionKeys.length &&
     metadataOnlyFailures === totalFailures;
 
-  return { messages, accounts, inboxCounts, inboxErrors, allMetadataOnly, metadataFallback };
+  return { messages, accounts, inboxCounts, inboxErrors, allMetadataOnly, metadataFallback, matchedTargetInbox, effectiveQuery };
 }
 
 async function getGmailProfile(gatewayKey: string, connectionKey: string): Promise<string | null> {
@@ -455,18 +475,27 @@ async function processIntegration(
   result.query = gmailQuery;
   let inboxCounts: InboxScanSummary[] = [];
 
+  const targetInboxEmail = typeof cfg.inbox_email === "string" ? cfg.inbox_email.trim() : "";
+
   try {
     const inboxScan = await fetchMessagesFromAllInboxes({
       gatewayKey,
       connectionKeys,
       gmailQuery,
+      targetInboxEmail: targetInboxEmail || null,
       senders,
       subjectFilters,
     });
     result.gmail_account = inboxScan.accounts.join(", ") || null;
+    result.query = inboxScan.effectiveQuery;
     inboxCounts = inboxScan.inboxCounts;
     if (inboxScan.inboxErrors.length > 0) {
       result.errors.push(...inboxScan.inboxErrors);
+    }
+    if (targetInboxEmail && !inboxScan.matchedTargetInbox && inboxScan.messages.length === 0) {
+      result.errors.push(
+        `Inbox "${targetInboxEmail}" is not directly connected (connected: ${inboxScan.accounts.join(", ") || "none"}); searched only for forwarded mail to ${targetInboxEmail}.`,
+      );
     }
 
     if (inboxScan.allMetadataOnly) {

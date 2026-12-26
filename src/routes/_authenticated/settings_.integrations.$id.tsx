@@ -5,9 +5,11 @@ import { Topbar } from "@/components/topbar";
 import { AdminOnly } from "@/components/admin-only";
 import {
   getIntegration, updateIntegration, listIntegrationRuns,
+  getIntegrationPropertyId,
   PROVIDER_LABELS, TYPE_LABELS,
   type IntegrationStatus,
 } from "@/lib/integrations-api";
+import { useProperty } from "@/context/property-context";
 import { ArrowLeft, ChevronDown, ChevronRight, Loader2, AlertTriangle, RefreshCw, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -98,11 +100,13 @@ function IntegrationDetailPage() {
 
 function Content({ id }: { id: string }) {
   const qc = useQueryClient();
+  const { properties } = useProperty();
   const { data: row, isLoading } = useQuery({ queryKey: ["integration", id], queryFn: () => getIntegration(id) });
   const { data: runs = [] } = useQuery({ queryKey: ["integration-runs", id], queryFn: () => listIntegrationRuns(id) });
 
   const [name, setName] = useState("");
   const [status, setStatus] = useState<IntegrationStatus>("draft");
+  const [propertyId, setPropertyId] = useState("hotel-excella");
   const [senderEmail, setSenderEmail] = useState("");
   const [inboxEmail, setInboxEmail] = useState("");
   const [lookbackDays, setLookbackDays] = useState<number>(7);
@@ -127,6 +131,7 @@ function Content({ id }: { id: string }) {
     const cfg = (row.config ?? {}) as any;
     setName(row.name);
     setStatus(row.status);
+    setPropertyId(getIntegrationPropertyId(row));
     setSenderEmail(normalizeSenderEmails(cfg.sender_emails, cfg.sender_email).join(", "));
     setInboxEmail(cfg.inbox_email ?? "");
     setLookbackDays(typeof cfg.lookback_days === "number" ? cfg.lookback_days : 14);
@@ -158,6 +163,7 @@ function Content({ id }: { id: string }) {
     const parsedSenders = normalizeSenderEmails(senderEmail);
     return {
       ...(row?.config ?? {}),
+      property_id: propertyId || "hotel-excella",
       sender_emails: parsedSenders,
       sender_email: parsedSenders[0] || undefined,
       inbox_email: inboxEmail.trim() || undefined,
@@ -467,6 +473,11 @@ function Content({ id }: { id: string }) {
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <Field label="Name"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} /></Field>
+          <Field label="Target Property">
+            <select className={inputCls} value={propertyId} onChange={(e) => setPropertyId(e.target.value)}>
+              {properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+          </Field>
           <Field label="Status">
             <select className={inputCls} value={status} onChange={(e) => setStatus(e.target.value as IntegrationStatus)}>
               <option value="draft">Draft</option>
@@ -476,7 +487,12 @@ function Content({ id }: { id: string }) {
             </select>
           </Field>
           <Field label="Monitored Sender Emails (comma separated)"><input className={inputCls} value={senderEmail} onChange={(e) => setSenderEmail(e.target.value)} placeholder="e.g. bookings@fabhotels.com, reservations@booking.com" /></Field>
-          <Field label="Inbox Email (connected Gmail)"><input className={inputCls} value={inboxEmail} onChange={(e) => setInboxEmail(e.target.value)} placeholder="hotel@gmail.com" /></Field>
+          <Field label="Inbox Email (connected or forwarded Gmail)">
+            <input className={inputCls} value={inboxEmail} onChange={(e) => setInboxEmail(e.target.value)} placeholder="hotel@gmail.com" />
+            <div className="text-[10px] text-muted-foreground mt-1">
+              Syncs only from this Gmail mailbox when connected (or filters forwarded mail to this address). Separate property mailboxes require their own Gmail connector key on the server.
+            </div>
+          </Field>
           <Field label="Lookback Days"><input type="number" min={1} max={365} className={inputCls} value={lookbackDays} onChange={(e) => setLookbackDays(Number(e.target.value) || 14)} /></Field>
           <Field label="Lead Source (fallback)"><input className={inputCls} value={leadSource} onChange={(e) => setLeadSource(e.target.value)} placeholder="Auto-detect from email (or fallback e.g. OTA)" /></Field>
           <Field label="Default Tax Rate (%)"><input type="number" step="0.1" min="0" max="100" className={inputCls} value={taxRate} onChange={(e) => setTaxRate(Number(e.target.value))} placeholder="5" /></Field>

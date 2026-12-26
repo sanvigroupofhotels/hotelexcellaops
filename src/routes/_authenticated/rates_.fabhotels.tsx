@@ -131,11 +131,11 @@ function FabHotelsRatesPage() {
         subtitle={`Contracted GST-inclusive tariffs for discrepancy monitoring · ${propertyName}`}
       />
       <div className="px-4 md:px-8 py-6 max-w-5xl space-y-5">
-        <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
             Define requested GST-inclusive Single and Double tariffs by date range and room category. Incoming FabHotels bookings below these rates are flagged automatically.
           </p>
-          <Button onClick={openNew} className="gold-gradient text-charcoal text-xs">
+          <Button onClick={openNew} className="gold-gradient text-charcoal text-xs w-full sm:w-auto shrink-0">
             <Plus className="h-3.5 w-3.5 mr-1.5" /> Add Rate Rule
           </Button>
         </div>
@@ -207,7 +207,7 @@ function FabHotelsRatesPage() {
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSave} className="space-y-3">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="text-xs text-muted-foreground">Start Date</label>
                 <Input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
@@ -231,7 +231,7 @@ function FabHotelsRatesPage() {
                 ))}
               </select>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="text-xs text-muted-foreground">Single Tariff (Incl. GST ₹)</label>
                 <Input

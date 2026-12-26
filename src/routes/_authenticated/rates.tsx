@@ -36,14 +36,14 @@ function RatesPage() {
       <Topbar title="Rates & Inventory" subtitle={`Manage room rates and date-specific overrides · ${propertyName}`} />
       {activePropertyId === "all" && properties.length > 1 && (
         <div className="px-4 md:px-8 pt-4 max-w-[1600px]">
-          <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-card/60 p-1">
+          <div className="flex flex-wrap sm:inline-flex items-center gap-1 rounded-lg border border-border bg-card/60 p-1">
             {properties.map((p) => (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => setSelectedPropertyId(p.id)}
                 className={cn(
-                  "rounded-md px-3 py-1.5 text-xs font-medium transition",
+                  "flex-1 sm:flex-initial rounded-md px-3 py-1.5 text-xs font-medium transition text-center",
                   propertyId === p.id
                     ? "gold-gradient text-charcoal"
                     : "text-muted-foreground hover:text-foreground",
@@ -94,23 +94,25 @@ function RatesContent({ propertyId }: { propertyId: string }) {
   }, [rates]);
 
   return (
-    <div className="px-4 md:px-8 py-6 md:py-8 max-w-[1600px] space-y-6">
-      <div className="luxe-card rounded-xl p-4 flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2">
-          <button onClick={() => setCursor(new Date(year, month - 1, 1))} className="p-2 rounded-md border border-border hover:border-gold/40"><ChevronLeft className="h-4 w-4" /></button>
-          <div className="font-display text-lg w-44 text-center">{monthLabel}</div>
-          <button onClick={() => setCursor(new Date(year, month + 1, 1))} className="p-2 rounded-md border border-border hover:border-gold/40"><ChevronRight className="h-4 w-4" /></button>
-          <button onClick={() => { const d = new Date(); d.setDate(1); setCursor(d); }} className="px-3 py-1.5 rounded-md border border-border text-xs hover:border-gold/40">Today</button>
+    <div className="px-4 md:px-8 py-5 md:py-8 max-w-[1600px] space-y-5 md:space-y-6">
+      <div className="luxe-card rounded-xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <button onClick={() => setCursor(new Date(year, month - 1, 1))} className="p-2 rounded-md border border-border hover:border-gold/40 shrink-0" aria-label="Previous month"><ChevronLeft className="h-4 w-4" /></button>
+            <div className="font-display text-base sm:text-lg min-w-[130px] sm:w-44 text-center truncate">{monthLabel}</div>
+            <button onClick={() => setCursor(new Date(year, month + 1, 1))} className="p-2 rounded-md border border-border hover:border-gold/40 shrink-0" aria-label="Next month"><ChevronRight className="h-4 w-4" /></button>
+          </div>
+          <button onClick={() => { const d = new Date(); d.setDate(1); setCursor(d); }} className="px-3 py-1.5 rounded-md border border-border text-xs hover:border-gold/40 shrink-0">Today</button>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
           <button
             onClick={() => setAddCatOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md gold-gradient text-charcoal px-3 py-1.5 text-xs font-medium hover:opacity-90"
+            className="inline-flex items-center justify-center gap-1.5 rounded-md gold-gradient text-charcoal px-3 py-2 sm:py-1.5 text-xs font-medium hover:opacity-90"
           >
-            <Plus className="h-3.5 w-3.5" /> Add Category / Rate
+            <Plus className="h-3.5 w-3.5 shrink-0" /> <span className="truncate">Add Category / Rate</span>
           </button>
-          <button onClick={() => setBulkOpen(true)} className="inline-flex items-center gap-1.5 rounded-md border border-gold/40 bg-gold-soft text-gold px-3 py-1.5 text-xs hover:bg-gold/20">
-            <CalendarIcon className="h-3.5 w-3.5" /> Bulk Apply
+          <button onClick={() => setBulkOpen(true)} className="inline-flex items-center justify-center gap-1.5 rounded-md border border-gold/40 bg-gold-soft text-gold px-3 py-2 sm:py-1.5 text-xs hover:bg-gold/20">
+            <CalendarIcon className="h-3.5 w-3.5 shrink-0" /> Bulk Apply
           </button>
         </div>
       </div>
@@ -126,12 +128,12 @@ function RatesContent({ propertyId }: { propertyId: string }) {
           <table className="border-separate border-spacing-0 min-w-fit">
             <thead>
               <tr>
-              <th className="sticky left-0 z-20 bg-card border-b-2 border-r-2 border-border px-3 py-2 text-[10px] uppercase tracking-wider text-left text-muted-foreground" style={{ minWidth: 160 }}>Room Type</th>
+              <th className="sticky left-0 z-20 bg-card border-b-2 border-r-2 border-border px-2.5 sm:px-3 py-2 text-[10px] uppercase tracking-wider text-left text-muted-foreground min-w-[116px] sm:min-w-[160px]">Room Type</th>
                 {days.map((d, i) => {
                   const wk = isWeekend(dateKey(d));
                   return (
                     <th key={d.toISOString()} className={cn(
-                      "border-b-2 border-r border-border px-1.5 py-2 text-[10px] uppercase tracking-wider text-center min-w-[64px]",
+                      "border-b-2 border-r border-border px-1 sm:px-1.5 py-2 text-[10px] uppercase tracking-wider text-center min-w-[54px] sm:min-w-[64px]",
                       wk ? "text-gold bg-muted/50" : "text-muted-foreground",
                       i === days.length - 1 && "border-r-0",
                     )}>
@@ -147,7 +149,7 @@ function RatesContent({ propertyId }: { propertyId: string }) {
                 const cfg = rateByRoom[rt.name];
                 return (
                   <tr key={rt.name}>
-                    <td className="sticky left-0 z-10 bg-card border-b border-r-2 border-border px-3 py-2 text-xs align-top" style={{ minWidth: 160 }}>
+                    <td className="sticky left-0 z-10 bg-card border-b border-r-2 border-border px-2.5 sm:px-3 py-2 text-xs align-top min-w-[116px] sm:min-w-[160px]">
                       <div className="font-medium">{rt.name}</div>
                       <div className="text-[10px] text-muted-foreground">
                         Def ₹{cfg?.default_rate ?? rt.rate}

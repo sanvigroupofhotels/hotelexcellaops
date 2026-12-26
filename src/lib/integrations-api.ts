@@ -58,6 +58,16 @@ export const STATUS_STYLES: Record<IntegrationStatus, string> = {
   error: "bg-destructive/15 text-destructive border-destructive/40",
 };
 
+export function getIntegrationPropertyId(
+  row: Pick<IntegrationRow, "config"> & { property_id?: string | null },
+): string {
+  const cfgPid = typeof row.config?.property_id === "string" ? row.config.property_id.trim() : "";
+  if (cfgPid) return cfgPid;
+  const colPid = typeof row.property_id === "string" ? row.property_id.trim() : "";
+  if (colPid) return colPid;
+  return "hotel-excella";
+}
+
 export async function listIntegrations(): Promise<IntegrationRow[]> {
   const { data, error } = await supabase
     .from("integrations" as any)
