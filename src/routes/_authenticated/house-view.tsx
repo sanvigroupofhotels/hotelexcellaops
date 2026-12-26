@@ -2050,8 +2050,27 @@ export function BookingPopover({
   const saveExpectedArrival = async (nextIso: string | null) => {
     setSavingArrival(true);
     try {
+      const previousIso = arrivalIso ?? (b as any).expected_arrival_at ?? null;
+      const prevMs = previousIso ? new Date(String(previousIso)).getTime() : NaN;
+      const nextMs = nextIso ? new Date(String(nextIso)).getTime() : NaN;
+      const changed =
+        (Number.isFinite(prevMs) ? prevMs : previousIso) !==
+        (Number.isFinite(nextMs) ? nextMs : nextIso);
+
       const { updateBooking } = await import("@/lib/bookings-api");
       await updateBooking(b.id, { expected_arrival_at: nextIso } as any);
+      if (changed) {
+        const { logBookingActivity } = await import("@/lib/booking-activities-api");
+        const changes = {
+          expected_arrival_at: { from: previousIso ?? null, to: nextIso },
+        };
+        void logBookingActivity({
+          booking_id: b.id,
+          action: "booking_updated",
+          notes: `expected_arrival_at: ${previousIso ?? "—"} → ${nextIso ?? "—"}`,
+          metadata: { changes, source: "house_view_popover" },
+        }).catch(() => {});
+      }
       setArrivalIso(nextIso);
       setArrivalTimeDraft(arrivalIsoToISTTimeInput(nextIso));
       setEditingArrival(false);
@@ -2059,6 +2078,7 @@ export function BookingPopover({
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["bookings"] }),
         qc.invalidateQueries({ queryKey: ["booking", b.id] }),
+        qc.invalidateQueries({ queryKey: ["booking-activities", b.id] }),
         qc.invalidateQueries({ queryKey: ["house-view"] }),
       ]);
       toast.success(nextIso ? "Expected arrival time updated" : "Expected arrival time cleared");
