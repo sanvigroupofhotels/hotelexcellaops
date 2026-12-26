@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getIntegrationPropertyId } from "@/lib/integrations-api";
 import {
   fetchMessagesFromAllInboxes,
   resolveGmailConnectionKeys,
@@ -102,5 +103,58 @@ describe("Multi-Inbox Gmail OTA Sync", () => {
     expect(res.messages).toEqual([
       { id: "single-1", connectionKey: "only-key", accountEmail: "hotelexcellavizag@gmail.com" },
     ]);
+  });
+
+  it("5. scopes to the matching inbox when targetInboxEmail matches a connected Gmail account", async () => {
+    const keys = [
+      { key: "key-excella", envVarName: "GOOGLE_MAIL_API_KEY" },
+      { key: "key-sunrise", envVarName: "GOOGLE_MAIL_API_KEY_1" },
+    ];
+    const queriedKeys: string[] = [];
+
+    const res = await fetchMessagesFromAllInboxes({
+      gatewayKey: "gw-1",
+      connectionKeys: keys,
+      gmailQuery: "from:bookings@fabhotels.com newer_than:14d",
+      targetInboxEmail: "sunriseinwiseag@gmail.com",
+      getProfileFn: async (_gw, ck) =>
+        ck === "key-excella" ? "hotelexcellavizag@gmail.com" : "sunriseinwiseag@gmail.com",
+      fetchFn: async (_path, _gw, ck) => {
+        queriedKeys.push(ck);
+        return { messages: [{ id: `msg-${ck}` }] };
+      },
+    });
+
+    expect(queriedKeys).toEqual(["key-sunrise"]);
+    expect(res.matchedTargetInbox).toBe(true);
+    expect(res.accounts).toEqual(["sunriseinwiseag@gmail.com"]);
+    expect(res.messages).toEqual([
+      { id: "msg-key-sunrise", connectionKey: "key-sunrise", accountEmail: "sunriseinwiseag@gmail.com" },
+    ]);
+  });
+
+  it("6. filters by recipient/deliveredto when targetInboxEmail is not directly connected (forwarded mail)", async () => {
+    const keys = [{ key: "key-excella", envVarName: "GOOGLE_MAIL_API_KEY" }];
+    let capturedPath = "";
+
+    const res = await fetchMessagesFromAllInboxes({
+      gatewayKey: "gw-1",
+      connectionKeys: keys,
+      gmailQuery: "from:bookings@fabhotels.com newer_than:14d",
+      targetInboxEmail: "sunriseinwiseag@gmail.com",
+      getProfileFn: async () => "hotelexcellavizag@gmail.com",
+      fetchFn: async (path) => {
+        capturedPath = path;
+        return { messages: [] };
+      },
+    });
+
+    expect(res.matchedTargetInbox).toBe(false);
+    expect(decodeURIComponent(capturedPath)).toContain("(to:sunriseinwiseag@gmail.com OR deliveredto:sunriseinwiseag@gmail.com)");
+  });
+
+  it("7. resolves integration property_id from config with safe fallback", () => {
+    expect(getIntegrationPropertyId({ config: { property_id: "the-sunrise-inn" } })).toBe("the-sunrise-inn");
+    expect(getIntegrationPropertyId({ config: {} })).toBe("hotel-excella");
   });
 });
