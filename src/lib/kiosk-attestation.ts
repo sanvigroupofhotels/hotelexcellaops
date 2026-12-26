@@ -10,17 +10,34 @@ export function getKioskAttestationSecret(): string {
   return secret;
 }
 
+export function getIstDateAndTime(now: Date = new Date()): { istDateYmd: string; istTimeHHMM: string } {
+  const istDateYmd = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const istTimeHHMM = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(now);
+  return { istDateYmd, istTimeHHMM };
+}
+
 export function signKioskFaceAttestation(
   opts: {
     id: string;
     callerUserId: string;
     staffId: string;
     propertyId: string;
+    dateYmd: string;
     expiresAtMs: number;
   },
   secret: string,
 ): string {
-  const payload = `${opts.id}.${opts.callerUserId}.${opts.staffId}.${opts.propertyId}.${opts.expiresAtMs}`;
+  const payload = `${opts.id}.${opts.callerUserId}.${opts.staffId}.${opts.propertyId}.${opts.dateYmd}.${opts.expiresAtMs}`;
   const sig = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
   return `${payload}.${sig}`;
 }
@@ -31,16 +48,17 @@ export function verifyKioskFaceAttestationToken(
     callerUserId: string;
     staffId: string;
     propertyId: string;
+    dateYmd: string;
     nowMs?: number;
   },
   secret: string,
 ): { id: string; expiresAtMs: number } {
   const parts = token.split(".");
-  if (parts.length !== 6) {
+  if (parts.length !== 7) {
     throw new Error("Forbidden: malformed face verification attestation.");
   }
-  const [id, callerUserId, staffId, propertyId, expiresAtStr, sig] = parts;
-  const payload = `${id}.${callerUserId}.${staffId}.${propertyId}.${expiresAtStr}`;
+  const [id, callerUserId, staffId, propertyId, dateYmd, expiresAtStr, sig] = parts;
+  const payload = `${id}.${callerUserId}.${staffId}.${propertyId}.${dateYmd}.${expiresAtStr}`;
   const expectedSig = crypto.createHmac("sha256", secret).update(payload).digest("base64url");
 
   const sigBuf = Buffer.from(sig, "utf8");
@@ -57,6 +75,9 @@ export function verifyKioskFaceAttestationToken(
   }
   if (propertyId !== expected.propertyId) {
     throw new Error("Forbidden: face verification attestation does not match target property.");
+  }
+  if (dateYmd !== expected.dateYmd) {
+    throw new Error("Forbidden: face verification attestation does not match current IST attendance date.");
   }
 
   const expiresAtMs = Number(expiresAtStr);

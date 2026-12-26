@@ -1,9 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { assertMyHrFaceMutationAllowed, assertSelfKioskStaffOwnership } from "@/lib/my-hr-helpers";
-import { signKioskFaceAttestation, verifyKioskFaceAttestationToken } from "@/lib/kiosk-attestation";
+import { getIstDateAndTime, signKioskFaceAttestation, verifyKioskFaceAttestationToken } from "@/lib/kiosk-attestation";
 import { assertIsolatedTestSupabaseEnv, PRODUCTION_PROJECT_REF } from "@/test/helpers/test-db-preflight";
+
+vi.mock("@/integrations/supabase/client.server", () => ({
+  supabaseAdmin: {},
+}));
+vi.mock("@/integrations/supabase/auth-middleware", () => ({
+  requireSupabaseAuth: {},
+}));
+
+import { executeRecordUniversalKioskPunch, executeVerifyKioskFaceDescriptor } from "@/lib/my-hr.functions";
 
 describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re-registration, Server Attestation & Test Preflight", () => {
   it("drops direct PostgREST kiosk attendance INSERT/UPDATE policies and creates kiosk_face_attestations in identical 0095 & 20261226110000 migrations", () => {
@@ -143,6 +152,7 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
         callerUserId: "fo-user-1",
         staffId: "emp-A",
         propertyId: "prop-1",
+        dateYmd: "2026-12-26",
         expiresAtMs: now + 90_000,
       },
       secret,
@@ -150,7 +160,7 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
 
     const verified = verifyKioskFaceAttestationToken(
       tokenForEmpA,
-      { callerUserId: "fo-user-1", staffId: "emp-A", propertyId: "prop-1", nowMs: now + 1_000 },
+      { callerUserId: "fo-user-1", staffId: "emp-A", propertyId: "prop-1", dateYmd: "2026-12-26", nowMs: now + 1_000 },
       secret,
     );
     expect(verified.id).toBe("att-1");
@@ -158,7 +168,7 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
     expect(() =>
       verifyKioskFaceAttestationToken(
         tokenForEmpA,
-        { callerUserId: "fo-user-1", staffId: "emp-B", propertyId: "prop-1", nowMs: now + 1_000 },
+        { callerUserId: "fo-user-1", staffId: "emp-B", propertyId: "prop-1", dateYmd: "2026-12-26", nowMs: now + 1_000 },
         secret,
       ),
     ).toThrow(/does not match target employee/);
@@ -166,7 +176,7 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
     expect(() =>
       verifyKioskFaceAttestationToken(
         tokenForEmpA,
-        { callerUserId: "fo-user-2", staffId: "emp-A", propertyId: "prop-1", nowMs: now + 1_000 },
+        { callerUserId: "fo-user-2", staffId: "emp-A", propertyId: "prop-1", dateYmd: "2026-12-26", nowMs: now + 1_000 },
         secret,
       ),
     ).toThrow(/belongs to another caller/);
@@ -174,10 +184,18 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
     expect(() =>
       verifyKioskFaceAttestationToken(
         tokenForEmpA,
-        { callerUserId: "fo-user-1", staffId: "emp-A", propertyId: "prop-1", nowMs: now + 91_000 },
+        { callerUserId: "fo-user-1", staffId: "emp-A", propertyId: "prop-1", dateYmd: "2026-12-26", nowMs: now + 91_000 },
         secret,
       ),
     ).toThrow(/expired/);
+
+    expect(() =>
+      verifyKioskFaceAttestationToken(
+        tokenForEmpA,
+        { callerUserId: "fo-user-1", staffId: "emp-A", propertyId: "prop-1", dateYmd: "2026-12-27", nowMs: now + 1_000 },
+        secret,
+      ),
+    ).toThrow(/IST attendance date/);
 
     expect(() =>
       assertSelfKioskStaffOwnership({ method: "self_kiosk", callerUserId: "emp-u1", targetAuthUserId: "emp-u2" }),
@@ -193,5 +211,197 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
     const kioskSrc = readFileSync(resolve(process.cwd(), "src/routes/_authenticated/staff-management.kiosk.tsx"), "utf8");
     expect(kioskSrc).toContain('if (opts.method === "kiosk_face")');
     expect(kioskSrc).toContain('opts.method !== "kiosk_face" && isNetworkErrorForOfflineQueue(err)');
+  });
+
+  it("executes server-side attestation issuance, atomic single-use consumption, concurrent replay rejection, and server IST timestamp/direction binding", async () => {
+    const prevSecret = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "unit-test-kiosk-attestation-secret";
+    try {
+      const descA = Array.from({ length: 128 }, (_, i) => (i === 0 ? 1 : 0));
+      const descB = Array.from({ length: 128 }, (_, i) => (i === 1 ? 1 : 0));
+      const state = {
+        userRoles: [{ user_id: "fo-1", role: "fo_staff" }, { user_id: "fo-2", role: "fo_staff" }],
+        profiles: [
+          { id: "fo-1", assigned_property_id: "prop-1", assigned_kitchen_id: null },
+          { id: "fo-2", assigned_property_id: "prop-1", assigned_kitchen_id: null },
+        ],
+        staff: [
+          { id: "staff-a", property_id: "prop-1", name: "Alice", active: true, geofence_required: false, face_descriptor: descA, auth_user_id: "u-a" },
+          { id: "staff-b", property_id: "prop-1", name: "Bob", active: true, geofence_required: false, face_descriptor: descB, auth_user_id: "u-b" },
+        ],
+        attestations: [] as any[],
+        attendance: [] as any[],
+        activityLog: [] as any[],
+        hrSettings: { geo_fence_enabled: false, liveness_required: false, face_match_threshold: 0.45 },
+      };
+
+      const makeQuery = (table: string) => {
+        const filters: Array<(row: any) => boolean> = [];
+        let updatePatch: any = null;
+        const api: any = {
+          select: () => api,
+          eq: (col: string, val: any) => { filters.push((r) => r[col] === val); return api; },
+          is: (col: string, val: any) => { filters.push((r) => (r[col] ?? null) === val); return api; },
+          gt: (col: string, val: any) => { filters.push((r) => String(r[col]) > String(val)); return api; },
+          order: () => api,
+          maybeSingle: async () => {
+            if (table === "app_settings") return { data: { value: state.hrSettings }, error: null };
+            const rows =
+              table === "profiles" ? state.profiles :
+              table === "staff" ? state.staff :
+              table === "staff_attendance" ? state.attendance :
+              table === "kiosk_face_attestations" ? state.attestations : [];
+            const match = rows.find((r) => filters.every((f) => f(r))) ?? null;
+            if (updatePatch && match) {
+              Object.assign(match, updatePatch);
+            }
+            return { data: match ? { ...match } : null, error: null };
+          },
+          update: (patch: any) => { updatePatch = patch; return api; },
+          insert: async (payload: any) => {
+            const arr = Array.isArray(payload) ? payload : [payload];
+            if (table === "kiosk_face_attestations") state.attestations.push(...arr);
+            if (table === "activity_log") state.activityLog.push(...arr);
+            return { error: null };
+          },
+          upsert: async (payload: any) => {
+            if (table === "staff_attendance") {
+              const idx = state.attendance.findIndex((r) => r.staff_id === payload.staff_id && r.date === payload.date);
+              if (idx >= 0) state.attendance[idx] = { ...payload };
+              else state.attendance.push({ ...payload });
+            }
+            return { error: null };
+          },
+          then: (resolveFn: any) => {
+            const rows =
+              table === "user_roles" ? state.userRoles :
+              table === "staff" ? state.staff : [];
+            return Promise.resolve(resolveFn({ data: rows.filter((r) => filters.every((f) => f(r))), error: null }));
+          },
+        };
+        return api;
+      };
+      const dbAdmin = { from: (table: string) => makeQuery(table) };
+      const makeCtx = (userId: string) => ({
+        userId,
+        supabase: { rpc: async () => ({ data: ["staff.kiosk", "staff.attendance"], error: null }) },
+      });
+
+      const fixedNow = new Date("2026-12-26T04:30:00Z"); // 10:00 IST on 2026-12-26
+      const { istDateYmd, istTimeHHMM } = getIstDateAndTime(fixedNow);
+
+      // Step 1: Server verifies Alice's descriptor and issues single-use attestation
+      const verifyRes = await executeVerifyKioskFaceDescriptor({
+        data: { propertyId: "prop-1", descriptor: descA },
+        context: makeCtx("fo-1"),
+        dbAdmin,
+        now: fixedNow,
+      });
+      expect(verifyRes.matched?.staffId).toBe("staff-a");
+      expect(verifyRes.attestationToken).toBeTruthy();
+
+      // Step 2: Manipulated dateYmd/timeHHMM/action/faceDistance are ignored; server binds IST date/time/direction
+      const punchRes = await executeRecordUniversalKioskPunch({
+        data: {
+          staffId: "staff-a",
+          dateYmd: "2020-01-01",
+          timeHHMM: "00:01",
+          method: "kiosk_face",
+          action: "out", // manipulated direction on first scan
+          faceDistance: 0.999, // manipulated client distance
+          faceAttestationToken: verifyRes.attestationToken,
+        },
+        context: makeCtx("fo-1"),
+        dbAdmin,
+        now: fixedNow,
+      });
+      expect(punchRes.direction).toBe("in");
+      expect(punchRes.checkInTime).toBe(istTimeHHMM);
+      expect(state.attendance[0].date).toBe(istDateYmd);
+      expect(state.attendance[0].face_distance).toBe(0);
+
+      // Step 3: Replaying the consumed token fails
+      await expect(
+        executeRecordUniversalKioskPunch({
+          data: {
+            staffId: "staff-a",
+            dateYmd: istDateYmd,
+            timeHHMM: istTimeHHMM,
+            method: "kiosk_face",
+            action: "auto",
+            faceAttestationToken: verifyRes.attestationToken,
+          },
+          context: makeCtx("fo-1"),
+          dbAdmin,
+          now: fixedNow,
+        }),
+      ).rejects.toThrow(/invalid, expired, or already used/);
+
+      // Step 4: Concurrent replay with a fresh token allows exactly 1 and rejects the other
+      const verifyRes2 = await executeVerifyKioskFaceDescriptor({
+        data: { propertyId: "prop-1", descriptor: descA },
+        context: makeCtx("fo-1"),
+        dbAdmin,
+        now: fixedNow,
+      });
+      const concurrent = await Promise.allSettled([
+        executeRecordUniversalKioskPunch({
+          data: {
+            staffId: "staff-a",
+            dateYmd: istDateYmd,
+            timeHHMM: istTimeHHMM,
+            method: "kiosk_face",
+            action: "auto",
+            faceAttestationToken: verifyRes2.attestationToken,
+          },
+          context: makeCtx("fo-1"),
+          dbAdmin,
+          now: fixedNow,
+        }),
+        executeRecordUniversalKioskPunch({
+          data: {
+            staffId: "staff-a",
+            dateYmd: istDateYmd,
+            timeHHMM: istTimeHHMM,
+            method: "kiosk_face",
+            action: "auto",
+            faceAttestationToken: verifyRes2.attestationToken,
+          },
+          context: makeCtx("fo-1"),
+          dbAdmin,
+          now: fixedNow,
+        }),
+      ]);
+      expect(concurrent.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(concurrent.filter((r) => r.status === "rejected")).toHaveLength(1);
+
+      // Step 5: When liveness_required is enabled, omitting livenessSamples is rejected server-side
+      state.hrSettings.liveness_required = true;
+      const verifyRes3 = await executeVerifyKioskFaceDescriptor({
+        data: { propertyId: "prop-1", descriptor: descA },
+        context: makeCtx("fo-1"),
+        dbAdmin,
+        now: fixedNow,
+      });
+      await expect(
+        executeRecordUniversalKioskPunch({
+          data: {
+            staffId: "staff-a",
+            dateYmd: istDateYmd,
+            timeHHMM: istTimeHHMM,
+            method: "kiosk_face",
+            action: "auto",
+            faceAttestationToken: verifyRes3.attestationToken,
+            livenessSamples: [],
+          },
+          context: makeCtx("fo-1"),
+          dbAdmin,
+          now: fixedNow,
+        }),
+      ).rejects.toThrow(/liveness verification did not pass/);
+    } finally {
+      if (prevSecret === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+      else process.env.SUPABASE_SERVICE_ROLE_KEY = prevSecret;
+    }
   });
 });

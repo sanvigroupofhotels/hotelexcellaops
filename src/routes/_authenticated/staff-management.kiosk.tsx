@@ -455,6 +455,7 @@ function FaceKioskPage() {
         distanceMeters: gps?.distanceMeters ?? null,
         faceDistance: null,
         faceAttestationToken: opts.method === "kiosk_face" ? matchedAttestationToken : null,
+        livenessSamples: opts.method === "kiosk_face" ? livenessSamplesRef.current : null,
       };
 
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
