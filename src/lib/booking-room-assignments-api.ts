@@ -52,6 +52,39 @@ export async function listAssignmentsCoveringDate(booking_id: string, date: stri
  * When the booking already has assignments, the new segment starts where
  * the last one ended so multi-room bookings still tile cleanly.
  */
+export function resolveAssignmentWindow(opts: {
+  start_date: string;
+  end_date: string;
+  business_date?: string | null;
+  priorSegs?: ReadonlyArray<{ end_date: string }>;
+}): { start_date: string; end_date: string } {
+  let start_date = opts.start_date;
+  const end_date = opts.end_date;
+  const priors = opts.priorSegs ?? [];
+
+  // Only clamp against prior segments + business_date when re-assigning a room
+  // that already had a historical segment on this booking. First-time room
+  // assignments on overdue Night Audit arrivals (check_out <= business_date)
+  // must keep their booking dates instead of failing with an empty window.
+  if (priors.length > 0) {
+    let earliest = start_date;
+    if (opts.business_date && opts.business_date > earliest) {
+      earliest = opts.business_date;
+    }
+    for (const s of priors) {
+      if (s.end_date > earliest) earliest = s.end_date;
+    }
+    if (earliest > start_date) start_date = earliest;
+    if (start_date >= end_date) {
+      throw new Error("Cannot assign this room — the remaining stay window is empty after historical occupancy.");
+    }
+  } else if (start_date >= end_date) {
+    throw new Error("Cannot assign this room — stay check-out must be after check-in.");
+  }
+
+  return { start_date, end_date };
+}
+
 export async function addAssignment(
   booking_id: string,
   room_id: string,
@@ -92,18 +125,18 @@ export async function addAssignment(
     .select("start_date,end_date")
     .eq("booking_id", booking_id)
     .eq("room_id", room_id);
-  let earliest = start_date;
+  let bd: string | null = null;
   try {
-    const bd = await getBusinessDate(undefined, bookingPropertyId);
-    if (bd && bd > earliest) earliest = bd;
+    bd = await getBusinessDate(undefined, bookingPropertyId);
   } catch { /* fall through */ }
-  for (const s of (priorSegs ?? []) as any[]) {
-    if (s.end_date > earliest) earliest = s.end_date;
-  }
-  if (earliest > start_date) start_date = earliest;
-  if (start_date >= end_date) {
-    throw new Error("Cannot assign this room — the remaining stay window is empty after historical occupancy.");
-  }
+  const resolvedWindow = resolveAssignmentWindow({
+    start_date,
+    end_date,
+    business_date: bd,
+    priorSegs: (priorSegs ?? []) as any[],
+  });
+  start_date = resolvedWindow.start_date;
+  end_date = resolvedWindow.end_date;
 
   let item_id = opts?.item_id ?? null;
   if (!item_id) {
