@@ -2,6 +2,7 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { GUEST_DOC_BUCKET, type GuestDocumentRow } from "@/lib/guest-documents-api";
 import {
+  buildFabHotelsBulkMobileRequestEmail,
   buildFabHotelsManualCheckinEmail,
   buildFabHotelsMobileRequestEmail,
   buildMimeMessage,
@@ -31,6 +32,17 @@ export const fabHotelsMobileRequestInputSchema = z.object({
 });
 
 export type FabHotelsMobileRequestInput = z.infer<typeof fabHotelsMobileRequestInputSchema>;
+
+export const fabHotelsBulkMobileRequestInputSchema = z.object({
+  booking_ids: z
+    .array(z.string().uuid())
+    .min(1, "Select at least one booking.")
+    .max(100, "Maximum 100 bookings per batch.")
+    .transform((ids) => Array.from(new Set(ids))),
+  idempotency_key: z.string().trim().min(8).max(128),
+});
+
+export type FabHotelsBulkMobileRequestInput = z.infer<typeof fabHotelsBulkMobileRequestInputSchema>;
 
 export type FabHotelsSendContext = {
   supabase: any;
@@ -596,6 +608,254 @@ export async function executeSendFabHotelsMobileRequestEmail({
         },
       })
       .eq("id", activeReservedRow.id);
+    throw new Error(message);
+  }
+}
+
+export async function executeSendFabHotelsBulkMobileRequestEmail({
+  data,
+  context,
+  gmailSendFn,
+  adminDb = supabaseAdmin,
+}: {
+  data: FabHotelsBulkMobileRequestInput;
+  context: FabHotelsSendContext;
+  gmailSendFn?: (rawBase64Url: string) => Promise<GmailSendResult>;
+  adminDb?: any;
+}) {
+  if (!context?.userId || !context?.supabase) {
+    throw new Error("Unauthorized");
+  }
+
+  // 1. Caller authorization via caller-scoped Supabase client.
+  const [{ data: canFrontdesk, error: fdErr }, { data: hasEdit, error: permErr }] = await Promise.all([
+    context.supabase.rpc("can_access_frontdesk_data"),
+    context.supabase.rpc("has_permission", {
+      _permission_key: "bookings.edit",
+      _user_id: context.userId,
+    }),
+  ]);
+  if (fdErr) throw fdErr;
+  if (permErr) throw permErr;
+  if (!canFrontdesk || !hasEdit) {
+    throw new Error("Forbidden: bookings.edit frontdesk permission is required.");
+  }
+
+  const bookingIds = Array.from(new Set(data.booking_ids));
+  if (bookingIds.length === 0) {
+    throw new Error("Select at least one booking.");
+  }
+
+  // 2. Load all bookings through caller-scoped client (enforces property RLS).
+  const { data: bookingRows, error: bookingsErr } = await context.supabase
+    .from("bookings")
+    .select("*")
+    .in("id", bookingIds);
+  if (bookingsErr) throw bookingsErr;
+
+  const byId = new Map<string, any>(((bookingRows as any[]) ?? []).map((b) => [b.id, b]));
+  const orderedBookings: any[] = [];
+  for (const bid of bookingIds) {
+    const b = byId.get(bid);
+    if (!b || b.deleted_at) {
+      throw new Error(`Booking ${bid} not found or access denied.`);
+    }
+    if (!isFabHotelsBooking(b)) {
+      throw new Error(`Booking ${b.booking_reference ?? bid} is not a FabHotels booking.`);
+    }
+    if (!canRequestFabHotelsMobileNumber(b)) {
+      throw new Error(
+        `Booking ${b.booking_reference ?? bid} is not eligible (only pre-check-in FabHotels bookings are allowed).`,
+      );
+    }
+    const externalRef = String(b.external_ref ?? "").trim();
+    if (!externalRef) {
+      throw new Error(`FabHotels booking ID (external_ref) is missing on booking ${b.booking_reference ?? bid}.`);
+    }
+    orderedBookings.push(b);
+  }
+
+  // 3. Batch idempotency check before any external call.
+  const action = "fabhotels_mobile_request_email";
+  const { data: existingAttempts, error: existingErr } = await adminDb
+    .from("booking_activities")
+    .select("*")
+    .in("booking_id", bookingIds)
+    .eq("action", action)
+    .is("deleted_at", null)
+    .order("created_at", { ascending: false })
+    .limit(200);
+  if (existingErr) throw existingErr;
+
+  const matchedExisting = ((existingAttempts as any[]) ?? []).filter(
+    (a) => a?.metadata?.idempotency_key === data.idempotency_key,
+  );
+  const activeExisting = matchedExisting.find(
+    (a) => a?.metadata?.status === "sent" || a?.metadata?.status === "sending",
+  );
+  if (activeExisting) {
+    return {
+      ok: true as const,
+      deduplicated: true,
+      batchId: (activeExisting.metadata?.batch_id as string) ?? null,
+      activityIds: matchedExisting.map((a) => a.id as string),
+      providerMessageId: (activeExisting.metadata?.provider_message_id as string) ?? null,
+      providerThreadId: (activeExisting.metadata?.provider_thread_id as string) ?? null,
+      count: bookingIds.length,
+      to: activeExisting.metadata?.to,
+      cc: activeExisting.metadata?.cc,
+      subject: activeExisting.metadata?.subject,
+    };
+  }
+
+  // 4. Ensure Gmail credentials exist when using the real gateway.
+  const gatewayKey = process.env.LOVABLE_API_KEY?.trim() ?? "";
+  const gmailKey = process.env.GOOGLE_MAIL_API_KEY?.trim() ?? "";
+  if (!gmailSendFn && (!gatewayKey || !gmailKey)) {
+    throw new Error("Gmail credentials (LOVABLE_API_KEY / GOOGLE_MAIL_API_KEY) are not configured.");
+  }
+
+  // 5. Build one combined email & MIME payload.
+  const email = buildFabHotelsBulkMobileRequestEmail(
+    orderedBookings.map((b) => ({
+      bookingId: b.id,
+      externalRef: String(b.external_ref ?? "").trim(),
+      guestName: String(b.guest_name ?? "").trim() || "Guest",
+      checkIn: String(b.check_in ?? "").slice(0, 10),
+    })),
+  );
+  const { rawBase64Url } = buildMimeMessage({
+    from: email.from,
+    to: email.to,
+    cc: email.cc,
+    subject: email.subject,
+    text: email.text,
+    html: email.html,
+  });
+
+  // 6. Reserve 'sending' activity row per booking.
+  const actor = await resolveCallerActor(context.supabase, context.userId);
+  const batchId =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `fh_batch_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  const requestedAt = new Date().toISOString();
+
+  const reservedRows: Array<{ id: string; bookingId: string; externalRef: string; metadata: Record<string, any> }> = [];
+  for (const b of orderedBookings) {
+    const externalRef = String(b.external_ref ?? "").trim();
+    const baseMetadata = {
+      status: "sending",
+      bulk: true,
+      batch_id: batchId,
+      batch_size: orderedBookings.length,
+      idempotency_key: data.idempotency_key,
+      external_ref: externalRef,
+      to: email.to,
+      cc: email.cc,
+      from: email.from,
+      subject: email.subject,
+      provider: "gmail",
+      requested_at: requestedAt,
+    };
+
+    const existingFailed = matchedExisting.find(
+      (a) => a.booking_id === b.id && a?.metadata?.status === "failed",
+    );
+    if (existingFailed) {
+      const { data: retried, error: retryErr } = await adminDb
+        .from("booking_activities")
+        .update({
+          notes: `Sending bulk FabHotels mobile number request email to ${email.to} (${externalRef})`,
+          metadata: baseMetadata,
+        })
+        .eq("id", existingFailed.id)
+        .select("*")
+        .single();
+      if (retryErr || !retried) {
+        throw retryErr || new Error("Failed to re-reserve failed FabHotels bulk mobile request row.");
+      }
+      reservedRows.push({ id: retried.id, bookingId: b.id, externalRef, metadata: baseMetadata });
+      continue;
+    }
+
+    const { data: reserved, error: reserveErr } = await adminDb
+      .from("booking_activities")
+      .insert({
+        booking_id: b.id,
+        actor_id: actor.id,
+        actor_name: actor.name,
+        actor_role: actor.role,
+        action,
+        from_status: b.status,
+        to_status: b.status,
+        notes: `Sending bulk FabHotels mobile number request email to ${email.to} (${externalRef})`,
+        metadata: baseMetadata,
+      })
+      .select("*")
+      .single();
+    if (reserveErr || !reserved) {
+      throw reserveErr || new Error("Failed to reserve FabHotels bulk mobile request audit row.");
+    }
+    reservedRows.push({ id: reserved.id, bookingId: b.id, externalRef, metadata: baseMetadata });
+  }
+
+  // 7. Dispatch ONE Gmail message and update all audit rows.
+  try {
+    const sent = gmailSendFn
+      ? await gmailSendFn(rawBase64Url)
+      : await sendViaGmailGateway(rawBase64Url, gatewayKey, gmailKey);
+
+    const sentAt = new Date().toISOString();
+    await Promise.all(
+      reservedRows.map((row) =>
+        adminDb
+          .from("booking_activities")
+          .update({
+            notes: `Bulk FabHotels mobile number request email sent to ${email.to} (${row.externalRef})`,
+            metadata: {
+              ...row.metadata,
+              status: "sent",
+              provider_message_id: sent.id,
+              provider_thread_id: sent.threadId ?? null,
+              sent_at: sentAt,
+            },
+          })
+          .eq("id", row.id),
+      ),
+    );
+
+    return {
+      ok: true as const,
+      deduplicated: false,
+      batchId,
+      activityIds: reservedRows.map((r) => r.id),
+      providerMessageId: sent.id,
+      providerThreadId: sent.threadId ?? null,
+      count: reservedRows.length,
+      to: email.to,
+      cc: email.cc,
+      subject: email.subject,
+    };
+  } catch (err: any) {
+    const message = err?.message ? String(err.message) : "Failed to send email via Gmail.";
+    const failedAt = new Date().toISOString();
+    await Promise.all(
+      reservedRows.map((row) =>
+        adminDb
+          .from("booking_activities")
+          .update({
+            notes: `Bulk FabHotels mobile number request email failed (${row.externalRef}): ${message.slice(0, 200)}`,
+            metadata: {
+              ...row.metadata,
+              status: "failed",
+              error: message.slice(0, 500),
+              failed_at: failedAt,
+            },
+          })
+          .eq("id", row.id),
+      ),
+    );
     throw new Error(message);
   }
 }

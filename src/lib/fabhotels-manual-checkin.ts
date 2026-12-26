@@ -172,6 +172,177 @@ export function buildFabHotelsMobileRequestEmail(externalRef: string, guestName?
   };
 }
 
+export interface FabHotelsBulkMobileRequestItem {
+  bookingId?: string;
+  externalRef: string;
+  guestName?: string | null;
+  checkIn: string;
+}
+
+export function formatFabHotelsCheckInDate(ymd: string): string {
+  const clean = String(ymd ?? "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean || "TBD";
+  const d = new Date(`${clean}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return clean;
+  return d.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+export function buildFabHotelsBulkMobileRequestEmail(items: FabHotelsBulkMobileRequestItem[]) {
+  if (!items || items.length === 0) {
+    throw new Error("Select at least one FabHotels booking.");
+  }
+
+  const normalized = items.map((item) => {
+    const ref = sanitizeHeaderValue(item.externalRef);
+    if (!ref) {
+      throw new Error("FabHotels booking ID (external_ref) is missing.");
+    }
+    const guest = sanitizeHeaderValue(item.guestName ?? "") || "Guest";
+    const checkIn = String(item.checkIn ?? "").slice(0, 10);
+    return { ref, guest, checkIn };
+  });
+
+  normalized.sort((a, b) => a.checkIn.localeCompare(b.checkIn) || a.ref.localeCompare(b.ref));
+
+  const count = normalized.length;
+  const subject = sanitizeHeaderValue(
+    `Request for guest mobile numbers (${count} upcoming booking${count === 1 ? "" : "s"})`,
+  );
+
+  const lines = normalized.map(
+    (item) => `${item.ref} - ${item.guest} (Check-in: ${formatFabHotelsCheckInDate(item.checkIn)})`,
+  );
+
+  const text = [
+    "Dear FabHotels Team,",
+    "",
+    "Please share the guest mobile numbers for the following upcoming bookings so our hotel team can get in touch with each guest and confirm their arrival time:",
+    "",
+    ...lines,
+    "",
+    "Kindly reply with the guest contact numbers at your earliest convenience.",
+    "",
+    "Regards,",
+    "Shobhan",
+    "Hotel Excella",
+    "Visakhapatnam",
+  ].join("\n");
+
+  const htmlListItems = normalized
+    .map(
+      (item) =>
+        `<li><strong>${escapeHtml(item.ref)}</strong> - ${escapeHtml(item.guest)} (Check-in: ${escapeHtml(formatFabHotelsCheckInDate(item.checkIn))})</li>`,
+    )
+    .join("\n");
+
+  const html = [
+    `<p>Dear FabHotels Team,</p>`,
+    `<p>Please share the guest mobile numbers for the following upcoming bookings so our hotel team can get in touch with each guest and confirm their arrival time:</p>`,
+    `<ul>\n${htmlListItems}\n</ul>`,
+    `<p>Kindly reply with the guest contact numbers at your earliest convenience.</p>`,
+    `<p>Regards,<br/>Shobhan<br/>Hotel Excella<br/>Visakhapatnam</p>`,
+  ].join("\n");
+
+  return {
+    from: FABHOTELS_MANUAL_CHECKIN_FROM,
+    fromEmail: FABHOTELS_MANUAL_CHECKIN_FROM_EMAIL,
+    to: FABHOTELS_MANUAL_CHECKIN_TO,
+    cc: [...FABHOTELS_MANUAL_CHECKIN_CC],
+    subject,
+    text,
+    html,
+    lines,
+  };
+}
+
+export function hasValidGuestPhone(phone: string | null | undefined): boolean {
+  const digits = String(phone ?? "").replace(/\D/g, "");
+  return digits.length >= 7;
+}
+
+export interface BulkMobileRequestCandidate<T extends {
+  id: string;
+  external_ref?: string | null;
+  guest_name?: string | null;
+  phone?: string | null;
+  check_in: string;
+  status?: string | null;
+  lead_source?: string | null;
+  booking_reference?: string | null;
+  deleted_at?: string | null;
+}> {
+  booking: T;
+  externalRef: string;
+  missingExternalRef: boolean;
+  hasPhone: boolean;
+  priorSentAt: string | null;
+  recommended: boolean;
+  selectable: boolean;
+}
+
+export function classifyBulkMobileRequestCandidates<T extends {
+  id: string;
+  external_ref?: string | null;
+  guest_name?: string | null;
+  phone?: string | null;
+  check_in: string;
+  status?: string | null;
+  lead_source?: string | null;
+  booking_reference?: string | null;
+  deleted_at?: string | null;
+}>(
+  bookings: readonly T[],
+  priorSentByBookingId: ReadonlyMap<string, string>,
+  opts?: { fromDate?: string; toDate?: string },
+): { candidates: BulkMobileRequestCandidate<T>[]; recommendedIds: string[] } {
+  const fromDate = opts?.fromDate?.trim() || "";
+  const toDate = opts?.toDate?.trim() || "";
+
+  const eligible = bookings
+    .filter((b) => {
+      if (b.deleted_at) return false;
+      if (!canRequestFabHotelsMobileNumber(b)) return false;
+      const checkIn = String(b.check_in ?? "").slice(0, 10);
+      if (fromDate && checkIn < fromDate) return false;
+      if (toDate && checkIn > toDate) return false;
+      return true;
+    })
+    .slice()
+    .sort((a, b) => {
+      const dateCmp = String(a.check_in ?? "").slice(0, 10).localeCompare(String(b.check_in ?? "").slice(0, 10));
+      if (dateCmp !== 0) return dateCmp;
+      return String(a.external_ref ?? a.booking_reference ?? "").localeCompare(
+        String(b.external_ref ?? b.booking_reference ?? ""),
+      );
+    });
+
+  const candidates: BulkMobileRequestCandidate<T>[] = eligible.map((booking) => {
+    const externalRef = String(booking.external_ref ?? "").trim();
+    const missingExternalRef = !externalRef;
+    const hasPhone = hasValidGuestPhone(booking.phone);
+    const priorSentAt = priorSentByBookingId.get(booking.id) ?? null;
+    const selectable = !missingExternalRef;
+    const recommended = selectable && !hasPhone && !priorSentAt;
+    return {
+      booking,
+      externalRef,
+      missingExternalRef,
+      hasPhone,
+      priorSentAt,
+      recommended,
+      selectable,
+    };
+  });
+
+  const recommendedIds = candidates.filter((c) => c.recommended).map((c) => c.booking.id);
+  return { candidates, recommendedIds };
+}
+
 function foldBase64(b64: string, lineLength = 76): string {
   const lines: string[] = [];
   for (let i = 0; i < b64.length; i += lineLength) {

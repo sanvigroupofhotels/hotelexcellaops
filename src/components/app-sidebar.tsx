@@ -6,7 +6,7 @@ import {
   Home, FileBarChart, UserCog, Settings as SettingsIcon, ChevronDown,
   Cog, Palette, ShieldCheck, Plug, Building2 as Building2Alt,
   BarChart3, IndianRupee, Receipt, UsersRound, CreditCard, KeyRound, Moon, AlertTriangle, TrendingUp, CalendarDays,
-  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat, FileSpreadsheet, Landmark, Bot, PhoneCall, Search, Tag,
+  Boxes, Truck, ListChecks, MessageCircle, Wrench, Link2, Calculator, QrCode, FileText, Layers, Trash2, UserCheck, UtensilsCrossed, ChefHat, FileSpreadsheet, Landmark, Bot, Phone, PhoneCall, Search, Tag,
 } from "lucide-react";
 import { useNightAuditStatus } from "@/hooks/use-night-audit-status";
 
@@ -96,6 +96,7 @@ const utilitiesChildren = [
   { to: "/utilities/gst-calculator", label: "GST Calculator", icon: Calculator, anyOf: ["bookings.create", "quotes.create", "finance.view"] as const },
   { to: "/utilities/counter-upi", label: "Counter UPI QR", icon: QrCode, anyOf: ["dues.receive_payment", "house_view.add_payments", "cash.view", "finance.view"] as const },
   { to: "/utilities/quote-estimator", label: "Stay Quote", icon: FileText, anyOf: ["quotes.view", "quotes.create", "bookings.create"] as const },
+  { to: "/utilities/fabhotels-mobile-requests", label: "FabHotels Mobile Requests", icon: Phone, permission: "bookings.edit" },
 ] as const;
 
 const reportingChildren = [

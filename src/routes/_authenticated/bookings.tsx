@@ -32,6 +32,7 @@ import { formatGuestParty } from "@/lib/pricing";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
+import { FabHotelsBulkMobileRequestDialog } from "@/components/bookings/bulk-mobile-request-panel";
 
 export const Route = createFileRoute("/_authenticated/bookings")({
   validateSearch: (search: Record<string, unknown>): { q?: string } => ({
@@ -74,7 +75,10 @@ function BookingsPage() {
   useRealtimeInvalidate(["bookings", "customers", "booking_charges"], ["bookings", "bookings-recycle-bin", "customers", "all-charge-totals"], "bookings-list");
   const qc = useQueryClient();
   const { canManage, isAdmin, isOwner } = useUserRole();
+  const { has } = usePermissions();
+  const canEditBookings = has("bookings.edit");
   const canViewRecycleBin = isAdmin || isOwner;
+  const [bulkMobileOpen, setBulkMobileOpen] = useState(false);
   const activePropertyId = useActivePropertyId();
   const { data: bookings = [], isLoading } = useQuery({
     queryKey: ["bookings", activePropertyId],
@@ -290,6 +294,15 @@ function BookingsPage() {
             className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm hover:border-gold/40">
             <LayoutGrid className="h-4 w-4 text-gold" /> House View
           </Link>
+          {canEditBookings && (
+            <button
+              type="button"
+              onClick={() => setBulkMobileOpen(true)}
+              className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm hover:border-gold/40"
+            >
+              <Phone className="h-4 w-4 text-gold" /> FabHotels Mobile Requests
+            </button>
+          )}
           <button onClick={() => setExportOpen(true)} className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm hover:border-gold/40">
             <Download className="h-4 w-4 text-gold" /> Export
           </button>
@@ -430,6 +443,7 @@ function BookingsPage() {
         )}
       </div>
       <ExportBookingsDialog open={exportOpen} onOpenChange={setExportOpen} bookings={bookings} customers={customerById as any} />
+      <FabHotelsBulkMobileRequestDialog open={bulkMobileOpen} onClose={() => setBulkMobileOpen(false)} />
     </>
   );
 }
