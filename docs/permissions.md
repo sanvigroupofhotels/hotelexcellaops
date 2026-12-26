@@ -172,3 +172,33 @@ cleanup, Kitchen rollout (`0044`), and HRMS self-service + universal kiosk (`004
 3. Reference the key in `AppSidebar` / `PermissionGate` /
    engine-side checks.
 4. Document here.
+
+## Kiosk Biometric & Liveness Security Boundary (Residual Risk)
+
+- **Server-controlled biometric matching & attestation (`0095`):**
+  - `face_descriptor` templates are never returned to the browser.
+  - `verifyKioskFaceDescriptorFn` matches descriptors server-side and issues a
+    short-lived (90s), single-use, HMAC-SHA256-signed attestation stored in
+    `public.kiosk_face_attestations` (service-role only), bound to
+    `caller_user_id`, `staff_id`, `property_id`, and current IST `dateYmd`.
+  - `recordUniversalKioskPunchFn` atomically consumes the attestation, ignores
+    client-supplied `faceDistance`, `dateYmd`, `timeHHMM`, and `action` for
+    `kiosk_face` and `self_kiosk` punches, and blocks offline `kiosk_face` queuing.
+  - Direct PostgREST kiosk attendance policies (`attendance_insert_kiosk`,
+    `attendance_update_kiosk`) are dropped in migration `0095`.
+- **Browser-originated liveness telemetry (residual risk):**
+  - When `hr_settings.liveness_required` is enabled, the server runs
+    `evaluateLivenessSession()` on the submitted `livenessSamples` (`ear`,
+    `landmarks`, `timestamp`).
+  - However, because camera capture and facial landmark extraction
+    (`face-api.js`) run in the browser, the server cannot independently verify
+    that `livenessSamples` originated from a live camera session; an
+    authenticated caller with a matching descriptor and synthesized telemetry
+    could satisfy `evaluateLivenessSession()`.
+  - **Acceptance boundary:** The current design provides server-verified
+    biometric descriptor matching and server-side evaluation of submitted
+    liveness telemetry, **not** hardware-attested anti-spoofing. A future
+    server-verifiable liveness mechanism (e.g., server-issued challenge-response
+    or server-side video frame inspection) is required before treating face
+    attendance as high-assurance biometric authentication.
+
