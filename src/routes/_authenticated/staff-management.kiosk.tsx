@@ -554,7 +554,7 @@ function FaceKioskPage() {
 
   return (
     <div className="min-h-screen">
-      <Topbar title="Face Attendance Kiosk" subtitle="Universal contactless AI check-in with live anti-spoofing" />
+      <Topbar title="Face Attendance Kiosk" subtitle="Contactless face matching with camera motion checks" />
       <main className="p-4 md:p-6 max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left: Live Camera Scanner */}
         <div className="lg:col-span-7 space-y-4">
@@ -585,7 +585,7 @@ function FaceKioskPage() {
                 )}
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border">
                   <Eye className="h-3 w-3 text-gold" />
-                  {livenessRequired ? "Liveness ON" : "Liveness OFF"} · Tol {matchThreshold.toFixed(2)}
+                  {livenessRequired ? "Motion Check ON" : "Motion Check OFF"} · Tol {matchThreshold.toFixed(2)}
                 </span>
                 {queuedCount > 0 && (
                   <button
@@ -636,7 +636,7 @@ function FaceKioskPage() {
                 <div className="flex items-center gap-1.5 text-[10px] font-medium text-white">
                   <span className="inline-flex items-center gap-1 rounded-full bg-black/60 border border-white/20 px-2.5 py-1 backdrop-blur">
                     <ShieldCheck className={`h-3 w-3 ${livenessRequired ? "text-emerald-400" : "text-white/60"}`} />
-                    {livenessRequired ? "Anti-Spoofing Active" : "Liveness Off"}
+                    {livenessRequired ? "Camera Motion Check Active" : "Motion Check Off"}
                   </span>
                   <span className="inline-flex items-center gap-1 rounded-full bg-black/60 border border-white/20 px-2.5 py-1 backdrop-blur">
                     <MapPin className={`h-3 w-3 ${gps?.verified ? "text-emerald-400" : "text-amber-300"}`} />
@@ -746,9 +746,9 @@ function FaceKioskPage() {
                     <div className="flex items-start gap-2.5 rounded-lg border border-rose-500/50 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
                       <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
                       <div>
-                        <div className="font-semibold text-rose-300">Spoofing detected — not allowed</div>
+                        <div className="font-semibold text-rose-300">Motion check not passed</div>
                         <div className="text-[11px] leading-snug">
-                          Static photo or screen detected. Please stand live in front of the camera and blink once.
+                          The required blink or movement was not detected. Please face the camera and try again.
                         </div>
                       </div>
                     </div>
@@ -774,15 +774,15 @@ function FaceKioskPage() {
                         {livenessRequired && (
                           liveness?.passed ? (
                             <span className="inline-flex items-center gap-1 text-emerald-300 bg-emerald-500/20 px-1.5 py-0.5 rounded text-[10px]">
-                              <ShieldCheck className="h-3 w-3" /> Live
+                              <ShieldCheck className="h-3 w-3" /> Motion OK
                             </span>
                           ) : spoofSuspected ? (
                             <span className="inline-flex items-center gap-1 text-rose-300 bg-rose-500/20 px-1.5 py-0.5 rounded text-[10px] font-semibold">
-                              Spoofing blocked
+                              Motion check failed
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-1 text-amber-300 bg-amber-500/20 px-1.5 py-0.5 rounded text-[10px]">
-                              Blink ({livenessSamplesRef.current.length}/3)
+                              Blink / move ({livenessSamplesRef.current.length}/3)
                             </span>
                           )
                         )}
@@ -1022,7 +1022,7 @@ function FaceKioskPage() {
                 <Switch checked={autoScan} onCheckedChange={setAutoScan} /> Auto-Scan
               </label>
               <span className="inline-flex items-center gap-1 text-muted-foreground">
-                <Eye className="h-3.5 w-3.5 text-gold" /> {livenessRequired ? "Liveness ON" : "Liveness OFF"}
+                <Eye className="h-3.5 w-3.5 text-gold" /> {livenessRequired ? "Motion Check ON" : "Motion Check OFF"}
               </span>
               <span className="inline-flex items-center gap-1 text-muted-foreground">
                 <MapPin className="h-3.5 w-3.5 text-gold" />
