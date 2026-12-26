@@ -161,21 +161,52 @@ describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempo
 
   it("enforces UNIQUE(idempotency_key) on voice_actions under simultaneous service-request claims", async () => {
     const db = getIsolatedTestDb();
-    const { data: property, error: propErr } = await db
-      .from("properties")
-      .select("id")
-      .limit(1)
-      .maybeSingle();
-    if (propErr) throw propErr;
-    if (!property) throw new Error("Database integration test requires a property fixture.");
-
     const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+    let userId: string | null = null;
+    let propertyId: string | null = null;
+    let roomId: string | null = null;
     let agentId: string | null = null;
     let configId: string | null = null;
     let numberId: string | null = null;
     let callId: string | null = null;
 
     try {
+      const { data: createdUser, error: userErr } = await db.auth.admin.createUser({
+        email: `qa_voice_db_${suffix}@example.test`,
+        password: `QaVoice!_${suffix}_99`,
+        email_confirm: true,
+      });
+      if (userErr || !createdUser?.user) throw userErr ?? new Error("Could not create synthetic auth user.");
+      userId = createdUser.user.id;
+
+      const propId = `qa-voice-${suffix}`;
+      const { error: propErr } = await db
+        .from("properties")
+        .insert({ id: propId, name: `QA_VOICE_PROP_${suffix}`, code: `QV${suffix.slice(-6)}` });
+      if (propErr) throw propErr;
+      propertyId = propId;
+
+      const { error: profErr } = await db
+        .from("profiles")
+        .upsert({ id: userId, assigned_property_id: propertyId });
+      if (profErr) throw profErr;
+
+      const { data: createdRoom, error: roomErr } = await db
+        .from("rooms")
+        .insert({
+          property_id: propertyId,
+          room_number: `QA-${suffix.slice(-5)}`,
+          floor: 1,
+          user_id: userId,
+        })
+        .select("id")
+        .single();
+      if (roomErr || !createdRoom) throw roomErr ?? new Error("Could not create synthetic room fixture.");
+      roomId = createdRoom.id;
+
+      const property = { id: propertyId };
+      const roomRow = { id: roomId };
+
       const { data: agent, error: agentErr } = await db
         .from("voice_agents")
         .insert({ property_id: property.id, name: `Test SVC Agent ${suffix}`, enabled: true, provider_key: "exotel" })
@@ -241,17 +272,9 @@ describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempo
       expect(dupErrors).toHaveLength(1);
 
       // Verify transactional fencing via create_fenced_voice_service_ticket RPC:
-      // 1. Seed a room + claim with lease:A, then reclaim with lease:B.
+      // 1. Claim with lease:A, then reclaim with lease:B.
       // 2. Stale Worker A (lease:A) must get lease_lost=true and insert 0 tickets.
       // 3. Valid Worker B (lease:B) must insert exactly 1 ticket and mark claim succeeded.
-      const { data: roomRow } = await db
-        .from("rooms")
-        .select("id")
-        .eq("property_id", property.id)
-        .limit(1)
-        .maybeSingle();
-      if (!roomRow) throw new Error("Database integration test requires a room fixture.");
-
       const leaseA = `lease:A_${suffix}`;
       const leaseB = `lease:B_${suffix}`;
       const fencedKey = `fenced_test_${callId}_${suffix}`;
@@ -361,6 +384,16 @@ describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempo
       if (numberId) await db.from("voice_phone_numbers").delete().eq("id", numberId);
       if (configId) await db.from("voice_agent_configs").delete().eq("id", configId);
       if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
+      if (roomId) await db.from("rooms").delete().eq("id", roomId);
+      if (propertyId) {
+        await db.from("activity_log").delete().eq("property_key", propertyId);
+        await db.from("properties").delete().eq("id", propertyId);
+      }
+      if (userId) {
+        await db.from("user_roles").delete().eq("user_id", userId);
+        await db.from("profiles").delete().eq("id", userId);
+        await db.auth.admin.deleteUser(userId);
+      }
     }
   }, 30000);
 
@@ -371,17 +404,10 @@ describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempo
       const { error: colCheckErr } = await db.from("hk_restock_requests").select("sla_minutes").limit(0);
       expect(colCheckErr?.code).toBe("42703");
 
-      const { data: property } = await db.from("properties").select("id").limit(1).maybeSingle();
-      if (!property) throw new Error("Database integration test requires a property fixture.");
-      const { data: roomRow } = await db
-        .from("rooms")
-        .select("id")
-        .eq("property_id", property.id)
-        .limit(1)
-        .maybeSingle();
-      if (!roomRow) throw new Error("Database integration test requires a room fixture.");
-
       const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      let userId: string | null = null;
+      let propertyId: string | null = null;
+      let roomId: string | null = null;
       let agentId: string | null = null;
       let configId: string | null = null;
       let numberId: string | null = null;
@@ -389,6 +415,42 @@ describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempo
       let createdTicketId: string | null = null;
 
       try {
+        const { data: createdUser, error: userErr } = await db.auth.admin.createUser({
+          email: `qa_voice_legacy_${suffix}@example.test`,
+          password: `QaVoice!_${suffix}_99`,
+          email_confirm: true,
+        });
+        if (userErr || !createdUser?.user) throw userErr ?? new Error("Could not create synthetic auth user.");
+        userId = createdUser.user.id;
+
+        const propId = `qa-voice-leg-${suffix}`;
+        const { error: propErr } = await db
+          .from("properties")
+          .insert({ id: propId, name: `QA_VOICE_LEG_${suffix}`, code: `QL${suffix.slice(-6)}` });
+        if (propErr) throw propErr;
+        propertyId = propId;
+
+        const { error: profErr } = await db
+          .from("profiles")
+          .upsert({ id: userId, assigned_property_id: propertyId });
+        if (profErr) throw profErr;
+
+        const { data: createdRoom, error: roomErr } = await db
+          .from("rooms")
+          .insert({
+            property_id: propertyId,
+            room_number: `QL-${suffix.slice(-5)}`,
+            floor: 1,
+            user_id: userId,
+          })
+          .select("id")
+          .single();
+        if (roomErr || !createdRoom) throw roomErr ?? new Error("Could not create synthetic room fixture.");
+        roomId = createdRoom.id;
+
+        const property = { id: propertyId };
+        const roomRow = { id: roomId };
+
         const { data: agent, error: agentErr } = await db
           .from("voice_agents")
           .insert({ property_id: property.id, name: `Test Legacy Agent ${suffix}`, enabled: true, provider_key: "exotel" })
@@ -486,6 +548,16 @@ describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempo
         if (numberId) await db.from("voice_phone_numbers").delete().eq("id", numberId);
         if (configId) await db.from("voice_agent_configs").delete().eq("id", configId);
         if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
+        if (roomId) await db.from("rooms").delete().eq("id", roomId);
+        if (propertyId) {
+          await db.from("activity_log").delete().eq("property_key", propertyId);
+          await db.from("properties").delete().eq("id", propertyId);
+        }
+        if (userId) {
+          await db.from("user_roles").delete().eq("user_id", userId);
+          await db.from("profiles").delete().eq("id", userId);
+          await db.auth.admin.deleteUser(userId);
+        }
       }
     },
     30000,
