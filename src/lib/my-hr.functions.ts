@@ -76,6 +76,20 @@ async function resolveCallerRoleAndKitchen(userId: string) {
   };
 }
 
+async function requireMyHrSelfServicePermission(context: { supabase: any }) {
+  const { data: effectivePerms, error: permErr } = await context.supabase.rpc("my_permissions");
+  if (permErr) throw permErr;
+  const permSet = new Set(
+    ((effectivePerms ?? []) as any[]).map((p) =>
+      typeof p === "string" ? p : String(p?.permission_key ?? p?.key ?? ""),
+    ),
+  );
+  if (!permSet.has("staff.self_service")) {
+    throw new Error("Forbidden: effective staff.self_service permission required.");
+  }
+  return permSet;
+}
+
 export const getMyHrBundle = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
@@ -84,6 +98,7 @@ export const getMyHrBundle = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
+    await requireMyHrSelfServicePermission(context);
     const { userId } = context;
     const range = monthRange(data.month);
 
@@ -171,6 +186,7 @@ export const updateMyHrProfileFn = createServerFn({ method: "POST" })
     return parseMyHrBankProfilePatch(parsed as Record<string, unknown>);
   })
   .handler(async ({ data, context }) => {
+    await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Your login is not linked to a staff profile yet. Ask your Admin.");
 
@@ -183,11 +199,16 @@ export const updateMyHrProfileFn = createServerFn({ method: "POST" })
       })
       .eq("id", s.id)
       .eq("auth_user_id", context.userId)
-      .select("*")
+      .select("id, bank_account_number, ifsc_code, upi_id")
       .single();
 
     if (error) throw error;
-    return updated as any;
+    return updated as {
+      id: string;
+      bank_account_number: string | null;
+      ifsc_code: string | null;
+      upi_id: string | null;
+    };
   });
 
 export const enrollMyFaceFn = createServerFn({ method: "POST" })
@@ -201,6 +222,7 @@ export const enrollMyFaceFn = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
+    await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Your login is not linked to a staff profile yet. Ask your Admin.");
 
@@ -245,6 +267,7 @@ export const enrollMyFaceFn = createServerFn({ method: "POST" })
 export const clearMyFaceFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Not linked to a staff profile");
 
@@ -265,6 +288,7 @@ export const clearMyFaceFn = createServerFn({ method: "POST" })
 export const getMyFacePhotoUrlFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s || !s.face_photo_path) return { url: null };
     const { data, error } = await supabaseAdmin.storage
@@ -287,6 +311,7 @@ export const uploadMyDocumentFn = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
+    await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Your login is not linked to a staff profile yet. Ask your Admin.");
 
@@ -325,6 +350,7 @@ export const getMyDocumentUrlFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({ documentId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
+    await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Not linked to a staff profile");
 
@@ -348,6 +374,7 @@ export const deleteMyDocumentFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({ documentId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
+    await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Not linked to a staff profile");
 
@@ -382,6 +409,7 @@ export const submitMyLeaveRequest = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
+    await requireMyHrSelfServicePermission(context);
     const { userId } = context;
     if (data.to_date < data.from_date) {
       throw new Error("End date must be on or after start date");
@@ -425,6 +453,7 @@ export const cancelMyLeaveRequest = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({ id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
+    await requireMyHrSelfServicePermission(context);
     const { userId } = context;
     const { data: staffRow } = await supabaseAdmin
       .from("staff" as any)
