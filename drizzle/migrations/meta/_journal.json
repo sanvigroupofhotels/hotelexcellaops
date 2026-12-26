@@ -685,7 +685,14 @@
       "idx": 97,
       "version": "7",
       "when": 1798290000000,
-      "tag": "0097_multi_property_segregation",
+      "tag": "0097_enforce_settings_effective_permissions",
+      "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1798300000000,
+      "tag": "0098_multi_property_segregation",
       "breakpoints": true
     }
   ]
