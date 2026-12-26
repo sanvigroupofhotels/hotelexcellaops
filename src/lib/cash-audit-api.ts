@@ -62,8 +62,8 @@ export async function createCashAuditClose(closedThroughDate: string, propertyId
   const display = (user?.user_metadata as any)?.display_name || user?.email || null;
   let effectivePropertyId = propertyId;
   if (!effectivePropertyId && typeof window !== "undefined") {
-    const { getActivePropertyIdSnapshot } = await import("@/context/property-context");
-    effectivePropertyId = getActivePropertyIdSnapshot();
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    effectivePropertyId = getRawActivePropertyIdSnapshot();
   }
   if (!effectivePropertyId || effectivePropertyId === "all") {
     throw new Error("Please select a specific property to record cash transactions or close cash audit.");
@@ -104,10 +104,14 @@ export async function reopenCashAuditClose(id: string, reason: string): Promise<
   if (error) throw error;
 }
 
-export async function listCashAuditActivities(): Promise<CashAuditActivity[]> {
-  const { data, error } = await supabase
+export async function listCashAuditActivities(propertyId?: string | null): Promise<CashAuditActivity[]> {
+  let q = supabase
     .from("cash_audit_activities" as any)
-    .select("*")
+    .select("*");
+  if (propertyId && propertyId !== "all") {
+    q = q.eq("property_id", propertyId);
+  }
+  const { data, error } = await q
     .order("created_at", { ascending: false })
     .limit(100);
   if (error) throw error;

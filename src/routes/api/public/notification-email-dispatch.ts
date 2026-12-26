@@ -44,11 +44,14 @@ export const Route = createFileRoute("/api/public/notification-email-dispatch")(
             return Response.json({ ok: false, error: "resend_not_configured", sent: 0 });
           }
 
-          const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+          const [{ supabaseAdmin }, { DEFAULT_PROPERTY_ID, scopedSettingKey }] = await Promise.all([
+            import("@/integrations/supabase/client.server"),
+            import("@/lib/property-domain"),
+          ]);
 
           const { data: n, error: nErr } = await supabaseAdmin
             .from("notifications" as any)
-            .select("id,type,title,body,entity_type,entity_id,entity_reference,audience_role,metadata,priority,created_at")
+            .select("id,type,title,body,entity_type,entity_id,entity_reference,audience_role,metadata,priority,created_at,property_id")
             .eq("id", notification_id)
             .maybeSingle();
           if (nErr || !n) return Response.json({ ok: false, error: nErr?.message ?? "not_found" });
@@ -57,29 +60,45 @@ export const Route = createFileRoute("/api/public/notification-email-dispatch")(
             return Response.json({ ok: true, skipped: "super_admin_only", sent: 0 });
           }
 
-          // Recipients
-          const { data: recRow } = await supabaseAdmin
-            .from("app_settings" as any)
-            .select("value")
-            .eq("key", "notification_email_recipients")
-            .maybeSingle();
+          const notifPropertyId = String(notif.property_id || notif.metadata?.property_id || "").trim();
+          if (!notifPropertyId || notifPropertyId === "all") {
+            return Response.json({ ok: true, skipped: "missing_property_id", sent: 0 });
+          }
+
+          const recipientsKey = scopedSettingKey("notification_email_recipients", notifPropertyId);
+          const fromKey = scopedSettingKey("notification_email_from", notifPropertyId);
+
+          // Property-scoped recipients & sender (no fallback to Hotel Excella for secondary properties)
+          const [{ data: recRow }, { data: fromRow }] = await Promise.all([
+            supabaseAdmin
+              .from("app_settings" as any)
+              .select("value")
+              .eq("key", recipientsKey)
+              .maybeSingle(),
+            supabaseAdmin
+              .from("app_settings" as any)
+              .select("value")
+              .eq("key", fromKey)
+              .maybeSingle(),
+          ]);
+
           let recipients: string[] = [];
           const v = (recRow as any)?.value;
           if (Array.isArray(v)) recipients = v.filter((s) => typeof s === "string" && s.includes("@"));
           else if (typeof v === "string" && v.includes("@")) recipients = [v];
           if (recipients.length === 0) {
-            return Response.json({ ok: false, error: "no_recipients", sent: 0 });
+            return Response.json({ ok: true, skipped: "no_property_recipients", property_id: notifPropertyId, sent: 0 });
           }
 
-          // Optional sender override
-          const { data: fromRow } = await supabaseAdmin
-            .from("app_settings" as any)
-            .select("value")
-            .eq("key", "notification_email_from")
-            .maybeSingle();
-          let from = DEFAULT_FROM;
+          let from = "";
           const fv = (fromRow as any)?.value;
-          if (typeof fv === "string" && fv.length > 4) from = fv;
+          if (typeof fv === "string" && fv.length > 4) {
+            from = fv;
+          } else if (notifPropertyId === DEFAULT_PROPERTY_ID) {
+            from = DEFAULT_FROM;
+          } else {
+            return Response.json({ ok: true, skipped: "no_property_sender", property_id: notifPropertyId, sent: 0 });
+          }
 
           // Build link back to the app (best-effort).
           const path = resolveNotificationRoute({

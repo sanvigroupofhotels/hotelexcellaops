@@ -19,23 +19,23 @@ const state = {
 
 vi.mock("@/lib/db", () => ({
   db: () => ({
-    from: () => ({
-      select: () => ({
-        eq: () => ({
-          eq: () => ({
-            limit: () => ({
-              maybeSingle: async () => ({
-                data: state.priorAutoRun ? { id: "run-1" } : null,
-              }),
-            }),
+    from: () => {
+      const chain: any = {
+        select: () => chain,
+        eq: () => chain,
+        order: () => Promise.resolve({ data: [{ id: "hotel-excella" }], error: null }),
+        limit: () => ({
+          maybeSingle: async () => ({
+            data: state.priorAutoRun ? { id: "run-1" } : null,
           }),
         }),
-      }),
-      insert: async (row: any) => {
-        state.runs.push(row);
-        return { error: null };
-      },
-    }),
+        insert: async (row: any) => {
+          state.runs.push(row);
+          return { error: null };
+        },
+      };
+      return chain;
+    },
   }),
 }));
 

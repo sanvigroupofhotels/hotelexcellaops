@@ -14,24 +14,46 @@ import { supabase } from "@/integrations/supabase/client";
  *      the app — callers should rely on `refetchInterval` / polling for
  *      continuity when Realtime is unavailable.
  */
+const PROPERTY_SCOPED_REALTIME_TABLES = new Set([
+  "bookings",
+  "booking_items",
+  "booking_charges",
+  "booking_payments",
+  "tasks",
+  "leads",
+  "complaints",
+  "hk_restock_requests",
+  "food_orders",
+  "notifications",
+  "cash_transactions",
+  "rooms",
+]);
+
 export function useRealtimeInvalidate(
   tables: string[],
   queryKeys: (string | string[])[],
   channelName?: string,
+  propertyId?: string | null,
 ) {
   const qc = useQueryClient();
   const mountId = useRef(Math.random().toString(36).slice(2, 8));
   useEffect(() => {
     const base = channelName ?? `rt-${tables.join("-")}`;
-    const name = `${base}-${mountId.current}`;
+    const propSuffix = propertyId ? `-${propertyId}` : "";
+    const name = `${base}${propSuffix}-${mountId.current}`;
     let channel: ReturnType<typeof supabase.channel> | null = null;
     try {
       channel = supabase.channel(name);
       // Register listeners BEFORE subscribe().
+      const concreteProp = propertyId && propertyId !== "all" ? propertyId : null;
       for (const table of tables) {
+        const filterCfg =
+          concreteProp && PROPERTY_SCOPED_REALTIME_TABLES.has(table)
+            ? { filter: `property_id=eq.${concreteProp}` }
+            : {};
         channel.on(
           "postgres_changes" as any,
-          { event: "*", schema: "public", table },
+          { event: "*", schema: "public", table, ...filterCfg },
           () => {
             for (const k of queryKeys) {
               qc.invalidateQueries({ queryKey: Array.isArray(k) ? k : [k] });

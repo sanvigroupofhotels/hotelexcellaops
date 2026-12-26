@@ -70,12 +70,13 @@ function overdueLabel(dueDate: string, businessDate: string): string {
 
 
 function DuesPage() {
+  const activePropertyId = useActivePropertyId();
   useRealtimeInvalidate(
     ["bookings", "booking_charges", "booking_payments"],
     ["bookings", "all-charge-totals"],
     "dues-page",
+    activePropertyId,
   );
-  const activePropertyId = useActivePropertyId();
   const checkTimes = useOpsTimeLabels(true, activePropertyId);
   const searchParams = Route.useSearch();
   const initialFilter = FILTERS.some((f) => f.key === searchParams.filter) ? searchParams.filter as FilterKey : "today";
@@ -97,7 +98,11 @@ function DuesPage() {
     queryKey: ["rooms-dues", activePropertyId],
     queryFn: () => listRooms(false, activePropertyId),
   });
-  const { data: businessDate } = useQuery({ queryKey: ["business-date"], queryFn: () => getBusinessDate(), staleTime: 5 * 60_000 });
+  const { data: businessDate } = useQuery({
+    queryKey: ["business-date", activePropertyId],
+    queryFn: () => getBusinessDate(undefined, activePropertyId),
+    staleTime: 5 * 60_000,
+  });
 
   // UAT-047: room display comes from occupancy SEGMENTS, never `bookings.room_id`.
   const { data: allSegments = [] } = useQuery({

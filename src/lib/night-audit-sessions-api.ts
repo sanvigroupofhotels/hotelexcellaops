@@ -304,13 +304,24 @@ export async function saveSessionDraft(opts: {
 export async function reopenLastClosedSession(opts: {
   reason: string;
   actorName?: string | null;
+  propertyId?: string | null;
 }): Promise<NightAuditSession> {
   if (!opts.reason?.trim())
     throw new Error("A reason is required to reopen a closed session");
 
+  let pid = opts.propertyId?.trim() || "";
+  if (!pid && typeof window !== "undefined") {
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    pid = getRawActivePropertyIdSnapshot();
+  }
+  if (!pid || pid === "all") {
+    throw new Error("Please select a specific property to reopen a closed Night Audit session.");
+  }
+
   const { data: last, error } = await db()
     .from("night_audit_sessions" as any)
     .select("*")
+    .eq("property_id", pid)
     .eq("status", "closed")
     .order("closed_at", { ascending: false })
     .limit(1)
@@ -336,6 +347,7 @@ export async function reopenLastClosedSession(opts: {
       closed_by_name: null,
     } as any)
     .eq("id", (last as any).id)
+    .eq("property_id", pid)
     .eq("status", "closed")
     .select("*");
   if (uErr) throw uErr;
@@ -344,8 +356,8 @@ export async function reopenLastClosedSession(opts: {
   }
   const upd = (updRows as any[])[0];
 
-  // Only after we won the race: roll BD back to this session's business_date.
-  await setBusinessDate(bd);
+  // Only after we won the race: roll BD back to this session's business_date for this property.
+  await setBusinessDate(bd, pid);
 
   await logDecision({
     sessionId: (last as any).id,

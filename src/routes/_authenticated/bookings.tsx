@@ -72,14 +72,14 @@ const STATUS_FILTERS = ["All", "Pending", "Advance Paid", "Full Paid", "Checked-
 type StatusFilter = (typeof STATUS_FILTERS)[number] | "Rate Discrepancy" | "Recycle Bin";
 
 function BookingsPage() {
-  useRealtimeInvalidate(["bookings", "customers", "booking_charges"], ["bookings", "bookings-recycle-bin", "customers", "all-charge-totals"], "bookings-list");
+  const activePropertyId = useActivePropertyId();
+  useRealtimeInvalidate(["bookings", "customers", "booking_charges"], ["bookings", "bookings-recycle-bin", "customers", "all-charge-totals"], "bookings-list", activePropertyId);
   const qc = useQueryClient();
   const { canManage, isAdmin, isOwner } = useUserRole();
   const { has } = usePermissions();
   const canEditBookings = has("bookings.edit");
   const canViewRecycleBin = isAdmin || isOwner;
   const [bulkMobileOpen, setBulkMobileOpen] = useState(false);
-  const activePropertyId = useActivePropertyId();
   const { data: bookings = [], isLoading } = useQuery({
     queryKey: ["bookings", activePropertyId],
     queryFn: () => listBookings(activePropertyId),

@@ -42,13 +42,14 @@ export const Route = createFileRoute("/api/public/push-dispatch")({
 
           const { data: n, error: nErr } = await supabaseAdmin
             .from("notifications" as any)
-            .select("id,title,body,entity_type,entity_id,metadata,audience_role,user_id,priority")
+            .select("id,title,body,entity_type,entity_id,metadata,audience_role,user_id,priority,property_id")
             .eq("id", notification_id)
             .maybeSingle();
           if (nErr || !n) {
             return Response.json({ ok: false, error: nErr?.message ?? "not_found" });
           }
           const notif: any = n;
+          const notifPropertyId = String(notif.property_id || notif.metadata?.property_id || "").trim() || null;
           const isSuperAdminOnly =
             notif.metadata?.super_admin_only === true || notif.audience_role === "super_admin";
 
@@ -61,15 +62,35 @@ export const Route = createFileRoute("/api/public/push-dispatch")({
           if (notif.user_id) query = query.eq("user_id", notif.user_id);
           const { data: candidates = [], error: sErr } = await query;
           if (sErr) return Response.json({ ok: false, error: sErr.message });
-          // Resolve against current roles, not the stale single role cached at signup.
+          // Resolve against current roles and property assignment, not stale signup metadata.
           const ids = [...new Set((candidates as any[]).map((s) => s.user_id))];
-          const { data: roles, error: roleError } = ids.length
-            ? await supabaseAdmin.from("user_roles").select("user_id,role").in("user_id", ids)
-            : { data: [], error: null };
+          const [{ data: roles, error: roleError }, { data: profiles, error: profError }] = ids.length
+            ? await Promise.all([
+                supabaseAdmin.from("user_roles").select("user_id,role").in("user_id", ids),
+                supabaseAdmin.from("profiles" as any).select("id,assigned_property_id").in("id", ids),
+              ])
+            : [{ data: [], error: null }, { data: [], error: null }];
           if (roleError) return Response.json({ ok: false, error: roleError.message });
+          if (profError) return Response.json({ ok: false, error: profError.message });
+          const assignedPropByUser = new Map<string, string>(
+            ((profiles ?? []) as any[]).map((p) => [String(p.id), String(p.assigned_property_id || "").trim()]),
+          );
           const subs = (candidates as any[]).filter((s) => {
             if (isSuperAdminOnly) return Boolean(notif.user_id && s.user_id === notif.user_id);
-            return notif.user_id || pushAudienceMatches(notif.audience_role, (roles ?? []).filter((r) => r.user_id === s.user_id).map((r) => String(r.role)));
+            const userRoles = (roles ?? []).filter((r) => r.user_id === s.user_id).map((r) => String(r.role));
+            const matchesAudience = notif.user_id || pushAudienceMatches(notif.audience_role, userRoles);
+            if (!matchesAudience) return false;
+            if (!notif.user_id && notifPropertyId && notifPropertyId !== "all") {
+              const isCentral = userRoles.some((r) => {
+                const lc = r.toLowerCase();
+                return lc === "super_admin" || lc === "admin" || lc === "owner";
+              });
+              if (!isCentral) {
+                const assignedProp = assignedPropByUser.get(String(s.user_id)) || "";
+                if (assignedProp !== notifPropertyId) return false;
+              }
+            }
+            return true;
           });
 
           const vapidPublic = process.env.VAPID_PUBLIC_KEY;
