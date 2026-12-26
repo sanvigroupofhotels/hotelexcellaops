@@ -27,8 +27,9 @@ async function loadHousekeepingStaff(propertyId?: string): Promise<Staff[]> {
     .select("id,display_name,email,assigned_property_id")
     .in("id", ids);
   if (profileError) throw profileError;
+  const pid = propertyId && propertyId !== "all" ? propertyId : undefined;
   return (profiles ?? [])
-    .filter((row: any) => !propertyId || !row.assigned_property_id || row.assigned_property_id === propertyId)
+    .filter((row: any) => !pid || !row.assigned_property_id || row.assigned_property_id === pid)
     .map((row) => {
       const profile = row as unknown as { id: string; display_name: string | null; email: string | null };
       return { id: profile.id, name: profile.display_name || profile.email || profile.id.slice(0, 8) };
@@ -55,11 +56,12 @@ function HousekeepingAssignmentsPage() {
     queryKey: ["hk-room-assignments", activePropertyId],
     enabled: isAdmin,
     queryFn: async () => {
-      const { data, error } = await supabase
+      const pid = activePropertyId && activePropertyId !== "all" ? activePropertyId : null;
+      let q = supabase
         .from("housekeeping_room_assignments" as never)
-        .select("id,user_id,room_id,assigned_at,rooms!inner(property_id)")
-        .eq("rooms.property_id", activePropertyId)
-        .order("assigned_at", { ascending: false });
+        .select("id,user_id,room_id,assigned_at,rooms!inner(property_id)");
+      if (pid) q = q.eq("rooms.property_id", pid);
+      const { data, error } = await q.order("assigned_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as unknown as Assignment[];
     },

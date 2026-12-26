@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { WEBSITE_BRIDGE_CORS_HEADERS } from "@/lib/food-ordering-server";
 import { publicLeadInputSchema, upsertPublicLeadServer } from "@/lib/leads.functions";
+import { getPropertyDomainConfig, resolvePropertyFromHost } from "@/lib/property-domain";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -22,14 +23,27 @@ export const Route = createFileRoute("/api/public/website-enquiry")({
         }
 
         try {
+          const explicitProp = String(rawBody?.property_id ?? rawBody?.property ?? "").trim();
+          const host = request.headers.get("origin") || request.headers.get("host") || "";
+          const resolvedProp =
+            explicitProp && explicitProp !== "all"
+              ? explicitProp
+              : resolvePropertyFromHost(host);
+          if (!resolvedProp) {
+            return json({ ok: false, error: "Unable to resolve target property for website enquiry" }, 400);
+          }
+          const domainCfg = getPropertyDomainConfig(resolvedProp);
+          const sourceLabel = domainCfg.websiteUrl.replace(/^https?:\/\//, "") || domainCfg.bookingDomain || domainCfg.name;
+
           const parsed = publicLeadInputSchema.parse({
             ...rawBody,
+            property_id: resolvedProp,
             source_channel: "Website",
             notes: rawBody?.notes
               ? String(rawBody.notes).startsWith("[Website")
                 ? String(rawBody.notes)
-                : `[Website Enquiry · hotelexcella.in] ${String(rawBody.notes)}`
-              : "[Website Enquiry · hotelexcella.in] Submitted via Enquire form",
+                : `[Website Enquiry · ${sourceLabel}] ${String(rawBody.notes)}`
+              : `[Website Enquiry · ${sourceLabel}] Submitted via Enquire form`,
           });
           const res = await upsertPublicLeadServer(parsed);
           return json({ ok: true, ...res }, 200);
