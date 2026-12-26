@@ -23,4 +23,7 @@ CREATE TABLE IF NOT EXISTS public.kiosk_face_attestations (
 CREATE INDEX IF NOT EXISTS kiosk_face_attestations_lookup_idx
   ON public.kiosk_face_attestations (id, caller_user_id, staff_id, expires_at);
 
+REVOKE ALL ON TABLE public.kiosk_face_attestations FROM PUBLIC, anon, authenticated;
+GRANT ALL ON TABLE public.kiosk_face_attestations TO service_role;
+
 ALTER TABLE public.kiosk_face_attestations ENABLE ROW LEVEL SECURITY;

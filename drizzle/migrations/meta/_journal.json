@@ -694,6 +694,13 @@
       "when": 1798300000000,
       "tag": "0098_multi_property_segregation",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1798310220849,
+      "tag": "0099_apply_pending_security_and_property_migrations",
+      "breakpoints": true
     }
   ]
 }

@@ -1396,6 +1396,7 @@ export type Database = {
           created_at: string
           id: string
           name: string
+          property_id: string
           updated_at: string
           user_id: string
         }
@@ -1405,6 +1406,7 @@ export type Database = {
           created_at?: string
           id?: string
           name: string
+          property_id: string
           updated_at?: string
           user_id: string
         }
@@ -1413,10 +1415,19 @@ export type Database = {
           created_at?: string
           id?: string
           name?: string
+          property_id?: string
           updated_at?: string
           user_id?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "complaint_categories_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       complaints: {
         Row: {
@@ -2120,6 +2131,7 @@ export type Database = {
           due_at: string
           id: string
           note: string | null
+          property_id: string
           quote_id: string
           user_id: string
         }
@@ -2131,6 +2143,7 @@ export type Database = {
           due_at: string
           id?: string
           note?: string | null
+          property_id: string
           quote_id: string
           user_id: string
         }
@@ -2141,10 +2154,18 @@ export type Database = {
           due_at?: string
           id?: string
           note?: string | null
+          property_id?: string
           quote_id?: string
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "followups_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "followups_quote_id_fkey"
             columns: ["quote_id"]
@@ -2678,6 +2699,7 @@ export type Database = {
           default_complaint_category_id: string | null
           id: string
           label: string
+          property_id: string
           sort_order: number
           updated_at: string
         }
@@ -2688,6 +2710,7 @@ export type Database = {
           default_complaint_category_id?: string | null
           id?: string
           label: string
+          property_id: string
           sort_order?: number
           updated_at?: string
         }
@@ -2697,6 +2720,7 @@ export type Database = {
           default_complaint_category_id?: string | null
           id?: string
           label?: string
+          property_id?: string
           sort_order?: number
           updated_at?: string
         }
@@ -2706,6 +2730,13 @@ export type Database = {
             columns: ["default_complaint_category_id"]
             isOneToOne: false
             referencedRelation: "complaint_categories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "hk_issue_types_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
             referencedColumns: ["id"]
           },
         ]
@@ -3099,6 +3130,25 @@ export type Database = {
         }
         Relationships: []
       }
+      internal_dispatch_config: {
+        Row: {
+          key: string
+          updated_at: string
+          value: NonNullable<Json>
+        }
+        ComputedFields: never
+        Insert: {
+          key: string
+          updated_at?: string
+          value: NonNullable<Json>
+        }
+        Update: {
+          key?: string
+          updated_at?: string
+          value?: NonNullable<Json>
+        }
+        Relationships: []
+      }
       inventory_items: {
         Row: {
           active: boolean
@@ -3264,6 +3314,55 @@ export type Database = {
             columns: ["vendor_id"]
             isOneToOne: false
             referencedRelation: "vendors"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      kiosk_face_attestations: {
+        Row: {
+          caller_user_id: string
+          consumed_at: string | null
+          created_at: string
+          expires_at: string
+          face_distance: number
+          id: string
+          property_id: string
+          staff_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          caller_user_id: string
+          consumed_at?: string | null
+          created_at?: string
+          expires_at: string
+          face_distance: number
+          id?: string
+          property_id: string
+          staff_id: string
+        }
+        Update: {
+          caller_user_id?: string
+          consumed_at?: string | null
+          created_at?: string
+          expires_at?: string
+          face_distance?: number
+          id?: string
+          property_id?: string
+          staff_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "kiosk_face_attestations_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "kiosk_face_attestations_staff_id_fkey"
+            columns: ["staff_id"]
+            isOneToOne: false
+            referencedRelation: "staff"
             referencedColumns: ["id"]
           },
         ]
@@ -3854,6 +3953,7 @@ export type Database = {
           default_qty: number
           id: string
           name: string
+          property_id: string
           sort_order: number
           updated_at: string
         }
@@ -3864,6 +3964,7 @@ export type Database = {
           default_qty?: number
           id?: string
           name: string
+          property_id: string
           sort_order?: number
           updated_at?: string
         }
@@ -3873,10 +3974,19 @@ export type Database = {
           default_qty?: number
           id?: string
           name?: string
+          property_id?: string
           sort_order?: number
           updated_at?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "linen_types_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       lost_and_found_items: {
         Row: {
@@ -3970,6 +4080,7 @@ export type Database = {
           created_at: string
           id: string
           label: string
+          property_id: string
           sort_order: number
           updated_at: string
           value: string
@@ -3983,6 +4094,7 @@ export type Database = {
           created_at?: string
           id?: string
           label: string
+          property_id: string
           sort_order?: number
           updated_at?: string
           value: string
@@ -3995,11 +4107,20 @@ export type Database = {
           created_at?: string
           id?: string
           label?: string
+          property_id?: string
           sort_order?: number
           updated_at?: string
           value?: string
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "master_data_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       menu_items: {
         Row: {
@@ -6148,6 +6269,7 @@ export type Database = {
           notes: string | null
           pan: string | null
           phone: string
+          property_id: string
           state_code: string | null
           updated_at: string
           user_id: string | null
@@ -6167,6 +6289,7 @@ export type Database = {
           notes?: string | null
           pan?: string | null
           phone: string
+          property_id: string
           state_code?: string | null
           updated_at?: string
           user_id?: string | null
@@ -6185,12 +6308,21 @@ export type Database = {
           notes?: string | null
           pan?: string | null
           phone?: string
+          property_id?: string
           state_code?: string | null
           updated_at?: string
           user_id?: string | null
           vendor_kind?: string[]
         }
-        Relationships: []
+        Relationships: [
+          {
+            foreignKeyName: "vendors_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       voice_actions: {
         Row: {
@@ -6944,6 +7076,7 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: boolean
       }
+      can_write_app_setting: { Args: { p_key: string }; Returns: boolean }
       claim_due_conversion_events: {
         Args: { p_lease_seconds?: number; p_limit?: number }
         Returns: {
