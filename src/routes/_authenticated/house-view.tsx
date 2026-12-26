@@ -1257,10 +1257,15 @@ function HouseView() {
                                 onClick={() => handleChipSelect({ ...p.booking, room_id: null, check_in: p.check_in, check_out: p.check_out, _virtual: true, _pending: true })}
                                 className="absolute top-0.5 bottom-0.5 rounded-xl border-2 border-dashed border-amber-500/70 bg-amber-500/10 text-foreground px-2.5 text-[11px] text-left flex items-center gap-1 overflow-hidden hover:ring-2 hover:ring-gold/50 transition"
                                 style={{ left: 2, width: `calc(${span} * ${cellW}px - 4px)`, zIndex: 20 }}
-                                title={`Room Pending · ${p.booking.guest_name ?? "Guest"}${p.room_type ? ` · ${p.room_type}` : ""} · Check-in ${fmtFull(p.check_in)} · ${turnoverLabel}`}
+                                title={`Room Pending · ${p.booking.guest_name ?? "Guest"}${p.room_type ? ` · ${p.room_type}` : ""} · Check-in ${fmtFull(p.check_in)} · ${turnoverLabel}${p.tbaReason ? ` · ${p.tbaReason}` : ""}`}
                               >
                                 <BedDouble className="h-3 w-3 shrink-0 opacity-80" />
-                                <span className="truncate font-medium">{p.booking.guest_name ?? "Guest"} *</span>
+                                <div className="min-w-0 flex-1 leading-tight">
+                                  <div className="truncate font-medium">{p.booking.guest_name ?? "Guest"} *</div>
+                                  {p.tbaReason && (
+                                    <div className="truncate text-[10px] text-muted-foreground">{p.tbaReason}</div>
+                                  )}
+                                </div>
                                 {p.turnoverRooms.length > 0 && (
                                   <span className="ml-auto shrink-0 text-[10px] opacity-80 tabular-nums">
                                     ⇄ {p.turnoverRooms.slice(0, 3).map((t) => t.room_number ?? "—").join(",")}

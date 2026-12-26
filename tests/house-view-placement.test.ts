@@ -479,3 +479,54 @@ describe("multi-room partial turnover", () => {
     expect(c102.check_out).toBe("2026-08-19");
   });
 });
+
+describe("TBA pendingArrival reason summary", () => {
+  it("reports occupied rooms, maintenance blocks with reason, and rooms held by longer unassigned stays", () => {
+    const mappleRooms = [
+      { id: "r106", room_number: "106", room_type: "Mapple" },
+      { id: "r206", room_number: "206", room_type: "Mapple" },
+      { id: "r306", room_number: "306", room_type: "Mapple" },
+      { id: "r406", room_number: "406", room_type: "Mapple" },
+    ];
+    const bookings = [
+      { id: "occ1", guest_name: "Saicharan", status: "Checked-In", check_in: "2026-12-24", check_out: "2026-12-27" },
+      { id: "occ2", guest_name: "Poornima", status: "Checked-In", check_in: "2026-12-24", check_out: "2026-12-29" },
+      { id: "long", guest_name: "Samrat", status: "Confirmed", check_in: "2026-12-26", check_out: "2026-12-29" },
+      { id: "short", guest_name: "Manisha", status: "Full Paid", check_in: "2026-12-26", check_out: "2026-12-27" },
+    ];
+    const items = [
+      { booking_id: "occ1", position: 0, room_type: "Mapple Room", rooms: 1, check_in: "2026-12-24", check_out: "2026-12-27" },
+      { booking_id: "occ2", position: 0, room_type: "Mapple Room", rooms: 1, check_in: "2026-12-24", check_out: "2026-12-29" },
+      { booking_id: "long", position: 0, room_type: "Mapple Room", rooms: 1, check_in: "2026-12-26", check_out: "2026-12-29" },
+      { booking_id: "short", position: 0, room_type: "Mapple Room", rooms: 1, check_in: "2026-12-26", check_out: "2026-12-27" },
+    ];
+    const segs = [
+      { id: "s1", booking_id: "occ1", room_id: "r106", start_date: "2026-12-24", end_date: "2026-12-27" },
+      { id: "s2", booking_id: "occ2", room_id: "r206", start_date: "2026-12-24", end_date: "2026-12-29" },
+    ];
+    const blocks = [
+      { room_id: "r406", start_date: "2026-12-26", end_date: "2026-12-27", reason: "Oak rooms over booked" },
+    ];
+
+    const res = placeHouseViewChips({
+      rooms: mappleRooms,
+      blocks,
+      rangeStart: "2026-12-25",
+      rangeEndExclusive: "2026-12-30",
+      lateFractionByBooking: new Map(),
+      outgoingLateSeed: new Map(),
+      businessDate: "2026-12-26",
+      bookings,
+      itemsByBooking: groupStayItems(items as any),
+      assignmentsByBooking: groupStayAssignments(segs as any),
+    });
+
+    // Longer stay takes r306; shorter stay goes to TBA with a clear reason.
+    expect((res.byRoom.get("r306") ?? []).map((c) => c.id)).toEqual(["long"]);
+    expect(res.pendingArrivals).toHaveLength(1);
+    expect(res.pendingArrivals[0]!.booking.id).toBe("short");
+    expect(res.pendingArrivals[0]!.tbaReason).toBe(
+      "2 occupied · 1 blocked (Oak rooms over booked) · 1 held by longer unassigned stay",
+    );
+  });
+});

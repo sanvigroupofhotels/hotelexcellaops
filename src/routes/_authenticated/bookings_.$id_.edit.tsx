@@ -225,15 +225,27 @@ function EditBooking() {
           items: allLines,
         });
       }
+      const nextExpectedArrivalIso = stay.expected_arrival_time
+        ? new Date(`${stay.check_in}T${stay.expected_arrival_time}`).toISOString()
+        : null;
+      const nextExpectedDepartureIso = stay.expected_departure_time
+        ? new Date(`${stay.check_out}T${stay.expected_departure_time}`).toISOString()
+        : null;
       if (b) {
-        const changes: Record<string, { from: any; to: any }> = {};
-        const cmp: [string, any, any][] = [
-          ["check_in", b.check_in, masterDates.check_in], ["check_out", b.check_out, masterDates.check_out],
-          ["guest_name", b.guest_name, stay.guest_name], ["phone", b.phone, stay.phone], ["email", (b as any).email, stay.email],
-          ["lead_source", (b as any).lead_source, stay.lead_source || "Direct"],
-          ["guests", (b as any).guests, stay.guests], ["amount", Number(b.amount), amount],
-        ];
-        for (const [k, f, t] of cmp) if ((f ?? "") !== (t ?? "")) changes[k] = { from: f ?? null, to: t ?? null };
+        const { buildBookingUpdateDiff } = await import("@/lib/booking-items-api");
+        const changes = buildBookingUpdateDiff(b as any, {
+          check_in: masterDates.check_in,
+          check_out: masterDates.check_out,
+          guest_name: stay.guest_name,
+          phone: stay.phone,
+          email: stay.email,
+          lead_source: stay.lead_source || "Direct",
+          guests: stay.guests,
+          amount,
+          expected_arrival_at: nextExpectedArrivalIso,
+          expected_departure_at: nextExpectedDepartureIso,
+          room_details: roomDetails,
+        });
         if (Object.keys(changes).length) {
           const { logBookingActivity } = await import("@/lib/booking-activities-api");
           void logBookingActivity({
@@ -270,16 +282,17 @@ function EditBooking() {
         part_payment_type: "percent",
         part_payment_value: paymentFlags.part_payment_value,
       });
-      await replaceBookingItems(id, allLines);
-      const { syncBookingRoomDetails } = await import("@/lib/booking-pricing-sync");
-      await syncBookingRoomDetails(id);
+      const { haveBookingItemsChanged } = await import("@/lib/booking-items-api");
+      if (haveBookingItemsChanged(existingItems, allLines)) {
+        await replaceBookingItems(id, allLines);
+        const { syncBookingRoomDetails } = await import("@/lib/booking-pricing-sync");
+        await syncBookingRoomDetails(id);
+      }
       // Expected Arrival / Departure → Early Check-In / Late Check-Out
       // services, reconciled idempotently by the shared engine.
       await syncExpectedTimes(id, {
-        expectedArrivalAt: stay.expected_arrival_time
-          ? new Date(`${stay.check_in}T${stay.expected_arrival_time}`).toISOString() : null,
-        expectedDepartureAt: stay.expected_departure_time
-          ? new Date(`${stay.check_out}T${stay.expected_departure_time}`).toISOString() : null,
+        expectedArrivalAt: nextExpectedArrivalIso,
+        expectedDepartureAt: nextExpectedDepartureIso,
         syncEarly: true,
         syncLate: true,
       });
