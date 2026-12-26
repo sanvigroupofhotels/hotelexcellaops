@@ -37,7 +37,7 @@ import {
 
 export const Route = createFileRoute("/_authenticated/staff-management/kiosk")({
   component: () => (
-    <PermissionGate anyOf={["staff.kiosk", "staff.self_service"]}>
+    <PermissionGate anyOf={["staff.kiosk"]}>
       <FaceKioskGate />
     </PermissionGate>
   ),

@@ -108,3 +108,62 @@ export async function fileToBase64(file: File): Promise<string> {
   }
   return btoa(bin);
 }
+
+/**
+ * Verifies effective `staff.kiosk` permission for Attendance Kiosk data loading
+ * and server-side biometric descriptor matching.
+ */
+export function assertKioskAccessPermission(permSet: Set<string>): void {
+  if (!permSet.has("staff.kiosk")) {
+    throw new Error("Forbidden: effective staff.kiosk permission required.");
+  }
+}
+
+/**
+ * Verifies effective per-method permissions for Attendance Kiosk punch submission.
+ * Enforces `staff.kiosk` for shared kiosk face punches, `staff.self_service` (and own profile)
+ * for `/my-hr` self-kiosk punches, and Admin/Owner + effective kiosk/attendance/master for manual punches.
+ */
+export function assertKioskPunchMethodPermission(opts: {
+  method: "kiosk_face" | "self_kiosk" | "manual";
+  permSet: Set<string>;
+  isAdminOrOwner: boolean;
+}): void {
+  if (opts.method === "manual") {
+    if (!opts.isAdminOrOwner) {
+      throw new Error("Manual attendance fallback is restricted to Hotel Admin and Super Admin.");
+    }
+    if (
+      !opts.permSet.has("staff.kiosk") &&
+      !opts.permSet.has("staff.attendance") &&
+      !opts.permSet.has("staff.master")
+    ) {
+      throw new Error("Forbidden: effective kiosk or attendance permission required for manual punch.");
+    }
+    return;
+  }
+
+  if (opts.method === "self_kiosk") {
+    if (!opts.permSet.has("staff.self_service")) {
+      throw new Error("Forbidden: effective staff.self_service permission required for self-kiosk punch.");
+    }
+    return;
+  }
+
+  if (!opts.permSet.has("staff.kiosk")) {
+    throw new Error("Forbidden: effective staff.kiosk permission required for kiosk face punch.");
+  }
+}
+
+/**
+ * Verifies ownership for `self_kiosk` punches after loading the target staff row.
+ */
+export function assertSelfKioskStaffOwnership(opts: {
+  method: "kiosk_face" | "self_kiosk" | "manual";
+  callerUserId: string;
+  targetAuthUserId: string | null | undefined;
+}): void {
+  if (opts.method === "self_kiosk" && opts.targetAuthUserId !== opts.callerUserId) {
+    throw new Error("Forbidden: self-kiosk punch is restricted to your own staff profile.");
+  }
+}

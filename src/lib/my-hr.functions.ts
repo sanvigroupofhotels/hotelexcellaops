@@ -14,7 +14,13 @@ import { DEFAULT_HR_SETTINGS, type HrSettings } from "@/lib/app-settings-api";
 import { evaluatePunchAgainstShift } from "@/lib/payroll-engine";
 import { assertStaffKioskGeofence } from "@/lib/staff-geofence";
 import { monthRange, remainingAdvanceBalance } from "@/lib/staff-hr-api";
-import { canAccessHomepageFaceKiosk, parseMyHrBankProfilePatch } from "@/lib/my-hr-helpers";
+import {
+  assertKioskAccessPermission,
+  assertKioskPunchMethodPermission,
+  assertSelfKioskStaffOwnership,
+  canAccessHomepageFaceKiosk,
+  parseMyHrBankProfilePatch,
+} from "@/lib/my-hr-helpers";
 import { findBestFaceMatch, type FaceCandidate } from "@/lib/face-recognition";
 
 const STAFF_DOC_BUCKET = "staff-documents";
@@ -457,9 +463,36 @@ async function loadPropertyHrSettings(dbAdmin: any, propertyId: string): Promise
 }
 
 /**
+ * Resolves the caller's role/kitchen context together with canonical effective permissions
+ * from `my_permissions()` (honoring per-user denials/grants and 0069 Super Admin policy).
+ */
+async function resolveEffectiveKioskCaller(context: { userId: string; supabase: any }) {
+  const [caller, { data: effectivePerms, error: permErr }] = await Promise.all([
+    resolveCallerRoleAndKitchen(context.userId),
+    context.supabase.rpc("my_permissions"),
+  ]);
+  if (permErr) throw permErr;
+  const permSet = new Set(
+    ((effectivePerms ?? []) as any[]).map((p) =>
+      typeof p === "string" ? p : String(p?.permission_key ?? p?.key ?? ""),
+    ),
+  );
+  if (
+    !canAccessHomepageFaceKiosk({
+      role: caller.role,
+      isKitchen: caller.isKitchen,
+      activeKitchenType: caller.activeKitchenType,
+    })
+  ) {
+    throw new Error("Attendance Kiosk is not available for third-party kitchen vendors.");
+  }
+  return { caller, permSet };
+}
+
+/**
  * Loads kiosk-safe active staff, shifts, HR settings, and today's attendance
- * for any internal hotel user (Owner, Admin, Front Desk, Housekeeping, In-House Kitchen).
- * Explicitly blocks third-party external kitchen vendors.
+ * for internal hotel users with effective `staff.kiosk` permission.
+ * Explicitly blocks third-party external kitchen vendors and denied users.
  */
 export const getUniversalKioskDataFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -470,19 +503,12 @@ export const getUniversalKioskDataFn = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    const caller = await resolveCallerRoleAndKitchen(context.userId);
-    if (
-      !canAccessHomepageFaceKiosk({
-        role: caller.role,
-        isKitchen: caller.isKitchen,
-        activeKitchenType: caller.activeKitchenType,
-      })
-    ) {
-      throw new Error("Attendance Kiosk is not available for third-party kitchen vendors.");
-    }
+    const { caller, permSet } = await resolveEffectiveKioskCaller(context);
+    assertKioskAccessPermission(permSet);
 
+    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
     const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
-    const concreteProp = caller.isAdminOrOwner ? requestedProp : caller.assignedPropertyId;
+    const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
     const dbAdmin = supabaseAdmin as any;
 
     const [hrSettings, { data: staffRows, error: stErr }, { data: shifts, error: shErr }, { data: attRows, error: attErr }] =
@@ -547,19 +573,12 @@ export const verifyKioskFaceDescriptorFn = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    const caller = await resolveCallerRoleAndKitchen(context.userId);
-    if (
-      !canAccessHomepageFaceKiosk({
-        role: caller.role,
-        isKitchen: caller.isKitchen,
-        activeKitchenType: caller.activeKitchenType,
-      })
-    ) {
-      throw new Error("Attendance Kiosk is not available for third-party kitchen vendors.");
-    }
+    const { caller, permSet } = await resolveEffectiveKioskCaller(context);
+    assertKioskAccessPermission(permSet);
 
+    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
     const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
-    const concreteProp = caller.isAdminOrOwner ? requestedProp : caller.assignedPropertyId;
+    const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
     const dbAdmin = supabaseAdmin as any;
 
     const [{ data: staffRows, error }, hrSettings] = await Promise.all([
@@ -733,19 +752,15 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    const caller = await resolveCallerRoleAndKitchen(context.userId);
-    if (
-      !canAccessHomepageFaceKiosk({
-        role: caller.role,
-        isKitchen: caller.isKitchen,
-        activeKitchenType: caller.activeKitchenType,
-      })
-    ) {
-      throw new Error("Attendance Kiosk is not available for third-party kitchen vendors.");
-    }
+    const { caller, permSet } = await resolveEffectiveKioskCaller(context);
     if (data.method === "manual" && !caller.isAdminOrOwner) {
       throw new Error("Manual attendance fallback is restricted to Hotel Admin and Super Admin.");
     }
+    assertKioskPunchMethodPermission({
+      method: data.method,
+      permSet,
+      isAdminOrOwner: caller.isAdminOrOwner,
+    });
 
     const dbAdmin = supabaseAdmin as any;
     const { data: targetStaff, error: staffErr } = await dbAdmin
@@ -757,7 +772,13 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
     if (!targetStaff || targetStaff.active === false) {
       throw new Error("Active staff profile not found");
     }
-    if (!caller.isAdminOrOwner && targetStaff.property_id !== caller.assignedPropertyId) {
+    assertSelfKioskStaffOwnership({
+      method: data.method,
+      callerUserId: context.userId,
+      targetAuthUserId: targetStaff.auth_user_id,
+    });
+    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
+    if (!canSelectProperty && targetStaff.property_id !== caller.assignedPropertyId) {
       throw new Error("Staff member belongs to another property");
     }
 

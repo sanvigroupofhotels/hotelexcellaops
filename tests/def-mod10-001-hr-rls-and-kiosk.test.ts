@@ -4,6 +4,11 @@ import { resolve } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { assertIsolatedTestSupabaseEnv, PROD_SUPABASE_PROJECT_REF } from "@/test/helpers/test-db-preflight";
 import { getRollcallVisualStatus } from "@/lib/hrms-analytics-and-statutory";
+import {
+  assertKioskAccessPermission,
+  assertKioskPunchMethodPermission,
+  assertSelfKioskStaffOwnership,
+} from "@/lib/my-hr-helpers";
 
 describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & Safe Operational Attendance", () => {
   it("keeps Drizzle 0093 and Supabase 20261226090000 migrations in exact parity with least-privilege HR RLS", () => {
@@ -229,7 +234,7 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
 
     const myHrSrc = readFileSync(resolve(process.cwd(), "src/lib/my-hr.functions.ts"), "utf8");
     const matches = myHrSrc.match(/const canSelectProperty = caller\.isAdminOrOwner && permSet\.has\("staff\.master"\);/g) ?? [];
-    expect(matches).toHaveLength(2);
+    expect(matches).toHaveLength(5);
 
     const foodOrdersSrc = readFileSync(resolve(process.cwd(), "src/routes/_authenticated/operations.food-orders.tsx"), "utf8");
     expect(foodOrdersSrc).toContain("const targetPropertyId = order.property_id ?? activePropertyId;");
@@ -274,5 +279,70 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
     expect(kioskSrc).toContain("Face verification is temporarily unavailable");
     expect(kioskSrc).toContain("isNetworkErrorForOfflineQueue(verifyErr)");
     expect(kioskSrc).not.toContain("findBestFaceMatch(");
+  });
+
+  it("enforces effective my_permissions() across all 3 kiosk server functions and preserves 0069 Super Admin exception", () => {
+    const myHrSrc = readFileSync(resolve(process.cwd(), "src/lib/my-hr.functions.ts"), "utf8");
+    const kioskSrc = readFileSync(resolve(process.cwd(), "src/routes/_authenticated/staff-management.kiosk.tsx"), "utf8");
+    const superAdminMigSql = readFileSync(
+      resolve(process.cwd(), "drizzle/migrations/0069_safe_super_admin_profile_guard.sql"),
+      "utf8",
+    );
+
+    // All three kiosk server functions evaluate effective my_permissions() on the server (not just UI PermissionGate)
+    expect(myHrSrc).toContain("async function resolveEffectiveKioskCaller(");
+    const callerMatches = myHrSrc.match(/await resolveEffectiveKioskCaller\(context\)/g) ?? [];
+    expect(callerMatches).toHaveLength(3);
+    const accessMatches = myHrSrc.match(/assertKioskAccessPermission\(permSet\)/g) ?? [];
+    expect(accessMatches).toHaveLength(2);
+    expect(myHrSrc).toContain("assertKioskPunchMethodPermission({");
+    expect(myHrSrc).toContain("assertSelfKioskStaffOwnership({");
+    expect(kioskSrc).toContain('<PermissionGate anyOf={["staff.kiosk"]}>');
+
+    // 1. fo_staff with staff.kiosk denied (even if staff.self_service is present) is blocked from kiosk & kiosk_face
+    const foDeniedKiosk = new Set(["staff.attendance", "staff.self_service"]);
+    expect(() => assertKioskAccessPermission(foDeniedKiosk)).toThrow(/staff\.kiosk/);
+    expect(() =>
+      assertKioskPunchMethodPermission({ method: "kiosk_face", permSet: foDeniedKiosk, isAdminOrOwner: false }),
+    ).toThrow(/staff\.kiosk/);
+
+    // 2. housekeeping with staff.self_service denied (even if staff.kiosk is present) is blocked from self_kiosk
+    const hkDeniedSelf = new Set(["staff.kiosk"]);
+    expect(() =>
+      assertKioskPunchMethodPermission({ method: "self_kiosk", permSet: hkDeniedSelf, isAdminOrOwner: false }),
+    ).toThrow(/staff\.self_service/);
+    expect(() => assertKioskAccessPermission(hkDeniedSelf)).not.toThrow();
+
+    // 3. Explicitly granted permissions succeed for their respective operations
+    const grantedAllKiosk = new Set(["staff.kiosk", "staff.self_service"]);
+    expect(() => assertKioskAccessPermission(grantedAllKiosk)).not.toThrow();
+    expect(() =>
+      assertKioskPunchMethodPermission({ method: "kiosk_face", permSet: grantedAllKiosk, isAdminOrOwner: false }),
+    ).not.toThrow();
+    expect(() =>
+      assertKioskPunchMethodPermission({ method: "self_kiosk", permSet: grantedAllKiosk, isAdminOrOwner: false }),
+    ).not.toThrow();
+    expect(() =>
+      assertSelfKioskStaffOwnership({ method: "self_kiosk", callerUserId: "u-1", targetAuthUserId: "u-1" }),
+    ).not.toThrow();
+
+    // 4 & 5. Unauthorized punch submissions: cross-user self_kiosk, non-admin manual, and denied admin manual
+    expect(() =>
+      assertSelfKioskStaffOwnership({ method: "self_kiosk", callerUserId: "u-1", targetAuthUserId: "u-2" }),
+    ).toThrow(/own staff profile/);
+    expect(() =>
+      assertKioskPunchMethodPermission({ method: "manual", permSet: grantedAllKiosk, isAdminOrOwner: false }),
+    ).toThrow(/Hotel Admin and Super Admin/);
+    expect(() =>
+      assertKioskPunchMethodPermission({ method: "manual", permSet: new Set(["staff.self_service"]), isAdminOrOwner: true }),
+    ).toThrow(/effective kiosk or attendance permission/);
+
+    // 6. Existing 0069 Super Admin exception remains intact and full permissions pass all kiosk checks
+    expect(superAdminMigSql).toContain("4c7e698a-051d-44b0-958f-70c2176c4e3f");
+    const superAdminPerms = new Set(["staff.kiosk", "staff.self_service", "staff.attendance", "staff.master"]);
+    expect(() => assertKioskAccessPermission(superAdminPerms)).not.toThrow();
+    expect(() =>
+      assertKioskPunchMethodPermission({ method: "manual", permSet: superAdminPerms, isAdminOrOwner: true }),
+    ).not.toThrow();
   });
 });
