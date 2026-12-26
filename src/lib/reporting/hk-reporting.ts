@@ -39,11 +39,12 @@ export interface HkStaffRow {
 }
 
 export async function fetchHkTasksInRange(from: string, to: string, propertyId?: string): Promise<HkTaskRow[]> {
-  let q = propertyId
+  const pid = propertyId && propertyId !== "all" ? propertyId : undefined;
+  let q = pid
     ? supabase
         .from("housekeeping_tasks" as any)
         .select("*, rooms!inner(property_id)")
-        .eq("rooms.property_id", propertyId)
+        .eq("rooms.property_id", pid)
     : supabase.from("housekeeping_tasks" as any).select("*");
   const { data, error } = await q
     .gte("business_date", from)
@@ -177,13 +178,14 @@ function sumQtyLocal(arr: any): number {
 }
 
 export async function fetchWorkHistoryInRange(from: string, to: string, propertyId?: string): Promise<HkWorkHistoryRow[]> {
+  const pid = propertyId && propertyId !== "all" ? propertyId : undefined;
   let roomsQ = supabase.from("rooms" as any).select("id, room_number, room_type, property_id");
-  if (propertyId) roomsQ = roomsQ.eq("property_id", propertyId);
-  let tasksQ = propertyId
+  if (pid) roomsQ = roomsQ.eq("property_id", pid);
+  let tasksQ = pid
     ? supabase
         .from("housekeeping_tasks" as any)
         .select("*, rooms!inner(property_id)")
-        .eq("rooms.property_id", propertyId)
+        .eq("rooms.property_id", pid)
     : supabase.from("housekeeping_tasks" as any).select("*");
   const [{ data: tasks, error: tErr }, { data: rooms, error: rErr }] = await Promise.all([
     tasksQ
@@ -246,6 +248,7 @@ export interface HkExceptionRow {
  * unexpected sets — the operational lens management asked for.
  */
 export async function fetchHkExceptionAudit(from: string, to: string, propertyId?: string): Promise<HkExceptionRow[]> {
+  const pid = propertyId && propertyId !== "all" ? propertyId : undefined;
   let roomsQ = supabase.from("rooms" as any).select("id, room_number");
   let bookingsQ = supabase
     .from("bookings" as any)
@@ -253,15 +256,15 @@ export async function fetchHkExceptionAudit(from: string, to: string, propertyId
     .lte("check_in", to)
     .gte("check_out", from)
     .not("status", "in", "(Cancelled,No-Show,Draft)");
-  let exceptionsQ = propertyId
-    ? supabase.from("housekeeping_room_exceptions" as any).select("room_id, business_date, rooms!inner(property_id)").eq("rooms.property_id", propertyId)
+  let exceptionsQ = pid
+    ? supabase.from("housekeeping_room_exceptions" as any).select("room_id, business_date, rooms!inner(property_id)").eq("rooms.property_id", pid)
     : supabase.from("housekeeping_room_exceptions" as any).select("room_id, business_date");
-  let tasksQ = propertyId
-    ? supabase.from("housekeeping_tasks" as any).select("room_id, business_date, state, skipped_reason, rooms!inner(property_id)").eq("rooms.property_id", propertyId)
+  let tasksQ = pid
+    ? supabase.from("housekeeping_tasks" as any).select("room_id, business_date, state, skipped_reason, rooms!inner(property_id)").eq("rooms.property_id", pid)
     : supabase.from("housekeeping_tasks" as any).select("room_id, business_date, state, skipped_reason");
-  if (propertyId) {
-    roomsQ = roomsQ.eq("property_id", propertyId);
-    bookingsQ = bookingsQ.eq("property_id", propertyId);
+  if (pid) {
+    roomsQ = roomsQ.eq("property_id", pid);
+    bookingsQ = bookingsQ.eq("property_id", pid);
   }
   const [{ data: rooms }, { data: bookings }, { data: exceptions }, { data: tasks }] = await Promise.all([
     roomsQ,

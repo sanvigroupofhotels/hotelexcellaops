@@ -80,11 +80,12 @@ export async function previewPickup(businessDate: string, propertyId?: string): 
   rows: PickupPreviewRow[];
   oldestDays: number | null;   // days since oldest queued business_date
 }> {
-  let qq = propertyId
+  const pid = propertyId && propertyId !== "all" ? propertyId : null;
+  let qq = pid
     ? supabase
         .from("laundry_queue" as any)
         .select("linen_type_id, linen_name_at_time, qty, business_date, created_at, rooms!inner(property_id)")
-        .eq("rooms.property_id", propertyId)
+        .eq("rooms.property_id", pid)
         .eq("state", "queued")
     : supabase
         .from("laundry_queue" as any)
@@ -141,6 +142,7 @@ export interface CreateBatchInput {
     qty_sent: number;
   }>;
   performer: { id: string; name: string };
+  property_id?: string | null;
   /** Deprecated single-file entrypoint. Prefer `slipPhotoFiles`. */
   slipPhotoFile?: File | null;
   slipPhotoFiles?: File[];
@@ -158,6 +160,14 @@ export interface CreateBatchInput {
  */
 export async function createBatch(input: CreateBatchInput): Promise<LaundryBatchRow> {
   if (!input.vendor_id) throw new Error("Vendor is required");
+  let pid = input.property_id?.trim() || "";
+  if (!pid && typeof window !== "undefined") {
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    pid = getRawActivePropertyIdSnapshot();
+  }
+  if (!pid || pid === "all") {
+    throw new Error("Please select a specific property to create a laundry batch.");
+  }
   // Accept BOTH HEOS-suggested lines (qty_heos_queue > 0) and manually-added
   // lines (qty_heos_queue = 0, qty_sent > 0 — vendor slip is the source of
   // truth). Once inserted, downstream flows (return, correction, reports,
