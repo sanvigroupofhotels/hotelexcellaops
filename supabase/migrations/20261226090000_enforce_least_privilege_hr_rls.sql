@@ -50,16 +50,153 @@ CREATE POLICY staff_select_authorized ON public.staff
   FOR SELECT TO authenticated
   USING ('staff.master' IN (SELECT public.my_permissions()));
 
--- 4. public.staff_attendance — remove permissive SELECT (true); restrict raw GPS/selfie rows to effective staff.master
---    (FO Staff consumes operational attendance via getOperationalAttendanceViewFn; employees via My HR server functions)
+DROP POLICY IF EXISTS staff_insert_admin ON public.staff;
+CREATE POLICY staff_insert_admin ON public.staff
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    public.is_admin()
+    AND auth.uid() = user_id
+    AND 'staff.master' IN (SELECT public.my_permissions())
+  );
+
+DROP POLICY IF EXISTS staff_update_admin ON public.staff;
+CREATE POLICY staff_update_admin ON public.staff
+  FOR UPDATE TO authenticated
+  USING (
+    public.is_admin()
+    AND 'staff.master' IN (SELECT public.my_permissions())
+  )
+  WITH CHECK (
+    public.is_admin()
+    AND 'staff.master' IN (SELECT public.my_permissions())
+  );
+
+DROP POLICY IF EXISTS staff_delete_admin ON public.staff;
+CREATE POLICY staff_delete_admin ON public.staff
+  FOR DELETE TO authenticated
+  USING (
+    public.is_admin()
+    AND 'staff.master' IN (SELECT public.my_permissions())
+  );
+
+-- 4. public.staff_attendance — remove permissive SELECT (true); restrict raw GPS/selfie rows to effective staff.master;
+--    gate admin & kiosk write policies on effective permissions (honoring explicit denials & 0069 Super Admin)
 DROP POLICY IF EXISTS attendance_select_all ON public.staff_attendance;
 DROP POLICY IF EXISTS attendance_select_authorized ON public.staff_attendance;
 CREATE POLICY attendance_select_authorized ON public.staff_attendance
   FOR SELECT TO authenticated
   USING ('staff.master' IN (SELECT public.my_permissions()));
 
+DROP POLICY IF EXISTS attendance_insert_admin ON public.staff_attendance;
+CREATE POLICY attendance_insert_admin ON public.staff_attendance
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    public.is_admin()
+    AND auth.uid() = user_id
+    AND (
+      'staff.master' IN (SELECT public.my_permissions())
+      OR 'staff.attendance' IN (SELECT public.my_permissions())
+    )
+  );
+
+DROP POLICY IF EXISTS attendance_update_admin ON public.staff_attendance;
+CREATE POLICY attendance_update_admin ON public.staff_attendance
+  FOR UPDATE TO authenticated
+  USING (
+    public.is_admin()
+    AND (
+      'staff.master' IN (SELECT public.my_permissions())
+      OR 'staff.attendance' IN (SELECT public.my_permissions())
+    )
+  )
+  WITH CHECK (
+    public.is_admin()
+    AND (
+      'staff.master' IN (SELECT public.my_permissions())
+      OR 'staff.attendance' IN (SELECT public.my_permissions())
+    )
+  );
+
+DROP POLICY IF EXISTS attendance_delete_admin ON public.staff_attendance;
+CREATE POLICY attendance_delete_admin ON public.staff_attendance
+  FOR DELETE TO authenticated
+  USING (
+    public.is_admin()
+    AND (
+      'staff.master' IN (SELECT public.my_permissions())
+      OR 'staff.attendance' IN (SELECT public.my_permissions())
+    )
+  );
+
+DROP POLICY IF EXISTS "attendance_insert_kiosk" ON public.staff_attendance;
+CREATE POLICY "attendance_insert_kiosk"
+  ON public.staff_attendance FOR INSERT TO authenticated
+  WITH CHECK (
+    (select auth.uid()) = user_id
+    AND punch_method IN ('kiosk_face', 'self_kiosk')
+    AND date = (now() AT TIME ZONE 'Asia/Kolkata')::date
+    AND (
+      (
+        punch_method = 'kiosk_face'
+        AND public.has_role((select auth.uid()), 'fo_staff')
+        AND 'staff.kiosk' IN (SELECT public.my_permissions())
+      )
+      OR (
+        punch_method = 'self_kiosk'
+        AND EXISTS (SELECT 1 FROM public.staff s WHERE s.id = staff_id AND s.auth_user_id = (select auth.uid()))
+        AND 'staff.self_service' IN (SELECT public.my_permissions())
+      )
+      OR (
+        punch_method = 'kiosk_face'
+        AND EXISTS (SELECT 1 FROM public.staff s WHERE s.id = staff_id AND s.auth_user_id = (select auth.uid()))
+        AND 'staff.kiosk' IN (SELECT public.my_permissions())
+      )
+    )
+  );
+
+DROP POLICY IF EXISTS "attendance_update_kiosk" ON public.staff_attendance;
+CREATE POLICY "attendance_update_kiosk"
+  ON public.staff_attendance FOR UPDATE TO authenticated
+  USING (
+    date = (now() AT TIME ZONE 'Asia/Kolkata')::date
+    AND (
+      (
+        public.has_role((select auth.uid()), 'fo_staff')
+        AND 'staff.kiosk' IN (SELECT public.my_permissions())
+      )
+      OR (
+        EXISTS (SELECT 1 FROM public.staff s WHERE s.id = staff_id AND s.auth_user_id = (select auth.uid()))
+        AND (
+          'staff.kiosk' IN (SELECT public.my_permissions())
+          OR 'staff.self_service' IN (SELECT public.my_permissions())
+        )
+      )
+    )
+  )
+  WITH CHECK (
+    punch_method IN ('kiosk_face', 'self_kiosk')
+    AND date = (now() AT TIME ZONE 'Asia/Kolkata')::date
+    AND (
+      (
+        punch_method = 'kiosk_face'
+        AND public.has_role((select auth.uid()), 'fo_staff')
+        AND 'staff.kiosk' IN (SELECT public.my_permissions())
+      )
+      OR (
+        punch_method = 'self_kiosk'
+        AND EXISTS (SELECT 1 FROM public.staff s WHERE s.id = staff_id AND s.auth_user_id = (select auth.uid()))
+        AND 'staff.self_service' IN (SELECT public.my_permissions())
+      )
+      OR (
+        punch_method = 'kiosk_face'
+        AND EXISTS (SELECT 1 FROM public.staff s WHERE s.id = staff_id AND s.auth_user_id = (select auth.uid()))
+        AND 'staff.kiosk' IN (SELECT public.my_permissions())
+      )
+    )
+  );
+
 -- 5. public.salary_advances — remove permissive SELECT (true); restrict strictly to effective staff.salary
---    and gate admin inserts with effective staff.salary (honoring explicit denials & 0069 Super Admin)
+--    and gate admin writes with effective staff.salary (honoring explicit denials & 0069 Super Admin)
 DROP POLICY IF EXISTS advances_select_all ON public.salary_advances;
 DROP POLICY IF EXISTS advances_select_authorized ON public.salary_advances;
 CREATE POLICY advances_select_authorized ON public.salary_advances
@@ -75,8 +212,28 @@ CREATE POLICY advances_insert_admin ON public.salary_advances
     AND 'staff.salary' IN (SELECT public.my_permissions())
   );
 
+DROP POLICY IF EXISTS advances_update_admin ON public.salary_advances;
+CREATE POLICY advances_update_admin ON public.salary_advances
+  FOR UPDATE TO authenticated
+  USING (
+    public.is_admin()
+    AND 'staff.salary' IN (SELECT public.my_permissions())
+  )
+  WITH CHECK (
+    public.is_admin()
+    AND 'staff.salary' IN (SELECT public.my_permissions())
+  );
+
+DROP POLICY IF EXISTS advances_delete_admin ON public.salary_advances;
+CREATE POLICY advances_delete_admin ON public.salary_advances
+  FOR DELETE TO authenticated
+  USING (
+    public.is_admin()
+    AND 'staff.salary' IN (SELECT public.my_permissions())
+  );
+
 -- 6. public.salary_payments — remove permissive SELECT (true) and broad frontdesk_data_restriction;
---    restrict strictly to effective staff.salary and gate admin inserts with effective staff.salary
+--    restrict strictly to effective staff.salary and gate admin writes with effective staff.salary
 --    (employees read own payslips via auth-bound My HR server functions)
 DROP POLICY IF EXISTS salary_select_all ON public.salary_payments;
 DROP POLICY IF EXISTS frontdesk_data_restriction ON public.salary_payments;
@@ -91,5 +248,25 @@ CREATE POLICY salary_insert_admin ON public.salary_payments
   WITH CHECK (
     public.is_admin()
     AND auth.uid() = user_id
+    AND 'staff.salary' IN (SELECT public.my_permissions())
+  );
+
+DROP POLICY IF EXISTS salary_update_admin ON public.salary_payments;
+CREATE POLICY salary_update_admin ON public.salary_payments
+  FOR UPDATE TO authenticated
+  USING (
+    public.is_admin()
+    AND 'staff.salary' IN (SELECT public.my_permissions())
+  )
+  WITH CHECK (
+    public.is_admin()
+    AND 'staff.salary' IN (SELECT public.my_permissions())
+  );
+
+DROP POLICY IF EXISTS salary_delete_admin ON public.salary_payments;
+CREATE POLICY salary_delete_admin ON public.salary_payments
+  FOR DELETE TO authenticated
+  USING (
+    public.is_admin()
     AND 'staff.salary' IN (SELECT public.my_permissions())
   );

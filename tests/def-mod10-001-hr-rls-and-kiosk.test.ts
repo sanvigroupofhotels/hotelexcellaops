@@ -48,6 +48,21 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
         /public\.is_admin\(\)\s+AND auth\.uid\(\) = user_id\s+AND 'staff\.salary' IN \(SELECT public\.my_permissions\(\)\)/g,
       ) ?? [];
     expect(insertPolicyCheckMatches).toHaveLength(2);
+    // Staff & attendance write policies must also enforce effective permissions
+    expect(drizzleSql).toContain("CREATE POLICY staff_insert_admin ON public.staff");
+    expect(drizzleSql).toContain("CREATE POLICY staff_update_admin ON public.staff");
+    expect(drizzleSql).toContain("CREATE POLICY staff_delete_admin ON public.staff");
+    expect(drizzleSql).toContain("CREATE POLICY attendance_insert_admin ON public.staff_attendance");
+    expect(drizzleSql).toContain("CREATE POLICY attendance_update_admin ON public.staff_attendance");
+    expect(drizzleSql).toContain("CREATE POLICY attendance_delete_admin ON public.staff_attendance");
+    expect(drizzleSql).toContain('CREATE POLICY "attendance_insert_kiosk"');
+    expect(drizzleSql).toContain('CREATE POLICY "attendance_update_kiosk"');
+    expect(drizzleSql).toContain("AND 'staff.kiosk' IN (SELECT public.my_permissions())");
+    expect(drizzleSql).toContain("AND 'staff.self_service' IN (SELECT public.my_permissions())");
+    expect(drizzleSql).toContain("CREATE POLICY advances_update_admin ON public.salary_advances");
+    expect(drizzleSql).toContain("CREATE POLICY advances_delete_admin ON public.salary_advances");
+    expect(drizzleSql).toContain("CREATE POLICY salary_update_admin ON public.salary_payments");
+    expect(drizzleSql).toContain("CREATE POLICY salary_delete_admin ON public.salary_payments");
     // Ensure SELECT/UPDATE/DELETE policies were not unintentionally weakened or broadened
     expect(drizzleSql).not.toMatch(/FOR\s+(SELECT|UPDATE|DELETE).*USING\s*\(\s*true\s*\)/i);
     expect(drizzleSql).not.toMatch(/FOR\s+UPDATE.*WITH CHECK\s*\(\s*true\s*\)/i);
