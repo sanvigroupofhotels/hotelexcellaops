@@ -659,6 +659,13 @@
       "when": 1798250000000,
       "tag": "0093_enforce_least_privilege_hr_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1798260000000,
+      "tag": "0094_enforce_face_enroll_rpc_permissions",
+      "breakpoints": true
     }
   ]
 }
