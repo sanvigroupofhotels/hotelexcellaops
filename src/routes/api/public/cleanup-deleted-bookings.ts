@@ -22,7 +22,7 @@ export async function purgeExpiredDeletedBookings(
       /* fallback */
     }
     if (propertyIds.length === 0) {
-      propertyIds = retentionDays != null ? [DEFAULT_PROPERTY_ID] : Object.keys(PROPERTY_DOMAINS);
+      propertyIds = [DEFAULT_PROPERTY_ID];
     }
   }
 
