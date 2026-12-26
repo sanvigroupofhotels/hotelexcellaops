@@ -24,6 +24,30 @@ export const DEFAULT_OTA_CATEGORY_MAP: Record<string, string> = {
   "Mapple Room": "Mapple Room",
   "Maple Room": "Mapple Room",
 };
+export const DEFAULT_SUNRISE_CATEGORY_MAP: Record<string, string> = {
+  "Deluxe Room": "Deluxe Room",
+  Deluxe: "Deluxe Room",
+  "Standard Room": "Deluxe Room",
+  Standard: "Deluxe Room",
+  "Classic Room": "Deluxe Room",
+  Classic: "Deluxe Room",
+  "Oak Room": "Deluxe Room",
+  Oak: "Deluxe Room",
+  "Executive Room": "Executive Room",
+  Executive: "Executive Room",
+  Suite: "Executive Room",
+  "King Room": "Executive Room",
+  King: "Executive Room",
+  "Premium Room": "Executive Room",
+  Premium: "Executive Room",
+  "Mapple Room": "Executive Room",
+  "Maple Room": "Executive Room",
+};
+export function defaultRoomCategoryMapForProperty(propertyId?: string | null): Record<string, string> {
+  return String(propertyId ?? "").trim() === "the-sunrise-inn"
+    ? DEFAULT_SUNRISE_CATEGORY_MAP
+    : DEFAULT_OTA_CATEGORY_MAP;
+}
 export const otaCategoryMapSchema = z.record(z.string().trim().min(1).max(120), z.string().trim().min(1).max(120));
 
 /**
@@ -44,6 +68,7 @@ export function resolveOtaRooms(
   explicit: string | number | null,
   mappings: Record<string, string> = DEFAULT_OTA_CATEGORY_MAP,
   guests = 1,
+  fallbackMappings: Record<string, string> = DEFAULT_OTA_CATEGORY_MAP,
 ) {
   const prefix = details.trim().match(/^(\d+)\s*(?:[x×]\s*)?(.+)$/i);
   const hasExplicit = explicit != null && explicit !== "";
@@ -76,8 +101,9 @@ export function resolveOtaRooms(
     return null;
   };
 
-  const mapped = findMatch(mappings) ?? (mappings !== DEFAULT_OTA_CATEGORY_MAP ? findMatch(DEFAULT_OTA_CATEGORY_MAP) : null);
-  const fallbackName = !name || /^(?:imported\s+room|room)$/i.test(name) ? "Oak Room" : name;
+  const mapped = findMatch(mappings) ?? (mappings !== fallbackMappings ? findMatch(fallbackMappings) : null);
+  const defaultFallbackName = fallbackMappings === DEFAULT_SUNRISE_CATEGORY_MAP ? "Deluxe Room" : "Oak Room";
+  const fallbackName = !name || /^(?:imported\s+room|room)$/i.test(name) ? defaultFallbackName : name;
   return { rooms: count, room_type: mapped ?? fallbackName };
 }
 
@@ -181,11 +207,12 @@ export function buildOtaImport(input: {
   room_details: string; rooms?: string | number | null; guests: number;
   check_in: string; check_out: string; total_amount: number; payment_mode: string | null;
   amount_paid?: number | null; balance_due?: number | null;
-}, taxRate: number, mappings?: Record<string, string>) {
+}, taxRate: number, mappings?: Record<string, string>, propertyId?: string | null) {
   if (!Number.isFinite(input.total_amount) || input.total_amount <= 0) throw new Error("Missing or invalid total booking amount");
   const nights = (Date.parse(input.check_out) - Date.parse(input.check_in)) / 86400000;
   if (!Number.isInteger(nights) || nights < 1 || nights > 365) throw new Error("Invalid OTA stay dates");
-  const room = resolveOtaRooms(input.room_details, input.rooms ?? null, mappings, input.guests);
+  const defaultMap = defaultRoomCategoryMapForProperty(propertyId);
+  const room = resolveOtaRooms(input.room_details, input.rooms ?? null, mappings ?? defaultMap, input.guests, defaultMap);
   const pricing = applyTaxes(input.total_amount, taxRate, true);
   const rate = pricing.subtotal / (nights * room.rooms);
   const items = expandLineToRooms({

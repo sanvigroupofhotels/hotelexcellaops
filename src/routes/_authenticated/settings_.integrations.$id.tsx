@@ -15,7 +15,14 @@ import { ArrowLeft, ChevronDown, ChevronRight, Loader2, AlertTriangle, RefreshCw
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { DEFAULT_OTA_CATEGORY_MAP, otaCategoryMapSchema, resolveOtaRooms, normalizeSenderEmails } from "@/lib/ota-import-rules";
+import {
+  DEFAULT_OTA_CATEGORY_MAP,
+  DEFAULT_SUNRISE_CATEGORY_MAP,
+  defaultRoomCategoryMapForProperty,
+  otaCategoryMapSchema,
+  resolveOtaRooms,
+  normalizeSenderEmails,
+} from "@/lib/ota-import-rules";
 import { supabase } from "@/integrations/supabase/client";
 
 export const Route = createFileRoute("/_authenticated/settings_/integrations/$id")({
@@ -125,15 +132,17 @@ function Content({ id }: { id: string }) {
   const [manualBookingId, setManualBookingId] = useState("");
   const [manualPhone, setManualPhone] = useState("");
   const [allowResync, setAllowResync] = useState(false);
+  const [forceSyncRescan, setForceSyncRescan] = useState(false);
   const [manualResult, setManualResult] = useState<(SyncDebugResponse & { dryRun: boolean }) | null>(null);
   const [manualPendingMode, setManualPendingMode] = useState<"preview" | "import" | null>(null);
 
   useEffect(() => {
     if (!row) return;
     const cfg = (row.config ?? {}) as any;
+    const pid = getIntegrationPropertyId(row);
     setName(row.name);
     setStatus(row.status);
-    setPropertyId(getIntegrationPropertyId(row));
+    setPropertyId(pid);
     setSenderEmail(normalizeSenderEmails(cfg.sender_emails, cfg.sender_email).join(", "));
     setInboxEmail(cfg.inbox_email ?? "");
     setLookbackDays(typeof cfg.lookback_days === "number" ? cfg.lookback_days : 14);
@@ -152,7 +161,7 @@ function Content({ id }: { id: string }) {
       normalized[f.key] = Array.isArray(v) ? v.join(", ") : (typeof v === "string" ? v : "");
     }
     setFieldLabels(normalized);
-    setCategoryMap(Object.entries(cfg.room_category_mappings ?? DEFAULT_OTA_CATEGORY_MAP));
+    setCategoryMap(Object.entries(cfg.room_category_mappings ?? defaultRoomCategoryMapForProperty(pid)));
     setRawConfig(JSON.stringify(cfg, null, 2));
   }, [row]);
 
@@ -175,7 +184,9 @@ function Content({ id }: { id: string }) {
       allow_updates: allowUpdates,
       tax_rate: Number.isFinite(taxRate) ? Number((taxRate / 100).toFixed(4)) : 0.05,
       field_labels: fl,
-      room_category_mappings: otaCategoryMapSchema.parse(Object.fromEntries(categoryMap.filter(([label]) => label.trim()))),
+      room_category_mappings: otaCategoryMapSchema.parse(
+        Object.fromEntries(categoryMap.filter(([label, target]) => label.trim() && target.trim())),
+      ),
     };
   };
 
@@ -188,7 +199,9 @@ function Content({ id }: { id: string }) {
   const runSync = useMutation({
     mutationFn: async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch(`/api/public/ota-email-sync?debug=1&integration_id=${id}`, { method: "POST", headers: { Authorization: `Bearer ${session?.access_token ?? ""}` } });
+      const params = new URLSearchParams({ debug: "1", integration_id: id });
+      if (forceSyncRescan) params.set("force_resync", "1");
+      const res = await fetch(`/api/public/ota-email-sync?${params.toString()}`, { method: "POST", headers: { Authorization: `Bearer ${session?.access_token ?? ""}` } });
       const data = await res.json().catch(() => ({}));
       if (data?.gmail_access_mode === "metadata_only") return data as SyncDebugResponse;
       if (!res.ok || !data.ok) throw new Error(data.error || `Sync failed (${res.status})`);
@@ -212,7 +225,9 @@ function Content({ id }: { id: string }) {
   const runPreview = useMutation({
     mutationFn: async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      const res = await fetch(`/api/public/ota-email-sync?debug=1&dryRun=1&integration_id=${id}`, { method: "POST", headers: { Authorization: `Bearer ${session?.access_token ?? ""}` } });
+      const params = new URLSearchParams({ debug: "1", dryRun: "1", integration_id: id });
+      if (forceSyncRescan) params.set("force_resync", "1");
+      const res = await fetch(`/api/public/ota-email-sync?${params.toString()}`, { method: "POST", headers: { Authorization: `Bearer ${session?.access_token ?? ""}` } });
       const data = await res.json().catch(() => ({}));
       if (data?.gmail_access_mode === "metadata_only") return data as SyncDebugResponse & { dryRun: boolean };
       if (!res.ok || !data.ok) throw new Error(data.error || `Preview failed (${res.status})`);
@@ -476,7 +491,20 @@ function Content({ id }: { id: string }) {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <Field label="Name"><input className={inputCls} value={name} onChange={(e) => setName(e.target.value)} /></Field>
           <Field label="Target Property">
-            <select className={inputCls} value={propertyId} onChange={(e) => setPropertyId(e.target.value)}>
+            <select
+              className={inputCls}
+              value={propertyId}
+              onChange={(e) => {
+                const nextPid = e.target.value;
+                setPropertyId(nextPid);
+                const curJson = JSON.stringify(Object.fromEntries(categoryMap));
+                if (nextPid === "the-sunrise-inn" && curJson === JSON.stringify(DEFAULT_OTA_CATEGORY_MAP)) {
+                  setCategoryMap(Object.entries(DEFAULT_SUNRISE_CATEGORY_MAP));
+                } else if (nextPid === "hotel-excella" && curJson === JSON.stringify(DEFAULT_SUNRISE_CATEGORY_MAP)) {
+                  setCategoryMap(Object.entries(DEFAULT_OTA_CATEGORY_MAP));
+                }
+              }}
+            >
               {properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </Field>
@@ -568,7 +596,18 @@ function Content({ id }: { id: string }) {
           )}
         </div>
 
-        <div className="flex flex-wrap gap-2 justify-end pt-2">
+        <div className="flex flex-wrap items-center gap-2 justify-end pt-2">
+          {row.type === "email_parser" && (
+            <label className="mr-auto flex items-center gap-2 text-xs text-muted-foreground cursor-pointer">
+              <input
+                type="checkbox"
+                checked={forceSyncRescan}
+                onChange={(e) => setForceSyncRescan(e.target.checked)}
+                className="rounded border-border"
+              />
+              <span>Re-scan already processed emails</span>
+            </label>
+          )}
           {row.type === "email_parser" && (
             <>
               <button onClick={() => runPreview.mutate()} disabled={runPreview.isPending || runSync.isPending}
