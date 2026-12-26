@@ -111,10 +111,10 @@ function IntegrationCard({ row, propertyName, onActivate, onToggle, onDelete }: 
           <button onClick={onDelete} className="p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive" title="Delete"><Trash2 className="h-4 w-4" /></button>
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-2 text-[11px]">
-        <div><div className={labelCls}>Last Sync</div><div>{row.last_sync_at ? new Date(row.last_sync_at).toLocaleString("en-IN") : "—"}</div></div>
-        <div><div className={labelCls}>Imported</div><div className="stat-num">{row.bookings_imported}</div></div>
-        <div><div className={labelCls}>Status Msg</div><div className="truncate" title={row.last_sync_message ?? ""}>{row.last_sync_message ?? "—"}</div></div>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
+        <div className="min-w-0"><div className={labelCls}>Last Sync</div><div className="truncate">{row.last_sync_at ? new Date(row.last_sync_at).toLocaleString("en-IN") : "—"}</div></div>
+        <div className="min-w-0"><div className={labelCls}>Imported</div><div className="stat-num">{row.bookings_imported}</div></div>
+        <div className="col-span-2 sm:col-span-1 min-w-0"><div className={labelCls}>Status Msg</div><div className="truncate" title={row.last_sync_message ?? ""}>{row.last_sync_message ?? "—"}</div></div>
       </div>
     </div>
   );

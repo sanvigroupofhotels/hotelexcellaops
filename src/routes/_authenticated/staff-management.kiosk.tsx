@@ -118,6 +118,7 @@ function FaceKioskPage() {
   const [autoScan, setAutoScan] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [matched, setMatched] = useState<FaceMatchResult | null>(null);
+  const [matchedAttestationToken, setMatchedAttestationToken] = useState<string | null>(null);
   const [liveness, setLiveness] = useState<LivenessEvaluation | null>(null);
   const { isAdmin, isOwner, isFoStaff } = useUserRole();
   const canEnrollStaffFace = isAdmin || isOwner || isFoStaff;
@@ -321,6 +322,7 @@ function FaceKioskPage() {
         setUnregisteredFace(false);
         setSpoofSuspected(false);
         setMatched(null);
+        setMatchedAttestationToken(null);
         livenessSamplesRef.current = [];
         lastMatchedIdRef.current = null;
         setLiveness(null);
@@ -328,6 +330,7 @@ function FaceKioskPage() {
       }
 
       let best: FaceMatchResult | null = null;
+      let attestationToken: string | null = null;
       try {
         const res = await verifyKioskFaceDescriptorFn({
           data: {
@@ -336,6 +339,7 @@ function FaceKioskPage() {
           },
         });
         best = res.matched;
+        attestationToken = res.attestationToken ?? null;
         setFaceVerificationUnavailable(false);
       } catch (verifyErr) {
         if (
@@ -347,6 +351,7 @@ function FaceKioskPage() {
           setUnregisteredFace(false);
           setSpoofSuspected(false);
           setMatched(null);
+          setMatchedAttestationToken(null);
           livenessSamplesRef.current = [];
           lastMatchedIdRef.current = null;
           setLiveness(null);
@@ -355,6 +360,7 @@ function FaceKioskPage() {
         throw verifyErr;
       }
       setMatched(best);
+      setMatchedAttestationToken(best ? attestationToken : null);
 
       if (!best) {
         unregisteredStreakRef.current += 1;
@@ -446,10 +452,14 @@ function FaceKioskPage() {
         lng: gps?.lng ?? null,
         gpsVerified: gps?.verified ?? false,
         distanceMeters: gps?.distanceMeters ?? null,
-        faceDistance: opts.distance ?? null,
+        faceDistance: null,
+        faceAttestationToken: opts.method === "kiosk_face" ? matchedAttestationToken : null,
       };
 
       if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        if (opts.method === "kiosk_face") {
+          throw new Error("Connection lost before face punch could be verified on the server. Retry online or use Manual Fallback.");
+        }
         const nextQueue = enqueueOfflineKioskPunch({
           ...punchInput,
           staffName: opts.staffRow.name,
@@ -470,7 +480,7 @@ function FaceKioskPage() {
         }
         return { name: opts.staffRow.name, time: timeNow.slice(0, 5), ...res };
       } catch (err) {
-        if (isNetworkErrorForOfflineQueue(err)) {
+        if (opts.method !== "kiosk_face" && isNetworkErrorForOfflineQueue(err)) {
           const nextQueue = enqueueOfflineKioskPunch({
             ...punchInput,
             staffName: opts.staffRow.name,
@@ -502,6 +512,7 @@ function FaceKioskPage() {
         );
       }
       setMatched(null);
+      setMatchedAttestationToken(null);
       setLiveness(null);
       setUnregisteredFace(false);
       setSpoofSuspected(false);
@@ -850,7 +861,7 @@ function FaceKioskPage() {
               <div className="text-sm font-medium">Manual / Lighting Fallback Punch</div>
               <div className="flex flex-wrap gap-2">
                 <select
-                  className="flex-1 min-w-[200px] bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+                  className="w-full sm:flex-1 min-w-0 bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
                   value={manualStaffId}
                   onChange={(e) => setManualStaffId(e.target.value)}
                 >

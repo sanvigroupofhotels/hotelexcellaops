@@ -251,7 +251,7 @@ function CategoryEditor({ category, title, placeholder }: { category: string; ti
             return (
               <div key={r.id} className="p-2.5 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <input className="flex-1 min-w-[180px] bg-input/60 border border-border rounded-md px-2 py-1.5 text-sm" defaultValue={r.label}
+                  <input className="w-full sm:w-auto sm:flex-1 min-w-0 bg-input/60 border border-border rounded-md px-2 py-1.5 text-sm" defaultValue={r.label}
                     onBlur={(e) => { if (e.target.value !== r.label) update.mutate({ id: r.id, patch: { label: e.target.value } }); }} />
                   <input type="text" inputMode="numeric" pattern="[0-9]*" className="w-16 bg-input/60 border border-border rounded-md px-2 py-1.5 text-xs" defaultValue={r.sort_order}
                     onBlur={(e) => { const raw = e.target.value.replace(/[^0-9]/g, ""); const v = raw === "" ? 0 : Number(raw); e.target.value = String(v); if (v !== r.sort_order) update.mutate({ id: r.id, patch: { sort_order: v } }); }} title="Sort order" />
@@ -310,7 +310,7 @@ function CategoryEditor({ category, title, placeholder }: { category: string; ti
                           });
                         }
                       }}
-                      className="flex-1 min-w-[210px] bg-input/40 border border-border rounded px-2 py-1 text-[11px]"
+                      className="w-full sm:flex-1 min-w-0 bg-input/40 border border-border rounded px-2 py-1 text-[11px]"
                     />
                   </div>
                 )}
@@ -407,7 +407,7 @@ function NameMasterEditor({ masterKey, title, placeholder }: { masterKey: NameMa
           {rows.map((r) => (
             <div key={r.id} className="p-2.5 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2">
-                <input className="flex-1 min-w-[180px] bg-input/60 border border-border rounded-md px-2 py-1.5 text-sm" defaultValue={r.name}
+                <input className="w-full sm:w-auto sm:flex-1 min-w-0 bg-input/60 border border-border rounded-md px-2 py-1.5 text-sm" defaultValue={r.name}
                   onBlur={(e) => { if (e.target.value !== r.name && e.target.value.trim()) updateMut.mutate({ id: r.id, patch: { name: e.target.value.trim() } }); }} />
                 {isExpenseTypes && (
                   <button
