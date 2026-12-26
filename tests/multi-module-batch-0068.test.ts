@@ -52,7 +52,7 @@ describe("Multi-Module Enhancements, Super Admin Universal Bypass & Video Link F
     const kioskSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/staff-management.kiosk.tsx"), "utf8");
     expect(kioskSrc).toContain("SwitchCamera");
     expect(kioskSrc).toContain("Align Face in Frame");
-    expect(kioskSrc).toContain("Anti-Spoofing Active");
+    expect(kioskSrc).toContain("Camera Motion Check Active");
     expect(kioskSrc).toContain("fixed inset-0 z-50 bg-black");
 
     const portalSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/portal.$token.tsx"), "utf8");
