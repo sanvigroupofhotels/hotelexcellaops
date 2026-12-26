@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { listChargeCatalog, type ChargeCatalogRow, type ChargeApplicationMode } from "@/lib/charge-catalog-api";
+import { useActivePropertyId } from "@/context/property-context";
 
 const FALLBACK = [
   "Water Bottle", "Soft Drinks", "Food Order", "Laundry", "Extra Bed",
@@ -44,10 +45,12 @@ export function deduplicateChargeCategories(labels: string[]): string[] {
   return out;
 }
 
-export function useChargeCategories(fallback: string[] = FALLBACK) {
+export function useChargeCategories(fallback: string[] = FALLBACK, propertyIdOverride?: string | null) {
+  const activePropertyId = useActivePropertyId();
+  const propertyId = propertyIdOverride ?? activePropertyId;
   const q = useQuery({
-    queryKey: ["charge-catalog", "active"],
-    queryFn: () => listChargeCatalog({ activeOnly: true }),
+    queryKey: ["charge-catalog", "active", propertyId],
+    queryFn: () => listChargeCatalog({ activeOnly: true, propertyId }),
     staleTime: 5 * 60 * 1000,
   });
   const rows: ChargeCatalogRow[] = q.data ?? [];

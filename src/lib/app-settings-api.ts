@@ -205,10 +205,12 @@ export const setBrandingSettings = async (v: BrandingSettings, propertyId?: stri
   await saveBranding({ data: { ...v, property_id: pid } });
 };
 
-export const getDocumentsRetention = () =>
-  readSetting("documents_retention", DEFAULT_DOCUMENTS_RETENTION);
-export const setDocumentsRetention = (v: DocumentsRetentionSettings) =>
-  writeSetting("documents_retention", v);
+export const getDocumentsRetention = (propertyIdOrCtx?: unknown) =>
+  readSetting(scopedSettingKey("documents_retention", resolvePropertyArg(propertyIdOrCtx)), DEFAULT_DOCUMENTS_RETENTION);
+export const setDocumentsRetention = (v: DocumentsRetentionSettings, propertyId?: string) => {
+  if (propertyId === "all") throw new Error("Please select a specific property to update document retention.");
+  return writeSetting(scopedSettingKey("documents_retention", resolvePropertyArg(propertyId)), v);
+};
 
 export interface RecycleBinRetentionSettings {
   retention_days: number;
@@ -217,13 +219,14 @@ export const DEFAULT_RECYCLE_BIN_RETENTION: RecycleBinRetentionSettings = {
   retention_days: 45,
 };
 
-export const getRecycleBinRetention = async (): Promise<RecycleBinRetentionSettings> => {
-  return readSetting("recycle_bin_retention", DEFAULT_RECYCLE_BIN_RETENTION);
+export const getRecycleBinRetention = async (propertyIdOrCtx?: unknown): Promise<RecycleBinRetentionSettings> => {
+  return readSetting(scopedSettingKey("recycle_bin_retention", resolvePropertyArg(propertyIdOrCtx)), DEFAULT_RECYCLE_BIN_RETENTION);
 };
 
-export const setRecycleBinRetention = async (v: RecycleBinRetentionSettings): Promise<void> => {
+export const setRecycleBinRetention = async (v: RecycleBinRetentionSettings, propertyId?: string): Promise<void> => {
+  if (propertyId === "all") throw new Error("Please select a specific property to update recycle bin retention.");
   const days = Math.max(1, Math.min(365, Math.round(Number(v.retention_days) || 45)));
-  return writeSetting("recycle_bin_retention", { retention_days: days });
+  return writeSetting(scopedSettingKey("recycle_bin_retention", resolvePropertyArg(propertyId)), { retention_days: days });
 };
 
 export interface AuditLogRetentionSettings {
@@ -233,13 +236,14 @@ export const DEFAULT_AUDIT_LOG_RETENTION: AuditLogRetentionSettings = {
   retention_days: 1095, // 3 years
 };
 
-export const getAuditLogRetention = async (): Promise<AuditLogRetentionSettings> => {
-  return readSetting("audit_log_retention", DEFAULT_AUDIT_LOG_RETENTION);
+export const getAuditLogRetention = async (propertyIdOrCtx?: unknown): Promise<AuditLogRetentionSettings> => {
+  return readSetting(scopedSettingKey("audit_log_retention", resolvePropertyArg(propertyIdOrCtx)), DEFAULT_AUDIT_LOG_RETENTION);
 };
 
-export const setAuditLogRetention = async (v: AuditLogRetentionSettings): Promise<void> => {
+export const setAuditLogRetention = async (v: AuditLogRetentionSettings, propertyId?: string): Promise<void> => {
+  if (propertyId === "all") throw new Error("Please select a specific property to update audit log retention.");
   const days = Math.max(30, Math.min(3650, Math.round(Number(v.retention_days) || 1095)));
-  return writeSetting("audit_log_retention", { retention_days: days });
+  return writeSetting(scopedSettingKey("audit_log_retention", resolvePropertyArg(propertyId)), { retention_days: days });
 };
 
 export interface HrSettings {

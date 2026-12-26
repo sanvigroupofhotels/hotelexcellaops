@@ -19,8 +19,10 @@ export const Route = createFileRoute("/_authenticated/reports")({
  */
 export function Reports() {
   const activePropertyId = useActivePropertyId();
-  const { data: allQuotes = [], isLoading } = useQuery({ queryKey: ["quotes"], queryFn: listQuotes });
-  const quotes = allQuotes.filter((q: any) => (q.property_id ?? DEFAULT_PROPERTY_ID) === activePropertyId);
+  const { data: quotes = [], isLoading } = useQuery({
+    queryKey: ["quotes", activePropertyId],
+    queryFn: () => listQuotes(activePropertyId),
+  });
 
   const total = quotes.length;
   const BOOKED = ["Confirmed", "Completed", "Converted"];

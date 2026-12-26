@@ -207,11 +207,13 @@ function normalize(input: QuoteInput): QuoteInput {
   };
 }
 
-export async function listQuotes() {
-  const { data, error } = await supabase
-    .from("quotes")
-    .select("*")
-    .order("created_at", { ascending: false });
+export async function listQuotes(propertyIdOrCtx?: unknown) {
+  const pid = typeof propertyIdOrCtx === "string" ? propertyIdOrCtx.trim() : "";
+  let q = supabase.from("quotes").select("*");
+  if (pid && pid !== "all") {
+    q = q.eq("property_id", pid);
+  }
+  const { data, error } = await q.order("created_at", { ascending: false });
   if (error) throw error;
   return (data ?? []) as unknown as QuoteRow[];
 }
@@ -238,6 +240,14 @@ export async function createQuote(
 ) {
   validateQuoteInput(input);
   const data = normalize(input);
+  let propertyId = String((input as any).property_id ?? "").trim();
+  if (!propertyId && typeof window !== "undefined") {
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    propertyId = getRawActivePropertyIdSnapshot();
+  }
+  if (!propertyId || propertyId === "all") {
+    throw new Error("Please select a specific property to create a quote.");
+  }
   const c = calc(data, rateOverride);
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
@@ -259,6 +269,7 @@ export async function createQuote(
 
   const row = {
     ...data,
+    property_id: propertyId,
     email: data.email || null,
     special_requests: data.special_requests || null,
     internal_notes: data.internal_notes || null,
@@ -315,6 +326,14 @@ export async function updateQuote(
 ) {
   validateQuoteInput(input);
   const data = normalize(input);
+  let propertyId = String((input as any).property_id ?? "").trim();
+  if (!propertyId && typeof window !== "undefined") {
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    propertyId = getRawActivePropertyIdSnapshot();
+  }
+  if (!propertyId || propertyId === "all") {
+    throw new Error("Please select a specific property to create a quote.");
+  }
   const c = calc(data, rateOverride);
   const { computeItemSubtotal } = await import("./quote-items-api");
   const extraSubtotal = extraLineItems.reduce((s, it) => s + computeItemSubtotal(it), 0);
@@ -397,20 +416,35 @@ export async function listActivities(quote_id: string) {
   return data ?? [];
 }
 
-export async function addFollowup(quote_id: string, due_at: string, note: string | null) {
+export async function addFollowup(quote_id: string, due_at: string, note: string | null, propertyId?: string | null) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
+  let pid = String(propertyId ?? "").trim();
+  if (!pid || pid === "all") {
+    const { data: qRow } = await supabase.from("quotes").select("property_id").eq("id", quote_id).maybeSingle();
+    pid = String((qRow as any)?.property_id ?? "").trim();
+  }
+  if (!pid && typeof window !== "undefined") {
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    pid = getRawActivePropertyIdSnapshot();
+  }
+  if (!pid || pid === "all") {
+    throw new Error("Please select a specific property to add a follow-up.");
+  }
   const { data, error } = await supabase
     .from("followups")
-    .insert({ quote_id, user_id: user.id, due_at, note })
+    .insert({ quote_id, user_id: user.id, due_at, note, property_id: pid } as any)
     .select().single();
   if (error) throw error;
   await logActivity(quote_id, "followup_added", `Follow-up set for ${new Date(due_at).toLocaleString()}`);
   return data;
 }
-export async function listFollowups() {
-  const { data, error } = await supabase
-    .from("followups").select("*, quotes(*)").order("due_at", { ascending: true });
+export async function listFollowups(propertyId?: string | null) {
+  let q = supabase.from("followups" as any).select("*, quotes(*)");
+  if (propertyId && propertyId !== "all") {
+    q = q.eq("property_id", propertyId);
+  }
+  const { data, error } = await q.order("due_at", { ascending: true });
   if (error) throw error;
   return data ?? [];
 }

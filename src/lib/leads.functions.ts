@@ -44,6 +44,7 @@ import {
 // ---------------------------------------------------------------------------
 async function dispatchCrmEmail(opts: {
   leadId: string | null;
+  propertyId?: string | null;
   event: "lead_created" | "lead_abandoned" | "lead_converted" | "lead_lost" | "lead_reopened";
   subject: string;
   bodyText: string;
@@ -52,8 +53,10 @@ async function dispatchCrmEmail(opts: {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
   // Read CRM settings for recipients + per-event toggles
+  const { scopedSettingKey } = await import("@/lib/property-domain");
+  const crmKey = scopedSettingKey("crm", opts.propertyId || DEFAULT_PROPERTY_ID);
   const { data: row } = await supabaseAdmin
-    .from("app_settings").select("value").eq("key", "crm").maybeSingle();
+    .from("app_settings").select("value").eq("key", crmKey).maybeSingle();
   const cfg = (row?.value as any) ?? {};
   const toggleByEvent: Record<string, string> = {
     lead_created: "notify_on_lead",
@@ -211,7 +214,7 @@ export async function upsertPublicLeadServer(data: PublicLeadInput) {
     const propertyId = resolveLeadPropertyId(data.property_id, data.room_type_name);
 
     const { data: existing } = await supabaseAdmin
-      .from("leads").select("*").eq("phone", phone).maybeSingle();
+      .from("leads").select("*").eq("phone", phone).eq("property_id", propertyId).maybeSingle();
 
     const mergedAttribution = mergeAttribution(
       (existing?.attribution as AttributionPayload | null) ?? null,
@@ -378,7 +381,7 @@ export const listLeads = createServerFn({ method: "GET" })
       .order("last_activity_at", { ascending: false });
     if (error) throw new Error(error.message);
     let rows = (leadRows ?? []) as any[];
-    if (propertyId) {
+    if (propertyId && propertyId !== "all") {
       rows = rows.filter((l) => {
         const direct = l.property_id || l.bookings?.property_id;
         if (direct) return direct === propertyId;
@@ -442,10 +445,13 @@ export const linkInboxBooking = createServerFn({ method: "POST" })
   .inputValidator((input) => z.object({ lead_id: z.string().uuid(), booking_id: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
     const [leadResult, bookingResult] = await Promise.all([
-      context.supabase.from("leads").select("phone,booking_id").eq("id", data.lead_id).single(),
-      context.supabase.from("bookings").select("phone,customer_id").eq("id", data.booking_id).single(),
+      context.supabase.from("leads").select("phone,booking_id,property_id").eq("id", data.lead_id).single(),
+      context.supabase.from("bookings").select("phone,customer_id,property_id").eq("id", data.booking_id).single(),
     ]);
     if (leadResult.error || bookingResult.error || !leadResult.data || !bookingResult.data) throw new Error("Booking or enquiry unavailable");
+    if ((leadResult.data as any).property_id && (bookingResult.data as any).property_id && (leadResult.data as any).property_id !== (bookingResult.data as any).property_id) {
+      throw new Error("Booking belongs to a different property than this enquiry");
+    }
     if (normalizeOrThrow(leadResult.data.phone) !== normalizeOrThrow(bookingResult.data.phone ?? "")) throw new Error("Booking contact does not match enquiry");
     if (leadResult.data.booking_id && leadResult.data.booking_id !== data.booking_id) throw new Error("Enquiry already linked to a booking");
     const { error } = await context.supabase.from("leads").update({ booking_id: data.booking_id,
@@ -578,14 +584,19 @@ export const updateLead = createServerFn({ method: "POST" })
 // ---------------------------------------------------------------------------
 export const getCrmSettings = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .inputValidator((input?: { property_id?: string | null }) => input ?? {})
+  .handler(async ({ data: input, context }) => {
+    const pid = input?.property_id?.trim() || DEFAULT_PROPERTY_ID;
+    const { scopedSettingKey } = await import("@/lib/property-domain");
+    const crmKey = scopedSettingKey("crm", pid === "all" ? DEFAULT_PROPERTY_ID : pid);
     const { data } = await context.supabase
-      .from("app_settings").select("value").eq("key", "crm").maybeSingle();
+      .from("app_settings").select("value").eq("key", crmKey).maybeSingle();
     const v: any = data?.value ?? {};
     return {
       abandon_minutes: Number(v.abandon_minutes ?? DEFAULT_ABANDON_MINUTES),
       notify_reception_emails: Array.isArray(v.notify_reception_emails)
-        ? v.notify_reception_emails : ["hotelexcellaoperations@gmail.com"],
+        ? v.notify_reception_emails
+        : (pid === DEFAULT_PROPERTY_ID ? ["hotelexcellaoperations@gmail.com"] : []),
       notify_on_lead: v.notify_on_lead !== false,
       notify_on_abandon: v.notify_on_abandon !== false,
       notify_on_converted: v.notify_on_converted === true,
@@ -597,6 +608,7 @@ export const updateCrmSettings = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
     z.object({
+      property_id: z.string().min(1).optional(),
       abandon_minutes: z.number().int().min(1).max(1440),
       notify_reception_emails: z.array(z.string().email()).max(20),
       notify_on_lead: z.boolean(),
@@ -606,9 +618,14 @@ export const updateCrmSettings = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
+    const pid = data.property_id?.trim() || "";
+    if (pid === "all") throw new Error("Please select a specific property to update CRM settings.");
+    const { scopedSettingKey } = await import("@/lib/property-domain");
+    const crmKey = scopedSettingKey("crm", pid || DEFAULT_PROPERTY_ID);
+    const { property_id: _omit, ...payload } = data;
     const { error } = await context.supabase
       .from("app_settings")
-      .upsert({ key: "crm", value: data as any }, { onConflict: "key" });
+      .upsert({ key: crmKey, value: payload as any }, { onConflict: "key" });
     if (error) throw new Error(error.message);
     return { ok: true };
   });

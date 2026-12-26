@@ -42,7 +42,7 @@ function CustomersPage() {
   const { data: customers = [], isLoading } = useQuery({ queryKey: ["customers"], queryFn: listCustomers });
   const { data: quotes = [] } = useQuery({
     queryKey: ["quotes", activePropertyId],
-    queryFn: () => listQuotes(),
+    queryFn: () => listQuotes(activePropertyId),
   });
   const fetchLeads = useServerFn(listLeads);
   const { data: leads = [] } = useQuery({

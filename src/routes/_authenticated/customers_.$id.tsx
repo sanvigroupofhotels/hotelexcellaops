@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { listLeadActivitiesByCustomer } from "@/lib/leads.functions";
@@ -9,6 +9,7 @@ import { getCustomer, listCustomerQuotes, updateCustomer } from "@/lib/customers
 import { listCustomerBookings } from "@/lib/bookings-api";
 import { DEFAULT_TAGS, LEAD_SOURCES, bookingStatusStyles } from "@/lib/mock-data";
 import { useMasterData } from "@/hooks/use-master-data";
+import { useActivePropertyId } from "@/context/property-context";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { StatusPill } from "@/components/status-pill";
 import { CustomerEditDialog } from "@/components/customer-edit-dialog";
@@ -32,6 +33,7 @@ export const Route = createFileRoute("/_authenticated/customers_/$id")({
 
 function CustomerDetail() {
   const { id } = Route.useParams();
+  const activePropertyId = useActivePropertyId();
   const qc = useQueryClient();
   useRealtimeInvalidate(
     ["customers", "quotes", "bookings"],
@@ -40,8 +42,16 @@ function CustomerDetail() {
   );
 
   const { data: c, isLoading } = useQuery({ queryKey: ["customer", id], queryFn: () => getCustomer(id) });
-  const { data: quotes = [] } = useQuery({ queryKey: ["customer-quotes", id], queryFn: () => listCustomerQuotes(id), enabled: !!c });
-  const { data: bookings = [] } = useQuery({ queryKey: ["customer-bookings", id], queryFn: () => listCustomerBookings(id), enabled: !!c });
+  const { data: rawQuotes = [] } = useQuery({ queryKey: ["customer-quotes", id], queryFn: () => listCustomerQuotes(id), enabled: !!c });
+  const { data: rawBookings = [] } = useQuery({ queryKey: ["customer-bookings", id], queryFn: () => listCustomerBookings(id), enabled: !!c });
+  const quotes = useMemo(
+    () => (activePropertyId === "all" ? rawQuotes : rawQuotes.filter((q: any) => q.property_id === activePropertyId)),
+    [rawQuotes, activePropertyId],
+  );
+  const bookings = useMemo(
+    () => (activePropertyId === "all" ? rawBookings : rawBookings.filter((b: any) => b.property_id === activePropertyId)),
+    [rawBookings, activePropertyId],
+  );
   const { data: creators = {} } = useQuery({
     queryKey: ["customer-creator", c?.user_id],
     queryFn: async () => {

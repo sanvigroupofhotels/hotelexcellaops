@@ -770,16 +770,26 @@ export async function deleteSalaryPayment(id: string) {
 // ---------- Salary Engine ----------
 export interface SalaryBasis { basis: "30" | "calendar"; }
 
-export async function getSalaryBasis(): Promise<SalaryBasis> {
-  const { data } = await supabase.from("app_settings" as any).select("value").eq("key", "salary_basis").maybeSingle();
+export async function getSalaryBasis(propertyIdOrCtx?: unknown): Promise<SalaryBasis> {
+  const { DEFAULT_PROPERTY_ID, scopedSettingKey } = await import("@/lib/property-domain");
+  const raw = typeof propertyIdOrCtx === "string" ? propertyIdOrCtx.trim() : "";
+  const pid = raw && raw !== "all" ? raw : DEFAULT_PROPERTY_ID;
+  const { data } = await supabase.from("app_settings" as any).select("value").eq("key", scopedSettingKey("salary_basis", pid)).maybeSingle();
   const v = (data as any)?.value;
   const basis = (typeof v === "string" ? v : v?.basis) === "calendar" ? "calendar" : "30";
   return { basis };
 }
 
-export async function setSalaryBasis(basis: "30" | "calendar"): Promise<void> {
+export async function setSalaryBasis(basis: "30" | "calendar", propertyId?: string | null): Promise<void> {
+  let pid = String(propertyId ?? "").trim();
+  if (!pid && typeof window !== "undefined") {
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    pid = getRawActivePropertyIdSnapshot();
+  }
+  if (!pid || pid === "all") throw new Error("Please select a specific property to update salary basis.");
+  const { scopedSettingKey } = await import("@/lib/property-domain");
   const { error } = await supabase.from("app_settings" as any)
-    .upsert({ key: "salary_basis", value: { basis }, updated_at: new Date().toISOString() } as any);
+    .upsert({ key: scopedSettingKey("salary_basis", pid), value: { basis }, updated_at: new Date().toISOString() } as any);
   if (error) throw error;
 }
 

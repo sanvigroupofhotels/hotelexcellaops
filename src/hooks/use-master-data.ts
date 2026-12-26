@@ -1,14 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { listMasterData, type MasterCategory, type MasterDataRow } from "@/lib/master-data-api";
+import { useActivePropertyId } from "@/context/property-context";
 
 /**
  * useMasterData('lead_source') → returns active entries (label/value) for that category.
  * `fallback` is used if the table is empty (e.g. during initial deployment).
  */
-export function useMasterData(category: MasterCategory | string, fallback: string[] = []) {
+export function useMasterData(category: MasterCategory | string, fallback: string[] = [], propertyIdOverride?: string | null) {
+  const activePropertyId = useActivePropertyId();
+  const propertyId = propertyIdOverride ?? activePropertyId;
   const q = useQuery({
-    queryKey: ["master-data", category],
-    queryFn: () => listMasterData(category),
+    queryKey: ["master-data", category, propertyId],
+    queryFn: () => listMasterData(category, propertyId),
     staleTime: 5 * 60 * 1000,
   });
   const rows: MasterDataRow[] = q.data ?? [];
