@@ -1191,6 +1191,12 @@ describe("Item A — Voice AI In-Stay Guest Service Desk Tool", () => {
       "utf8",
     );
 
+    const supabaseSql = readFileSync(
+      resolve(process.cwd(), "supabase/migrations/20261226080000_fix_voice_fenced_complaint_priority.sql"),
+      "utf8",
+    );
+    expect(supabaseSql.replace(/\r\n/g, "\n")).toBe(sql.replace(/\r\n/g, "\n"));
+
     expect(sql).toContain("v_complaint_priority public.complaint_priority;");
     expect(sql).toContain("WHEN 'urgent' THEN 'Critical'::public.complaint_priority");
     expect(sql).toContain("WHEN 'critical' THEN 'Critical'::public.complaint_priority");
