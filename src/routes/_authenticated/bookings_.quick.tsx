@@ -102,7 +102,7 @@ function QuickBookingPage() {
   const updateDates = (nextIn: string, nextOut: string) => {
     setCheckIn(nextIn);
     setCheckOut(nextOut);
-    setDepartureTime((current) => departureAfterDateChange(nextIn, nextOut, current));
+    setDepartureTime((current) => departureAfterDateChange(nextIn, nextOut, current, checkIn, checkOut));
   };
   const nights = Math.max(1, nightsOf({ check_in: checkIn, check_out: checkOut }));
 
