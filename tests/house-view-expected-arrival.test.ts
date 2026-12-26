@@ -187,7 +187,10 @@ describe("House View Expected Arrival chip & popover inline edit", () => {
     expect(hvSrc).toContain("await updateBooking(b.id, { expected_arrival_at: nextIso } as any);");
     expect(hvSrc).toContain('qc.invalidateQueries({ queryKey: ["bookings"] })');
     expect(hvSrc).toContain('qc.invalidateQueries({ queryKey: ["booking", b.id] })');
+    expect(hvSrc).toContain('qc.invalidateQueries({ queryKey: ["booking-activities", b.id] })');
     expect(hvSrc).toContain('qc.invalidateQueries({ queryKey: ["house-view"] })');
+    expect(hvSrc).toContain("logBookingActivity({");
+    expect(hvSrc).toContain('source: "house_view_popover"');
     expect(hvSrc).toContain("saveExpectedArrival(null)");
     expect(hvSrc).toContain('toast.error(e?.message ?? "Failed to update expected arrival time")');
   });
