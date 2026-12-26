@@ -544,7 +544,6 @@ export const verifyKioskFaceDescriptorFn = createServerFn({ method: "POST" })
     z.object({
       propertyId: z.string().optional().nullable(),
       descriptor: z.array(z.number().finite()).min(1).max(512),
-      threshold: z.number().min(0.1).max(1.5).optional(),
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
@@ -585,9 +584,72 @@ export const verifyKioskFaceDescriptorFn = createServerFn({ method: "POST" })
       return { hasEnrolledFaces: false, matched: null };
     }
 
-    const threshold = data.threshold ?? hrSettings.face_match_threshold ?? 0.45;
+    const threshold = hrSettings.face_match_threshold ?? 0.45;
     const matched = findBestFaceMatch(data.descriptor, candidates, threshold);
     return { hasEnrolledFaces: true, matched };
+  });
+
+/**
+ * Restricted operational staff roster for CashBook, Dues, and Complaints selectors.
+ * Evaluates effective `my_permissions()` and returns only non-sensitive operational fields
+ * (excluding salary, bank/IFSC/UPI, mobile, and biometric templates).
+ */
+export const listOperationalStaffRosterFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z.object({
+      propertyId: z.string().optional().nullable(),
+      activeOnly: z.boolean().optional().default(true),
+      availability: z.enum(["cashbook", "dues", "complaints"]).optional(),
+    }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const caller = await resolveCallerRoleAndKitchen(context.userId);
+    const { data: effectivePerms, error: permErr } = await context.supabase.rpc("my_permissions");
+    if (permErr) throw permErr;
+    const permSet = new Set(
+      ((effectivePerms ?? []) as any[]).map((p) => (typeof p === "string" ? p : String(p?.permission_key ?? p?.key ?? ""))),
+    );
+
+    const hasRosterPerm =
+      permSet.has("staff.master") ||
+      (data.availability === "cashbook" && (permSet.has("cash.view") || permSet.has("cash.add_income"))) ||
+      (data.availability === "complaints" && (permSet.has("complaints.view") || permSet.has("complaints.create"))) ||
+      (data.availability === "dues" && (permSet.has("dues.view") || permSet.has("dues.receive_payment"))) ||
+      (!data.availability && permSet.has("staff.attendance"));
+
+    if (!hasRosterPerm) {
+      throw new Error("Forbidden: operational staff roster permission required.");
+    }
+
+    const canSelectProperty = permSet.has("staff.master");
+    const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
+    const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
+
+    const dbAdmin = supabaseAdmin as any;
+    let q = dbAdmin
+      .from("staff")
+      .select("id, name, designation, department, property_id, active, available_in_cashbook, available_in_dues, available_in_complaints")
+      .eq("property_id", concreteProp)
+      .order("name");
+    if (data.activeOnly) q = q.eq("active", true);
+    if (data.availability === "cashbook") q = q.eq("available_in_cashbook", true);
+    if (data.availability === "dues") q = q.eq("available_in_dues", true);
+    if (data.availability === "complaints") q = q.eq("available_in_complaints", true);
+
+    const { data: rows, error } = await q;
+    if (error) throw error;
+    return (rows ?? []) as Array<{
+      id: string;
+      name: string;
+      designation: string | null;
+      department: string | null;
+      property_id: string;
+      active: boolean;
+      available_in_cashbook: boolean;
+      available_in_dues: boolean;
+      available_in_complaints: boolean;
+    }>;
   });
 
 /**
@@ -617,7 +679,7 @@ export const getOperationalAttendanceViewFn = createServerFn({ method: "POST" })
       throw new Error("Forbidden: effective staff.attendance permission required.");
     }
 
-    const canSelectProperty = caller.isAdminOrOwner || permSet.has("staff.master");
+    const canSelectProperty = permSet.has("staff.master");
     const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
     const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
 

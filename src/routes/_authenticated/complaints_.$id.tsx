@@ -10,7 +10,7 @@ import {
   priorityStyles, statusStyles,
   type ComplaintPriority, type ComplaintStatus, type ComplaintType,
 } from "@/lib/complaints-api";
-import { listStaff } from "@/lib/cash-api";
+import { listOperationalStaffRosterFn } from "@/lib/my-hr.functions";
 import { getCustomer } from "@/lib/customers-api";
 import { getBooking } from "@/lib/bookings-api";
 import { useUserRole } from "@/hooks/use-role";
@@ -69,7 +69,10 @@ function ComplaintDetail() {
   const { data: booking } = useQuery({
     queryKey: ["booking", c?.booking_id], queryFn: () => getBooking(c!.booking_id!), enabled: !!c?.booking_id,
   });
-  const { data: staff = [] } = useQuery({ queryKey: ["staff", "active", "complaints"], queryFn: () => listStaff(true, { availability: "complaints" }) });
+  const { data: staff = [] } = useQuery({
+    queryKey: ["staff", "active", "complaints", c?.property_id ?? null],
+    queryFn: () => listOperationalStaffRosterFn({ data: { propertyId: c?.property_id ?? null, activeOnly: true, availability: "complaints" } }),
+  });
   const { data: categories = [] } = useQuery({ queryKey: ["complaint-categories"], queryFn: () => listComplaintCategories(true) });
 
   const [resolveOpen, setResolveOpen] = useState(false);

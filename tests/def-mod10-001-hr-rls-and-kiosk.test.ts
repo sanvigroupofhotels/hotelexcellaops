@@ -47,24 +47,42 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
     expect(myHrSrc).toContain("has_face_enrolled: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0");
     expect(myHrSrc).not.toContain('.from("staff_attendance")\n          .select("*, staff!inner(property_id)")');
 
-    // Server-side biometric verification function exists and runs findBestFaceMatch server-side
+    // Server-side biometric verification function exists, runs findBestFaceMatch server-side,
+    // and never accepts a caller-supplied threshold
     expect(myHrSrc).toContain("export const verifyKioskFaceDescriptorFn");
     expect(myHrSrc).toContain("findBestFaceMatch(data.descriptor, candidates, threshold)");
+    expect(myHrSrc).toContain("const threshold = hrSettings.face_match_threshold ?? 0.45;");
+    expect(myHrSrc).not.toContain("data.threshold");
     expect(kioskSrc).toContain("verifyKioskFaceDescriptorFn");
 
     // getMyHrBundle must also strip raw face_descriptor before returning to the browser
     expect(myHrSrc).toContain("const { face_descriptor: rawDescriptor, ...safeStaff } = s as Record<string, any>;");
 
-    // FO Staff operational attendance view must evaluate canonical effective my_permissions() (not role_permissions)
+    // FO Staff operational attendance & roster functions must evaluate canonical effective my_permissions()
+    // without an isAdminOrOwner cross-property bypass
     expect(myHrSrc).toContain("export const getOperationalAttendanceViewFn");
+    expect(myHrSrc).toContain("export const listOperationalStaffRosterFn");
     expect(myHrSrc).toContain('context.supabase.rpc("my_permissions")');
     expect(myHrSrc).not.toContain('.from("role_permissions")');
+    expect(myHrSrc).not.toContain('caller.isAdminOrOwner || permSet.has("staff.master")');
+    expect(myHrSrc).toContain('const canSelectProperty = permSet.has("staff.master");');
     expect(myHrSrc).toContain('!permSet.has("staff.attendance")');
     expect(myHrSrc).toContain('.select("id, property_id, name, designation, department, default_shift_id, active")');
     expect(myHrSrc).toContain(
       '.select("id, staff_id, date, status, check_in_time, check_out_time, punch_method, late_minutes, early_out_minutes, overtime_minutes, geo_verified, notes, staff!inner(property_id)")',
     );
     expect(attendanceSrc).toContain("getOperationalAttendanceViewFn");
+
+    for (const rel of [
+      "src/routes/_authenticated/cash.tsx",
+      "src/routes/_authenticated/operations.food-orders.tsx",
+      "src/components/kitchen/settle-vendor-dialog.tsx",
+      "src/routes/_authenticated/complaints.tsx",
+      "src/routes/_authenticated/complaints_.$id.tsx",
+    ]) {
+      const s = readFileSync(resolve(process.cwd(), rel), "utf8");
+      expect(s, rel).toContain("listOperationalStaffRosterFn");
+    }
   });
 
   const runDbTests = process.env.RUN_MOD10_DB_TESTS === "1";
@@ -167,20 +185,22 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
           expect(data ?? []).toHaveLength(3);
         }
         // Explicit permission denials on Admin override role grants (staff.master & staff.salary -> 0 rows)
-        await sb.from("user_permission_overrides").insert([
-          { user_id: adm.uid, permission_key: "staff.master", granted: false, reason: "QA deny master" },
-          { user_id: adm.uid, permission_key: "staff.salary", granted: false, reason: "QA deny salary" },
+        const { error: denyErr } = await sb.from("user_permission_overrides").insert([
+          { user_id: adm.uid, permission_key: "staff.master", granted: false, notes: "QA deny master" },
+          { user_id: adm.uid, permission_key: "staff.salary", granted: false, notes: "QA deny salary" },
         ]);
+        expect(denyErr).toBeNull();
         try {
           for (const [tbl, col] of [["staff", "id"], ["staff_attendance", "staff_id"], ["salary_advances", "staff_id"], ["salary_payments", "staff_id"]] as const) {
             const { data } = await admClient.from(tbl).select(col).in(col, ids);
             expect(data ?? []).toEqual([]);
           }
           // Active vs expired grant overrides in my_permissions()
-          await sb.from("user_permission_overrides").insert([
-            { user_id: hk.uid, permission_key: "staff.attendance", granted: true, expires_at: new Date(Date.now() + 3600_000).toISOString(), reason: "QA active grant" },
-            { user_id: kit.uid, permission_key: "staff.attendance", granted: true, expires_at: new Date(Date.now() - 3600_000).toISOString(), reason: "QA expired grant" },
+          const { error: grantErr } = await sb.from("user_permission_overrides").insert([
+            { user_id: hk.uid, permission_key: "staff.attendance", granted: true, expires_at: new Date(Date.now() + 3600_000).toISOString(), notes: "QA active grant" },
+            { user_id: kit.uid, permission_key: "staff.attendance", granted: true, expires_at: new Date(Date.now() - 3600_000).toISOString(), notes: "QA expired grant" },
           ]);
+          expect(grantErr).toBeNull();
           const { data: hkPerms } = await hkClient.rpc("my_permissions");
           const { data: kitPerms } = await kitClient.rpc("my_permissions");
           expect(hkPerms ?? []).toContain("staff.attendance");

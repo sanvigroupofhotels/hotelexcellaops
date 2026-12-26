@@ -28,7 +28,7 @@ import { SettleVendorDialog } from "@/components/kitchen/settle-vendor-dialog";
 import { useActivePropertyId } from "@/context/property-context";
 import { useAuth } from "@/lib/auth";
 import { useUserRole } from "@/hooks/use-role";
-import { listStaff } from "@/lib/cash-api";
+import { listOperationalStaffRosterFn } from "@/lib/my-hr.functions";
 import { supabase } from "@/integrations/supabase/client";
 import { useKdsAudio } from "@/lib/kds-audio";
 import {
@@ -1149,9 +1149,10 @@ function CollectDirectFoodPaymentModal({
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
 
+  const activePropertyId = useActivePropertyId();
   const staffQ = useQuery({
-    queryKey: ["cashbook-staff"],
-    queryFn: () => listStaff(true, { availability: "cashbook" }),
+    queryKey: ["cashbook-staff", activePropertyId],
+    queryFn: () => listOperationalStaffRosterFn({ data: { propertyId: activePropertyId, activeOnly: true, availability: "cashbook" } }),
   });
 
   const mut = useMutation({

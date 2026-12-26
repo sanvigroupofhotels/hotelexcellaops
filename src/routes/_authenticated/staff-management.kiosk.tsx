@@ -317,7 +317,6 @@ function FaceKioskPage() {
         data: {
           propertyId: activePropertyId,
           descriptor: frame.descriptor,
-          threshold: matchThreshold,
         },
       });
       setMatched(best);

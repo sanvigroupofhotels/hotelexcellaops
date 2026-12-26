@@ -14,6 +14,7 @@ import {
   uploadCashTxAttachment,
   CASH_OUT_ATTACHMENT_THRESHOLD_INR,
 } from "@/lib/cash-api";
+import { listOperationalStaffRosterFn } from "@/lib/my-hr.functions";
 import {
   CashTxAttachmentsPanel, CashTxAttachmentsViewer,
   requiresCashOutAttachment, type StagedAttachment,
@@ -719,7 +720,10 @@ function TxFormModal({ kind, edit, propertyId: propOverride, onClose }: { kind: 
   const { activePropertyId } = useProperty();
   const resolvedPropertyId = propOverride ?? activePropertyId;
   const canBypassAttachmentRule = isAdmin || isOwner;
-  const { data: staff = [] } = useQuery({ queryKey: ["staff","active","cashbook"], queryFn: () => listStaff(true, { availability: "cashbook" }) });
+  const { data: staff = [] } = useQuery({
+    queryKey: ["staff", "active", "cashbook", resolvedPropertyId],
+    queryFn: () => listOperationalStaffRosterFn({ data: { propertyId: resolvedPropertyId, activeOnly: true, availability: "cashbook" } }),
+  });
   const { data: etypes = [] } = useQuery({ queryKey: ["etypes","active"], queryFn: () => listExpenseTypes(true) });
   const { values: incomeTypes } = useMasterData("income_category", [...COLLECTION_TYPES]);
   const { data: bookings = [] } = useQuery({

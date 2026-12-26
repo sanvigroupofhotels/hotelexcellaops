@@ -11,7 +11,7 @@ import {
   findActiveBookingForRoom,
   type ComplaintPriority, type ComplaintStatus, type ComplaintType,
 } from "@/lib/complaints-api";
-import { listStaff } from "@/lib/cash-api";
+import { listOperationalStaffRosterFn } from "@/lib/my-hr.functions";
 import { listBookings } from "@/lib/bookings-api";
 import { useUserRole } from "@/hooks/use-role";
 import { PermissionGate } from "@/components/permission-gate";
@@ -89,7 +89,10 @@ function ComplaintsPage() {
     queryKey: ["complaint-categories"],
     queryFn: () => listComplaintCategories(),
   });
-  const { data: staff = [] } = useQuery({ queryKey: ["staff", "active", "complaints"], queryFn: () => listStaff(true, { availability: "complaints" }) });
+  const { data: staff = [] } = useQuery({
+    queryKey: ["staff", "active", "complaints", activePropertyId],
+    queryFn: () => listOperationalStaffRosterFn({ data: { propertyId: activePropertyId, activeOnly: true, availability: "complaints" } }),
+  });
 
   const [newOpen, setNewOpen] = useState(routeSearch.new === "1");
   const [catMgrOpen, setCatMgrOpen] = useState(false);
