@@ -46,7 +46,7 @@ export function formatBookingSaveError(err: unknown): string {
  */
 export async function runBookingCreateAttempt(opts: {
   confirmNotDuplicate: () => Promise<boolean>;
-  onProceed: () => void;
+  onProceed: () => void | Promise<void>;
   onError: (message: string) => void;
 }): Promise<boolean> {
   if (isOfflineOrNetworkError()) {
@@ -60,6 +60,6 @@ export async function runBookingCreateAttempt(opts: {
     opts.onError(formatBookingSaveError(err));
     return false;
   }
-  opts.onProceed();
+  await opts.onProceed();
   return true;
 }

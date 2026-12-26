@@ -16,7 +16,7 @@ vi.mock("@/lib/booking-duplicates-api", () => ({
 
 import { resolveDuplicateBookingMatches } from "@/components/duplicate-booking-warning-dialog";
 
-describe("MOD-11 TC-MOD11-006: Offline booking save feedback and safe retry", () => {
+describe("MOD-11 TC-MOD11-006: Offline booking save feedback and safe retry across all channels", () => {
   const originalNavigator = globalThis.navigator;
 
   afterEach(() => {
@@ -47,12 +47,11 @@ describe("MOD-11 TC-MOD11-006: Offline booking save feedback and safe retry", ()
     );
   });
 
-  it("fails closed on offline duplicate check, shows offline message, and allows safe retry without duplicates after reconnect", async () => {
+  it("fails closed on offline duplicate check, shows offline message, and allows safe retry without duplicates after reconnect (/bookings/new)", async () => {
     const errors: string[] = [];
     const onProceed = vi.fn();
     const formState = { guest_name: "QA Offline Guest", phone: "9000012345" };
 
-    // 1. Browser offline before duplicate check -> fails closed, preserves formState
     Object.defineProperty(globalThis, "navigator", {
       value: { onLine: false },
       configurable: true,
@@ -77,7 +76,6 @@ describe("MOD-11 TC-MOD11-006: Offline booking save feedback and safe retry", ()
     expect(checkBookingDuplicatesMock).not.toHaveBeenCalled();
     expect(formState).toEqual({ guest_name: "QA Offline Guest", phone: "9000012345" });
 
-    // 2. Network drops mid-request during duplicate check -> fails closed with offline message
     Object.defineProperty(globalThis, "navigator", {
       value: { onLine: true },
       configurable: true,
@@ -101,7 +99,6 @@ describe("MOD-11 TC-MOD11-006: Offline booking save feedback and safe retry", ()
     expect(errors).toEqual([OFFLINE_BOOKING_SAVE_MESSAGE, OFFLINE_BOOKING_SAVE_MESSAGE]);
     expect(onProceed).not.toHaveBeenCalled();
 
-    // 3. Reconnect and retry -> duplicate check passes with 0 matches and save runs once
     checkBookingDuplicatesMock.mockResolvedValueOnce([]);
     const r3 = await runBookingCreateAttempt({
       confirmNotDuplicate: async () => {
@@ -120,7 +117,6 @@ describe("MOD-11 TC-MOD11-006: Offline booking save feedback and safe retry", ()
     expect(r3).toBe(true);
     expect(onProceed).toHaveBeenCalledTimes(1);
 
-    // 4. Subsequent retry when duplicate already exists -> blocked when user cancels
     checkBookingDuplicatesMock.mockResolvedValueOnce([
       {
         id: "b-existing",
@@ -151,13 +147,133 @@ describe("MOD-11 TC-MOD11-006: Offline booking save feedback and safe retry", ()
     expect(onProceed).toHaveBeenCalledTimes(1);
   });
 
-  it("wires offline error state and role=alert banner into bookings_.new.tsx without clearing stay state", () => {
-    const src = fs.readFileSync(
-      path.join(process.cwd(), "src/routes/_authenticated/bookings_.new.tsx"),
-      "utf8",
-    );
-    expect(src).toContain("runBookingCreateAttempt");
-    expect(src).toContain("formatBookingSaveError(e)");
-    expect(src).toContain('role="alert"');
+  it("handles Quick Booking ensureBookingThen and Create Booking offline without unhandled rejections and preserves all form details", async () => {
+    const errors: string[] = [];
+    const saveAsync = vi.fn().mockResolvedValue({ id: "qb-1" });
+    const openDialog = vi.fn();
+    const quickForm = {
+      guestName: "QA Quick Guest",
+      phone: "9000054321",
+      checkIn: "2026-12-26",
+      checkOut: "2026-12-27",
+      rooms: { "Oak Room": 1 },
+      advanceAmount: 500,
+      paymentMode: "Cash",
+    };
+
+    // Offline before lookup via ensureBookingThen (Add Charges / Add Payment)
+    Object.defineProperty(globalThis, "navigator", {
+      value: { onLine: false },
+      configurable: true,
+    });
+    await expect(
+      runBookingCreateAttempt({
+        confirmNotDuplicate: async () => {
+          const matches = await resolveDuplicateBookingMatches({
+            phone: quickForm.phone,
+            customerId: null,
+            checkIn: quickForm.checkIn,
+            checkOut: quickForm.checkOut,
+            propertyId: "hotel-excella",
+          });
+          return matches.length === 0;
+        },
+        onError: (msg) => errors.push(msg),
+        onProceed: async () => {
+          const b = await saveAsync();
+          if (b?.id) openDialog(b.id);
+        },
+      }),
+    ).resolves.toBe(false);
+    expect(errors).toEqual([OFFLINE_BOOKING_SAVE_MESSAGE]);
+    expect(saveAsync).not.toHaveBeenCalled();
+    expect(openDialog).not.toHaveBeenCalled();
+    expect(quickForm).toEqual({
+      guestName: "QA Quick Guest",
+      phone: "9000054321",
+      checkIn: "2026-12-26",
+      checkOut: "2026-12-27",
+      rooms: { "Oak Room": 1 },
+      advanceAmount: 500,
+      paymentMode: "Cash",
+    });
+
+    // Network failure mid-lookup during Quick Booking Create
+    Object.defineProperty(globalThis, "navigator", {
+      value: { onLine: true },
+      configurable: true,
+    });
+    checkBookingDuplicatesMock.mockRejectedValueOnce(new TypeError("net::ERR_INTERNET_DISCONNECTED"));
+    await expect(
+      runBookingCreateAttempt({
+        confirmNotDuplicate: async () => {
+          const matches = await resolveDuplicateBookingMatches({
+            phone: quickForm.phone,
+            customerId: null,
+            checkIn: quickForm.checkIn,
+            checkOut: quickForm.checkOut,
+            propertyId: "hotel-excella",
+          });
+          return matches.length === 0;
+        },
+        onError: (msg) => errors.push(msg),
+        onProceed: async () => {
+          const b = await saveAsync();
+          if (b?.id) openDialog(b.id);
+        },
+      }),
+    ).resolves.toBe(false);
+    expect(errors).toEqual([OFFLINE_BOOKING_SAVE_MESSAGE, OFFLINE_BOOKING_SAVE_MESSAGE]);
+    expect(saveAsync).not.toHaveBeenCalled();
+
+    // Reconnect and retry -> succeeds once and opens dialog
+    checkBookingDuplicatesMock.mockResolvedValueOnce([]);
+    await expect(
+      runBookingCreateAttempt({
+        confirmNotDuplicate: async () => {
+          const matches = await resolveDuplicateBookingMatches({
+            phone: quickForm.phone,
+            customerId: null,
+            checkIn: quickForm.checkIn,
+            checkOut: quickForm.checkOut,
+            propertyId: "hotel-excella",
+          });
+          return matches.length === 0;
+        },
+        onError: (msg) => errors.push(msg),
+        onProceed: async () => {
+          const b = await saveAsync();
+          if (b?.id) openDialog(b.id);
+        },
+      }),
+    ).resolves.toBe(true);
+    expect(saveAsync).toHaveBeenCalledTimes(1);
+    expect(openDialog).toHaveBeenCalledWith("qb-1");
+  });
+
+  it("wires offline error handling into every useDuplicateBookingGuard caller in src/", () => {
+    const srcRoot = path.join(process.cwd(), "src");
+    const callers: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (/\.(ts|tsx)$/.test(entry.name) && !/\.test\./.test(entry.name)) {
+          const content = fs.readFileSync(full, "utf8");
+          if (content.includes("useDuplicateBookingGuard(") && !content.includes("export function useDuplicateBookingGuard(")) {
+            callers.push(full);
+          }
+        }
+      }
+    };
+    walk(srcRoot);
+
+    expect(callers.length).toBeGreaterThanOrEqual(2);
+    for (const file of callers) {
+      const content = fs.readFileSync(file, "utf8");
+      expect(content).toContain("runBookingCreateAttempt");
+      expect(content).toContain("formatBookingSaveError(");
+      expect(content).toContain('role="alert"');
+    }
   });
 });
