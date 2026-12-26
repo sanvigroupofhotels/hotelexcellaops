@@ -121,10 +121,15 @@ export const getMyHrBundle = createServerFn({ method: "POST" })
 
     const advList = (advances ?? []) as any[];
     const unrecoveredAdvanceBalance = advList.reduce((sum, a) => sum + remainingAdvanceBalance(a), 0);
+    const { face_descriptor: rawDescriptor, ...safeStaff } = s as Record<string, any>;
+    const staffPayload: any = {
+      ...safeStaff,
+      has_face_enrolled: Array.isArray(rawDescriptor) && rawDescriptor.length > 0,
+    };
 
     return {
       linked: true as const,
-      staff: s,
+      staff: staffPayload,
       property: (propRow ?? null) as {
         id: string;
         name: string;
@@ -603,20 +608,18 @@ export const getOperationalAttendanceViewFn = createServerFn({ method: "POST" })
     const caller = await resolveCallerRoleAndKitchen(context.userId);
     const dbAdmin = supabaseAdmin as any;
 
-    if (!caller.isAdminOrOwner) {
-      const { data: permRow } = await dbAdmin
-        .from("role_permissions")
-        .select("permission_key")
-        .eq("role_key", caller.role)
-        .eq("permission_key", "staff.attendance")
-        .maybeSingle();
-      if (!permRow) {
-        throw new Error("Forbidden: staff.attendance permission required.");
-      }
+    const { data: effectivePerms, error: permErr } = await context.supabase.rpc("my_permissions");
+    if (permErr) throw permErr;
+    const permSet = new Set(
+      ((effectivePerms ?? []) as any[]).map((p) => (typeof p === "string" ? p : String(p?.permission_key ?? p?.key ?? ""))),
+    );
+    if (!permSet.has("staff.attendance")) {
+      throw new Error("Forbidden: effective staff.attendance permission required.");
     }
 
+    const canSelectProperty = caller.isAdminOrOwner || permSet.has("staff.master");
     const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
-    const concreteProp = caller.isAdminOrOwner ? requestedProp : caller.assignedPropertyId;
+    const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
 
     const [{ data: staffRows, error: stErr }, { data: attRows, error: attErr }] = await Promise.all([
       dbAdmin

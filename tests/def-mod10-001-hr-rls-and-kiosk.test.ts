@@ -24,10 +24,12 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
     expect(drizzleSql).toContain("DROP POLICY IF EXISTS salary_select_all ON public.salary_payments;");
     expect(drizzleSql).toContain("DROP POLICY IF EXISTS frontdesk_data_restriction ON public.salary_payments;");
 
-    // Self-service must resolve via auth_user_id = auth.uid() (never creator user_id)
-    expect(drizzleSql).toContain("OR auth_user_id = auth.uid()");
-    expect(drizzleSql).toContain("WHERE s.id = staff_id AND s.auth_user_id = auth.uid()");
+    // Admin/Owner RLS bypass and direct self-row PostgREST reads must NOT be present
+    expect(drizzleSql).not.toContain("public.is_admin()");
+    expect(drizzleSql).not.toContain("auth_user_id = auth.uid()");
     expect(drizzleSql).not.toMatch(/\buser_id = auth\.uid\(\)/);
+    expect(drizzleSql).toContain("USING ('staff.master' IN (SELECT public.my_permissions()));");
+    expect(drizzleSql).toContain("USING ('staff.salary' IN (SELECT public.my_permissions()));");
 
     // Permissions & role reconciliation
     expect(drizzleSql).toContain("('fo_staff', 'staff.attendance')");
@@ -50,9 +52,14 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
     expect(myHrSrc).toContain("findBestFaceMatch(data.descriptor, candidates, threshold)");
     expect(kioskSrc).toContain("verifyKioskFaceDescriptorFn");
 
-    // FO Staff operational attendance view enforces staff.attendance and excludes sensitive columns
+    // getMyHrBundle must also strip raw face_descriptor before returning to the browser
+    expect(myHrSrc).toContain("const { face_descriptor: rawDescriptor, ...safeStaff } = s as Record<string, any>;");
+
+    // FO Staff operational attendance view must evaluate canonical effective my_permissions() (not role_permissions)
     expect(myHrSrc).toContain("export const getOperationalAttendanceViewFn");
-    expect(myHrSrc).toContain('.eq("permission_key", "staff.attendance")');
+    expect(myHrSrc).toContain('context.supabase.rpc("my_permissions")');
+    expect(myHrSrc).not.toContain('.from("role_permissions")');
+    expect(myHrSrc).toContain('!permSet.has("staff.attendance")');
     expect(myHrSrc).toContain('.select("id, property_id, name, designation, department, default_shift_id, active")');
     expect(myHrSrc).toContain(
       '.select("id, staff_id, date, status, check_in_time, check_out_time, punch_method, late_minutes, early_out_minutes, overtime_minutes, geo_verified, notes, staff!inner(property_id)")',
@@ -147,25 +154,39 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
         const foClient = await signInAs(fo.email, fo.password);
         const admClient = await signInAs(adm.email, adm.password);
 
-        // Housekeeping (EmpA): own row only across all 4 tables, 0 EmpB/EmpC
-        for (const [tbl, col] of [["staff", "id"], ["staff_attendance", "staff_id"], ["salary_advances", "staff_id"], ["salary_payments", "staff_id"]] as const) {
-          const { data } = await hkClient.from(tbl).select(col).in(col, ids);
-          expect((data ?? []).map((r: any) => r[col])).toEqual([empA!.id]);
+        // Housekeeping (EmpA), Kitchen (EmpB), and FO Staff: 0 rows via direct PostgREST (own-row & peer-row blocked; My HR uses server functions)
+        for (const client of [hkClient, kitClient, foClient]) {
+          for (const [tbl, col] of [["staff", "id"], ["staff_attendance", "staff_id"], ["salary_advances", "staff_id"], ["salary_payments", "staff_id"]] as const) {
+            const { data } = await client.from(tbl).select(col).in(col, ids);
+            expect(data ?? []).toEqual([]);
+          }
         }
-        // Kitchen (EmpB): own row only across all 4 tables, 0 EmpA/EmpC
-        for (const [tbl, col] of [["staff", "id"], ["staff_attendance", "staff_id"], ["salary_advances", "staff_id"], ["salary_payments", "staff_id"]] as const) {
-          const { data } = await kitClient.from(tbl).select(col).in(col, ids);
-          expect((data ?? []).map((r: any) => r[col])).toEqual([empB!.id]);
-        }
-        // FO Staff (prop1): 0 peer rows on prop1 or prop2 via direct PostgREST
-        for (const [tbl, col] of [["staff", "id"], ["staff_attendance", "staff_id"], ["salary_advances", "staff_id"], ["salary_payments", "staff_id"]] as const) {
-          const { data } = await foClient.from(tbl).select(col).in(col, ids);
-          expect(data ?? []).toEqual([]);
-        }
-        // Admin: sees all 3 across all 4 tables
+        // Admin: sees all 3 across all 4 tables by default
         for (const [tbl, col] of [["staff", "id"], ["staff_attendance", "staff_id"], ["salary_advances", "staff_id"], ["salary_payments", "staff_id"]] as const) {
           const { data } = await admClient.from(tbl).select(col).in(col, ids);
           expect(data ?? []).toHaveLength(3);
+        }
+        // Explicit permission denials on Admin override role grants (staff.master & staff.salary -> 0 rows)
+        await sb.from("user_permission_overrides").insert([
+          { user_id: adm.uid, permission_key: "staff.master", granted: false, reason: "QA deny master" },
+          { user_id: adm.uid, permission_key: "staff.salary", granted: false, reason: "QA deny salary" },
+        ]);
+        try {
+          for (const [tbl, col] of [["staff", "id"], ["staff_attendance", "staff_id"], ["salary_advances", "staff_id"], ["salary_payments", "staff_id"]] as const) {
+            const { data } = await admClient.from(tbl).select(col).in(col, ids);
+            expect(data ?? []).toEqual([]);
+          }
+          // Active vs expired grant overrides in my_permissions()
+          await sb.from("user_permission_overrides").insert([
+            { user_id: hk.uid, permission_key: "staff.attendance", granted: true, expires_at: new Date(Date.now() + 3600_000).toISOString(), reason: "QA active grant" },
+            { user_id: kit.uid, permission_key: "staff.attendance", granted: true, expires_at: new Date(Date.now() - 3600_000).toISOString(), reason: "QA expired grant" },
+          ]);
+          const { data: hkPerms } = await hkClient.rpc("my_permissions");
+          const { data: kitPerms } = await kitClient.rpc("my_permissions");
+          expect(hkPerms ?? []).toContain("staff.attendance");
+          expect(kitPerms ?? []).not.toContain("staff.attendance");
+        } finally {
+          await sb.from("user_permission_overrides").delete().in("user_id", [adm.uid, hk.uid, kit.uid]);
         }
       } finally {
         if (cleanupIds.salaryPayments.length) await sb.from("salary_payments").delete().in("id", cleanupIds.salaryPayments);

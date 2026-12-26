@@ -42,58 +42,34 @@ INSERT INTO public.role_permissions (role_key, permission_key) VALUES
   ('kitchen', 'staff.self_service')
 ON CONFLICT (role_key, permission_key) DO NOTHING;
 
--- 3. public.staff — remove permissive SELECT (true); restrict to HR admins/staff.master or own row
+-- 3. public.staff — remove permissive SELECT (true); restrict strictly to effective staff.master permission
+--    (honors explicit per-user denials; employees read own profile via auth-bound My HR server functions)
 DROP POLICY IF EXISTS staff_select_all ON public.staff;
 DROP POLICY IF EXISTS staff_select_authorized ON public.staff;
 CREATE POLICY staff_select_authorized ON public.staff
   FOR SELECT TO authenticated
-  USING (
-    public.is_admin()
-    OR 'staff.master' IN (SELECT public.my_permissions())
-    OR auth_user_id = auth.uid()
-  );
+  USING ('staff.master' IN (SELECT public.my_permissions()));
 
--- 4. public.staff_attendance — remove permissive SELECT (true); restrict raw GPS/selfie rows to HR admins or own row
---    (FO Staff consumes operational attendance via getOperationalAttendanceViewFn without GPS/selfie fields)
+-- 4. public.staff_attendance — remove permissive SELECT (true); restrict raw GPS/selfie rows to effective staff.master
+--    (FO Staff consumes operational attendance via getOperationalAttendanceViewFn; employees via My HR server functions)
 DROP POLICY IF EXISTS attendance_select_all ON public.staff_attendance;
 DROP POLICY IF EXISTS attendance_select_authorized ON public.staff_attendance;
 CREATE POLICY attendance_select_authorized ON public.staff_attendance
   FOR SELECT TO authenticated
-  USING (
-    public.is_admin()
-    OR 'staff.master' IN (SELECT public.my_permissions())
-    OR EXISTS (
-      SELECT 1 FROM public.staff s
-      WHERE s.id = staff_id AND s.auth_user_id = auth.uid()
-    )
-  );
+  USING ('staff.master' IN (SELECT public.my_permissions()));
 
--- 5. public.salary_advances — remove permissive SELECT (true); restrict to HR payroll (staff.salary) or own row
+-- 5. public.salary_advances — remove permissive SELECT (true); restrict strictly to effective staff.salary
 DROP POLICY IF EXISTS advances_select_all ON public.salary_advances;
 DROP POLICY IF EXISTS advances_select_authorized ON public.salary_advances;
 CREATE POLICY advances_select_authorized ON public.salary_advances
   FOR SELECT TO authenticated
-  USING (
-    public.is_admin()
-    OR 'staff.salary' IN (SELECT public.my_permissions())
-    OR EXISTS (
-      SELECT 1 FROM public.staff s
-      WHERE s.id = staff_id AND s.auth_user_id = auth.uid()
-    )
-  );
+  USING ('staff.salary' IN (SELECT public.my_permissions()));
 
 -- 6. public.salary_payments — remove permissive SELECT (true) and broad frontdesk_data_restriction;
---    restrict to HR payroll (staff.salary) or own row (so FO Staff has 0 access and employees can read own payslips)
+--    restrict strictly to effective staff.salary (employees read own payslips via auth-bound My HR server functions)
 DROP POLICY IF EXISTS salary_select_all ON public.salary_payments;
 DROP POLICY IF EXISTS frontdesk_data_restriction ON public.salary_payments;
 DROP POLICY IF EXISTS salary_select_authorized ON public.salary_payments;
 CREATE POLICY salary_select_authorized ON public.salary_payments
   FOR SELECT TO authenticated
-  USING (
-    public.is_admin()
-    OR 'staff.salary' IN (SELECT public.my_permissions())
-    OR EXISTS (
-      SELECT 1 FROM public.staff s
-      WHERE s.id = staff_id AND s.auth_user_id = auth.uid()
-    )
-  );
+  USING ('staff.salary' IN (SELECT public.my_permissions()));
