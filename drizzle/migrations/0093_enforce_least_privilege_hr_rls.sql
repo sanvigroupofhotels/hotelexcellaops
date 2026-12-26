@@ -59,17 +59,37 @@ CREATE POLICY attendance_select_authorized ON public.staff_attendance
   USING ('staff.master' IN (SELECT public.my_permissions()));
 
 -- 5. public.salary_advances — remove permissive SELECT (true); restrict strictly to effective staff.salary
+--    and gate admin inserts with effective staff.salary (honoring explicit denials & 0069 Super Admin)
 DROP POLICY IF EXISTS advances_select_all ON public.salary_advances;
 DROP POLICY IF EXISTS advances_select_authorized ON public.salary_advances;
 CREATE POLICY advances_select_authorized ON public.salary_advances
   FOR SELECT TO authenticated
   USING ('staff.salary' IN (SELECT public.my_permissions()));
 
+DROP POLICY IF EXISTS advances_insert_admin ON public.salary_advances;
+CREATE POLICY advances_insert_admin ON public.salary_advances
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    public.is_admin()
+    AND auth.uid() = user_id
+    AND 'staff.salary' IN (SELECT public.my_permissions())
+  );
+
 -- 6. public.salary_payments — remove permissive SELECT (true) and broad frontdesk_data_restriction;
---    restrict strictly to effective staff.salary (employees read own payslips via auth-bound My HR server functions)
+--    restrict strictly to effective staff.salary and gate admin inserts with effective staff.salary
+--    (employees read own payslips via auth-bound My HR server functions)
 DROP POLICY IF EXISTS salary_select_all ON public.salary_payments;
 DROP POLICY IF EXISTS frontdesk_data_restriction ON public.salary_payments;
 DROP POLICY IF EXISTS salary_select_authorized ON public.salary_payments;
 CREATE POLICY salary_select_authorized ON public.salary_payments
   FOR SELECT TO authenticated
   USING ('staff.salary' IN (SELECT public.my_permissions()));
+
+DROP POLICY IF EXISTS salary_insert_admin ON public.salary_payments;
+CREATE POLICY salary_insert_admin ON public.salary_payments
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    public.is_admin()
+    AND auth.uid() = user_id
+    AND 'staff.salary' IN (SELECT public.my_permissions())
+  );

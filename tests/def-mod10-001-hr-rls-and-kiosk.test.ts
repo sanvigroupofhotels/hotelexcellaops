@@ -30,12 +30,27 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
     expect(drizzleSql).toContain("DROP POLICY IF EXISTS salary_select_all ON public.salary_payments;");
     expect(drizzleSql).toContain("DROP POLICY IF EXISTS frontdesk_data_restriction ON public.salary_payments;");
 
-    // Admin/Owner RLS bypass and direct self-row PostgREST reads must NOT be present
-    expect(drizzleSql).not.toContain("public.is_admin()");
+    // Admin/Owner SELECT bypass and direct self-row PostgREST reads must NOT be present
+    expect(drizzleSql).not.toMatch(/FOR SELECT[^;]*public\.is_admin\(\)/);
     expect(drizzleSql).not.toContain("auth_user_id = auth.uid()");
     expect(drizzleSql).not.toMatch(/\buser_id = auth\.uid\(\)/);
     expect(drizzleSql).toContain("USING ('staff.master' IN (SELECT public.my_permissions()));");
     expect(drizzleSql).toContain("USING ('staff.salary' IN (SELECT public.my_permissions()));");
+
+    // Payroll write policies (advances_insert_admin & salary_insert_admin) must require BOTH
+    // public.is_admin(), auth.uid() = user_id, AND effective staff.salary via my_permissions()
+    expect(drizzleSql).toContain("DROP POLICY IF EXISTS advances_insert_admin ON public.salary_advances;");
+    expect(drizzleSql).toContain("CREATE POLICY advances_insert_admin ON public.salary_advances");
+    expect(drizzleSql).toContain("DROP POLICY IF EXISTS salary_insert_admin ON public.salary_payments;");
+    expect(drizzleSql).toContain("CREATE POLICY salary_insert_admin ON public.salary_payments");
+    const insertPolicyCheckMatches =
+      drizzleSql.match(
+        /public\.is_admin\(\)\s+AND auth\.uid\(\) = user_id\s+AND 'staff\.salary' IN \(SELECT public\.my_permissions\(\)\)/g,
+      ) ?? [];
+    expect(insertPolicyCheckMatches).toHaveLength(2);
+    // Ensure SELECT/UPDATE/DELETE policies were not unintentionally weakened or broadened
+    expect(drizzleSql).not.toMatch(/FOR\s+(SELECT|UPDATE|DELETE).*USING\s*\(\s*true\s*\)/i);
+    expect(drizzleSql).not.toMatch(/FOR\s+UPDATE.*WITH CHECK\s*\(\s*true\s*\)/i);
 
     // Permissions & role reconciliation
     expect(drizzleSql).toContain("('fo_staff', 'staff.attendance')");
@@ -201,6 +216,33 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
             const { data } = await admClient.from(tbl).select(col).in(col, ids);
             expect(data ?? []).toEqual([]);
           }
+          // Direct PostgREST inserts on salary_advances & salary_payments must be denied when Admin has staff.salary denied,
+          // and denied for non-admins (fo_staff)
+          const { error: deniedAdvErr } = await admClient.from("salary_advances").insert({
+            user_id: adm.uid,
+            staff_id: empA.id,
+            amount: 500,
+            month: "2026-12",
+            notes: "QA denied admin insert",
+          });
+          expect(deniedAdvErr).not.toBeNull();
+          const { error: deniedSalErr } = await admClient.from("salary_payments").insert({
+            user_id: adm.uid,
+            staff_id: empA.id,
+            month: "2026-12",
+            base_salary: 10000,
+            net_salary: 10000,
+            status: "draft",
+          });
+          expect(deniedSalErr).not.toBeNull();
+          const { error: foAdvErr } = await foClient.from("salary_advances").insert({
+            user_id: fo.uid,
+            staff_id: empA.id,
+            amount: 500,
+            month: "2026-12",
+            notes: "QA non-admin insert",
+          });
+          expect(foAdvErr).not.toBeNull();
           // Active vs expired grant overrides in my_permissions()
           const { error: grantErr } = await sb.from("user_permission_overrides").insert([
             { user_id: hk.uid, permission_key: "staff.attendance", granted: true, expires_at: new Date(Date.now() + 3600_000).toISOString(), notes: "QA active grant" },
