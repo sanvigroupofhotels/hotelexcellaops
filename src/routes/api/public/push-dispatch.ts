@@ -27,7 +27,14 @@ export const Route = createFileRoute("/api/public/push-dispatch")({
         try {
           const headerSecret = request.headers.get("x-dispatch-secret") ?? "";
           const expected = process.env.PUSH_DISPATCH_SECRET ?? "";
-          if (!expected || headerSecret !== expected) {
+          if (!expected || !headerSecret) {
+            return new Response(JSON.stringify({ ok: false, error: "unauthorized" }), {
+              status: 401, headers: { "content-type": "application/json" },
+            });
+          }
+          const { createHash, timingSafeEqual } = await import("node:crypto");
+          const digest = (v: string) => createHash("sha256").update(v, "utf8").digest();
+          if (!timingSafeEqual(digest(headerSecret), digest(expected))) {
             return new Response(JSON.stringify({ ok: false, error: "unauthorized" }), {
               status: 401, headers: { "content-type": "application/json" },
             });

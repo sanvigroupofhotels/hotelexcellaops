@@ -22,24 +22,30 @@ export const getPushDispatchConfig = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     await assertAdmin(context);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data } = await supabaseAdmin
-      .from("app_settings" as any)
-      .select("key,value")
-      .in("key", [
-        "push_dispatch_url",
-        "push_dispatch_secret",
-        "notification_email_dispatch_url",
-        "notification_email_dispatch_secret",
-        "notification_email_recipients",
-      ]);
+    const [{ data: dispatchRows }, { data: recipientRow }] = await Promise.all([
+      supabaseAdmin
+        .from("internal_dispatch_config" as any)
+        .select("key,value")
+        .in("key", [
+          "push_dispatch_url",
+          "push_dispatch_secret",
+          "notification_email_dispatch_url",
+          "notification_email_dispatch_secret",
+        ]),
+      supabaseAdmin
+        .from("app_settings" as any)
+        .select("key,value")
+        .eq("key", "notification_email_recipients")
+        .maybeSingle(),
+    ]);
 
-    const map = new Map((data ?? []).map((r: any) => [r.key, r.value]));
+    const map = new Map((dispatchRows ?? []).map((r: any) => [r.key, r.value]));
     const url = String(map.get("push_dispatch_url") ?? "");
     const secret = String(map.get("push_dispatch_secret") ?? "");
     const emailUrl = String(map.get("notification_email_dispatch_url") ?? "");
     const emailSecret = String(map.get("notification_email_dispatch_secret") ?? "");
     const recipients = (() => {
-      const v: any = map.get("notification_email_recipients");
+      const v: any = (recipientRow as any)?.value;
       if (Array.isArray(v)) return v as string[];
       if (typeof v === "string") return [v];
       return [];
@@ -87,9 +93,14 @@ export const configurePushDispatch = createServerFn({ method: "POST" })
       { key: "notification_email_dispatch_secret", value: envSecret as any },
     ];
     const { error } = await supabaseAdmin
-      .from("app_settings" as any)
+      .from("internal_dispatch_config" as any)
       .upsert(rows, { onConflict: "key" });
     if (error) throw error;
+
+    await supabaseAdmin
+      .from("app_settings" as any)
+      .delete()
+      .in("key", ["push_dispatch_secret", "notification_email_dispatch_secret"]);
 
     return { ok: true, push_dispatch_url: pushUrl, notification_email_dispatch_url: emailUrl };
   });

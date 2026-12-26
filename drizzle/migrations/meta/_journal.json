@@ -673,6 +673,13 @@
       "when": 1798270000000,
       "tag": "0095_harden_kiosk_attendance_and_self_face_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798280000000,
+      "tag": "0096_harden_app_settings_confidentiality",
+      "breakpoints": true
     }
   ]
 }
