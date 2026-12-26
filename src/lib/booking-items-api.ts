@@ -192,6 +192,121 @@ export async function replaceBookingItems(booking_id: string, items: BookingItem
   return listBookingItems(booking_id);
 }
 
+export function normTimestampIso(value: unknown): string {
+  if (!value) return "";
+  const ms = new Date(String(value)).getTime();
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : String(value);
+}
+
+/**
+ * Pure diff helper for `booking_activities` audit logging in Edit Booking.
+ * Compares scalar booking fields plus `expected_arrival_at`,
+ * `expected_departure_at`, and `room_details`.
+ */
+export function buildBookingUpdateDiff(
+  existing: Record<string, any>,
+  next: {
+    check_in: string;
+    check_out: string;
+    guest_name: string;
+    phone: string;
+    email: string;
+    lead_source: string;
+    guests: number;
+    amount: number;
+    expected_arrival_at: string | null;
+    expected_departure_at: string | null;
+    room_details: string;
+  },
+): Record<string, { from: any; to: any }> {
+  const changes: Record<string, { from: any; to: any }> = {};
+  const cmp: [string, any, any][] = [
+    ["check_in", existing.check_in, next.check_in],
+    ["check_out", existing.check_out, next.check_out],
+    ["guest_name", existing.guest_name, next.guest_name],
+    ["phone", existing.phone, next.phone],
+    ["email", existing.email, next.email],
+    ["lead_source", existing.lead_source, next.lead_source],
+    ["guests", existing.guests, next.guests],
+    ["amount", Number(existing.amount), next.amount],
+    ["room_details", existing.room_details, next.room_details],
+  ];
+  for (const [k, f, t] of cmp) {
+    if ((f ?? "") !== (t ?? "")) changes[k] = { from: f ?? null, to: t ?? null };
+  }
+  if (normTimestampIso(existing.expected_arrival_at) !== normTimestampIso(next.expected_arrival_at)) {
+    changes.expected_arrival_at = { from: existing.expected_arrival_at ?? null, to: next.expected_arrival_at };
+  }
+  if (normTimestampIso(existing.expected_departure_at) !== normTimestampIso(next.expected_departure_at)) {
+    changes.expected_departure_at = { from: existing.expected_departure_at ?? null, to: next.expected_departure_at };
+  }
+  return changes;
+}
+
+/**
+ * Pure guard to skip unnecessary `replaceBookingItems` / `syncBookingRoomDetails`
+ * writes when an edit only changed booking-level fields (e.g. `expected_arrival_at`).
+ */
+export function haveBookingItemsChanged(
+  existingItems: ReadonlyArray<BookingItemRow>,
+  nextLines: ReadonlyArray<BookingItemInput>,
+): boolean {
+  const activeExisting = existingItems.filter(
+    (it) => it.item_status !== "Removed" && it.item_status !== "Cancelled",
+  );
+  const expandedNext = nextLines.flatMap((it) => expandLineToRooms(it));
+  if (activeExisting.length !== expandedNext.length) return true;
+
+  for (let i = 0; i < activeExisting.length; i++) {
+    const a = activeExisting[i];
+    const b = expandedNext[i];
+    if (String(a.room_type ?? "") !== String(b.room_type ?? "")) return true;
+    if (Number(a.rooms ?? 1) !== Number(b.rooms ?? 1)) return true;
+    if (String(a.check_in ?? "") !== String(b.check_in ?? "")) return true;
+    if (String(a.check_out ?? "") !== String(b.check_out ?? "")) return true;
+    if (Number(a.adults ?? 0) !== Number(b.adults ?? 0)) return true;
+    if (Number(a.children ?? 0) !== Number(b.children ?? 0)) return true;
+    if (Number(a.extra_adults ?? 0) !== Number(b.extra_adults ?? 0)) return true;
+    if (Number(a.extra_bed ?? 0) !== Number(b.extra_bed ?? 0)) return true;
+    if (Boolean(a.breakfast_included) !== Boolean(b.breakfast_included)) return true;
+    if (String(a.pet_size ?? "none") !== String(b.pet_size ?? "none")) return true;
+    if (Number(a.rate ?? 0) !== Number(b.rate ?? 0)) return true;
+    if ((a.notes ?? "") !== (b.notes ?? "")) return true;
+    if (Boolean(a.early_check_in) !== Boolean(b.early_check_in)) return true;
+    if (
+      (a.early_check_in ? (a.early_check_in_slot ?? null) : null) !==
+      (b.early_check_in ? (b.early_check_in_slot ?? null) : null)
+    ) return true;
+    if (
+      (a.early_check_in ? (a.early_check_in_override ?? null) : null) !==
+      (b.early_check_in ? (b.early_check_in_override ?? null) : null)
+    ) return true;
+    if (Boolean(a.late_check_out) !== Boolean(b.late_check_out)) return true;
+    if (
+      (a.late_check_out ? (a.late_check_out_slot ?? null) : null) !==
+      (b.late_check_out ? (b.late_check_out_slot ?? null) : null)
+    ) return true;
+    if (
+      (a.late_check_out ? (a.late_check_out_override ?? null) : null) !==
+      (b.late_check_out ? (b.late_check_out_override ?? null) : null)
+    ) return true;
+    if (Number(a.drivers ?? 0) !== Number(b.drivers ?? 0)) return true;
+    if (
+      (a.primary_occupant_name ?? "") !==
+      ((b as any).occupant_name ?? (b as any).primary_occupant_name ?? "")
+    ) return true;
+    if (
+      (a.primary_phone ?? "") !==
+      ((b as any).occupant_phone ?? (b as any).primary_phone ?? "")
+    ) return true;
+    if (
+      ((a as any).occupant_relation ?? "") !==
+      ((b as any).occupant_relation ?? "")
+    ) return true;
+  }
+  return false;
+}
+
 
 /** Convert quote items (snapshot) → booking item inputs. */
 export function quoteItemsToBookingInputs(items: QuoteItemRow[]): BookingItemInput[] {

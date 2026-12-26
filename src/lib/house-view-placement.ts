@@ -157,6 +157,8 @@ export interface PendingArrival {
   check_out: string;
   /** Rooms of the matching type that free up on the arrival date. */
   turnoverRooms: TurnoverRoom[];
+  /** Concise display-only reason why no clean lane was available. */
+  tbaReason?: string;
 }
 
 export interface PlacementInput {
@@ -164,7 +166,7 @@ export interface PlacementInput {
   itemsByBooking: Map<string, StayItemLike[]>;
   assignmentsByBooking: Map<string, StayAssignmentLike[]>;
   rooms: StayRoomLike[];
-  blocks: Array<{ room_id: string; start_date: string; end_date: string }>;
+  blocks: Array<{ room_id: string; start_date: string; end_date: string; reason?: string | null }>;
   rangeStart: string;
   rangeEndExclusive: string;
   /** bookingId -> fractional late-checkout extension (0..0.75). */
@@ -386,7 +388,69 @@ export function placeHouseViewChips(input: PlacementInput): PlacementResult {
     bumpOutgoing(b.id, roomId, slot);
   };
 
-  const pushPendingArrival = (candidates: StayRoomLike[], b: any, slot: StaySlot) => {
+  const buildTbaReason = (
+    candidates: StayRoomLike[],
+    assignedRoomIds: string[],
+    slot: StaySlot,
+    hasIncomingLate: (rid: string, arrivalDate: string) => boolean,
+  ): string | undefined => {
+    if (candidates.length === 0) return undefined;
+    let occupied = 0;
+    let virtualHeld = 0;
+    let blocked = 0;
+    let lateCheckout = 0;
+    const blockReasons: string[] = [];
+
+    for (const r of candidates) {
+      if (assignedRoomIds.includes(r.id)) continue;
+      const overlappingBlocks = blocks.filter(
+        (x) => x.room_id === r.id && slot.check_in < x.end_date && x.start_date < slotEndExclusive(slot),
+      );
+      if (overlappingBlocks.length > 0) {
+        blocked++;
+        for (const blk of overlappingBlocks) {
+          const reason = String(blk.reason ?? "").trim();
+          if (reason && !blockReasons.includes(reason)) blockReasons.push(reason);
+        }
+        continue;
+      }
+      const overlappingChips = (byRoom.get(r.id) ?? []).filter((x) => chipsOverlap(slot as any, x, businessDate));
+      if (overlappingChips.some((x) => !x._virtual)) {
+        occupied++;
+        continue;
+      }
+      if (overlappingChips.length > 0) {
+        virtualHeld++;
+        continue;
+      }
+      if (hasIncomingLate(r.id, slot.check_in)) {
+        lateCheckout++;
+      }
+    }
+
+    const parts: string[] = [];
+    if (occupied > 0) parts.push(`${occupied} occupied`);
+    if (blocked > 0) {
+      parts.push(
+        blockReasons.length > 0
+          ? `${blocked} blocked (${blockReasons.slice(0, 2).join(", ")})`
+          : `${blocked} blocked`,
+      );
+    }
+    if (virtualHeld > 0) {
+      parts.push(`${virtualHeld} held by longer unassigned ${virtualHeld === 1 ? "stay" : "stays"}`);
+    }
+    if (lateCheckout > 0) parts.push(`${lateCheckout} late checkout`);
+    return parts.length > 0 ? parts.join(" · ") : undefined;
+  };
+
+  const pushPendingArrival = (
+    candidates: StayRoomLike[],
+    assignedRoomIds: string[],
+    b: any,
+    slot: StaySlot,
+    hasIncomingLate: (rid: string, arrivalDate: string) => boolean,
+  ) => {
     const turnoverRooms: TurnoverRoom[] = [];
     for (const r of candidates) {
       const chips = byRoom.get(r.id) ?? [];
@@ -405,6 +469,7 @@ export function placeHouseViewChips(input: PlacementInput): PlacementResult {
       check_in: slot.check_in,
       check_out: slot.check_out,
       turnoverRooms,
+      tbaReason: buildTbaReason(candidates, assignedRoomIds, slot, hasIncomingLate),
     });
   };
 
@@ -438,7 +503,7 @@ export function placeHouseViewChips(input: PlacementInput): PlacementResult {
 
     // Never split an unassigned multi-day track across different room rows on
     // different dates — surface it as a Room Pending arrival instead.
-    pushPendingArrival(candidates, b, fullSpanSlot);
+    pushPendingArrival(candidates, assignedRoomIds, b, fullSpanSlot, hasIncomingLate);
   }
 
   // Keep the outgoing-late map in sync for paired segments too.
