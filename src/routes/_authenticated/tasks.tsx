@@ -19,7 +19,7 @@ export const Route = createFileRoute("/_authenticated/tasks")({
 function TasksPage() {
   const qc = useQueryClient();
   const { activePropertyId, isAllPropertiesMode } = useProperty();
-  useRealtimeInvalidate(["tasks"], ["tasks"], "tasks");
+  useRealtimeInvalidate(["tasks"], ["tasks"], "tasks", activePropertyId);
   const { data: tasks = [], isLoading } = useQuery({
     queryKey: ["tasks", activePropertyId],
     queryFn: () => listTasks(activePropertyId),

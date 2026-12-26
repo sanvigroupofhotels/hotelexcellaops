@@ -466,8 +466,9 @@ async function filePotentialComplaints(input: {
   } catch { /* keep default */ }
 
   const { data: room } = await db().from("rooms" as any)
-    .select("room_number").eq("id", input.task.room_id).maybeSingle();
+    .select("room_number, property_id").eq("id", input.task.room_id).maybeSingle();
   const roomNumber = (room as any)?.room_number ?? null;
+  const taskPropertyId = String((input.task as any).property_id ?? (room as any)?.property_id ?? "").trim() || null;
 
   for (const issue of input.issues) {
     let categoryName = fallbackCategory;
@@ -480,6 +481,7 @@ async function filePotentialComplaints(input: {
     }
     try {
       await createComplaint({
+        property_id: taskPropertyId ?? undefined,
         complaint_type: "Room",
         room_number: roomNumber,
         booking_id: input.task.booking_id ?? null,

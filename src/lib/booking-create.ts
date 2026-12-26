@@ -348,12 +348,16 @@ export async function submitNewBooking(input: SubmitNewBookingInput): Promise<Su
  */
 async function carryForwardPastDue(newBooking: BookingRow): Promise<number> {
   if (!newBooking.customer_id) return 0;
+  const propertyId = (newBooking as any).property_id as string | undefined;
+  if (!propertyId || propertyId === "all") return 0;
 
-  // Find the most recent prior booking for this customer that has closed out.
+  // Find the most recent prior booking for this customer at the SAME property that has closed out.
   const { data: priors } = await supabase
     .from("bookings" as any)
     .select("id, booking_reference, amount, advance_paid, check_out, status")
     .eq("customer_id", newBooking.customer_id)
+    .eq("property_id", propertyId)
+    .is("deleted_at", null)
     .neq("id", newBooking.id)
     .in("status", ["Checked-Out", "Stay Completed"])
     .order("check_out", { ascending: false })

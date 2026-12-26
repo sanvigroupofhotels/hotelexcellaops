@@ -1429,7 +1429,10 @@ function AuditClosePanel({ propertyId: propOverride }: { propertyId?: string }) 
     queryKey: ["cash-audit-history", resolvedPropertyId],
     queryFn: () => listCashAuditCloses(resolvedPropertyId),
   });
-  const { data: activities = [] } = useQuery({ queryKey: ["cash-audit-activities"], queryFn: listCashAuditActivities });
+  const { data: activities = [] } = useQuery({
+    queryKey: ["cash-audit-activities", resolvedPropertyId],
+    queryFn: () => listCashAuditActivities(resolvedPropertyId),
+  });
 
   const [closeDate, setCloseDate] = useState<string>(toLocalYMD());
   const [reopenId, setReopenId] = useState<string | null>(null);

@@ -137,7 +137,10 @@ export const sendTestPush = createServerFn({ method: "POST" })
   .inputValidator((d?: { propertyId?: string | null }) => d ?? {})
   .handler(async ({ data, context }) => {
     await assertAdmin(context);
-    const propertyId = data?.propertyId?.trim() || "hotel-excella";
+    const propertyId = data?.propertyId?.trim() || "";
+    if (!propertyId || propertyId === "all") {
+      throw new Error("Please select a specific property to send a test push.");
+    }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: inserted, error } = await supabaseAdmin
       .from("notifications" as any)
