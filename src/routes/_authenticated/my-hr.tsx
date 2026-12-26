@@ -61,6 +61,7 @@ type MyHrTab = "profile" | "slips" | "attendance";
 
 function MyHrPage() {
   const qc = useQueryClient();
+  const { isAdmin, isOwner } = useUserRole();
   const [activeTab, setActiveTab] = useState<MyHrTab>("profile");
   const [monthDate, setMonthDate] = useState(() => {
     const d = new Date();
@@ -402,6 +403,7 @@ function MyHrPage() {
               <FaceEnrollmentPanel
                 staff={st}
                 selfService
+                canClear={isAdmin || isOwner}
                 onChanged={() => {
                   qc.invalidateQueries({ queryKey: ["my-hr-bundle"] });
                 }}

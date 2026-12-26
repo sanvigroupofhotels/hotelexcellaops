@@ -17,6 +17,7 @@ import { monthRange, remainingAdvanceBalance } from "@/lib/staff-hr-api";
 import {
   assertKioskAccessPermission,
   assertKioskPunchMethodPermission,
+  assertMyHrFaceMutationAllowed,
   assertSelfKioskStaffOwnership,
   canAccessHomepageFaceKiosk,
   parseMyHrBankProfilePatch,
@@ -186,9 +187,15 @@ export const updateMyHrProfileFn = createServerFn({ method: "POST" })
     return parseMyHrBankProfilePatch(parsed as Record<string, unknown>);
   })
   .handler(async ({ data, context }) => {
-    await requireMyHrSelfServicePermission(context);
+    const permSet = await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Your login is not linked to a staff profile yet. Ask your Admin.");
+    assertMyHrFaceMutationAllowed({
+      isActive: s.active !== false,
+      hasExistingDescriptor: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0,
+      permSet,
+      action: "enroll",
+    });
 
     const { data: updated, error } = await (supabaseAdmin as any)
       .from("staff")
@@ -222,9 +229,15 @@ export const enrollMyFaceFn = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    await requireMyHrSelfServicePermission(context);
+    const permSet = await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Your login is not linked to a staff profile yet. Ask your Admin.");
+    assertMyHrFaceMutationAllowed({
+      isActive: s.active !== false,
+      hasExistingDescriptor: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0,
+      permSet,
+      action: "enroll",
+    });
 
     const bytes = base64ToUint8Array(data.base64Data);
     const safeName = data.fileName.replace(/[^A-Za-z0-9._-]/g, "_");
@@ -267,9 +280,15 @@ export const enrollMyFaceFn = createServerFn({ method: "POST" })
 export const clearMyFaceFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await requireMyHrSelfServicePermission(context);
+    const permSet = await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Not linked to a staff profile");
+    assertMyHrFaceMutationAllowed({
+      isActive: s.active !== false,
+      hasExistingDescriptor: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0,
+      permSet,
+      action: "clear",
+    });
 
     const oldPath = s.face_photo_path as string | null;
     const { error } = await (supabaseAdmin as any)
@@ -311,9 +330,15 @@ export const uploadMyDocumentFn = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    await requireMyHrSelfServicePermission(context);
+    const permSet = await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Your login is not linked to a staff profile yet. Ask your Admin.");
+    assertMyHrFaceMutationAllowed({
+      isActive: s.active !== false,
+      hasExistingDescriptor: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0,
+      permSet,
+      action: "enroll",
+    });
 
     const bytes = base64ToUint8Array(data.base64Data);
     const safeName = data.fileName.replace(/[^A-Za-z0-9._-]/g, "_");

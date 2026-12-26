@@ -167,3 +167,28 @@ export function assertSelfKioskStaffOwnership(opts: {
     throw new Error("Forbidden: self-kiosk punch is restricted to your own staff profile.");
   }
 }
+
+/**
+ * Aligns My HR self-service face enrollment and clearing with `enroll_staff_face_for_kiosk` (0094):
+ * - Inactive staff cannot enroll Face ID.
+ * - Initial enrollment is allowed for active staff with `staff.self_service`.
+ * - Re-registering or clearing an existing `face_descriptor` requires effective `staff.master`
+ *   so employees cannot bypass kiosk re-registration restrictions via `/my-hr`.
+ */
+export function assertMyHrFaceMutationAllowed(opts: {
+  isActive: boolean;
+  hasExistingDescriptor: boolean;
+  permSet: Set<string>;
+  action: "enroll" | "clear";
+}): void {
+  if (opts.action === "enroll" && !opts.isActive) {
+    throw new Error("Only active staff can enroll Face ID.");
+  }
+  if (opts.hasExistingDescriptor && !opts.permSet.has("staff.master")) {
+    throw new Error(
+      opts.action === "clear"
+        ? "Forbidden: ask Admin or Owner to clear a registered Face ID."
+        : "Face already registered; ask Admin or Owner to re-register.",
+    );
+  }
+}
