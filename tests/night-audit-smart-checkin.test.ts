@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { resolveAssignmentWindow } from "@/lib/booking-room-assignments-api";
 import {
   getFreeRoomsForWindow,
   pickAvailableRoomForStay,
@@ -140,5 +141,27 @@ describe("Night Audit inline room selection & Smart Check-In All", () => {
     expect(summary.skipped[0].id).toBe("b2");
     expect(summary.skipped[0].reason).toMatch(/No free Deluxe Room/i);
     expect(pickAvailableRoomForStay({ freeRooms: [], roomType: "Deluxe Room" })).toBeNull();
+  });
+
+  it("4. allows first-time room assignment on overdue arrivals where check_out <= business_date, while still blocking re-assignment after historical occupancy", () => {
+    // Overdue booking TSIB-7332E4: check_in 12 Dec, check_out 13 Dec, business_date 13 Dec (or 14 Dec), no priorSegs
+    expect(
+      resolveAssignmentWindow({
+        start_date: "2026-12-12",
+        end_date: "2026-12-13",
+        business_date: "2026-12-13",
+        priorSegs: [],
+      }),
+    ).toEqual({ start_date: "2026-12-12", end_date: "2026-12-13" });
+
+    // Re-assigning the same room after a prior segment ended at 2026-12-13 still throws
+    expect(() =>
+      resolveAssignmentWindow({
+        start_date: "2026-12-12",
+        end_date: "2026-12-13",
+        business_date: "2026-12-13",
+        priorSegs: [{ end_date: "2026-12-13" }],
+      }),
+    ).toThrow(/remaining stay window is empty/i);
   });
 });
