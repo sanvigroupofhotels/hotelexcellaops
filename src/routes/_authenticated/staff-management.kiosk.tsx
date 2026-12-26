@@ -127,6 +127,7 @@ function FaceKioskPage() {
 
   const [unregisteredFace, setUnregisteredFace] = useState(false);
   const [spoofSuspected, setSpoofSuspected] = useState(false);
+  const [faceVerificationUnavailable, setFaceVerificationUnavailable] = useState(false);
   const [gps, setGps] = useState<{ lat: number; lng: number; distanceMeters: number | null; verified: boolean } | null>(null);
   const [manualStaffId, setManualStaffId] = useState("");
   const [queuedCount, setQueuedCount] = useState(() => readOfflineKioskPunches().length);
@@ -185,6 +186,7 @@ function FaceKioskPage() {
     if (typeof window === "undefined") return;
     void syncQueuedOfflinePunches(true);
     const onOnline = () => {
+      setFaceVerificationUnavailable(false);
       void syncQueuedOfflinePunches(true);
     };
     window.addEventListener("online", onOnline);
@@ -313,12 +315,45 @@ function FaceKioskPage() {
         return;
       }
 
-      const { matched: best } = await verifyKioskFaceDescriptorFn({
-        data: {
-          propertyId: activePropertyId,
-          descriptor: frame.descriptor,
-        },
-      });
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        setFaceVerificationUnavailable(true);
+        unregisteredStreakRef.current = 0;
+        setUnregisteredFace(false);
+        setSpoofSuspected(false);
+        setMatched(null);
+        livenessSamplesRef.current = [];
+        lastMatchedIdRef.current = null;
+        setLiveness(null);
+        return;
+      }
+
+      let best: FaceMatchResult | null = null;
+      try {
+        const res = await verifyKioskFaceDescriptorFn({
+          data: {
+            propertyId: activePropertyId,
+            descriptor: frame.descriptor,
+          },
+        });
+        best = res.matched;
+        setFaceVerificationUnavailable(false);
+      } catch (verifyErr) {
+        if (
+          isNetworkErrorForOfflineQueue(verifyErr) ||
+          (typeof navigator !== "undefined" && navigator.onLine === false)
+        ) {
+          setFaceVerificationUnavailable(true);
+          unregisteredStreakRef.current = 0;
+          setUnregisteredFace(false);
+          setSpoofSuspected(false);
+          setMatched(null);
+          livenessSamplesRef.current = [];
+          lastMatchedIdRef.current = null;
+          setLiveness(null);
+          return;
+        }
+        throw verifyErr;
+      }
       setMatched(best);
 
       if (!best) {
@@ -770,6 +805,18 @@ function FaceKioskPage() {
                 {scanning ? "Scanning..." : "Scan Face Now"}
               </Button>
             </div>
+
+            {faceVerificationUnavailable && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-center gap-2">
+                <WifiOff className="h-4 w-4 shrink-0" />
+                <span>
+                  Face verification is temporarily unavailable while offline or unable to reach the server.
+                  {isAdmin || isOwner
+                    ? " Use Manual / Lighting Fallback below — punches will queue offline and sync automatically when connection returns."
+                    : " Please use Manual Fallback with an Admin/Owner or retry once connection returns."}
+                </span>
+              </div>
+            )}
 
             {enrolledCount === 0 && (
               <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-center gap-2">

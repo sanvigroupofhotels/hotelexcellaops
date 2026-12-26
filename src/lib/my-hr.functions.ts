@@ -629,7 +629,7 @@ export const listOperationalStaffRosterFn = createServerFn({ method: "POST" })
     const dbAdmin = supabaseAdmin as any;
     let q = dbAdmin
       .from("staff")
-      .select("id, name, designation, department, property_id, active, available_in_cashbook, available_in_dues, available_in_complaints")
+      .select("id, name, designation, department, property_id, active, weekly_off_days, alternate_week_off, available_in_cashbook, available_in_dues, available_in_complaints")
       .eq("property_id", concreteProp)
       .order("name");
     if (data.activeOnly) q = q.eq("active", true);
@@ -646,6 +646,8 @@ export const listOperationalStaffRosterFn = createServerFn({ method: "POST" })
       department: string | null;
       property_id: string;
       active: boolean;
+      weekly_off_days: number[] | null;
+      alternate_week_off: boolean | null;
       available_in_cashbook: boolean;
       available_in_dues: boolean;
       available_in_complaints: boolean;
@@ -686,7 +688,7 @@ export const getOperationalAttendanceViewFn = createServerFn({ method: "POST" })
     const [{ data: staffRows, error: stErr }, { data: attRows, error: attErr }] = await Promise.all([
       dbAdmin
         .from("staff")
-        .select("id, property_id, name, designation, department, default_shift_id, active")
+        .select("id, property_id, name, designation, department, default_shift_id, active, weekly_off_days, alternate_week_off")
         .eq("property_id", concreteProp)
         .eq("active", true)
         .order("name"),

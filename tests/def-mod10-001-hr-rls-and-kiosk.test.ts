@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createClient } from "@supabase/supabase-js";
 import { assertIsolatedTestSupabaseEnv, PROD_SUPABASE_PROJECT_REF } from "@/test/helpers/test-db-preflight";
+import { getRollcallVisualStatus } from "@/lib/hrms-analytics-and-statutory";
 
 describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & Safe Operational Attendance", () => {
   it("keeps Drizzle 0093 and Supabase 20261226090000 migrations in exact parity with least-privilege HR RLS", () => {
@@ -67,7 +68,7 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
     expect(myHrSrc).not.toContain('caller.isAdminOrOwner || permSet.has("staff.master")');
     expect(myHrSrc).toContain('const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");');
     expect(myHrSrc).toContain('!permSet.has("staff.attendance")');
-    expect(myHrSrc).toContain('.select("id, property_id, name, designation, department, default_shift_id, active")');
+    expect(myHrSrc).toContain('.select("id, property_id, name, designation, department, default_shift_id, active, weekly_off_days, alternate_week_off")');
     expect(myHrSrc).toContain(
       '.select("id, staff_id, date, status, check_in_time, check_out_time, punch_method, late_minutes, early_out_minutes, overtime_minutes, geo_verified, notes, staff!inner(property_id)")',
     );
@@ -234,5 +235,44 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
     expect(foodOrdersSrc).toContain("const targetPropertyId = order.property_id ?? activePropertyId;");
     expect(foodOrdersSrc).toContain('queryKey: ["cashbook-staff", targetPropertyId]');
     expect(foodOrdersSrc).toContain("propertyId: targetPropertyId");
+  });
+
+  it("includes weekly_off_days and alternate_week_off in operational rosters for custom /attendance schedules and preserves offline kiosk fallback", () => {
+    const myHrSrc = readFileSync(resolve(process.cwd(), "src/lib/my-hr.functions.ts"), "utf8");
+    expect(myHrSrc).toContain(
+      '.select("id, name, designation, department, property_id, active, weekly_off_days, alternate_week_off, available_in_cashbook, available_in_dues, available_in_complaints")',
+    );
+    expect(myHrSrc).toContain(
+      '.select("id, property_id, name, designation, department, default_shift_id, active, weekly_off_days, alternate_week_off")',
+    );
+
+    // Custom Wednesday (3) weekly-off schedule on 2026-12-23 (Wednesday) renders WeekOff via /attendance rollcall helper
+    const wednesdayStatus = getRollcallVisualStatus(
+      undefined,
+      { weekly_off_days: [3], alternate_week_off: false },
+      "2026-12-23",
+    );
+    expect(wednesdayStatus).toBe("WeekOff");
+    // Sunday (0) should NOT be treated as WeekOff when custom schedule is Wednesday only
+    const sundayStatus = getRollcallVisualStatus(
+      undefined,
+      { weekly_off_days: [3], alternate_week_off: false },
+      "2026-12-20",
+    );
+    expect(sundayStatus).toBeNull();
+    // Alternate-Saturday off (4th Saturday 2026-12-26) renders WeekOff when alternate_week_off is true
+    const fourthSatStatus = getRollcallVisualStatus(
+      undefined,
+      { weekly_off_days: [0], alternate_week_off: true },
+      "2026-12-26",
+    );
+    expect(fourthSatStatus).toBe("WeekOff");
+
+    // Kiosk keeps server-side face verification and gracefully falls back to manual/offline queue on network errors
+    const kioskSrc = readFileSync(resolve(process.cwd(), "src/routes/_authenticated/staff-management.kiosk.tsx"), "utf8");
+    expect(kioskSrc).toContain("faceVerificationUnavailable");
+    expect(kioskSrc).toContain("Face verification is temporarily unavailable");
+    expect(kioskSrc).toContain("isNetworkErrorForOfflineQueue(verifyErr)");
+    expect(kioskSrc).not.toContain("findBestFaceMatch(");
   });
 });
