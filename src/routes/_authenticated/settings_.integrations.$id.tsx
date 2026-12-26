@@ -10,6 +10,7 @@ import {
   type IntegrationStatus,
 } from "@/lib/integrations-api";
 import { useProperty } from "@/context/property-context";
+import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { ArrowLeft, ChevronDown, ChevronRight, Loader2, AlertTriangle, RefreshCw, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -116,6 +117,7 @@ function Content({ id }: { id: string }) {
   const [taxRate, setTaxRate] = useState<number>(5);
   const [fieldLabels, setFieldLabels] = useState<Record<string, string>>({});
   const [categoryMap, setCategoryMap] = useState<[string, string][]>([]);
+  const propertyRoomTypes = usePropertyRoomTypes(propertyId);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [rawOpen, setRawOpen] = useState(false);
   const [rawConfig, setRawConfig] = useState("{}");
@@ -538,9 +540,14 @@ function Content({ id }: { id: string }) {
               </div>
               <div className="space-y-2">
                 <h4 className="font-medium text-sm">Room category mappings</h4>
+                <datalist id="integration-property-room-categories">
+                  {propertyRoomTypes.map((rt) => (
+                    <option key={rt.name} value={rt.name} />
+                  ))}
+                </datalist>
                 {categoryMap.map(([external, internal], index) => <div key={index} className="grid grid-cols-[1fr_1fr_auto] gap-2">
                   <input aria-label={`OTA room label ${index + 1}`} className={inputCls} value={external} onChange={(e) => setCategoryMap((old) => old.map((entry, i) => i === index ? [e.target.value, entry[1]] : entry))} />
-                  <input aria-label={`Hotel room category ${index + 1}`} className={inputCls} value={internal} onChange={(e) => setCategoryMap((old) => old.map((entry, i) => i === index ? [entry[0], e.target.value] : entry))} />
+                  <input aria-label={`Hotel room category ${index + 1}`} list="integration-property-room-categories" className={inputCls} value={internal} onChange={(e) => setCategoryMap((old) => old.map((entry, i) => i === index ? [entry[0], e.target.value] : entry))} />
                   <Button variant="ghost" size="icon" aria-label={`Remove room mapping ${index + 1}`} onClick={() => setCategoryMap((old) => old.filter((_, i) => i !== index))}>×</Button>
                 </div>)}
                 <Button variant="outline" size="sm" onClick={() => setCategoryMap((old) => [...old, ["", ""]])}>Add room mapping</Button>
