@@ -29,6 +29,7 @@ import {
   getKioskAttestationSecret,
   KIOSK_FACE_ATTESTATION_TTL_MS,
   signKioskFaceAttestation,
+  validateLivenessSamplesBounds,
   verifyKioskFaceAttestationToken,
 } from "@/lib/kiosk-attestation";
 
@@ -822,10 +823,13 @@ export const getOperationalAttendanceViewFn = createServerFn({ method: "POST" })
   });
 
 /**
- * Records a clock-in or clock-out punch from the universal Face Attendance Kiosk.
- * Works from any internal employee's device while enforcing property scoping,
- * third-party kitchen exclusion, per-staff geofence rules, single-use face attestation,
- * and server-authoritative IST date/time/direction for `kiosk_face` and `self_kiosk`.
+ * Records a clock-in or clock-out punch from the Attendance Kiosk (`kiosk_face`, `manual`)
+ * or My HR (`self_kiosk`).
+ * - `kiosk_face`: requires `staff.kiosk`, server-verified face attestation, and server IST date/time/direction.
+ * - `self_kiosk`: authenticated self-service attendance (requires `staff.self_service`,
+ *   `staff.auth_user_id === context.userId`, geofence, and server IST date/time/direction);
+ *   it is NOT biometric authentication.
+ * - `manual`: Admin/Owner offline-capable fallback gated on effective HR permissions.
  */
 export async function executeRecordUniversalKioskPunch(params: {
   data: {
@@ -932,7 +936,8 @@ export async function executeRecordUniversalKioskPunch(params: {
   ]);
 
   if (data.method === "kiosk_face" && hrSettings.liveness_required) {
-    const liveEval = evaluateLivenessSession(data.livenessSamples ?? [], {
+    validateLivenessSamplesBounds(data.livenessSamples, now.getTime());
+    const liveEval = evaluateLivenessSession(data.livenessSamples, {
       earThreshold: hrSettings.liveness_ear_threshold ?? 0.21,
       motionMin: hrSettings.liveness_motion_min ?? 0.015,
       minFrames: 3,
@@ -1079,8 +1084,16 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
       livenessSamples: z
         .array(
           z.object({
-            ear: z.number().finite(),
-            landmarks: z.array(z.object({ x: z.number().finite(), y: z.number().finite() })),
+            ear: z.number().finite().gt(0).max(1.5),
+            landmarks: z
+              .array(
+                z.object({
+                  x: z.number().finite().min(-10_000).max(10_000),
+                  y: z.number().finite().min(-10_000).max(10_000),
+                }),
+              )
+              .min(5)
+              .max(128),
             timestamp: z.number().finite(),
           }),
         )

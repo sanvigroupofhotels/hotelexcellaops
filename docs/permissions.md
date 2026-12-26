@@ -186,6 +186,12 @@ cleanup, Kitchen rollout (`0044`), and HRMS self-service + universal kiosk (`004
     `kiosk_face` and `self_kiosk` punches, and blocks offline `kiosk_face` queuing.
   - Direct PostgREST kiosk attendance policies (`attendance_insert_kiosk`,
     `attendance_update_kiosk`) are dropped in migration `0095`.
+- **`self_kiosk` (`/my-hr`) is self-service attendance, not biometric authentication:**
+  - `self_kiosk` does not require a face attestation; it is authorized strictly
+    by the caller's authenticated session, effective `staff.self_service`
+    permission (`my_permissions()`), linked profile ownership
+    (`staff.auth_user_id === context.userId`), property geofence, and
+    server-derived IST date/time/direction.
 - **Browser-originated liveness telemetry (residual risk):**
   - When `hr_settings.liveness_required` is enabled, the server runs
     `evaluateLivenessSession()` on the submitted `livenessSamples` (`ear`,

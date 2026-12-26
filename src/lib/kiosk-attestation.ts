@@ -88,3 +88,59 @@ export function verifyKioskFaceAttestationToken(
 
   return { id, expiresAtMs };
 }
+
+export interface LivenessSampleInput {
+  ear: number;
+  landmarks: Array<{ x: number; y: number }>;
+  timestamp: number;
+}
+
+/**
+ * Validates structural and numeric bounds on browser-submitted liveness telemetry.
+ * Note: bounds validation enforces input hygiene only and does NOT prevent
+ * an authenticated caller from synthesizing telemetry that satisfies these ranges.
+ */
+export function validateLivenessSamplesBounds(
+  samples: LivenessSampleInput[] | null | undefined,
+  nowMs: number = Date.now(),
+): asserts samples is LivenessSampleInput[] {
+  if (!Array.isArray(samples) || samples.length < 3 || samples.length > 20) {
+    throw new Error("Forbidden: liveness verification requires between 3 and 20 samples.");
+  }
+
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (!Number.isFinite(s.ear) || s.ear <= 0 || s.ear > 1.5) {
+      throw new Error("Forbidden: liveness EAR value is out of valid bounds.");
+    }
+    if (!Array.isArray(s.landmarks) || s.landmarks.length < 5 || s.landmarks.length > 128) {
+      throw new Error("Forbidden: liveness landmark count is out of valid bounds.");
+    }
+    for (const pt of s.landmarks) {
+      if (
+        !Number.isFinite(pt.x) ||
+        !Number.isFinite(pt.y) ||
+        pt.x < -10_000 ||
+        pt.x > 10_000 ||
+        pt.y < -10_000 ||
+        pt.y > 10_000
+      ) {
+        throw new Error("Forbidden: liveness landmark coordinates are out of valid bounds.");
+      }
+    }
+    if (!Number.isFinite(s.timestamp) || s.timestamp > nowMs + 10_000) {
+      throw new Error("Forbidden: liveness sample timestamp is invalid.");
+    }
+    if (i > 0) {
+      const delta = s.timestamp - samples[i - 1].timestamp;
+      if (delta < 50 || delta > 5_000) {
+        throw new Error("Forbidden: liveness sample timestamps must be strictly ordered with valid spacing.");
+      }
+    }
+  }
+
+  const totalSpan = samples[samples.length - 1].timestamp - samples[0].timestamp;
+  if (totalSpan > 15_000) {
+    throw new Error("Forbidden: liveness sample session span exceeds maximum allowed duration.");
+  }
+}

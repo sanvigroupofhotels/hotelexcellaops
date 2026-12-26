@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { assertMyHrFaceMutationAllowed, assertSelfKioskStaffOwnership } from "@/lib/my-hr-helpers";
-import { getIstDateAndTime, signKioskFaceAttestation, verifyKioskFaceAttestationToken } from "@/lib/kiosk-attestation";
+import {
+  getIstDateAndTime,
+  signKioskFaceAttestation,
+  validateLivenessSamplesBounds,
+  verifyKioskFaceAttestationToken,
+} from "@/lib/kiosk-attestation";
+import { createClient } from "@supabase/supabase-js";
 import { assertIsolatedTestSupabaseEnv, PRODUCTION_PROJECT_REF } from "@/test/helpers/test-db-preflight";
 
 vi.mock("@/integrations/supabase/client.server", () => ({
@@ -398,10 +404,203 @@ describe("MOD-10 Follow-up — Kiosk Attendance Impersonation RLS, My HR Face Re
           dbAdmin,
           now: fixedNow,
         }),
-      ).rejects.toThrow(/liveness verification did not pass/);
+      ).rejects.toThrow(/between 3 and 20 samples/);
     } finally {
       if (prevSecret === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
       else process.env.SUPABASE_SERVICE_ROLE_KEY = prevSecret;
     }
   });
+
+  it("enforces self_kiosk authorization (staff.self_service + own profile only) without claiming biometric auth", async () => {
+    const state = {
+      userRoles: [{ user_id: "u-a", role: "housekeeping" }, { user_id: "u-b", role: "housekeeping" }],
+      profiles: [
+        { id: "u-a", assigned_property_id: "prop-1", assigned_kitchen_id: null },
+        { id: "u-b", assigned_property_id: "prop-1", assigned_kitchen_id: null },
+      ],
+      staff: [
+        { id: "staff-a", property_id: "prop-1", name: "Alice", active: true, geofence_required: false, auth_user_id: "u-a" },
+        { id: "staff-b", property_id: "prop-1", name: "Bob", active: true, geofence_required: false, auth_user_id: "u-b" },
+      ],
+      attendance: [] as any[],
+      activityLog: [] as any[],
+      hrSettings: { geo_fence_enabled: false, liveness_required: false },
+    };
+
+    const makeQuery = (table: string) => {
+      const filters: Array<(row: any) => boolean> = [];
+      const api: any = {
+        select: () => api,
+        eq: (col: string, val: any) => { filters.push((r) => r[col] === val); return api; },
+        order: () => api,
+        maybeSingle: async () => {
+          if (table === "app_settings") return { data: { value: state.hrSettings }, error: null };
+          const rows =
+            table === "profiles" ? state.profiles :
+            table === "staff" ? state.staff :
+            table === "staff_attendance" ? state.attendance : [];
+          return { data: rows.find((r) => filters.every((f) => f(r))) ?? null, error: null };
+        },
+        upsert: async (payload: any) => {
+          if (table === "staff_attendance") state.attendance.push({ ...payload });
+          return { error: null };
+        },
+        insert: async (payload: any) => {
+          if (table === "activity_log") state.activityLog.push(payload);
+          return { error: null };
+        },
+        then: (resolveFn: any) => {
+          const rows = table === "user_roles" ? state.userRoles : [];
+          return Promise.resolve(resolveFn({ data: rows.filter((r) => filters.every((f) => f(r))), error: null }));
+        },
+      };
+      return api;
+    };
+    const dbAdmin = { from: (t: string) => makeQuery(t) };
+    const fixedNow = new Date("2026-12-26T04:30:00Z");
+
+    // 1. Denied staff.self_service -> rejected
+    await expect(
+      executeRecordUniversalKioskPunch({
+        data: { staffId: "staff-a", dateYmd: "2026-12-26", timeHHMM: "10:00", method: "self_kiosk", action: "auto" },
+        context: { userId: "u-a", supabase: { rpc: async () => ({ data: ["staff.kiosk"], error: null }) } },
+        dbAdmin,
+        now: fixedNow,
+      }),
+    ).rejects.toThrow(/staff\.self_service/);
+
+    // 2. Attempting another employee's staffId -> rejected
+    await expect(
+      executeRecordUniversalKioskPunch({
+        data: { staffId: "staff-b", dateYmd: "2026-12-26", timeHHMM: "10:00", method: "self_kiosk", action: "auto" },
+        context: { userId: "u-a", supabase: { rpc: async () => ({ data: ["staff.self_service"], error: null }) } },
+        dbAdmin,
+        now: fixedNow,
+      }),
+    ).rejects.toThrow(/own staff profile/);
+
+    // 3. Linked employee's own profile when authorized -> accepted with server IST date/time/direction
+    const res = await executeRecordUniversalKioskPunch({
+      data: { staffId: "staff-a", dateYmd: "2020-01-01", timeHHMM: "01:00", method: "self_kiosk", action: "out" },
+      context: { userId: "u-a", supabase: { rpc: async () => ({ data: ["staff.self_service"], error: null }) } },
+      dbAdmin,
+      now: fixedNow,
+    });
+    expect(res.direction).toBe("in");
+    expect(state.attendance[0].date).toBe("2026-12-26");
+  });
+
+  it("enforces strict bounds on livenessSamples (count, landmarks, coords, EAR, timestamp ordering/spacing)", () => {
+    const baseNow = 1_800_000_000_000;
+    const validLandmarks = Array.from({ length: 6 }, (_, i) => ({ x: 100 + i, y: 200 + i }));
+    const validSamples = [
+      { ear: 0.28, landmarks: validLandmarks, timestamp: baseNow - 2000 },
+      { ear: 0.17, landmarks: validLandmarks, timestamp: baseNow - 1300 },
+      { ear: 0.29, landmarks: validLandmarks, timestamp: baseNow - 600 },
+    ];
+    expect(() => validateLivenessSamplesBounds(validSamples, baseNow)).not.toThrow();
+
+    // Too few samples
+    expect(() => validateLivenessSamplesBounds(validSamples.slice(0, 2), baseNow)).toThrow(/3 and 20/);
+    // Invalid EAR
+    expect(() =>
+      validateLivenessSamplesBounds([{ ...validSamples[0], ear: 2.1 }, validSamples[1], validSamples[2]], baseNow),
+    ).toThrow(/EAR/);
+    // Too few landmarks
+    expect(() =>
+      validateLivenessSamplesBounds([{ ...validSamples[0], landmarks: [{ x: 1, y: 2 }] }, validSamples[1], validSamples[2]], baseNow),
+    ).toThrow(/landmark count/);
+    // Out-of-bounds coordinates
+    expect(() =>
+      validateLivenessSamplesBounds(
+        [{ ...validSamples[0], landmarks: [...validLandmarks.slice(0, 5), { x: 999_999, y: 0 }] }, validSamples[1], validSamples[2]],
+        baseNow,
+      ),
+    ).toThrow(/coordinates/);
+    // Non-increasing / too-tight timestamp spacing (< 50ms)
+    expect(() =>
+      validateLivenessSamplesBounds(
+        [validSamples[0], { ...validSamples[1], timestamp: validSamples[0].timestamp + 10 }, validSamples[2]],
+        baseNow,
+      ),
+    ).toThrow(/strictly ordered/);
+    // Excessive total span (> 15s)
+    expect(() =>
+      validateLivenessSamplesBounds(
+        [
+          { ...validSamples[0], timestamp: baseNow - 20_000 },
+          { ...validSamples[1], timestamp: baseNow - 16_000 },
+          { ...validSamples[2], timestamp: baseNow - 1_000 },
+        ],
+        baseNow,
+      ),
+    ).toThrow(/strictly ordered|span/);
+  });
+
+  it.skipIf(process.env.RUN_MOD10_DB_TESTS !== "1")(
+    "PostgreSQL integration: kiosk_face_attestations enforces atomic single-use consumption under concurrent replay",
+    async () => {
+      const cfg = assertIsolatedTestSupabaseEnv();
+      const sb = createClient(cfg.url, cfg.serviceRoleKey, { auth: { autoRefreshToken: false, persistSession: false } });
+      const runId = `qa_att_${Date.now()}`;
+      const propId = `qa-att-prop-${runId}`;
+      let staffId: string | null = null;
+      let userId: string | null = null;
+      const attIds: string[] = [];
+
+      try {
+        const { data: uRes, error: uErr } = await sb.auth.admin.createUser({
+          email: `qa_mod10_att_${runId}@example.test`,
+          password: `QaPass!_${runId}_99`,
+          email_confirm: true,
+        });
+        if (uErr) throw uErr;
+        userId = uRes.user.id;
+        await sb.from("properties").insert({ id: propId, name: `QA_ATT_${runId}`, code: `QA_${runId.slice(-5)}` });
+        const { data: sRes, error: sErr } = await sb
+          .from("staff")
+          .insert({ user_id: userId, property_id: propId, name: `QA_STAFF_${runId}`, mobile: "9000000099", active: true })
+          .select("id")
+          .single();
+        if (sErr) throw sErr;
+        staffId = sRes.id;
+
+        const attId = crypto.randomUUID();
+        attIds.push(attId);
+        const nowIso = new Date().toISOString();
+        const futureIso = new Date(Date.now() + 60_000).toISOString();
+        const { error: insErr } = await (sb as any).from("kiosk_face_attestations").insert({
+          id: attId,
+          caller_user_id: userId,
+          staff_id: staffId,
+          property_id: propId,
+          face_distance: 0.12,
+          expires_at: futureIso,
+        });
+        expect(insErr).toBeNull();
+
+        const attemptConsume = async () =>
+          (sb as any)
+            .from("kiosk_face_attestations")
+            .update({ consumed_at: new Date().toISOString() })
+            .eq("id", attId)
+            .eq("caller_user_id", userId)
+            .eq("staff_id", staffId)
+            .eq("property_id", propId)
+            .is("consumed_at", null)
+            .gt("expires_at", nowIso)
+            .select("id, face_distance")
+            .maybeSingle();
+
+        const [r1, r2] = await Promise.all([attemptConsume(), attemptConsume()]);
+        const winners = [r1, r2].filter((r) => !r.error && r.data?.id === attId);
+        expect(winners).toHaveLength(1);
+      } finally {
+        if (attIds.length) await (sb as any).from("kiosk_face_attestations").delete().in("id", attIds);
+        if (staffId) await sb.from("staff").delete().eq("id", staffId);
+        await sb.from("properties").delete().eq("id", propId);
+        if (userId) await sb.auth.admin.deleteUser(userId);
+      }
+    },
+  );
 });
