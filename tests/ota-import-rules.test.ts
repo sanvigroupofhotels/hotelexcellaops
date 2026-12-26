@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildOtaImport, resolveOtaRooms, otaPaymentAmount, DEFAULT_OTA_CATEGORY_MAP } from "@/lib/ota-import-rules";
+import { buildOtaImport, resolveOtaRooms, otaPaymentAmount, DEFAULT_OTA_CATEGORY_MAP, defaultRoomCategoryMapForProperty } from "@/lib/ota-import-rules";
 import { computePricing } from "@/lib/pricing";
 import { canCaptureWhatsAppLead } from "@/lib/whatsapp-lead-capture";
 import { parseGeneric, HOTELZIFY_DEFAULTS, PARSERS } from "@/lib/ota-email-parser";
@@ -73,5 +73,11 @@ describe("WhatsApp unfinished request capture", () => {
   });
   it("does not fabricate contact details for anonymous selections", () => {
     expect(canCaptureWhatsAppLead("", "", 1, "2026-11-28", "2026-11-29")).toBe(false);
+  });
+  it("maps Deluxe Room and Executive Room to Sunrise categories when property is the-sunrise-inn", () => {
+    const sunriseDeluxe = buildOtaImport(booking, 0.05, defaultRoomCategoryMapForProperty("the-sunrise-inn"), "the-sunrise-inn");
+    expect(sunriseDeluxe.room.room_type).toBe("Deluxe Room");
+    const sunriseExec = buildOtaImport({ ...booking, room_details: "1 Executive Room" }, 0.05, undefined, "the-sunrise-inn");
+    expect(sunriseExec.room.room_type).toBe("Executive Room");
   });
 });
