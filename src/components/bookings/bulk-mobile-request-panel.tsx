@@ -219,9 +219,9 @@ export function BulkMobileRequestPanel({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 min-w-0 max-w-full">
       {/* Date filters + quick selection controls */}
-      <div className="rounded-lg border border-border bg-card p-3 sm:p-4 space-y-3">
+      <div className="rounded-lg border border-border bg-card p-3 sm:p-4 space-y-3 min-w-0">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label className="block text-[11px] font-medium text-muted-foreground mb-1">
@@ -377,13 +377,13 @@ export function BulkMobileRequestPanel({
 
       {/* Live Email Preview */}
       {emailPreview && (
-        <div className="rounded-lg border border-border bg-card p-3 space-y-2 text-xs">
+        <div className="rounded-lg border border-border bg-card p-3 space-y-2 text-xs min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
               <Mail className="h-3.5 w-3.5 text-gold" /> Live Email Preview
             </span>
           </div>
-          <div className="grid grid-cols-[52px_1fr] gap-y-1 text-[11px]">
+          <div className="grid grid-cols-[52px_minmax(0,1fr)] gap-y-1 text-[11px]">
             <span className="text-muted-foreground">From:</span>
             <span className="font-medium break-all">{emailPreview.from}</span>
             <span className="text-muted-foreground">To:</span>
@@ -391,9 +391,9 @@ export function BulkMobileRequestPanel({
             <span className="text-muted-foreground">CC:</span>
             <span className="font-medium break-all">{emailPreview.cc.join(", ")}</span>
             <span className="text-muted-foreground">Subject:</span>
-            <span className="font-semibold">{emailPreview.subject}</span>
+            <span className="font-semibold break-words">{emailPreview.subject}</span>
           </div>
-          <pre className="whitespace-pre-wrap rounded border border-border bg-muted/20 p-2.5 font-sans text-xs leading-relaxed">
+          <pre className="whitespace-pre-wrap break-words overflow-x-auto rounded border border-border bg-muted/20 p-2.5 font-sans text-xs leading-relaxed">
             {emailPreview.text}
           </pre>
         </div>
@@ -458,7 +458,7 @@ export function FabHotelsBulkMobileRequestDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={(v) => !v && onClose()}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="w-[calc(100vw-1.5rem)] max-w-2xl max-h-[90vh] overflow-y-auto overflow-x-hidden p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle className="font-display flex items-center gap-2">
             <Phone className="h-4 w-4 text-gold" /> FabHotels Mobile Requests
