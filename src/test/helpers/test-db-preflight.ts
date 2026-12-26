@@ -19,13 +19,14 @@ export function assertIsolatedTestSupabaseEnv(
     );
   }
 
-  const url = env.SUPABASE_URL?.trim() ?? "";
-  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
+  const url = env.TEST_SUPABASE_URL?.trim() || env.SUPABASE_URL?.trim() || "";
+  const serviceRoleKey =
+    env.TEST_SUPABASE_SERVICE_ROLE_KEY?.trim() || env.SUPABASE_SERVICE_ROLE_KEY?.trim() || "";
   const projectRef = env.TEST_SUPABASE_PROJECT_REF?.trim() ?? "";
 
   if (!url || !serviceRoleKey) {
     throw new Error(
-      "Refusing to run database integration tests: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required.",
+      "Refusing to run database integration tests: TEST_SUPABASE_URL/SUPABASE_URL and service role key are required.",
     );
   }
 
@@ -63,13 +64,14 @@ export function assertIsolatedTestSupabaseEnv(
     );
   }
 
+  const explicitTestUrl = env.TEST_SUPABASE_URL?.trim();
   const viteUrl = env.VITE_SUPABASE_URL?.trim();
-  if (viteUrl && viteUrl.includes(PRODUCTION_PROJECT_REF)) {
+  if (!explicitTestUrl && viteUrl && viteUrl.includes(PRODUCTION_PROJECT_REF)) {
     throw new Error(
       `Refusing to run database integration tests: VITE_SUPABASE_URL targets forbidden Production project (${PRODUCTION_PROJECT_REF}).`,
     );
   }
-  if (viteUrl && !isLocalHost) {
+  if (!explicitTestUrl && viteUrl && !isLocalHost) {
     try {
       const parsedVite = new URL(viteUrl);
       if (parsedVite.hostname === parsed.hostname) {

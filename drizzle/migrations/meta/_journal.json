@@ -666,6 +666,13 @@
       "when": 1798260000000,
       "tag": "0094_enforce_face_enroll_rpc_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798270000000,
+      "tag": "0095_harden_kiosk_attendance_and_self_face_rls",
+      "breakpoints": true
     }
   ]
 }

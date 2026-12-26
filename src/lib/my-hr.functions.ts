@@ -17,11 +17,21 @@ import { monthRange, remainingAdvanceBalance } from "@/lib/staff-hr-api";
 import {
   assertKioskAccessPermission,
   assertKioskPunchMethodPermission,
+  assertMyHrFaceMutationAllowed,
   assertSelfKioskStaffOwnership,
   canAccessHomepageFaceKiosk,
   parseMyHrBankProfilePatch,
 } from "@/lib/my-hr-helpers";
-import { findBestFaceMatch, type FaceCandidate } from "@/lib/face-recognition";
+import crypto from "node:crypto";
+import { evaluateLivenessSession, findBestFaceMatch, type FaceCandidate } from "@/lib/face-recognition";
+import {
+  getIstDateAndTime,
+  getKioskAttestationSecret,
+  KIOSK_FACE_ATTESTATION_TTL_MS,
+  signKioskFaceAttestation,
+  validateLivenessSamplesBounds,
+  verifyKioskFaceAttestationToken,
+} from "@/lib/kiosk-attestation";
 
 const STAFF_DOC_BUCKET = "staff-documents";
 const ALLOWED_ROLES_PRIORITY = ["admin", "owner", "fo_staff", "housekeeping", "kitchen"] as const;
@@ -44,8 +54,8 @@ async function resolveLinkedStaff(userId: string) {
   return (staffRow as any) ?? null;
 }
 
-async function resolveCallerRoleAndKitchen(userId: string) {
-  const dbAdmin = supabaseAdmin as any;
+async function resolveCallerRoleAndKitchen(userId: string, dbAdminOverride?: any) {
+  const dbAdmin = dbAdminOverride ?? (supabaseAdmin as any);
   const [{ data: roleRows }, { data: profileRow }] = await Promise.all([
     dbAdmin.from("user_roles").select("role").eq("user_id", userId),
     dbAdmin.from("profiles").select("assigned_property_id, assigned_kitchen_id").eq("id", userId).maybeSingle(),
@@ -222,9 +232,15 @@ export const enrollMyFaceFn = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    await requireMyHrSelfServicePermission(context);
+    const permSet = await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Your login is not linked to a staff profile yet. Ask your Admin.");
+    assertMyHrFaceMutationAllowed({
+      isActive: s.active !== false,
+      hasExistingDescriptor: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0,
+      permSet,
+      action: "enroll",
+    });
 
     const bytes = base64ToUint8Array(data.base64Data);
     const safeName = data.fileName.replace(/[^A-Za-z0-9._-]/g, "_");
@@ -267,9 +283,15 @@ export const enrollMyFaceFn = createServerFn({ method: "POST" })
 export const clearMyFaceFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
-    await requireMyHrSelfServicePermission(context);
+    const permSet = await requireMyHrSelfServicePermission(context);
     const s = await resolveLinkedStaff(context.userId);
     if (!s) throw new Error("Not linked to a staff profile");
+    assertMyHrFaceMutationAllowed({
+      isActive: s.active !== false,
+      hasExistingDescriptor: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0,
+      permSet,
+      action: "clear",
+    });
 
     const oldPath = s.face_photo_path as string | null;
     const { error } = await (supabaseAdmin as any)
@@ -495,9 +517,9 @@ async function loadPropertyHrSettings(dbAdmin: any, propertyId: string): Promise
  * Resolves the caller's role/kitchen context together with canonical effective permissions
  * from `my_permissions()` (honoring per-user denials/grants and 0069 Super Admin policy).
  */
-async function resolveEffectiveKioskCaller(context: { userId: string; supabase: any }) {
+async function resolveEffectiveKioskCaller(context: { userId: string; supabase: any }, dbAdminOverride?: any) {
   const [caller, { data: effectivePerms, error: permErr }] = await Promise.all([
-    resolveCallerRoleAndKitchen(context.userId),
+    resolveCallerRoleAndKitchen(context.userId, dbAdminOverride),
     context.supabase.rpc("my_permissions"),
   ]);
   if (permErr) throw permErr;
@@ -591,8 +613,86 @@ export const getUniversalKioskDataFn = createServerFn({ method: "POST" })
 /**
  * Server-side biometric verification for the Attendance Kiosk.
  * Compares the live camera descriptor against property staff descriptors on the server
- * so raw `face_descriptor` templates are never exposed to the browser.
+ * so raw `face_descriptor` templates are never exposed to the browser, and issues a
+ * short-lived, single-use attestation bound to caller, matched staff, property, and IST date.
+ *
+ * Architectural limitation: both the face descriptor vector and optional liveness telemetry
+ * originate in the browser (`face-api.js`) and are supplied by the client. Server-side
+ * comparison proves that the submitted vector matches a stored template; it does NOT prove
+ * that the vector or liveness samples came from a live camera at that moment, nor does it
+ * provide hardware-attested anti-spoofing.
  */
+export async function executeVerifyKioskFaceDescriptor(params: {
+  data: { propertyId?: string | null; descriptor: number[] };
+  context: { userId: string; supabase: any };
+  dbAdmin?: any;
+  now?: Date;
+}) {
+  const { data, context } = params;
+  const dbAdmin = params.dbAdmin ?? (supabaseAdmin as any);
+  const { caller, permSet } = await resolveEffectiveKioskCaller(context, dbAdmin);
+  assertKioskAccessPermission(permSet);
+
+  const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
+  const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
+  const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
+
+  const [{ data: staffRows, error }, hrSettings] = await Promise.all([
+    dbAdmin
+      .from("staff")
+      .select("id, name, face_descriptor")
+      .eq("property_id", concreteProp)
+      .eq("active", true),
+    loadPropertyHrSettings(dbAdmin, concreteProp),
+  ]);
+  if (error) throw error;
+
+  const candidates: FaceCandidate[] = ((staffRows ?? []) as any[])
+    .filter((s) => Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0)
+    .map((s) => ({
+      staffId: String(s.id),
+      name: String(s.name),
+      descriptor: s.face_descriptor as number[],
+    }));
+
+  if (candidates.length === 0) {
+    return { hasEnrolledFaces: false, matched: null, attestationToken: null };
+  }
+
+  const threshold = hrSettings.face_match_threshold ?? 0.45;
+  const matched = findBestFaceMatch(data.descriptor, candidates, threshold);
+  if (!matched) {
+    return { hasEnrolledFaces: true, matched: null, attestationToken: null };
+  }
+
+  const now = params.now ?? new Date();
+  const { istDateYmd } = getIstDateAndTime(now);
+  const attestationId = crypto.randomUUID();
+  const expiresAtMs = now.getTime() + KIOSK_FACE_ATTESTATION_TTL_MS;
+  const { error: attInsErr } = await dbAdmin.from("kiosk_face_attestations").insert({
+    id: attestationId,
+    caller_user_id: context.userId,
+    staff_id: matched.staffId,
+    property_id: concreteProp,
+    face_distance: matched.distance,
+    expires_at: new Date(expiresAtMs).toISOString(),
+  });
+  if (attInsErr) throw attInsErr;
+
+  const attestationToken = signKioskFaceAttestation(
+    {
+      id: attestationId,
+      callerUserId: context.userId,
+      staffId: matched.staffId,
+      propertyId: concreteProp,
+      dateYmd: istDateYmd,
+      expiresAtMs,
+    },
+    getKioskAttestationSecret(),
+  );
+  return { hasEnrolledFaces: true, matched, attestationToken };
+}
+
 export const verifyKioskFaceDescriptorFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
@@ -601,41 +701,7 @@ export const verifyKioskFaceDescriptorFn = createServerFn({ method: "POST" })
       descriptor: z.array(z.number().finite()).min(1).max(512),
     }).parse(input),
   )
-  .handler(async ({ data, context }) => {
-    const { caller, permSet } = await resolveEffectiveKioskCaller(context);
-    assertKioskAccessPermission(permSet);
-
-    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
-    const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
-    const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
-    const dbAdmin = supabaseAdmin as any;
-
-    const [{ data: staffRows, error }, hrSettings] = await Promise.all([
-      dbAdmin
-        .from("staff")
-        .select("id, name, face_descriptor")
-        .eq("property_id", concreteProp)
-        .eq("active", true),
-      loadPropertyHrSettings(dbAdmin, concreteProp),
-    ]);
-    if (error) throw error;
-
-    const candidates: FaceCandidate[] = ((staffRows ?? []) as any[])
-      .filter((s) => Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0)
-      .map((s) => ({
-        staffId: String(s.id),
-        name: String(s.name),
-        descriptor: s.face_descriptor as number[],
-      }));
-
-    if (candidates.length === 0) {
-      return { hasEnrolledFaces: false, matched: null };
-    }
-
-    const threshold = hrSettings.face_match_threshold ?? 0.45;
-    const matched = findBestFaceMatch(data.descriptor, candidates, threshold);
-    return { hasEnrolledFaces: true, matched };
-  });
+  .handler(async ({ data, context }) => executeVerifyKioskFaceDescriptor({ data, context }));
 
 /**
  * Restricted operational staff roster for CashBook, Dues, and Complaints selectors.
@@ -759,10 +825,248 @@ export const getOperationalAttendanceViewFn = createServerFn({ method: "POST" })
   });
 
 /**
- * Records a clock-in or clock-out punch from the universal Face Attendance Kiosk.
- * Works from any internal employee's device while enforcing property scoping,
- * third-party kitchen exclusion, and per-staff geofence rules.
+ * Records a clock-in or clock-out punch from the Attendance Kiosk (`kiosk_face`, `manual`)
+ * or My HR (`self_kiosk`).
+ * - `kiosk_face`: requires `staff.kiosk`, server-verified face attestation, and server IST date/time/direction.
+ * - `self_kiosk`: authenticated self-service attendance (requires `staff.self_service`,
+ *   `staff.auth_user_id === context.userId`, geofence, and server IST date/time/direction);
+ *   it is NOT biometric authentication.
+ * - `manual`: Admin/Owner offline-capable fallback gated on effective HR permissions.
  */
+export async function executeRecordUniversalKioskPunch(params: {
+  data: {
+    staffId: string;
+    dateYmd: string;
+    timeHHMM: string;
+    method: "kiosk_face" | "self_kiosk" | "manual";
+    action: "in" | "out" | "auto";
+    selfieBase64?: string | null;
+    lat?: number | null;
+    lng?: number | null;
+    gpsVerified?: boolean;
+    distanceMeters?: number | null;
+    faceDistance?: number | null;
+    faceAttestationToken?: string | null;
+    livenessSamples?: Array<{ ear: number; landmarks: Array<{ x: number; y: number }>; timestamp: number }> | null;
+  };
+  context: { userId: string; supabase: any };
+  dbAdmin?: any;
+  now?: Date;
+}) {
+  const { data, context } = params;
+  const dbAdmin = params.dbAdmin ?? (supabaseAdmin as any);
+  const { caller, permSet } = await resolveEffectiveKioskCaller(context, dbAdmin);
+  if (data.method === "manual" && !caller.isAdminOrOwner) {
+    throw new Error("Manual attendance fallback is restricted to Hotel Admin and Super Admin.");
+  }
+  assertKioskPunchMethodPermission({
+    method: data.method,
+    permSet,
+    isAdminOrOwner: caller.isAdminOrOwner,
+  });
+
+  const { data: targetStaff, error: staffErr } = await dbAdmin
+    .from("staff")
+    .select("*")
+    .eq("id", data.staffId)
+    .maybeSingle();
+  if (staffErr) throw staffErr;
+  if (!targetStaff || targetStaff.active === false) {
+    throw new Error("Active staff profile not found");
+  }
+  assertSelfKioskStaffOwnership({
+    method: data.method,
+    callerUserId: context.userId,
+    targetAuthUserId: targetStaff.auth_user_id,
+  });
+  const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
+  if (!canSelectProperty && targetStaff.property_id !== caller.assignedPropertyId) {
+    throw new Error("Staff member belongs to another property");
+  }
+
+  const now = params.now ?? new Date();
+  const { istDateYmd, istTimeHHMM } = getIstDateAndTime(now);
+
+  // For kiosk_face and self_kiosk, always bind date/time to server IST (never trust caller-supplied timestamps)
+  const effectiveDateYmd =
+    data.method === "manual" && data.action !== "auto" ? data.dateYmd : istDateYmd;
+  const effectiveTimeHHMM =
+    data.method === "manual" && data.action !== "auto" ? data.timeHHMM : istTimeHHMM;
+
+  let authoritativeFaceDistance: number | null = null;
+  if (data.method === "kiosk_face") {
+    if (!data.faceAttestationToken) {
+      throw new Error("Forbidden: server-side face verification attestation is required.");
+    }
+    const verified = verifyKioskFaceAttestationToken(
+      data.faceAttestationToken,
+      {
+        callerUserId: context.userId,
+        staffId: targetStaff.id,
+        propertyId: targetStaff.property_id,
+        dateYmd: effectiveDateYmd,
+        nowMs: now.getTime(),
+      },
+      getKioskAttestationSecret(),
+    );
+    const nowIso = now.toISOString();
+    const { data: consumed, error: attErr } = await dbAdmin
+      .from("kiosk_face_attestations")
+      .update({ consumed_at: nowIso })
+      .eq("id", verified.id)
+      .eq("caller_user_id", context.userId)
+      .eq("staff_id", targetStaff.id)
+      .eq("property_id", targetStaff.property_id)
+      .is("consumed_at", null)
+      .gt("expires_at", nowIso)
+      .select("id, face_distance")
+      .maybeSingle();
+    if (attErr) throw attErr;
+    if (!consumed) {
+      throw new Error("Forbidden: face verification attestation is invalid, expired, or already used.");
+    }
+    authoritativeFaceDistance =
+      typeof consumed.face_distance === "number" ? consumed.face_distance : null;
+  }
+
+  const [hrSettings, { data: existingToday }, { data: shift }] = await Promise.all([
+    loadPropertyHrSettings(dbAdmin, targetStaff.property_id),
+    dbAdmin.from("staff_attendance").select("*").eq("staff_id", targetStaff.id).eq("date", effectiveDateYmd).maybeSingle(),
+    targetStaff.default_shift_id
+      ? dbAdmin.from("staff_shifts").select("*").eq("id", targetStaff.default_shift_id).maybeSingle()
+      : Promise.resolve({ data: null }),
+  ]);
+
+  if (data.method === "kiosk_face" && hrSettings.liveness_required) {
+    validateLivenessSamplesBounds(data.livenessSamples, now.getTime());
+    const liveEval = evaluateLivenessSession(data.livenessSamples, {
+      earThreshold: hrSettings.liveness_ear_threshold ?? 0.21,
+      motionMin: hrSettings.liveness_motion_min ?? 0.015,
+      minFrames: 3,
+    });
+    if (!liveEval.passed) {
+      throw new Error("Forbidden: liveness verification did not pass.");
+    }
+  }
+
+  const needsGeofence = targetStaff.geofence_required ?? true;
+  const gpsObj =
+    data.lat != null && data.lng != null
+      ? {
+          lat: data.lat,
+          lng: data.lng,
+          verified: Boolean(data.gpsVerified),
+          distanceMeters: data.distanceMeters ?? null,
+        }
+      : null;
+
+  assertStaffKioskGeofence({
+    geoFenceEnabled: hrSettings.geo_fence_enabled,
+    geoRadiusMeters: hrSettings.geo_radius_meters,
+    staffGeofenceRequired: needsGeofence,
+    gps: gpsObj,
+    method: data.method,
+  });
+
+  // First-In / Last-Out IST model:
+  // For kiosk_face and self_kiosk, direction is ALWAYS derived on the server from existingToday
+  // so a caller cannot manipulate check-in vs check-out direction.
+  const direction: "in" | "out" =
+    data.method === "manual" && data.action !== "auto"
+      ? data.action
+      : (existingToday?.check_in_time ? "out" : "in");
+
+  let selfiePath = existingToday?.selfie_path ?? null;
+  if (data.selfieBase64) {
+    try {
+      const bytes = base64ToUint8Array(data.selfieBase64);
+      const path = `kiosk-selfies/${targetStaff.id}/${effectiveDateYmd}_${direction}_${Date.now()}.jpg`;
+      const { error: upErr } = await supabaseAdmin.storage
+        .from(STAFF_DOC_BUCKET)
+        .upload(path, bytes, { contentType: "image/jpeg", upsert: false });
+      if (!upErr) selfiePath = path;
+    } catch {
+      // Non-blocking audit selfie
+    }
+  }
+
+  const checkIn = existingToday?.check_in_time ?? effectiveTimeHHMM;
+  const checkOut = direction === "out" ? effectiveTimeHHMM : (existingToday?.check_out_time ?? null);
+  const toMins = (hhmm?: string | null) => {
+    if (!hhmm) return null;
+    const parts = String(hhmm).slice(0, 5).split(":").map(Number);
+    if (parts.length !== 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) return null;
+    return parts[0] * 60 + parts[1];
+  };
+  const inM = toMins(checkIn);
+  const outM = toMins(checkOut);
+  const workedMinutes = inM != null && outM != null && outM >= inM ? outM - inM : 0;
+  const evalRes = evaluatePunchAgainstShift({
+    checkInTime: checkIn,
+    checkOutTime: checkOut,
+    shift: shift ?? null,
+  });
+  const finalStatus = direction === "out" && checkOut ? evalRes.suggestedStatus : "Present";
+  const geoVerified = needsGeofence ? Boolean(data.gpsVerified) : true;
+
+  const row: any = {
+    user_id: context.userId,
+    staff_id: targetStaff.id,
+    date: effectiveDateYmd,
+    status: finalStatus,
+    check_in_time: checkIn,
+    check_out_time: checkOut,
+    shift_id: shift?.id ?? existingToday?.shift_id ?? targetStaff.default_shift_id ?? null,
+    late_minutes: evalRes.lateMinutes,
+    early_out_minutes: evalRes.earlyOutMinutes,
+    overtime_minutes: evalRes.overtimeMinutes,
+    overtime_approved: existingToday?.overtime_approved ?? false,
+    late_fine_amount: evalRes.lateFineAmount,
+    punch_method: data.method,
+    selfie_path: selfiePath,
+    punch_lat: data.lat ?? existingToday?.punch_lat ?? null,
+    punch_lng: data.lng ?? existingToday?.punch_lng ?? null,
+    geo_verified: geoVerified || !!existingToday?.geo_verified,
+    face_distance:
+      data.method === "kiosk_face"
+        ? authoritativeFaceDistance
+        : (existingToday?.face_distance ?? null),
+    notes: existingToday?.notes ?? null,
+  };
+
+  const { error: upAttErr } = await dbAdmin
+    .from("staff_attendance")
+    .upsert(row, { onConflict: "staff_id,date" });
+  if (upAttErr) throw upAttErr;
+
+  await dbAdmin.from("activity_log").insert({
+    page: "/staff-management/kiosk",
+    action: direction === "in" ? "staff_kiosk_check_in" : "staff_kiosk_check_out",
+    entity_type: "staff",
+    entity_id: targetStaff.id,
+    summary: `${targetStaff.name} scanned ${direction === "in" ? "IN (first scan)" : "OUT (last scan)"} at ${effectiveTimeHHMM} IST (${data.method})`,
+    property_id: targetStaff.property_id ?? undefined,
+    actor_id: context.userId,
+    metadata: {
+      date: effectiveDateYmd,
+      method: data.method,
+      geo_verified: geoVerified,
+      face_distance: authoritativeFaceDistance,
+      worked_minutes: workedMinutes,
+    },
+  });
+
+  return {
+    direction,
+    status: finalStatus,
+    checkInTime: checkIn,
+    checkOutTime: checkOut,
+    workedMinutes,
+    lateMinutes: evalRes.lateMinutes,
+    overtimeMinutes: evalRes.overtimeMinutes,
+  };
+}
+
 export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
@@ -778,173 +1082,26 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
       gpsVerified: z.boolean().optional(),
       distanceMeters: z.number().nullable().optional(),
       faceDistance: z.number().nullable().optional(),
+      faceAttestationToken: z.string().min(10).max(512).optional().nullable(),
+      livenessSamples: z
+        .array(
+          z.object({
+            ear: z.number().finite().gt(0).max(1.5),
+            landmarks: z
+              .array(
+                z.object({
+                  x: z.number().finite().min(-10_000).max(10_000),
+                  y: z.number().finite().min(-10_000).max(10_000),
+                }),
+              )
+              .min(5)
+              .max(128),
+            timestamp: z.number().finite(),
+          }),
+        )
+        .max(20)
+        .optional()
+        .nullable(),
     }).parse(input),
   )
-  .handler(async ({ data, context }) => {
-    const { caller, permSet } = await resolveEffectiveKioskCaller(context);
-    if (data.method === "manual" && !caller.isAdminOrOwner) {
-      throw new Error("Manual attendance fallback is restricted to Hotel Admin and Super Admin.");
-    }
-    assertKioskPunchMethodPermission({
-      method: data.method,
-      permSet,
-      isAdminOrOwner: caller.isAdminOrOwner,
-    });
-
-    const dbAdmin = supabaseAdmin as any;
-    const { data: targetStaff, error: staffErr } = await dbAdmin
-      .from("staff")
-      .select("*")
-      .eq("id", data.staffId)
-      .maybeSingle();
-    if (staffErr) throw staffErr;
-    if (!targetStaff || targetStaff.active === false) {
-      throw new Error("Active staff profile not found");
-    }
-    assertSelfKioskStaffOwnership({
-      method: data.method,
-      callerUserId: context.userId,
-      targetAuthUserId: targetStaff.auth_user_id,
-    });
-    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
-    if (!canSelectProperty && targetStaff.property_id !== caller.assignedPropertyId) {
-      throw new Error("Staff member belongs to another property");
-    }
-
-    const nowIst = new Date();
-    const istDateYmd = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).format(nowIst);
-    const istTimeHHMM = new Intl.DateTimeFormat("en-GB", {
-      timeZone: "Asia/Kolkata",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    }).format(nowIst);
-    const effectiveDateYmd = data.action === "auto" ? istDateYmd : data.dateYmd;
-    const effectiveTimeHHMM = data.action === "auto" ? istTimeHHMM : data.timeHHMM;
-
-    const [hrSettings, { data: existingToday }, { data: shift }] = await Promise.all([
-      loadPropertyHrSettings(dbAdmin, targetStaff.property_id),
-      dbAdmin.from("staff_attendance").select("*").eq("staff_id", targetStaff.id).eq("date", effectiveDateYmd).maybeSingle(),
-      targetStaff.default_shift_id
-        ? dbAdmin.from("staff_shifts").select("*").eq("id", targetStaff.default_shift_id).maybeSingle()
-        : Promise.resolve({ data: null }),
-    ]);
-
-    const needsGeofence = targetStaff.geofence_required ?? true;
-    const gpsObj =
-      data.lat != null && data.lng != null
-        ? {
-            lat: data.lat,
-            lng: data.lng,
-            verified: Boolean(data.gpsVerified),
-            distanceMeters: data.distanceMeters ?? null,
-          }
-        : null;
-
-    assertStaffKioskGeofence({
-      geoFenceEnabled: hrSettings.geo_fence_enabled,
-      geoRadiusMeters: hrSettings.geo_radius_meters,
-      staffGeofenceRequired: needsGeofence,
-      gps: gpsObj,
-      method: data.method,
-    });
-
-    // First-In / Last-Out IST model: first scan of the IST day (00:00–23:59) sets check_in_time;
-    // every subsequent scan updates check_out_time to the latest scan.
-    const direction: "in" | "out" =
-      data.action === "auto"
-        ? (existingToday?.check_in_time ? "out" : "in")
-        : data.action;
-
-    let selfiePath = existingToday?.selfie_path ?? null;
-    if (data.selfieBase64) {
-      try {
-        const bytes = base64ToUint8Array(data.selfieBase64);
-        const path = `kiosk-selfies/${targetStaff.id}/${effectiveDateYmd}_${direction}_${Date.now()}.jpg`;
-        const { error: upErr } = await supabaseAdmin.storage
-          .from(STAFF_DOC_BUCKET)
-          .upload(path, bytes, { contentType: "image/jpeg", upsert: false });
-        if (!upErr) selfiePath = path;
-      } catch {
-        // Non-blocking audit selfie
-      }
-    }
-
-    const checkIn = existingToday?.check_in_time ?? effectiveTimeHHMM;
-    const checkOut = direction === "out" ? effectiveTimeHHMM : (existingToday?.check_out_time ?? null);
-    const toMins = (hhmm?: string | null) => {
-      if (!hhmm) return null;
-      const parts = String(hhmm).slice(0, 5).split(":").map(Number);
-      if (parts.length !== 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) return null;
-      return parts[0] * 60 + parts[1];
-    };
-    const inM = toMins(checkIn);
-    const outM = toMins(checkOut);
-    const workedMinutes = inM != null && outM != null && outM >= inM ? outM - inM : 0;
-    const evalRes = evaluatePunchAgainstShift({
-      checkInTime: checkIn,
-      checkOutTime: checkOut,
-      shift: shift ?? null,
-    });
-    const finalStatus = direction === "out" && checkOut ? evalRes.suggestedStatus : "Present";
-    const geoVerified = needsGeofence ? Boolean(data.gpsVerified) : true;
-
-    const row: any = {
-      user_id: context.userId,
-      staff_id: targetStaff.id,
-      date: effectiveDateYmd,
-      status: finalStatus,
-      check_in_time: checkIn,
-      check_out_time: checkOut,
-      shift_id: shift?.id ?? existingToday?.shift_id ?? targetStaff.default_shift_id ?? null,
-      late_minutes: evalRes.lateMinutes,
-      early_out_minutes: evalRes.earlyOutMinutes,
-      overtime_minutes: evalRes.overtimeMinutes,
-      overtime_approved: existingToday?.overtime_approved ?? false,
-      late_fine_amount: evalRes.lateFineAmount,
-      punch_method: data.method,
-      selfie_path: selfiePath,
-      punch_lat: data.lat ?? existingToday?.punch_lat ?? null,
-      punch_lng: data.lng ?? existingToday?.punch_lng ?? null,
-      geo_verified: geoVerified || !!existingToday?.geo_verified,
-      face_distance: data.faceDistance ?? existingToday?.face_distance ?? null,
-      notes: existingToday?.notes ?? null,
-    };
-
-    const { error: upAttErr } = await dbAdmin
-      .from("staff_attendance")
-      .upsert(row, { onConflict: "staff_id,date" });
-    if (upAttErr) throw upAttErr;
-
-    await dbAdmin.from("activity_log").insert({
-      page: "/staff-management/kiosk",
-      action: direction === "in" ? "staff_kiosk_check_in" : "staff_kiosk_check_out",
-      entity_type: "staff",
-      entity_id: targetStaff.id,
-      summary: `${targetStaff.name} scanned ${direction === "in" ? "IN (first scan)" : "OUT (last scan)"} at ${effectiveTimeHHMM} IST (${data.method})`,
-      property_id: targetStaff.property_id ?? undefined,
-      actor_id: context.userId,
-      metadata: {
-        date: effectiveDateYmd,
-        method: data.method,
-        geo_verified: geoVerified,
-        face_distance: data.faceDistance ?? null,
-        worked_minutes: workedMinutes,
-      },
-    });
-
-    return {
-      direction,
-      status: finalStatus,
-      checkInTime: checkIn,
-      checkOutTime: checkOut,
-      workedMinutes,
-      lateMinutes: evalRes.lateMinutes,
-      overtimeMinutes: evalRes.overtimeMinutes,
-    };
-  });
+  .handler(async ({ data, context }) => executeRecordUniversalKioskPunch({ data, context }));

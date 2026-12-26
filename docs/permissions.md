@@ -172,3 +172,42 @@ cleanup, Kitchen rollout (`0044`), and HRMS self-service + universal kiosk (`004
 3. Reference the key in `AppSidebar` / `PermissionGate` /
    engine-side checks.
 4. Document here.
+
+## Kiosk Biometric & Liveness Security Boundary (Residual Risk)
+
+- **Server-controlled biometric matching & attestation (`0095`):**
+  - `face_descriptor` templates are never returned to the browser.
+  - `verifyKioskFaceDescriptorFn` matches descriptors server-side and issues a
+    short-lived (90s), single-use, HMAC-SHA256-signed attestation stored in
+    `public.kiosk_face_attestations` (service-role only), bound to
+    `caller_user_id`, `staff_id`, `property_id`, and current IST `dateYmd`.
+  - `recordUniversalKioskPunchFn` atomically consumes the attestation, ignores
+    client-supplied `faceDistance`, `dateYmd`, `timeHHMM`, and `action` for
+    `kiosk_face` and `self_kiosk` punches, and blocks offline `kiosk_face` queuing.
+  - Direct PostgREST kiosk attendance policies (`attendance_insert_kiosk`,
+    `attendance_update_kiosk`) are dropped in migration `0095`.
+- **`self_kiosk` (`/my-hr`) is self-service attendance, not biometric authentication:**
+  - `self_kiosk` does not require a face attestation; it is authorized strictly
+    by the caller's authenticated session, effective `staff.self_service`
+    permission (`my_permissions()`), linked profile ownership
+    (`staff.auth_user_id === context.userId`), property geofence, and
+    server-derived IST date/time/direction.
+- **Browser-originated face descriptor & liveness telemetry (residual risk):**
+  - Both the 128-d face descriptor (`descriptor`) and optional liveness
+    telemetry (`livenessSamples`: `ear`, `landmarks`, `timestamp`) are extracted
+    in the browser (`face-api.js`) and submitted by the client.
+  - Consequently, server-side comparison in `verifyKioskFaceDescriptorFn` proves
+    that the submitted vector matches a stored template — it does **not** prove
+    that the descriptor came from a live camera at that moment, nor can the
+    server prove `livenessSamples` originated from a live camera session.
+    An authenticated caller who replays or supplies a matching descriptor (and
+    synthesized telemetry if `liveness_required` is enabled) could still obtain
+    a server attestation without a live camera.
+  - **Acceptance boundary:** The current design provides server-verified
+    biometric descriptor matching and server-side evaluation of submitted
+    liveness telemetry, **not** hardware-attested anti-spoofing or live-camera
+    proof. A future server-verifiable liveness/capture mechanism (e.g.,
+    server-issued challenge-response or server-side video frame inspection) is
+    required before treating face attendance as high-assurance biometric
+    authentication.
+

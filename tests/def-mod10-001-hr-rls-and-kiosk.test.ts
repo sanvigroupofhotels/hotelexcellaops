@@ -348,7 +348,7 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
 
     // All three kiosk server functions evaluate effective my_permissions() on the server (not just UI PermissionGate)
     expect(myHrSrc).toContain("async function resolveEffectiveKioskCaller(");
-    const callerMatches = myHrSrc.match(/await resolveEffectiveKioskCaller\(context\)/g) ?? [];
+    const callerMatches = myHrSrc.match(/await resolveEffectiveKioskCaller\(context/g) ?? [];
     expect(callerMatches).toHaveLength(3);
     const accessMatches = myHrSrc.match(/assertKioskAccessPermission\(permSet\)/g) ?? [];
     expect(accessMatches).toHaveLength(2);
