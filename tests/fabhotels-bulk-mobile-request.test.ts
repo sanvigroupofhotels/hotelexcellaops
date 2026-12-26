@@ -352,5 +352,12 @@ describe("FabHotels Bulk Mobile Number Request", () => {
     );
     expect(utilSrc).toContain('PermissionGate permission="bookings.edit"');
     expect(utilSrc).toContain("BulkMobileRequestPanel");
+
+    const panelSrc = readFileSync(
+      resolve(process.cwd(), "src/components/bookings/bulk-mobile-request-panel.tsx"),
+      "utf8",
+    );
+    expect(panelSrc).toContain("overflow-x-hidden");
+    expect(panelSrc).toContain("space-y-4 min-w-0 max-w-full");
   });
 });
