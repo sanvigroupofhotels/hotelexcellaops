@@ -13,6 +13,7 @@ import { leadRoomLines, parseLeadTimingFromNotes } from "@/lib/whatsapp-inbox-to
 import { assertZeroBookingAllowed, type BookingInput } from "@/lib/bookings-api";
 import { defaultLeadSourceForCreator, submitNewBooking } from "@/lib/booking-create";
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
+import { formatBookingSaveError, OFFLINE_BOOKING_SAVE_MESSAGE, runBookingCreateAttempt } from "@/lib/offline-network";
 import { applyClonedOccupants, buildBookingClonePrefill } from "@/lib/booking-clone";
 import { getPaymentSettings, DEFAULT_PAYMENT_SETTINGS, getOpsSettings } from "@/lib/app-settings-api";
 import { useProperty, resolveConcretePropertyId } from "@/context/property-context";
@@ -419,6 +420,7 @@ function NewBooking() {
 
   const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email, role);
   const [advanceDialogOpen, setAdvanceDialogOpen] = useState(false);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: async (opts?: { skipAdvance?: boolean; attachment?: AdvanceAttachmentPayload }) => {
       assertZeroBookingAllowed(pricing.total, Number(stay.discount) || 0, pricing.itemsTotal, user?.email, role);
@@ -508,13 +510,36 @@ function NewBooking() {
       return b;
     },
     onSuccess: async (b) => {
+      setSubmissionError(null);
       setAdvanceDialogOpen(false);
       await queryClient.invalidateQueries();
       toast.success(`Booking ${b.booking_reference} created`);
       navigate({ to: "/bookings/$id", params: { id: b.id } });
     },
-    onError: (e: any) => toast.error(e.message),
+    onError: (e: any) => {
+      const msg = formatBookingSaveError(e);
+      setSubmissionError(msg);
+      toast.error(msg);
+    },
   });
+
+  const handleCreateBookingClick = async () => {
+    setSubmissionError(null);
+    await runBookingCreateAttempt({
+      confirmNotDuplicate,
+      onError: (msg) => {
+        setSubmissionError(msg);
+        toast.error(msg);
+      },
+      onProceed: () => {
+        if (advancePaid > 0 && paymentMethod.trim().toLowerCase() !== "cash") {
+          setAdvanceDialogOpen(true);
+          return;
+        }
+        save.mutate({});
+      },
+    });
+  };
 
   const customerSlot = (
     <>
@@ -749,14 +774,12 @@ function NewBooking() {
                 Only Super Admin is authorized to create a ₹0 booking or grant 100% discount.
               </div>
             )}
-            <button onClick={async () => {
-              if (!(await confirmNotDuplicate())) return;
-              if (advancePaid > 0 && paymentMethod.trim().toLowerCase() !== "cash") {
-                setAdvanceDialogOpen(true);
-                return;
-              }
-              save.mutate({});
-            }} disabled={save.isPending || quoteLoadingPending || !stay.guest_name.trim() || !stay.phone.trim() || isZeroRestricted}
+            {submissionError && (
+              <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                {submissionError}
+              </div>
+            )}
+            <button onClick={handleCreateBookingClick} disabled={save.isPending || quoteLoadingPending || !stay.guest_name.trim() || !stay.phone.trim() || isZeroRestricted}
               className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-3 text-sm font-medium text-charcoal hover:shadow-[0_0_24px_oklch(0.82_0.13_82/0.35)] disabled:opacity-60">
               {(save.isPending || quoteLoadingPending) && <Loader2 className="h-4 w-4 animate-spin" />}
               <BedDouble className="h-4 w-4" /> {quoteLoadingPending ? "Loading quote items…" : "Create Booking"}
@@ -773,18 +796,18 @@ function NewBooking() {
           onOverrideChange={setTotalOverride}
           onTaxesIncludedChange={setTaxesIncluded}
           actions={
-            <button onClick={async () => {
-              if (!(await confirmNotDuplicate())) return;
-              if (advancePaid > 0 && paymentMethod.trim().toLowerCase() !== "cash") {
-                setAdvanceDialogOpen(true);
-                return;
-              }
-              save.mutate({});
-            }} disabled={save.isPending || quoteLoadingPending || !stay.guest_name.trim() || !stay.phone.trim() || isZeroRestricted}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal disabled:opacity-60">
-              {(save.isPending || quoteLoadingPending) && <Loader2 className="h-4 w-4 animate-spin" />}
-              {quoteLoadingPending ? "Loading quote items…" : "Create Booking"}
-            </button>
+            <div className="w-full space-y-2">
+              {submissionError && (
+                <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                  {submissionError}
+                </div>
+              )}
+              <button onClick={handleCreateBookingClick} disabled={save.isPending || quoteLoadingPending || !stay.guest_name.trim() || !stay.phone.trim() || isZeroRestricted}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2.5 text-sm font-medium text-charcoal disabled:opacity-60">
+                {(save.isPending || quoteLoadingPending) && <Loader2 className="h-4 w-4 animate-spin" />}
+                {quoteLoadingPending ? "Loading quote items…" : "Create Booking"}
+              </button>
+            </div>
           }
         />
       </div>
