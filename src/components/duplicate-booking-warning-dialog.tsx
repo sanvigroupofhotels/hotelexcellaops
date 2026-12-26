@@ -7,18 +7,36 @@ import { Button } from "@/components/ui/button";
 import {
   checkBookingDuplicates, type DuplicateBookingMatch, type DuplicateCheckInput,
 } from "@/lib/booking-duplicates-api";
+import { isOfflineOrNetworkError, OFFLINE_BOOKING_SAVE_MESSAGE } from "@/lib/offline-network";
+
+export async function resolveDuplicateBookingMatches(
+  input: DuplicateCheckInput,
+): Promise<DuplicateBookingMatch[]> {
+  if (isOfflineOrNetworkError()) {
+    throw new Error(OFFLINE_BOOKING_SAVE_MESSAGE);
+  }
+  try {
+    return await checkBookingDuplicates(input);
+  } catch (e) {
+    if (isOfflineOrNetworkError(e)) {
+      throw new Error(OFFLINE_BOOKING_SAVE_MESSAGE);
+    }
+    console.warn("duplicate check failed", e);
+    return [];
+  }
+}
 
 /**
  * Advisory duplicate-booking guard for Front Desk creation.
  * `confirm()` resolves true when there is no duplicate or staff chose to continue.
+ * Offline/network errors fail closed so booking creation does not proceed blindly.
  */
 export function useDuplicateBookingGuard() {
   const [matches, setMatches] = useState<DuplicateBookingMatch[]>([]);
   const resolver = useRef<((ok: boolean) => void) | null>(null);
 
   const confirm = useCallback(async (input: DuplicateCheckInput): Promise<boolean> => {
-    let found: DuplicateBookingMatch[] = [];
-    try { found = await checkBookingDuplicates(input); } catch (e) { console.warn("duplicate check failed", e); }
+    const found = await resolveDuplicateBookingMatches(input);
     if (found.length === 0) return true;
     setMatches(found);
     return new Promise<boolean>((resolve) => { resolver.current = resolve; });
