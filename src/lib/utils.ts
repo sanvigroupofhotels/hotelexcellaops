@@ -91,3 +91,68 @@ export function smartDateTime(iso: string | null | undefined): string {
   const date = d.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
   return `${date}, ${time}`;
 }
+
+const EXPECTED_ARRIVAL_EXCLUDED_STATUSES = new Set([
+  "checked-in",
+  "checked-out",
+  "stay completed",
+  "cancelled",
+  "no-show",
+]);
+
+/**
+ * Shared eligibility helper for Expected Arrival display/quick-edit on House View:
+ * true only for active pre-check-in stays (excludes Checked-In, Checked-Out,
+ * Stay Completed, Cancelled, No-Show).
+ */
+export function isExpectedArrivalEligible(status: string | null | undefined): boolean {
+  const clean = String(status ?? "").trim().toLowerCase();
+  if (!clean) return false;
+  return !EXPECTED_ARRIVAL_EXCLUDED_STATUSES.has(clean);
+}
+
+/**
+ * Format `expected_arrival_at` as a short 12-hour time in Asia/Kolkata (e.g. `8:30 pm`),
+ * or `"-"` when null, empty, or invalid.
+ */
+export function formatShortArrivalTimeIST(iso: string | null | undefined): string {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "-";
+  return d.toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  });
+}
+
+/** Convert an ISO timestamp to `HH:mm` in Asia/Kolkata for `<input type="time" />`. */
+export function arrivalIsoToISTTimeInput(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const hh = parts.find((p) => p.type === "hour")?.value ?? "";
+  const mm = parts.find((p) => p.type === "minute")?.value ?? "";
+  if (!hh || !mm) return "";
+  return `${hh === "24" ? "00" : hh}:${mm}`;
+}
+
+/** Build an ISO UTC timestamp from a `YYYY-MM-DD` check-in date and `HH:mm` in Asia/Kolkata (+05:30). */
+export function buildISTExpectedArrivalIso(checkInYmd: string, hhmm: string): string | null {
+  const cleanTime = String(hhmm ?? "").trim();
+  if (!cleanTime) return null;
+  const cleanDate = String(checkInYmd ?? "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) || !/^\d{2}:\d{2}$/.test(cleanTime)) {
+    return null;
+  }
+  const d = new Date(`${cleanDate}T${cleanTime}:00+05:30`);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString();
+}

@@ -11,10 +11,18 @@ import { listBookingItems } from "@/lib/booking-items-api";
 import { supabase } from "@/integrations/supabase/client";
 import { updateBookingStay } from "@/lib/booking-stay";
 import { listAvailableRoomsForStay, type AvailableRoomRow } from "@/lib/room-availability";
-import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble, Moon, Wallet, Mail, CheckCircle2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble, Moon, Wallet, Mail, CheckCircle2, Pencil } from "lucide-react";
 import { NightAuditDialog } from "@/components/night-audit-dialog";
 import { useOpsTimeLabels } from "@/lib/check-times";
-import { cn, toLocalYMD, smartArrival } from "@/lib/utils";
+import {
+  cn,
+  toLocalYMD,
+  smartArrival,
+  isExpectedArrivalEligible,
+  formatShortArrivalTimeIST,
+  arrivalIsoToISTTimeInput,
+  buildISTExpectedArrivalIso,
+} from "@/lib/utils";
 import { toast } from "sonner";
 import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
 import { InvoiceDialog } from "@/components/invoice-dialog";
@@ -1519,7 +1527,8 @@ function HouseView() {
 
 
       {selected && <BookingPopover b={selected} onClose={() => setSelected(null)} rooms={rooms}
-        hasBreakfast={!!breakfastByBooking.get(selected.id)} businessDate={todayKey} />}
+        hasBreakfast={!!breakfastByBooking.get(selected.id)} businessDate={todayKey}
+        onArrivalUpdated={(iso) => setSelected((prev: any) => (prev && prev.id === selected.id ? { ...prev, expected_arrival_at: iso } : prev))} />}
       {selectedBlock && <BlockPopover m={selectedBlock} onClose={() => setSelectedBlock(null)} rooms={rooms}
         onEdit={() => { setEditBlock(selectedBlock); setSelectedBlock(null); }} />}
       {editBlock && (() => {
@@ -1979,7 +1988,21 @@ function HouseViewLegendContent() {
   </div>;
 }
 
-function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: any; onClose: () => void; rooms: any[]; hasBreakfast: boolean; businessDate?: string }) {
+export function BookingPopover({
+  b,
+  onClose,
+  rooms,
+  hasBreakfast,
+  businessDate,
+  onArrivalUpdated,
+}: {
+  b: any;
+  onClose: () => void;
+  rooms: any[];
+  hasBreakfast: boolean;
+  businessDate?: string;
+  onArrivalUpdated?: (iso: string | null) => void;
+}) {
   const qc = useQueryClient();
   const { canManage } = useUserRole();
   const opsTimes = useOpsTimeLabels();
@@ -2005,6 +2028,41 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
 
   const [payOpen, setPayOpen] = useState(false);
   const [invoiceOpen, setInvoiceOpen] = useState(false);
+  const [arrivalIso, setArrivalIso] = useState<string | null>((b as any).expected_arrival_at ?? null);
+  const [editingArrival, setEditingArrival] = useState(false);
+  const [arrivalTimeDraft, setArrivalTimeDraft] = useState<string>(() =>
+    arrivalIsoToISTTimeInput((b as any).expected_arrival_at),
+  );
+  const [savingArrival, setSavingArrival] = useState(false);
+
+  useEffect(() => {
+    const nextIso = (b as any).expected_arrival_at ?? null;
+    setArrivalIso(nextIso);
+    setEditingArrival(false);
+    setArrivalTimeDraft(arrivalIsoToISTTimeInput(nextIso));
+  }, [b?.id, (b as any)?.expected_arrival_at]);
+
+  const saveExpectedArrival = async (nextIso: string | null) => {
+    setSavingArrival(true);
+    try {
+      const { updateBooking } = await import("@/lib/bookings-api");
+      await updateBooking(b.id, { expected_arrival_at: nextIso } as any);
+      setArrivalIso(nextIso);
+      setArrivalTimeDraft(arrivalIsoToISTTimeInput(nextIso));
+      setEditingArrival(false);
+      onArrivalUpdated?.(nextIso);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["bookings"] }),
+        qc.invalidateQueries({ queryKey: ["booking", b.id] }),
+        qc.invalidateQueries({ queryKey: ["house-view"] }),
+      ]);
+      toast.success(nextIso ? "Expected arrival time updated" : "Expected arrival time cleared");
+    } catch (e: any) {
+      toast.error(e?.message ?? "Failed to update expected arrival time");
+    } finally {
+      setSavingArrival(false);
+    }
+  };
   const [chargeOpen, setChargeOpen] = useState(false);
   const [foodBlocker, setFoodBlocker] = useState<ActiveFoodOrderBlockerItem | null>(null);
   const [manualCheckinOpen, setManualCheckinOpen] = useState(false);
@@ -2187,9 +2245,82 @@ function BookingPopover({ b, onClose, rooms, hasBreakfast, businessDate }: { b: 
           <Field label="Check-Out" value={`${fmtFull(b.check_out)}, ${opsTimes.checkOut}`} />
           <Field label="Guests" value={formatGuestParty(b)} />
           <Field label="Breakfast" value={hasBreakfast ? "Included" : "Not Included"} />
-          {(b as any).expected_arrival_at && b.status !== "Checked-In" && b.status !== "Checked-Out" && b.status !== "Stay Completed" && (() => {
-            const arr = smartArrival((b as any).expected_arrival_at);
-            return arr ? <Field label="Expected Arrival" value={arr.label.replace(/^Arr: /, "")} /> : null;
+          {(isExpectedArrivalEligible((b as any)._itemStatus ?? b.status)) && (() => {
+            const arr = arrivalIso ? smartArrival(arrivalIso) : null;
+            const displayVal = arr ? arr.label.replace(/^Arr: /, "") : arrivalIso ? formatShortArrivalTimeIST(arrivalIso) : "-";
+            if (editingArrival) {
+              return (
+                <div className="col-span-2 rounded-md border border-border bg-secondary/30 p-2 space-y-2">
+                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Expected Arrival</div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="time"
+                      aria-label="Expected arrival time input"
+                      value={arrivalTimeDraft}
+                      onChange={(e) => setArrivalTimeDraft(e.target.value)}
+                      disabled={savingArrival}
+                      className="rounded border border-border bg-background px-2 py-1 text-xs text-foreground"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingArrival || !arrivalTimeDraft}
+                      onClick={() => {
+                        const iso = buildISTExpectedArrivalIso(String(b.check_in ?? ""), arrivalTimeDraft);
+                        if (!iso) {
+                          toast.error("Please select a valid arrival time.");
+                          return;
+                        }
+                        void saveExpectedArrival(iso);
+                      }}
+                      className="rounded bg-gold px-2.5 py-1 text-[11px] font-medium text-charcoal disabled:opacity-50"
+                    >
+                      {savingArrival ? "Saving…" : "Save"}
+                    </button>
+                    {arrivalIso && (
+                      <button
+                        type="button"
+                        disabled={savingArrival}
+                        onClick={() => void saveExpectedArrival(null)}
+                        className="rounded border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+                      >
+                        Clear
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={savingArrival}
+                      onClick={() => {
+                        setArrivalTimeDraft(arrivalIsoToISTTimeInput(arrivalIso));
+                        setEditingArrival(false);
+                      }}
+                      className="rounded border border-border bg-card px-2 py-1 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              );
+            }
+            return (
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Expected Arrival</div>
+                <div className="flex items-center gap-1.5 text-xs font-medium">
+                  <span>{displayVal}</span>
+                  <button
+                    type="button"
+                    aria-label="Edit expected arrival time"
+                    title="Edit expected arrival time"
+                    onClick={() => {
+                      setArrivalTimeDraft(arrivalIsoToISTTimeInput(arrivalIso));
+                      setEditingArrival(true);
+                    }}
+                    className="p-0.5 rounded text-muted-foreground hover:text-gold hover:bg-gold-soft/30"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            );
           })()}
           {(b as any).expected_departure_at && b.status !== "Checked-Out" && b.status !== "Stay Completed" && (
             <Field
@@ -2723,7 +2854,7 @@ interface BookingChipProps {
   onDragStartAvail: (b: any, payload: string) => string;
   onDragEnd: () => void;
 }
-const BookingChip = memo(function BookingChip(props: BookingChipProps) {
+export const BookingChip = memo(function BookingChip(props: BookingChipProps) {
   const {
     b, roomId, span, cellW, hasBreakfast, hasPet, sourceBadge = null, balanceDue, moveEligible, moveReason,
     isMobile, highlight, continuesLeft, continuesRight, origCheckIn, origCheckOut,
@@ -2753,6 +2884,8 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
   if (children > 0) partyParts.push(`${children}C`);
   const guestPill = partyParts.join(", ");
   const isWhiteChip = blockClasses(b).includes("bg-white");
+  const arrivalEligible = isExpectedArrivalEligible((b as any)._itemStatus ?? b.status);
+  const shortArrivalTime = arrivalEligible ? formatShortArrivalTimeIST((b as any).expected_arrival_at) : null;
   // True caps: rounded only on true check-in / check-out edges.
   const radiusClasses = cn(
     continuesLeft ? "rounded-l-none" : "rounded-l-xl",
@@ -2782,6 +2915,7 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
       onDragEnd={onDragEnd}
       className={cn(
         "absolute top-0.5 bottom-0.5 border-2 border-opacity-90 px-2.5 text-[11px] text-left flex items-center gap-1 overflow-hidden hover:ring-2 hover:ring-gold/50 transition shadow-[0_1px_1.5px_rgba(0,0,0,0.08)]",
+        shortArrivalTime !== null && "pt-2",
         radiusClasses,
         blockClasses(b),
         b._virtual && "border-dashed",
@@ -2812,8 +2946,20 @@ const BookingChip = memo(function BookingChip(props: BookingChipProps) {
         } as React.CSSProperties;
       })()}
 
-      title={(b._virtual ? "Unassigned · " : "") + `${b.guest_name}${occupantName ? ` · Occupant: ${occupantName}` : ""}${guestPill ? ` · ${guestPill}` : ""} · ${b._itemStatus || b.status}${hasEarlyCheckIn ? " · Early Check-In" : ""}${b._turnoverDeparture ? " · Departing (same-day turnover)" : ""}${b._turnoverArrival ? " · Arriving after today's checkout" : ""}${balanceDue > 0 ? ` · Due ₹${balanceDue.toLocaleString("en-IN")}` : ""}${dragEnabled ? (isMobile ? " · Long-press to move" : " · Drag to move room/dates") : ` · ${moveReason}`}`}
+      title={(b._virtual ? "Unassigned · " : "") + `${b.guest_name}${occupantName ? ` · Occupant: ${occupantName}` : ""}${guestPill ? ` · ${guestPill}` : ""} · ${b._itemStatus || b.status}${shortArrivalTime !== null ? ` · Arrival: ${shortArrivalTime}` : ""}${hasEarlyCheckIn ? " · Early Check-In" : ""}${b._turnoverDeparture ? " · Departing (same-day turnover)" : ""}${b._turnoverArrival ? " · Arriving after today's checkout" : ""}${balanceDue > 0 ? ` · Due ₹${balanceDue.toLocaleString("en-IN")}` : ""}${dragEnabled ? (isMobile ? " · Long-press to move" : " · Drag to move room/dates") : ` · ${moveReason}`}`}
     >
+      {shortArrivalTime !== null && (
+        <span
+          data-testid="chip-expected-arrival"
+          className={cn(
+            "pointer-events-none absolute top-0.5 leading-none text-[9px] font-semibold tracking-tight",
+            continuesLeft ? "left-4" : "left-2",
+            isWhiteChip ? "text-slate-700" : "text-white/90",
+          )}
+        >
+          {shortArrivalTime}
+        </span>
+      )}
       {continuesLeft && <span aria-hidden className="shrink-0 opacity-70 -ml-0.5">‹</span>}
       {hasEarlyCheckIn && (
         <span
