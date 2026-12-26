@@ -1,14 +1,15 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { AdminOnly } from "@/components/admin-only";
-import { listRoomRates, upsertRoomRate, listRateOverrides, upsertRateOverride, deleteRateOverride, bulkApplyOverrides } from "@/lib/rates-api";
+import { listRoomRates, upsertRoomRate, deleteRoomRate, listRateOverrides, upsertRateOverride, deleteRateOverride, bulkApplyOverrides } from "@/lib/rates-api";
+import { listRooms } from "@/lib/rooms-api";
 import { resolveConcretePropertyId, useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { resolveRate, isWeekend } from "@/lib/rates";
-import { ChevronLeft, ChevronRight, Loader2, Settings2, Calendar as CalendarIcon, X, Trash2, Plus } from "lucide-react";
+import { BedDouble, ChevronLeft, ChevronRight, Loader2, Settings2, Calendar as CalendarIcon, X, Trash2, Plus } from "lucide-react";
 import { cn, toLocalYMD } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -80,6 +81,10 @@ function RatesContent({ propertyId }: { propertyId: string }) {
     queryFn: () => listRoomRates(propertyId),
   });
   const typeNames = useMemo(() => activeRoomTypes.map((r) => r.name), [activeRoomTypes]);
+  const { data: propertyRooms = [] } = useQuery({
+    queryKey: ["rooms", propertyId],
+    queryFn: () => listRooms(false, propertyId),
+  });
   const { data: overrides = [], isLoading: lo } = useQuery({
     queryKey: ["rate-overrides", propertyId, monthStart, monthEnd],
     queryFn: () => listRateOverrides({ from: monthStart, to: monthEnd, room_types: typeNames, propertyId }),
@@ -117,8 +122,13 @@ function RatesContent({ propertyId }: { propertyId: string }) {
         </div>
       </div>
 
-      <div className="text-[11px] text-muted-foreground">
-        Priority: <span className="text-gold">Date Override</span> → Weekend / Weekday → Default
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <div>
+          Priority: <span className="text-gold">Date Override</span> → Weekend / Weekday → Default
+        </div>
+        <Link to="/rooms" className="inline-flex items-center gap-1.5 text-gold hover:underline font-medium">
+          <BedDouble className="h-3.5 w-3.5" /> Manage Room Inventory (Room Master)
+        </Link>
       </div>
 
       {loading ? (
@@ -203,7 +213,21 @@ function RatesContent({ propertyId }: { propertyId: string }) {
           }}
         />
       )}
-      {defaultsFor && <DefaultsDialog propertyId={propertyId} roomTypes={activeRoomTypes} room_type={defaultsFor} existing={rateByRoom[defaultsFor]} onClose={() => { setDefaultsFor(null); qc.invalidateQueries({ queryKey: ["room-rates", propertyId] }); qc.invalidateQueries({ queryKey: ["room-rates"] }); }} />}
+      {defaultsFor && (
+        <DefaultsDialog
+          propertyId={propertyId}
+          roomTypes={activeRoomTypes}
+          room_type={defaultsFor}
+          existing={rateByRoom[defaultsFor]}
+          roomsUsingCount={propertyRooms.filter((r) => r.room_type === defaultsFor).length}
+          onClose={() => {
+            setDefaultsFor(null);
+            qc.invalidateQueries({ queryKey: ["room-rates", propertyId] });
+            qc.invalidateQueries({ queryKey: ["room-rates"] });
+            qc.invalidateQueries({ queryKey: ["rate-overrides"] });
+          }}
+        />
+      )}
       {bulkOpen && <BulkDialog propertyId={propertyId} roomTypes={activeRoomTypes} onClose={() => { setBulkOpen(false); qc.invalidateQueries({ queryKey: ["rate-overrides"] }); }} />}
       {editCell && <CellDialog propertyId={propertyId} cell={editCell} existing={overrides.find((o) => o.room_type === editCell.room_type && o.date === editCell.date)} onClose={() => { setEditCell(null); qc.invalidateQueries({ queryKey: ["rate-overrides"] }); }} />}
     </div>
@@ -290,7 +314,21 @@ function AddCategoryRateDialog({ propertyId, onClose }: { propertyId: string; on
   );
 }
 
-function DefaultsDialog({ propertyId, roomTypes, room_type, existing, onClose }: { propertyId: string; roomTypes: { name: string; rate: number }[]; room_type: string; existing: any; onClose: () => void }) {
+function DefaultsDialog({
+  propertyId,
+  roomTypes,
+  room_type,
+  existing,
+  roomsUsingCount,
+  onClose,
+}: {
+  propertyId: string;
+  roomTypes: { name: string; rate: number }[];
+  room_type: string;
+  existing: any;
+  roomsUsingCount: number;
+  onClose: () => void;
+}) {
   const fallback = roomTypes.find((r) => r.name === room_type)?.rate ?? 0;
   // String state — lets users fully clear / backspace / type freely without fighting onChange parsing.
   const [def, setDef] = useState<string>(String(existing?.default_rate ?? fallback));
@@ -306,6 +344,11 @@ function DefaultsDialog({ propertyId, roomTypes, room_type, existing, onClose }:
     onSuccess: () => { toast.success("Defaults saved"); onClose(); },
     onError: (e: any) => toast.error(e.message),
   });
+  const del = useMutation({
+    mutationFn: () => deleteRoomRate(room_type, propertyId),
+    onSuccess: () => { toast.success(`Category "${room_type}" deleted`); onClose(); },
+    onError: (e: any) => toast.error(e?.message ?? "Could not delete category"),
+  });
   return (
     <Dialog onClose={onClose} title={`Defaults · ${room_type}`}>
       <Field label="Default Rate (₹/night)">
@@ -317,9 +360,31 @@ function DefaultsDialog({ propertyId, roomTypes, room_type, existing, onClose }:
       <Field label="Weekend Rate (Fri/Sat, optional)">
         <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]*" value={we} placeholder="Falls back to default" onChange={(e) => setWe(e.target.value)} />
       </Field>
-      <button onClick={() => save.mutate()} disabled={save.isPending} className="w-full gold-gradient text-charcoal rounded-md px-3 py-2 text-xs font-medium disabled:opacity-60">
-        {save.isPending ? "Saving…" : "Save Defaults"}
-      </button>
+      {roomsUsingCount > 0 && (
+        <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
+          {roomsUsingCount} physical room{roomsUsingCount === 1 ? "" : "s"} in{" "}
+          <Link to="/rooms" className="underline font-medium">Room Master</Link> still use "{room_type}". Reassign them there first to delete this category.
+        </div>
+      )}
+      <div className="flex flex-col sm:flex-row gap-2">
+        {existing && (
+          <button
+            type="button"
+            disabled={del.isPending || save.isPending || roomsUsingCount > 0}
+            onClick={() => {
+              if (confirm(`Delete rate category "${room_type}" and its date overrides for this property?`)) {
+                del.mutate();
+              }
+            }}
+            className="sm:w-auto rounded-md border border-destructive/40 text-destructive bg-destructive/10 px-3 py-2 text-xs font-medium disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+          >
+            <Trash2 className="h-3.5 w-3.5" /> {del.isPending ? "Deleting…" : "Delete Category"}
+          </button>
+        )}
+        <button onClick={() => save.mutate()} disabled={save.isPending || del.isPending} className="flex-1 gold-gradient text-charcoal rounded-md px-3 py-2 text-xs font-medium disabled:opacity-60">
+          {save.isPending ? "Saving…" : "Save Defaults"}
+        </button>
+      </div>
     </Dialog>
   );
 }
