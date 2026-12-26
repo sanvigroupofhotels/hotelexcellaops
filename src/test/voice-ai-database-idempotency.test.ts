@@ -387,14 +387,15 @@ describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempo
       if (configId) await db.from("voice_agent_configs").delete().eq("id", configId);
       if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
       if (roomId) await db.from("rooms").delete().eq("id", roomId);
-      if (propertyId) {
-        await db.from("activity_log").delete().eq("property_key", propertyId);
-        await db.from("properties").delete().eq("id", propertyId);
-      }
+      // profiles.assigned_property_id references properties; remove the profile first.
       if (userId) {
         await db.from("user_roles").delete().eq("user_id", userId);
         await db.from("profiles").delete().eq("id", userId);
         await db.auth.admin.deleteUser(userId);
+      }
+      if (propertyId) {
+        await db.from("activity_log").delete().eq("property_key", propertyId);
+        await db.from("properties").delete().eq("id", propertyId);
       }
     }
   }, 30000);
@@ -551,14 +552,15 @@ describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempo
         if (configId) await db.from("voice_agent_configs").delete().eq("id", configId);
         if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
         if (roomId) await db.from("rooms").delete().eq("id", roomId);
-        if (propertyId) {
-          await db.from("activity_log").delete().eq("property_key", propertyId);
-          await db.from("properties").delete().eq("id", propertyId);
-        }
+        // profiles.assigned_property_id references properties; remove the profile first.
         if (userId) {
           await db.from("user_roles").delete().eq("user_id", userId);
           await db.from("profiles").delete().eq("id", userId);
           await db.auth.admin.deleteUser(userId);
+        }
+        if (propertyId) {
+          await db.from("activity_log").delete().eq("property_key", propertyId);
+          await db.from("properties").delete().eq("id", propertyId);
         }
       }
     },
