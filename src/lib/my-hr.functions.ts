@@ -616,9 +616,11 @@ export const getUniversalKioskDataFn = createServerFn({ method: "POST" })
  * so raw `face_descriptor` templates are never exposed to the browser, and issues a
  * short-lived, single-use attestation bound to caller, matched staff, property, and IST date.
  *
- * Architectural limitation: face descriptor extraction and optional liveness telemetry
- * originate in the browser (`face-api.js`); this attestation proves a server-verified
- * descriptor match rather than hardware-attested anti-spoofing.
+ * Architectural limitation: both the face descriptor vector and optional liveness telemetry
+ * originate in the browser (`face-api.js`) and are supplied by the client. Server-side
+ * comparison proves that the submitted vector matches a stored template; it does NOT prove
+ * that the vector or liveness samples came from a live camera at that moment, nor does it
+ * provide hardware-attested anti-spoofing.
  */
 export async function executeVerifyKioskFaceDescriptor(params: {
   data: { propertyId?: string | null; descriptor: number[] };

@@ -192,19 +192,22 @@ cleanup, Kitchen rollout (`0044`), and HRMS self-service + universal kiosk (`004
     permission (`my_permissions()`), linked profile ownership
     (`staff.auth_user_id === context.userId`), property geofence, and
     server-derived IST date/time/direction.
-- **Browser-originated liveness telemetry (residual risk):**
-  - When `hr_settings.liveness_required` is enabled, the server runs
-    `evaluateLivenessSession()` on the submitted `livenessSamples` (`ear`,
-    `landmarks`, `timestamp`).
-  - However, because camera capture and facial landmark extraction
-    (`face-api.js`) run in the browser, the server cannot independently verify
-    that `livenessSamples` originated from a live camera session; an
-    authenticated caller with a matching descriptor and synthesized telemetry
-    could satisfy `evaluateLivenessSession()`.
+- **Browser-originated face descriptor & liveness telemetry (residual risk):**
+  - Both the 128-d face descriptor (`descriptor`) and optional liveness
+    telemetry (`livenessSamples`: `ear`, `landmarks`, `timestamp`) are extracted
+    in the browser (`face-api.js`) and submitted by the client.
+  - Consequently, server-side comparison in `verifyKioskFaceDescriptorFn` proves
+    that the submitted vector matches a stored template — it does **not** prove
+    that the descriptor came from a live camera at that moment, nor can the
+    server prove `livenessSamples` originated from a live camera session.
+    An authenticated caller who replays or supplies a matching descriptor (and
+    synthesized telemetry if `liveness_required` is enabled) could still obtain
+    a server attestation without a live camera.
   - **Acceptance boundary:** The current design provides server-verified
     biometric descriptor matching and server-side evaluation of submitted
-    liveness telemetry, **not** hardware-attested anti-spoofing. A future
-    server-verifiable liveness mechanism (e.g., server-issued challenge-response
-    or server-side video frame inspection) is required before treating face
-    attendance as high-assurance biometric authentication.
+    liveness telemetry, **not** hardware-attested anti-spoofing or live-camera
+    proof. A future server-verifiable liveness/capture mechanism (e.g.,
+    server-issued challenge-response or server-side video frame inspection) is
+    required before treating face attendance as high-assurance biometric
+    authentication.
 
