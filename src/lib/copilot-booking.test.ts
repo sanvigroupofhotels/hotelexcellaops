@@ -25,7 +25,7 @@ describe("Copilot duplicate safeguard", () => {
   it("checks the guest's phone and stay dates and attaches matches", async () => {
     dupMock.mockResolvedValueOnce([{ id: "b1", booking_reference: "EXC-1", check_in: "2026-11-21", check_out: "2026-11-23", rooms: [] }]);
     const p = await buildCopilotPreview(draft);
-    expect(dupMock).toHaveBeenCalledWith({ phone: "9876543210", checkIn: "2026-11-20", checkOut: "2026-11-22" });
+    expect(dupMock).toHaveBeenCalledWith({ phone: "9876543210", checkIn: "2026-11-20", checkOut: "2026-11-22", propertyId: "hotel-excella" });
     expect(p.duplicates.map((d) => d.id)).toEqual(["b1"]);
   });
   it("still builds the preview when the duplicate lookup fails", async () => {

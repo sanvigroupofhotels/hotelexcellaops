@@ -10,7 +10,7 @@ export interface DuplicateCheckInput {
   checkIn: string;
   checkOut: string;
   excludeBookingId?: string | null;
-  propertyId?: string | null;
+  propertyId: string;
 }
 
 export interface DuplicateBookingMatch {
@@ -41,6 +41,8 @@ export function isActiveForDuplicates(status?: string | null): boolean {
 
 /** Canonical duplicate lookup shared by every booking channel. */
 export async function checkBookingDuplicates(input: DuplicateCheckInput): Promise<DuplicateBookingMatch[]> {
+  const pid = (input.propertyId ?? "").trim();
+  if (!pid || pid === "all") return [];
   const key = phoneKey(input.phone);
   if (!key && !input.customerId) return [];
   if (!input.checkIn || !input.checkOut) return [];
@@ -51,12 +53,12 @@ export async function checkBookingDuplicates(input: DuplicateCheckInput): Promis
     .from("bookings" as any)
     .select("id, booking_reference, guest_name, phone, check_in, check_out, status, booking_room_assignments ( rooms ( room_number ) )")
     .is("deleted_at", null)
+    .eq("property_id", pid)
     .or(ors.join(","))
     .lt("check_in", input.checkIn === input.checkOut ? addLocalDay(input.checkIn) : input.checkOut)
     .gte("check_out", input.checkIn)
     .limit(10);
   if (input.excludeBookingId) q = q.neq("id", input.excludeBookingId);
-  if (input.propertyId && input.propertyId !== "all") q = q.eq("property_id", input.propertyId);
   const { data, error } = await q;
   if (error) throw error;
   return ((data ?? []) as any[])
