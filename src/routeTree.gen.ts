@@ -123,6 +123,7 @@ import { Route as AuthenticatedUsersManagementRouteImport } from './routes/_auth
 import { Route as AuthenticatedUsersRolesRouteImport } from './routes/_authenticated/users.roles'
 import { Route as AuthenticatedUtilitiesIndexRouteImport } from './routes/_authenticated/utilities.index'
 import { Route as AuthenticatedUtilitiesCounterUpiRouteImport } from './routes/_authenticated/utilities.counter-upi'
+import { Route as AuthenticatedUtilitiesFabhotelsMobileRequestsRouteImport } from './routes/_authenticated/utilities.fabhotels-mobile-requests'
 import { Route as AuthenticatedUtilitiesGstCalculatorRouteImport } from './routes/_authenticated/utilities.gst-calculator'
 import { Route as AuthenticatedUtilitiesPaymentLinksRouteImport } from './routes/_authenticated/utilities.payment-links'
 import { Route as AuthenticatedUtilitiesQuoteEstimatorRouteImport } from './routes/_authenticated/utilities.quote-estimator'
@@ -778,6 +779,12 @@ const AuthenticatedUtilitiesCounterUpiRoute =
     path: '/utilities/counter-upi',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
+const AuthenticatedUtilitiesFabhotelsMobileRequestsRoute =
+  AuthenticatedUtilitiesFabhotelsMobileRequestsRouteImport.update({
+    id: '/utilities/fabhotels-mobile-requests',
+    path: '/utilities/fabhotels-mobile-requests',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
 const AuthenticatedUtilitiesGstCalculatorRoute =
   AuthenticatedUtilitiesGstCalculatorRouteImport.update({
     id: '/utilities/gst-calculator',
@@ -1027,6 +1034,7 @@ export interface FileRoutesByFullPath {
   '/users/management': typeof AuthenticatedUsersManagementRoute
   '/users/roles': typeof AuthenticatedUsersRolesRoute
   '/utilities/counter-upi': typeof AuthenticatedUtilitiesCounterUpiRoute
+  '/utilities/fabhotels-mobile-requests': typeof AuthenticatedUtilitiesFabhotelsMobileRequestsRoute
   '/utilities/gst-calculator': typeof AuthenticatedUtilitiesGstCalculatorRoute
   '/utilities/payment-links': typeof AuthenticatedUtilitiesPaymentLinksRoute
   '/utilities/quote-estimator': typeof AuthenticatedUtilitiesQuoteEstimatorRoute
@@ -1161,6 +1169,7 @@ export interface FileRoutesByTo {
   '/users/management': typeof AuthenticatedUsersManagementRoute
   '/users/roles': typeof AuthenticatedUsersRolesRoute
   '/utilities/counter-upi': typeof AuthenticatedUtilitiesCounterUpiRoute
+  '/utilities/fabhotels-mobile-requests': typeof AuthenticatedUtilitiesFabhotelsMobileRequestsRoute
   '/utilities/gst-calculator': typeof AuthenticatedUtilitiesGstCalculatorRoute
   '/utilities/payment-links': typeof AuthenticatedUtilitiesPaymentLinksRoute
   '/utilities/quote-estimator': typeof AuthenticatedUtilitiesQuoteEstimatorRoute
@@ -1302,6 +1311,7 @@ export interface FileRoutesById {
   '/_authenticated/users/management': typeof AuthenticatedUsersManagementRoute
   '/_authenticated/users/roles': typeof AuthenticatedUsersRolesRoute
   '/_authenticated/utilities/counter-upi': typeof AuthenticatedUtilitiesCounterUpiRoute
+  '/_authenticated/utilities/fabhotels-mobile-requests': typeof AuthenticatedUtilitiesFabhotelsMobileRequestsRoute
   '/_authenticated/utilities/gst-calculator': typeof AuthenticatedUtilitiesGstCalculatorRoute
   '/_authenticated/utilities/payment-links': typeof AuthenticatedUtilitiesPaymentLinksRoute
   '/_authenticated/utilities/quote-estimator': typeof AuthenticatedUtilitiesQuoteEstimatorRoute
@@ -1443,6 +1453,7 @@ export interface FileRouteTypes {
     | '/users/management'
     | '/users/roles'
     | '/utilities/counter-upi'
+    | '/utilities/fabhotels-mobile-requests'
     | '/utilities/gst-calculator'
     | '/utilities/payment-links'
     | '/utilities/quote-estimator'
@@ -1577,6 +1588,7 @@ export interface FileRouteTypes {
     | '/users/management'
     | '/users/roles'
     | '/utilities/counter-upi'
+    | '/utilities/fabhotels-mobile-requests'
     | '/utilities/gst-calculator'
     | '/utilities/payment-links'
     | '/utilities/quote-estimator'
@@ -1717,6 +1729,7 @@ export interface FileRouteTypes {
     | '/_authenticated/users/management'
     | '/_authenticated/users/roles'
     | '/_authenticated/utilities/counter-upi'
+    | '/_authenticated/utilities/fabhotels-mobile-requests'
     | '/_authenticated/utilities/gst-calculator'
     | '/_authenticated/utilities/payment-links'
     | '/_authenticated/utilities/quote-estimator'
@@ -2582,6 +2595,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedUtilitiesCounterUpiRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/utilities/fabhotels-mobile-requests': {
+      id: '/_authenticated/utilities/fabhotels-mobile-requests'
+      path: '/utilities/fabhotels-mobile-requests'
+      fullPath: '/utilities/fabhotels-mobile-requests'
+      preLoaderRoute: typeof AuthenticatedUtilitiesFabhotelsMobileRequestsRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
     '/_authenticated/utilities/gst-calculator': {
       id: '/_authenticated/utilities/gst-calculator'
       path: '/utilities/gst-calculator'
@@ -2984,6 +3004,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedQuoteIdRoute: typeof AuthenticatedQuoteIdRoute
   AuthenticatedRatesFabhotelsRoute: typeof AuthenticatedRatesFabhotelsRoute
   AuthenticatedUtilitiesCounterUpiRoute: typeof AuthenticatedUtilitiesCounterUpiRoute
+  AuthenticatedUtilitiesFabhotelsMobileRequestsRoute: typeof AuthenticatedUtilitiesFabhotelsMobileRequestsRoute
   AuthenticatedUtilitiesGstCalculatorRoute: typeof AuthenticatedUtilitiesGstCalculatorRoute
   AuthenticatedUtilitiesPaymentLinksRoute: typeof AuthenticatedUtilitiesPaymentLinksRoute
   AuthenticatedUtilitiesQuoteEstimatorRoute: typeof AuthenticatedUtilitiesQuoteEstimatorRoute
@@ -3044,6 +3065,8 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedQuoteIdRoute: AuthenticatedQuoteIdRoute,
   AuthenticatedRatesFabhotelsRoute: AuthenticatedRatesFabhotelsRoute,
   AuthenticatedUtilitiesCounterUpiRoute: AuthenticatedUtilitiesCounterUpiRoute,
+  AuthenticatedUtilitiesFabhotelsMobileRequestsRoute:
+    AuthenticatedUtilitiesFabhotelsMobileRequestsRoute,
   AuthenticatedUtilitiesGstCalculatorRoute:
     AuthenticatedUtilitiesGstCalculatorRoute,
   AuthenticatedUtilitiesPaymentLinksRoute:
@@ -3152,13 +3175,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

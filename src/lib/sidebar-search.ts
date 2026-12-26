@@ -43,6 +43,7 @@ export const SIDEBAR_FEATURE_KEYWORDS: Record<string, readonly string[]> = {
   "/utilities/gst-calculator": ["tax", "gst", "cgst", "sgst", "igst", "forward", "reverse"],
   "/utilities/counter-upi": ["upi qr", "qr code", "scan pay", "counter payment"],
   "/utilities/quote-estimator": ["stay quote", "estimate", "tariff calculator", "whatsapp quote"],
+  "/utilities/fabhotels-mobile-requests": ["fabhotels", "mobile", "phone", "bulk", "request", "email", "pre check in"],
   "/reporting/owner-dashboard": ["owner kpi", "revpar", "adr", "occupancy", "executive"],
   "/reporting/crm-analytics": ["lead conversion", "sources", "funnel", "crm"],
   "/reporting/payments": ["payment reports", "ocr", "unverified", "upi", "receipts", "transactions"],

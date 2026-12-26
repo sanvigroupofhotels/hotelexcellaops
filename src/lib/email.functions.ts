@@ -200,3 +200,27 @@ export const sendFabHotelsMobileRequestEmailFn = createServerFn({ method: "POST"
       context: { supabase: context.supabase, userId: context.userId },
     });
   });
+
+export const sendFabHotelsBulkMobileRequestEmailFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z
+      .object({
+        booking_ids: z
+          .array(z.string().uuid())
+          .min(1)
+          .max(100)
+          .transform((ids) => Array.from(new Set(ids))),
+        idempotency_key: z.string().trim().min(8).max(128),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { executeSendFabHotelsBulkMobileRequestEmail } = await import(
+      "@/lib/fabhotels-manual-checkin-server"
+    );
+    return executeSendFabHotelsBulkMobileRequestEmail({
+      data,
+      context: { supabase: context.supabase, userId: context.userId },
+    });
+  });
