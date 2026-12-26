@@ -59,23 +59,21 @@ describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempo
   it("enforces atomic max 5 booking verification attempts across 8 simultaneous RPC calls", async () => {
     const db = getIsolatedTestDb();
 
-    const { data: property, error: propErr } = await db
-      .from("properties")
-      .select("id")
-      .limit(1)
-      .maybeSingle();
-    if (propErr) throw propErr;
-    if (!property) {
-      throw new Error("Database integration test requires a property fixture.");
-    }
-
-    const suffix = `${Date.now()}${Math.floor(Math.random() * 1000)}`;
+    const suffix = `${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`;
+    let propertyId: string | null = null;
     let agentId: string | null = null;
     let configId: string | null = null;
     let numberId: string | null = null;
     let callId: string | null = null;
 
     try {
+      const propId = `qa-voice-rl-${suffix}`;
+      const { error: propErr } = await db
+        .from("properties")
+        .insert({ id: propId, name: `QA_VOICE_RL_${suffix}`, code: `QR${suffix.slice(-6)}` });
+      if (propErr) throw propErr;
+      propertyId = propId;
+      const property = { id: propertyId };
       const { data: agent, error: agentErr } = await db
         .from("voice_agents")
         .insert({
@@ -156,6 +154,10 @@ describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempo
       if (numberId) await db.from("voice_phone_numbers").delete().eq("id", numberId);
       if (configId) await db.from("voice_agent_configs").delete().eq("id", configId);
       if (agentId) await db.from("voice_agents").delete().eq("id", agentId);
+      if (propertyId) {
+        await db.from("activity_log").delete().eq("property_key", propertyId);
+        await db.from("properties").delete().eq("id", propertyId);
+      }
     }
   }, 30000);
 
@@ -404,7 +406,7 @@ describe.skipIf(!runDbTests)("Voice AI database-backed concurrent webhook idempo
       const { error: colCheckErr } = await db.from("hk_restock_requests").select("sla_minutes").limit(0);
       expect(colCheckErr?.code).toBe("42703");
 
-      const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const suffix = `${Date.now()}${Math.floor(Math.random() * 1000).toString().padStart(3, "0")}`;
       let userId: string | null = null;
       let propertyId: string | null = null;
       let roomId: string | null = null;
