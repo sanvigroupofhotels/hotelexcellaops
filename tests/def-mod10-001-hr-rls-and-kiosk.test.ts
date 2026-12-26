@@ -1,0 +1,183 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createClient } from "@supabase/supabase-js";
+import { assertIsolatedTestSupabaseEnv, PROD_SUPABASE_PROJECT_REF } from "@/test/helpers/test-db-preflight";
+
+describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & Safe Operational Attendance", () => {
+  it("keeps Drizzle 0093 and Supabase 20261226090000 migrations in exact parity with least-privilege HR RLS", () => {
+    const drizzleSql = readFileSync(
+      resolve(process.cwd(), "drizzle/migrations/0093_enforce_least_privilege_hr_rls.sql"),
+      "utf8",
+    );
+    const supabaseSql = readFileSync(
+      resolve(process.cwd(), "supabase/migrations/20261226090000_enforce_least_privilege_hr_rls.sql"),
+      "utf8",
+    );
+
+    expect(supabaseSql.replace(/\r\n/g, "\n")).toBe(drizzleSql.replace(/\r\n/g, "\n"));
+
+    // Permissive USING (true) and broad frontdesk_data_restriction on salary_payments must be dropped
+    expect(drizzleSql).toContain("DROP POLICY IF EXISTS staff_select_all ON public.staff;");
+    expect(drizzleSql).toContain("DROP POLICY IF EXISTS attendance_select_all ON public.staff_attendance;");
+    expect(drizzleSql).toContain("DROP POLICY IF EXISTS advances_select_all ON public.salary_advances;");
+    expect(drizzleSql).toContain("DROP POLICY IF EXISTS salary_select_all ON public.salary_payments;");
+    expect(drizzleSql).toContain("DROP POLICY IF EXISTS frontdesk_data_restriction ON public.salary_payments;");
+
+    // Self-service must resolve via auth_user_id = auth.uid() (never creator user_id)
+    expect(drizzleSql).toContain("OR auth_user_id = auth.uid()");
+    expect(drizzleSql).toContain("WHERE s.id = staff_id AND s.auth_user_id = auth.uid()");
+    expect(drizzleSql).not.toMatch(/\buser_id = auth\.uid\(\)/);
+
+    // Permissions & role reconciliation
+    expect(drizzleSql).toContain("('fo_staff', 'staff.attendance')");
+    expect(drizzleSql).toContain("('housekeeping', 'staff.kiosk')");
+    expect(drizzleSql).toContain("('kitchen', 'staff.self_service')");
+    expect(drizzleSql).toContain("AND permission_key IN ('staff.master', 'staff.salary')");
+  });
+
+  it("strips face_descriptor, GPS, selfie_path, salary, and bank fields from kiosk & operational attendance server responses", () => {
+    const myHrSrc = readFileSync(resolve(process.cwd(), "src/lib/my-hr.functions.ts"), "utf8");
+    const kioskSrc = readFileSync(resolve(process.cwd(), "src/routes/_authenticated/staff-management.kiosk.tsx"), "utf8");
+    const attendanceSrc = readFileSync(resolve(process.cwd(), "src/routes/_authenticated/attendance.tsx"), "utf8");
+
+    // Kiosk data response must project has_face_enrolled instead of returning raw face_descriptor or staff_attendance.*
+    expect(myHrSrc).toContain("has_face_enrolled: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0");
+    expect(myHrSrc).not.toContain('.from("staff_attendance")\n          .select("*, staff!inner(property_id)")');
+
+    // Server-side biometric verification function exists and runs findBestFaceMatch server-side
+    expect(myHrSrc).toContain("export const verifyKioskFaceDescriptorFn");
+    expect(myHrSrc).toContain("findBestFaceMatch(data.descriptor, candidates, threshold)");
+    expect(kioskSrc).toContain("verifyKioskFaceDescriptorFn");
+
+    // FO Staff operational attendance view enforces staff.attendance and excludes sensitive columns
+    expect(myHrSrc).toContain("export const getOperationalAttendanceViewFn");
+    expect(myHrSrc).toContain('.eq("permission_key", "staff.attendance")');
+    expect(myHrSrc).toContain('.select("id, property_id, name, designation, department, default_shift_id, active")');
+    expect(myHrSrc).toContain(
+      '.select("id, staff_id, date, status, check_in_time, check_out_time, punch_method, late_minutes, early_out_minutes, overtime_minutes, geo_verified, notes, staff!inner(property_id)")',
+    );
+    expect(attendanceSrc).toContain("getOperationalAttendanceViewFn");
+  });
+
+  const runDbTests = process.env.RUN_MOD10_DB_TESTS === "1";
+
+  it.skipIf(!runDbTests)(
+    "enforces direct PostgREST least-privilege RLS for housekeeping, kitchen, fo_staff, and admin across same & cross properties",
+    async () => {
+      const envCheck = assertIsolatedTestSupabaseEnv();
+      const url = process.env.SUPABASE_URL!;
+      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY!;
+      const anonKey = process.env.SUPABASE_PUBLISHABLE_KEY!;
+      if (url.includes(PROD_SUPABASE_PROJECT_REF) || envCheck.projectRef === PROD_SUPABASE_PROJECT_REF) {
+        throw new Error("Refusing to run MOD-10 DB test against Production.");
+      }
+
+      const sb = createClient(url, serviceKey, { auth: { autoRefreshToken: false, persistSession: false } });
+      const signInAs = async (email: string, password: string) => {
+        const c = createClient(url, anonKey, { auth: { autoRefreshToken: false, persistSession: false } });
+        const { error } = await c.auth.signInWithPassword({ email, password });
+        if (error) throw error;
+        return c;
+      };
+
+      const runId = `${Date.now()}`;
+      const prop1 = `qa-mod10-rls1-${runId}`;
+      const prop2 = `qa-mod10-rls2-${runId}`;
+      const cleanupIds: Record<string, string[]> = {
+        authUsers: [], properties: [prop1, prop2], profiles: [], userRoles: [],
+        staff: [], staffAttendance: [], salaryAdvances: [], salaryPayments: [],
+      };
+
+      try {
+        await sb.from("properties").insert([
+          { id: prop1, code: `R1${runId.slice(-3)}`, name: `QA_RLS1_${runId}`, active: true },
+          { id: prop2, code: `R2${runId.slice(-3)}`, name: `QA_RLS2_${runId}`, active: true },
+        ]);
+
+        const mkUser = async (tag: string, propId: string, role: string) => {
+          const email = `qa_rls_${tag}_${runId}@example.invalid`;
+          const password = `Qa!${runId}_${tag}`;
+          const { data: u, error: uErr } = await sb.auth.admin.createUser({ email, password, email_confirm: true });
+          if (uErr || !u.user) throw uErr ?? new Error("createUser failed");
+          cleanupIds.authUsers.push(u.user.id);
+          await sb.from("profiles").upsert({ id: u.user.id, email, display_name: tag, assigned_property_id: propId }, { onConflict: "id" });
+          cleanupIds.profiles.push(u.user.id);
+          await sb.from("user_roles").delete().eq("user_id", u.user.id);
+          const { data: rr } = await sb.from("user_roles").insert({ user_id: u.user.id, role }).select("id").single();
+          if (rr) cleanupIds.userRoles.push(rr.id);
+          return { uid: u.user.id, email, password };
+        };
+
+        const hk = await mkUser("hk", prop1, "housekeeping");
+        const kit = await mkUser("kit", prop1, "kitchen");
+        const fo = await mkUser("fo", prop1, "fo_staff");
+        const adm = await mkUser("adm", prop1, "admin");
+
+        const { data: empA } = await sb.from("staff").insert({
+          property_id: prop1, name: "EmpA", auth_user_id: hk.uid, user_id: adm.uid,
+          basic_salary: 12000, bank_account_number: "1111", ifsc_code: "IFSC1", upi_id: "a@upi", face_descriptor: [0.1], active: true,
+        }).select("id").single();
+        const { data: empB } = await sb.from("staff").insert({
+          property_id: prop1, name: "EmpB", auth_user_id: kit.uid, user_id: adm.uid,
+          basic_salary: 18000, bank_account_number: "2222", ifsc_code: "IFSC2", upi_id: "b@upi", face_descriptor: [0.2], active: true,
+        }).select("id").single();
+        const { data: empC } = await sb.from("staff").insert({
+          property_id: prop2, name: "EmpC", auth_user_id: fo.uid, user_id: adm.uid,
+          basic_salary: 22000, bank_account_number: "3333", ifsc_code: "IFSC3", upi_id: "c@upi", face_descriptor: [0.3], active: true,
+        }).select("id").single();
+        cleanupIds.staff.push(empA!.id, empB!.id, empC!.id);
+
+        const ids = [empA!.id, empB!.id, empC!.id];
+        const { data: att } = await sb.from("staff_attendance").insert(
+          ids.map((staff_id) => ({ staff_id, date: "2026-12-26", status: "Present", punch_lat: 17.4, punch_lng: 78.3, selfie_path: "qa.jpg", user_id: adm.uid })),
+        ).select("id");
+        cleanupIds.staffAttendance.push(...(att ?? []).map((x) => x.id));
+        const { data: adv } = await sb.from("salary_advances").insert(
+          ids.map((staff_id) => ({ staff_id, amount: 1000, user_id: adm.uid })),
+        ).select("id");
+        cleanupIds.salaryAdvances.push(...(adv ?? []).map((x) => x.id));
+        const { data: pay } = await sb.from("salary_payments").insert(
+          ids.map((staff_id) => ({ staff_id, month: "2026-12", gross: 12000, net: 11000, user_id: adm.uid })),
+        ).select("id");
+        cleanupIds.salaryPayments.push(...(pay ?? []).map((x) => x.id));
+
+        const hkClient = await signInAs(hk.email, hk.password);
+        const kitClient = await signInAs(kit.email, kit.password);
+        const foClient = await signInAs(fo.email, fo.password);
+        const admClient = await signInAs(adm.email, adm.password);
+
+        // Housekeeping (EmpA): own row only across all 4 tables, 0 EmpB/EmpC
+        for (const [tbl, col] of [["staff", "id"], ["staff_attendance", "staff_id"], ["salary_advances", "staff_id"], ["salary_payments", "staff_id"]] as const) {
+          const { data } = await hkClient.from(tbl).select(col).in(col, ids);
+          expect((data ?? []).map((r: any) => r[col])).toEqual([empA!.id]);
+        }
+        // Kitchen (EmpB): own row only across all 4 tables, 0 EmpA/EmpC
+        for (const [tbl, col] of [["staff", "id"], ["staff_attendance", "staff_id"], ["salary_advances", "staff_id"], ["salary_payments", "staff_id"]] as const) {
+          const { data } = await kitClient.from(tbl).select(col).in(col, ids);
+          expect((data ?? []).map((r: any) => r[col])).toEqual([empB!.id]);
+        }
+        // FO Staff (prop1): 0 peer rows on prop1 or prop2 via direct PostgREST
+        for (const [tbl, col] of [["staff", "id"], ["staff_attendance", "staff_id"], ["salary_advances", "staff_id"], ["salary_payments", "staff_id"]] as const) {
+          const { data } = await foClient.from(tbl).select(col).in(col, ids);
+          expect(data ?? []).toEqual([]);
+        }
+        // Admin: sees all 3 across all 4 tables
+        for (const [tbl, col] of [["staff", "id"], ["staff_attendance", "staff_id"], ["salary_advances", "staff_id"], ["salary_payments", "staff_id"]] as const) {
+          const { data } = await admClient.from(tbl).select(col).in(col, ids);
+          expect(data ?? []).toHaveLength(3);
+        }
+      } finally {
+        if (cleanupIds.salaryPayments.length) await sb.from("salary_payments").delete().in("id", cleanupIds.salaryPayments);
+        if (cleanupIds.salaryAdvances.length) await sb.from("salary_advances").delete().in("id", cleanupIds.salaryAdvances);
+        if (cleanupIds.staffAttendance.length) await sb.from("staff_attendance").delete().in("id", cleanupIds.staffAttendance);
+        if (cleanupIds.staff.length) await sb.from("staff").delete().in("id", cleanupIds.staff);
+        if (cleanupIds.userRoles.length) await sb.from("user_roles").delete().in("id", cleanupIds.userRoles);
+        if (cleanupIds.profiles.length) await sb.from("profiles").delete().in("id", cleanupIds.profiles);
+        await sb.from("activity_log").delete().in("property_key", cleanupIds.properties);
+        await sb.from("properties").delete().in("id", cleanupIds.properties);
+        for (const uid of cleanupIds.authUsers) await sb.auth.admin.deleteUser(uid);
+      }
+    },
+  );
+});

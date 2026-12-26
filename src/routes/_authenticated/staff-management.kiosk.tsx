@@ -20,7 +20,7 @@ import {
   readOfflineKioskPunches,
 } from "@/lib/kiosk-offline-queue";
 import { haversineDistanceMeters } from "@/lib/payroll-engine";
-import { getUniversalKioskDataFn, recordUniversalKioskPunchFn } from "@/lib/my-hr.functions";
+import { getUniversalKioskDataFn, recordUniversalKioskPunchFn, verifyKioskFaceDescriptorFn } from "@/lib/my-hr.functions";
 import { fileToBase64 } from "@/lib/my-hr-helpers";
 import { assertStaffKioskGeofence } from "@/lib/staff-geofence";
 import type { AttendanceRow, StaffHrRow, StaffShiftRow } from "@/lib/staff-hr-api";
@@ -30,8 +30,6 @@ import {
   ensureFaceModelsLoaded,
   evaluateLivenessSession,
   extractFaceFrameWithLandmarksFromVideo,
-  findBestFaceMatch,
-  type FaceCandidate,
   type FaceMatchResult,
   type LivenessEvaluation,
   type LivenessSample,
@@ -199,22 +197,20 @@ function FaceKioskPage() {
   });
 
   const hrSettings = kioskQ.data?.hrSettings ?? DEFAULT_HR_SETTINGS;
-  const staff = (kioskQ.data?.staff ?? []) as StaffHrRow[];
+  const staff = (kioskQ.data?.staff ?? []) as unknown as StaffHrRow[];
   const shifts = (kioskQ.data?.shifts ?? []) as StaffShiftRow[];
   const todayAttendance = (kioskQ.data?.todayAttendance ?? []) as AttendanceRow[];
 
   const attByStaffId = useMemo(() => new Map(todayAttendance.map((a) => [a.staff_id, a])), [todayAttendance]);
   const staffById = useMemo(() => new Map(staff.map((s) => [s.id, s])), [staff]);
 
-  const candidates: FaceCandidate[] = useMemo(() => {
-    return staff
-      .filter((s) => Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0)
-      .map((s) => ({
-        staffId: s.id,
-        name: s.name,
-        descriptor: s.face_descriptor as number[],
-      }));
-  }, [staff]);
+  const enrolledCount = useMemo(
+    () =>
+      staff.filter(
+        (s) => Boolean((s as any).has_face_enrolled) || (Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0),
+      ).length,
+    [staff],
+  );
 
   // Browser-only initialization of camera + face-api models
   useEffect(() => {
@@ -306,7 +302,7 @@ function FaceKioskPage() {
         return;
       }
 
-      if (candidates.length === 0) {
+      if (enrolledCount === 0) {
         unregisteredStreakRef.current += 1;
         setUnregisteredFace(true);
         setSpoofSuspected(false);
@@ -317,7 +313,13 @@ function FaceKioskPage() {
         return;
       }
 
-      const best = findBestFaceMatch(frame.descriptor, candidates, matchThreshold);
+      const { matched: best } = await verifyKioskFaceDescriptorFn({
+        data: {
+          propertyId: activePropertyId,
+          descriptor: frame.descriptor,
+          threshold: matchThreshold,
+        },
+      });
       setMatched(best);
 
       if (!best) {
@@ -481,7 +483,7 @@ function FaceKioskPage() {
   });
 
   const unregisteredStaff = useMemo(
-    () => staff.filter((s) => !Array.isArray(s.face_descriptor) || s.face_descriptor.length === 0),
+    () => staff.filter((s) => !(s as any).has_face_enrolled && (!Array.isArray(s.face_descriptor) || s.face_descriptor.length === 0)),
     [staff],
   );
   const matchedStaff = matched ? staffById.get(matched.staffId) : null;
@@ -761,7 +763,7 @@ function FaceKioskPage() {
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>
-                Enrolled Staff Faces: <b className="text-foreground">{candidates.length}</b> / {staff.length}
+                Enrolled Staff Faces: <b className="text-foreground">{enrolledCount}</b> / {staff.length}
                 {!modelsReady && " · Loading AI models..."}
                 {shifts.length > 0 && ` · ${shifts.length} shifts active`}
               </span>
@@ -770,7 +772,7 @@ function FaceKioskPage() {
               </Button>
             </div>
 
-            {candidates.length === 0 && (
+            {enrolledCount === 0 && (
               <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-center gap-2">
                 <ShieldAlert className="h-4 w-4 shrink-0" />
                 No staff faces enrolled yet for this hotel. Enroll your Face ID under My HR → Face ID or Staff Master.
@@ -879,7 +881,7 @@ function FaceKioskPage() {
               <div>
                 <h3 className="font-display text-lg">Attendance Controls</h3>
                 <p className="text-[11px] text-muted-foreground">
-                  Enrolled: <b className="text-foreground">{candidates.length}</b> / {staff.length}
+                  Enrolled: <b className="text-foreground">{enrolledCount}</b> / {staff.length}
                 </p>
               </div>
               <button

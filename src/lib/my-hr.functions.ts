@@ -15,6 +15,7 @@ import { evaluatePunchAgainstShift } from "@/lib/payroll-engine";
 import { assertStaffKioskGeofence } from "@/lib/staff-geofence";
 import { monthRange, remainingAdvanceBalance } from "@/lib/staff-hr-api";
 import { canAccessHomepageFaceKiosk, parseMyHrBankProfilePatch } from "@/lib/my-hr-helpers";
+import { findBestFaceMatch, type FaceCandidate } from "@/lib/face-recognition";
 
 const STAFF_DOC_BUCKET = "staff-documents";
 const ALLOWED_ROLES_PRIORITY = ["admin", "owner", "fo_staff", "housekeeping", "kitchen"] as const;
@@ -496,7 +497,7 @@ export const getUniversalKioskDataFn = createServerFn({ method: "POST" })
           .order("start_time"),
         dbAdmin
           .from("staff_attendance")
-          .select("*, staff!inner(property_id)")
+          .select("id, staff_id, date, status, check_in_time, check_out_time, punch_method, late_minutes, early_out_minutes, overtime_minutes, geo_verified, staff!inner(property_id)")
           .eq("staff.property_id", concreteProp)
           .eq("date", data.date)
           .order("date"),
@@ -506,12 +507,139 @@ export const getUniversalKioskDataFn = createServerFn({ method: "POST" })
     if (shErr) throw shErr;
     if (attErr) throw attErr;
 
+    const sanitizedStaff = ((staffRows ?? []) as any[]).map((s) => ({
+      id: s.id,
+      name: s.name,
+      designation: s.designation,
+      department: s.department,
+      default_shift_id: s.default_shift_id,
+      geofence_required: s.geofence_required,
+      has_face_enrolled: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0,
+      property_id: s.property_id,
+      active: s.active,
+    }));
+
     return {
       propertyId: concreteProp,
       hrSettings,
-      staff: (staffRows ?? []) as any[],
+      staff: sanitizedStaff,
       shifts: (shifts ?? []) as any[],
       todayAttendance: (attRows ?? []) as any[],
+    };
+  });
+
+/**
+ * Server-side biometric verification for the Attendance Kiosk.
+ * Compares the live camera descriptor against property staff descriptors on the server
+ * so raw `face_descriptor` templates are never exposed to the browser.
+ */
+export const verifyKioskFaceDescriptorFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z.object({
+      propertyId: z.string().optional().nullable(),
+      descriptor: z.array(z.number().finite()).min(1).max(512),
+      threshold: z.number().min(0.1).max(1.5).optional(),
+    }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const caller = await resolveCallerRoleAndKitchen(context.userId);
+    if (
+      !canAccessHomepageFaceKiosk({
+        role: caller.role,
+        isKitchen: caller.isKitchen,
+        activeKitchenType: caller.activeKitchenType,
+      })
+    ) {
+      throw new Error("Attendance Kiosk is not available for third-party kitchen vendors.");
+    }
+
+    const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
+    const concreteProp = caller.isAdminOrOwner ? requestedProp : caller.assignedPropertyId;
+    const dbAdmin = supabaseAdmin as any;
+
+    const [{ data: staffRows, error }, hrSettings] = await Promise.all([
+      dbAdmin
+        .from("staff")
+        .select("id, name, face_descriptor")
+        .eq("property_id", concreteProp)
+        .eq("active", true),
+      loadPropertyHrSettings(dbAdmin, concreteProp),
+    ]);
+    if (error) throw error;
+
+    const candidates: FaceCandidate[] = ((staffRows ?? []) as any[])
+      .filter((s) => Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0)
+      .map((s) => ({
+        staffId: String(s.id),
+        name: String(s.name),
+        descriptor: s.face_descriptor as number[],
+      }));
+
+    if (candidates.length === 0) {
+      return { hasEnrolledFaces: false, matched: null };
+    }
+
+    const threshold = data.threshold ?? hrSettings.face_match_threshold ?? 0.45;
+    const matched = findBestFaceMatch(data.descriptor, candidates, threshold);
+    return { hasEnrolledFaces: true, matched };
+  });
+
+/**
+ * Restricted operational attendance view for FO Staff (`staff.attendance`).
+ * Returns only operational roster and attendance status fields, explicitly excluding
+ * salary, bank/IFSC/UPI, biometric templates, GPS coordinates, and selfie references.
+ */
+export const getOperationalAttendanceViewFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z.object({
+      propertyId: z.string().optional().nullable(),
+      from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const caller = await resolveCallerRoleAndKitchen(context.userId);
+    const dbAdmin = supabaseAdmin as any;
+
+    if (!caller.isAdminOrOwner) {
+      const { data: permRow } = await dbAdmin
+        .from("role_permissions")
+        .select("permission_key")
+        .eq("role_key", caller.role)
+        .eq("permission_key", "staff.attendance")
+        .maybeSingle();
+      if (!permRow) {
+        throw new Error("Forbidden: staff.attendance permission required.");
+      }
+    }
+
+    const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
+    const concreteProp = caller.isAdminOrOwner ? requestedProp : caller.assignedPropertyId;
+
+    const [{ data: staffRows, error: stErr }, { data: attRows, error: attErr }] = await Promise.all([
+      dbAdmin
+        .from("staff")
+        .select("id, property_id, name, designation, department, default_shift_id, active")
+        .eq("property_id", concreteProp)
+        .eq("active", true)
+        .order("name"),
+      dbAdmin
+        .from("staff_attendance")
+        .select("id, staff_id, date, status, check_in_time, check_out_time, punch_method, late_minutes, early_out_minutes, overtime_minutes, geo_verified, notes, staff!inner(property_id)")
+        .eq("staff.property_id", concreteProp)
+        .gte("date", data.from)
+        .lte("date", data.to)
+        .order("date"),
+    ]);
+    if (stErr) throw stErr;
+    if (attErr) throw attErr;
+
+    return {
+      propertyId: concreteProp,
+      staff: (staffRows ?? []) as any[],
+      attendance: (attRows ?? []) as any[],
     };
   });
 
