@@ -21,7 +21,7 @@ export const Route = createFileRoute("/api/public/night-audit-run")({
           return new Response("Unauthorized", { status: 401 });
         }
 
-        const [{ supabaseAdmin }, { withDb }, { runScheduledNightAudit }] = await Promise.all([
+        const [{ supabaseAdmin }, { withDb }, { runScheduledNightAuditForAllProperties }] = await Promise.all([
           import("@/integrations/supabase/client.server"),
           import("@/lib/db"),
           import("@/lib/night-audit-scheduler"),
@@ -29,7 +29,7 @@ export const Route = createFileRoute("/api/public/night-audit-run")({
 
         try {
           const result = await withDb(supabaseAdmin as any, () =>
-            runScheduledNightAudit({ actorName: "Automatic Night Audit (08:15 IST)" }),
+            runScheduledNightAuditForAllProperties({ actorName: "Automatic Night Audit (08:15 IST)" }),
           );
           console.log("[night-audit-run]", JSON.stringify(result));
           return new Response(JSON.stringify(result), {

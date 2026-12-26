@@ -530,8 +530,9 @@ export function useCopilotChat() {
   /** Resolve target booking, then show an update preview card. */
   const runUpdate = async (u: CopilotUpdate, reply?: string, isStale?: () => boolean) => {
     let id = active?.id ?? null;
+    const concreteProp = activePropertyId !== "all" ? activePropertyId : undefined;
     if (u.target) {
-      const m = await findCopilotMatches(u.target, activePropertyId);
+      const m = await findCopilotMatches(u.target, concreteProp);
       if (isStale?.()) return;
       if (m.length === 0) { push({ role: "assistant", text: `I couldn't find an open booking for "${u.target}".` }); return; }
       if (m.length > 1) { push({ role: "assistant", text: "Which booking? Tap one:", matches: m, pendingUpdate: u }); return; }
@@ -560,12 +561,15 @@ export function useCopilotChat() {
           op = await buildCheckOutPreview(id);
           break;
         case "payment": {
+          if (activePropertyId === "all") {
+            throw new Error("Please select a specific property before recording a payment.");
+          }
           const payImg = o.image_data ?? imageData ?? null;
           const verification = await verifyCopilotPaymentScreenshot({
             imageData: payImg,
             paymentMode: o.mode ?? "UPI",
             expectedAmount: Number(o.amount ?? 0),
-            propertyId: resolveConcretePropertyId(activePropertyId),
+            propertyId: activePropertyId,
             userEmail: authUser?.email ?? null,
             extractOcr: ({ imageData }) => extractOcrFn({ data: { imageData } }) as any,
           });
@@ -595,7 +599,11 @@ export function useCopilotChat() {
           });
           break;
         case "room_shift":
-          op = await buildRoomShiftPreview(id, { targetRoom: o.target_room, currentRoom: o.current_room, propertyId: activePropertyId });
+          op = await buildRoomShiftPreview(id, {
+            targetRoom: o.target_room,
+            currentRoom: o.current_room,
+            propertyId: activePropertyId !== "all" ? activePropertyId : undefined,
+          });
           break;
         case "extend_stay":
           op = await buildExtendStayPreview(id, { additionalNights: o.additional_nights, newCheckoutDate: o.new_checkout_date });
@@ -616,29 +624,50 @@ export function useCopilotChat() {
           op = await buildWhatsAppSharePreview(id, { shareType: o.share_type, amount: o.amount });
           break;
         case "housekeeping_status":
+          if (activePropertyId === "all") {
+            throw new Error("Please select a specific property before updating room housekeeping status.");
+          }
           op = await buildHousekeepingPreview(o.room_number, o.status, activePropertyId);
           break;
         case "food_order":
+          if (activePropertyId === "all") {
+            throw new Error("Please select a specific property before creating a food order.");
+          }
           op = await buildFoodOrderPreview(id, {
             roomNumber: o.room_number,
             items: o.items,
             notes: o.notes,
-            propertyId: resolveConcretePropertyId(activePropertyId),
+            propertyId: activePropertyId,
           });
           break;
         case "fabhotels_rate_update":
+          if (activePropertyId === "all") {
+            throw new Error("Please select a specific property before updating FabHotels rates.");
+          }
           op = await buildFabHotelsRateUpdatePreview(o, activePropertyId);
           break;
         case "base_rate_update":
+          if (activePropertyId === "all") {
+            throw new Error("Please select a specific property before updating base rates.");
+          }
           op = await buildBaseRateUpdatePreview(o, activePropertyId);
           break;
         case "date_rate_override":
+          if (activePropertyId === "all") {
+            throw new Error("Please select a specific property before updating date rate overrides.");
+          }
           op = await buildDateRateOverridePreview(o, activePropertyId);
           break;
         case "restore_booking":
+          if (activePropertyId === "all") {
+            throw new Error("Please select a specific property before restoring a booking.");
+          }
           op = await buildRestoreBookingPreview(o.target ?? "", activePropertyId);
           break;
         case "room_maintenance":
+          if (activePropertyId === "all") {
+            throw new Error("Please select a specific property before blocking or unblocking a room.");
+          }
           op = await buildRoomMaintenancePreview(o, activePropertyId);
           break;
         case "force_check_in":
@@ -684,7 +713,10 @@ export function useCopilotChat() {
           : o;
     let id = active?.id ?? null;
     if (opWithImg.target) {
-      const m = await findCopilotMatches(opWithImg.target, activePropertyId);
+      const m = await findCopilotMatches(
+        opWithImg.target,
+        activePropertyId !== "all" ? activePropertyId : undefined,
+      );
       if (isStale?.()) return;
       if (m.length === 0) { push({ role: "assistant", text: `I couldn't find an open booking for "${opWithImg.target}".` }); return; }
       if (m.length > 1) { push({ role: "assistant", text: "Which booking? Tap one:", matches: m, pendingOp: opWithImg }); return; }

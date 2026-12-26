@@ -217,8 +217,8 @@ export async function createCashTx(input: CashTxInput) {
   validate(normalized);
   let propertyId = normalized.property_id;
   if (!propertyId && typeof window !== "undefined") {
-    const { getActivePropertyIdSnapshot } = await import("@/context/property-context");
-    propertyId = getActivePropertyIdSnapshot();
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    propertyId = getRawActivePropertyIdSnapshot();
   }
   if (!propertyId || propertyId === "all") {
     throw new Error("Please select a specific property to record cash transactions or close cash audit.");

@@ -10,6 +10,7 @@ import { useKdsAudio } from "@/lib/kds-audio";
 import { getPushAlertsEnabled, setPushAlertsEnabled } from "@/lib/kitchen-alert-prefs";
 import { getPushDispatchConfig, configurePushDispatch, sendTestPush, setNotificationEmailRecipients } from "@/lib/push-admin.functions";
 import { useUserRole } from "@/hooks/use-role";
+import { useActivePropertyId } from "@/context/property-context";
 
 export const Route = createFileRoute("/_authenticated/settings/general")({
   component: GeneralPage,
@@ -189,6 +190,7 @@ function DiagRow({ label, value }: { label: string; value: string }) {
 /** Admin-only card to configure & test the Push dispatch trigger. */
 function PushDispatchAdminCard() {
   const { canManage: isAdmin } = useUserRole();
+  const activePropertyId = useActivePropertyId();
   const cfg = useServerFn(getPushDispatchConfig);
   const configure = useServerFn(configurePushDispatch);
   const test = useServerFn(sendTestPush);
@@ -207,7 +209,7 @@ function PushDispatchAdminCard() {
     onError: (e: any) => toast.error(e?.message ?? "Failed to configure push dispatch"),
   });
   const testM = useMutation({
-    mutationFn: () => test(),
+    mutationFn: () => test({ data: { propertyId: activePropertyId } }),
     onSuccess: () => toast.success("Test notification dispatched — check the bell and your device"),
     onError: (e: any) => toast.error(e?.message ?? "Failed to send test"),
   });

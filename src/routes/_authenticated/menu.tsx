@@ -87,12 +87,14 @@ function inr(n: number) {
 function MenuMasterPage() {
   const qc = useQueryClient();
   const propertyId = useActivePropertyId();
-  const { activeProperty } = useProperty();
+  const { properties, activeProperty } = useProperty();
   const { isAdmin, isKitchen, isLoading: roleLoading } = useUserRole();
   const { data: assignedKitchenId, isLoading: kitchenIdLoading } = useAssignedKitchenId();
   const searchParams = useSearch({ strict: false }) as { kitchen?: string; status?: string } | undefined;
 
-  const effectivePropertyId = propertyId === "all" ? "hotel-excella" : propertyId;
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>("");
+  const effectivePropertyId =
+    propertyId === "all" ? (selectedPropertyId || properties[0]?.id || "") : propertyId;
   const [selectedKitchenId, setSelectedKitchenId] = useState<string>(searchParams?.kitchen ?? "");
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState("All");

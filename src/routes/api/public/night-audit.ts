@@ -26,39 +26,72 @@ export const Route = createFileRoute("/api/public/night-audit")({
         if (!expected || apikey !== expected) {
           return new Response("Unauthorized", { status: 401 });
         }
-        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+        const [{ supabaseAdmin }, { getBusinessDate }, { PROPERTY_DOMAINS }] = await Promise.all([
+          import("@/integrations/supabase/client.server"),
+          import("@/lib/night-audit-api"),
+          import("@/lib/property-domain"),
+        ]);
+
+        const url = new URL(request.url);
+        const requestedProp = url.searchParams.get("property_id")?.trim() || null;
+
+        let propertyIds: string[] = [];
+        if (requestedProp && requestedProp !== "all") {
+          propertyIds = [requestedProp];
+        } else {
+          const { data: propRows } = await supabaseAdmin
+            .from("properties" as any)
+            .select("id")
+            .order("id");
+          propertyIds = ((propRows ?? []) as any[])
+            .map((r) => String(r.id ?? "").trim())
+            .filter((id) => id && id !== "all");
+          if (propertyIds.length === 0) {
+            propertyIds = Object.keys(PROPERTY_DOMAINS);
+          }
+        }
 
         const today = ymd(new Date());
-        const { data: bdRow } = await supabaseAdmin
-          .from("app_settings" as any)
-          .select("value")
-          .eq("key", "business_date")
-          .maybeSingle();
-        const businessDate = ((bdRow as any)?.value?.date as string | undefined) || today;
-
-        const [{ data: ci }, { data: co }, { data: openSess }] = await Promise.all([
-          supabaseAdmin.from("bookings" as any)
-            .select("id")
-            .lte("check_in", businessDate)
-            .not("status", "in", "(Checked-In,Checked-Out,Cancelled,Stay Completed,No-Show)"),
-          supabaseAdmin.from("bookings" as any)
-            .select("id")
-            .lte("check_out", businessDate)
-            .eq("status", "Checked-In" as any),
-          supabaseAdmin.from("night_audit_sessions" as any)
-            .select("id,opened_at")
-            .eq("business_date", businessDate)
-            .eq("status", "open")
-            .maybeSingle(),
-        ]);
+        const properties = await Promise.all(
+          propertyIds.map(async (propertyId) => {
+            const businessDate = (await getBusinessDate(supabaseAdmin as any, propertyId)) || today;
+            const [{ data: ci }, { data: co }, { data: openSess }] = await Promise.all([
+              supabaseAdmin
+                .from("bookings" as any)
+                .select("id")
+                .eq("property_id", propertyId)
+                .is("deleted_at", null)
+                .lte("check_in", businessDate)
+                .not("status", "in", "(Checked-In,Checked-Out,Cancelled,Stay Completed,No-Show)"),
+              supabaseAdmin
+                .from("bookings" as any)
+                .select("id")
+                .eq("property_id", propertyId)
+                .is("deleted_at", null)
+                .lte("check_out", businessDate)
+                .eq("status", "Checked-In" as any),
+              supabaseAdmin
+                .from("night_audit_sessions" as any)
+                .select("id,opened_at")
+                .eq("property_id", propertyId)
+                .eq("business_date", businessDate)
+                .eq("status", "open")
+                .maybeSingle(),
+            ]);
+            return {
+              property_id: propertyId,
+              business_date: businessDate,
+              pending_check_ins: (ci ?? []).length,
+              pending_check_outs: (co ?? []).length,
+              open_session: openSess ?? null,
+            };
+          }),
+        );
 
         return new Response(JSON.stringify({
           ok: true,
           mode: "read_only",
-          business_date: businessDate,
-          pending_check_ins: (ci ?? []).length,
-          pending_check_outs: (co ?? []).length,
-          open_session: openSess ?? null,
+          properties,
           note: "Business Date advance is owned exclusively by the Night Audit session close flow.",
         }), { status: 200, headers: { "content-type": "application/json" } });
       },

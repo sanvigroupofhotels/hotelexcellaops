@@ -133,15 +133,18 @@ export async function listComplaints(f?: ComplaintFilters, client: Db = supabase
   if (f?.room) q = q.eq("room_number", f.room);
   if (f?.from) q = q.gte("created_at", f.from);
   if (f?.to) q = q.lte("created_at", f.to);
+  if (f?.propertyId && f.propertyId !== "all") {
+    q = q.eq("property_id", f.propertyId);
+  }
   const { data, error } = await q.order("created_at", { ascending: false }).limit(500);
   if (error) throw error;
   let rows = (data ?? []) as unknown as ComplaintRow[];
-  if (f?.propertyId) {
+  if (f?.propertyId && f.propertyId !== "all") {
     rows = rows.filter((r) => {
       const rowProp = (r as any).property_id as string | undefined;
       if (rowProp) return rowProp === f.propertyId;
       if (r.booking_id && f.propertyBookingIds) return f.propertyBookingIds.has(r.booking_id);
-      return f.propertyId === DEFAULT_PROPERTY_ID;
+      return false;
     });
   }
   if (f?.search) {
@@ -172,9 +175,14 @@ export async function createComplaint(input: ComplaintInput) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
   validate(input);
-  const propertyId =
-    input.property_id?.trim() ||
-    (typeof window !== "undefined" ? getActivePropertyIdSnapshot() : DEFAULT_PROPERTY_ID);
+  let propertyId = input.property_id?.trim() || "";
+  if (!propertyId && typeof window !== "undefined") {
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    propertyId = getRawActivePropertyIdSnapshot();
+  }
+  if (!propertyId || propertyId === "all") {
+    throw new Error("Please select a specific property to file a complaint.");
+  }
   const row: any = {
     user_id: user.id,
     status: input.status ?? "Open",

@@ -15,6 +15,7 @@ import { ADR, RevPAR, OccupancyPct, nightsBetween } from "@/lib/kpi-defs";
 import { readWindowPages } from "@/lib/operational-window";
 import { groupStayItems } from "@/lib/stay-segments";
 import { sumCommittedRoomNights } from "@/lib/room-counts";
+import { businessDateSettingKey } from "@/lib/night-audit-api";
 import {
   GROUP_PROPERTY_IDS,
   buildDateSeries,
@@ -311,14 +312,28 @@ export const getGroupDashboardMetrics = createServerFn({ method: "POST" })
     });
     const calendarDate = tzFmt.format(new Date());
 
-    const { data: bdRow, error: bdErr } = await supabase
+    const bdKeys = Array.from(new Set([
+      "business_date",
+      ...GROUP_PROPERTY_IDS.map((id) => businessDateSettingKey(id)),
+    ]));
+    const { data: bdRows, error: bdErr } = await supabase
       .from("app_settings" as any)
-      .select("value")
-      .eq("key", "business_date")
-      .maybeSingle();
+      .select("key,value")
+      .in("key", bdKeys);
     if (bdErr) throw bdErr;
 
-    const businessDate = (bdRow as any)?.value?.date ?? calendarDate;
+    const bdByKey = new Map<string, string>();
+    for (const r of (bdRows ?? []) as any[]) {
+      const d = r?.value?.date;
+      if (typeof d === "string" && d) bdByKey.set(String(r.key), d);
+    }
+    const businessDatesByProperty = Object.fromEntries(
+      GROUP_PROPERTY_IDS.map((id) => [id, bdByKey.get(businessDateSettingKey(id)) ?? calendarDate]),
+    );
+    const businessDate =
+      Object.values(businessDatesByProperty).sort().at(-1) ??
+      bdByKey.get("business_date") ??
+      calendarDate;
     const activeDate = data?.business_date ?? calendarDate;
     const trendDates = buildDateSeries(activeDate, 7);
     const windowStart = shiftYmd(trendDates[0], -7);

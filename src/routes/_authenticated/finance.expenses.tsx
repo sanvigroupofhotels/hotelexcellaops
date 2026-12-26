@@ -82,9 +82,13 @@ function monthBounds(): { from: string; to: string } {
 function FinanceExpensesPage() {
   const qc = useQueryClient();
   const { properties, activePropertyId, activeProperty } = useProperty();
-  const concretePropertyId = resolveConcretePropertyId(activePropertyId);
-  const hotelStateCode =
-    activeProperty?.state_code || extractStateCodeFromGstin(activeProperty?.gstin) || "37";
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>("");
+  const concretePropertyId = activePropertyId === "all" ? selectedPropertyId : activePropertyId;
+  const resolveStateCodeFor = (pid?: string | null) => {
+    const prop = properties.find((p) => p.id === pid) ?? activeProperty;
+    return prop?.state_code || extractStateCodeFromGstin(prop?.gstin) || "";
+  };
+  const hotelStateCode = resolveStateCodeFor(concretePropertyId);
 
   const { has } = usePermissions();
   const { isAdmin, isOwner } = useUserRole();
@@ -571,7 +575,7 @@ function FinanceExpensesPage() {
         </section>
       </div>
 
-      {addOpen && (
+      {addOpen && concretePropertyId && (
         <ExpenseFormDialog
           open={addOpen}
           onOpenChange={setAddOpen}
@@ -599,7 +603,7 @@ function FinanceExpensesPage() {
             properties.find((p) => p.id === editingExpense.property_id)?.name ??
             editingExpense.property_id
           }
-          hotelStateCode={hotelStateCode}
+          hotelStateCode={resolveStateCodeFor(editingExpense.property_id)}
           onUpdated={() => {
             qc.invalidateQueries({ queryKey: ["finance-expenses"] });
             qc.invalidateQueries({ queryKey: ["finance-gst-summary"] });
@@ -608,7 +612,7 @@ function FinanceExpensesPage() {
         />
       )}
 
-      {syncOpen && (
+      {syncOpen && concretePropertyId && (
         <ImportCashbookDialog
           open={syncOpen}
           onOpenChange={setSyncOpen}

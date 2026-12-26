@@ -58,8 +58,9 @@ export async function enqueueLinen(lines: QueueLinenInput[]): Promise<void> {
 }
 
 export async function listLaundryQueue(state?: LaundryQueueRow["state"], propertyId?: string) {
-  let q = propertyId
-    ? supabase.from("laundry_queue" as any).select("*, rooms!inner(property_id)").eq("rooms.property_id", propertyId).order("created_at", { ascending: false })
+  const pid = propertyId && propertyId !== "all" ? propertyId : null;
+  let q = pid
+    ? supabase.from("laundry_queue" as any).select("*, rooms!inner(property_id)").eq("rooms.property_id", pid).order("created_at", { ascending: false })
     : supabase.from("laundry_queue" as any).select("*").order("created_at", { ascending: false });
   if (state) q = q.eq("state", state);
   const { data, error } = await q.limit(500);

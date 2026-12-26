@@ -18,10 +18,20 @@ export interface RateOverrideRow {
   created_at: string;
 }
 
+function requireConcreteRateProperty(propertyId?: string | null): string {
+  const pid = (propertyId ?? "").trim();
+  if (!pid || pid === "all") {
+    throw new Error("Please select a specific property to manage room rates.");
+  }
+  return pid;
+}
+
 export async function listRoomRates(propertyIdOrContext?: unknown): Promise<RoomRateRow[]> {
-  const raw = typeof propertyIdOrContext === "string" ? propertyIdOrContext.trim() : "hotel-excella";
-  const propertyId = !raw || raw === "all" ? "hotel-excella" : raw;
-  const { data, error } = await supabase.from("room_rates").select("*").eq("property_id", propertyId).order("room_type");
+  const raw = typeof propertyIdOrContext === "string" ? propertyIdOrContext.trim() : "";
+  if (!raw) return [];
+  let q = supabase.from("room_rates").select("*");
+  if (raw !== "all") q = q.eq("property_id", raw);
+  const { data, error } = await q.order("room_type");
   if (error) throw error;
   return (data ?? []) as unknown as RoomRateRow[];
 }
@@ -31,9 +41,9 @@ export async function upsertRoomRate(input: {
   default_rate: number;
   weekday_rate: number | null;
   weekend_rate: number | null;
-}, propertyId = "hotel-excella") {
+}, propertyId?: string) {
   const { data: { user } } = await supabase.auth.getUser();
-  const pid = propertyId && propertyId !== "all" ? propertyId : "hotel-excella";
+  const pid = requireConcreteRateProperty(propertyId);
   const { error } = await supabase
     .from("room_rates" as any)
     .upsert({ ...input, property_id: pid, updated_by: user?.id } as any, { onConflict: "property_id,room_type" });
@@ -54,15 +64,15 @@ export async function listRateOverrides(opts?: { from?: string; to?: string; roo
 
 export async function upsertRateOverride(input: { property_id?: string; room_type: string; date: string; rate: number; note?: string }) {
   const { data: { user } } = await supabase.auth.getUser();
-  const property_id = input.property_id && input.property_id !== "all" ? input.property_id : "hotel-excella";
+  const property_id = requireConcreteRateProperty(input.property_id);
   const { error } = await supabase
     .from("rate_overrides" as any)
     .upsert({ ...input, property_id, created_by: user?.id } as any, { onConflict: "property_id,room_type,date" });
   if (error) throw error;
 }
 
-export async function deleteRateOverride(room_type: string, date: string, propertyId = "hotel-excella") {
-  const pid = propertyId && propertyId !== "all" ? propertyId : "hotel-excella";
+export async function deleteRateOverride(room_type: string, date: string, propertyId?: string) {
+  const pid = requireConcreteRateProperty(propertyId);
   const { error } = await supabase
     .from("rate_overrides" as any)
     .delete()
@@ -89,7 +99,7 @@ function addDaysISO(ymd: string, days: number): string {
 export async function bulkApplyOverrides(input: { property_id?: string; room_type: string; from: string; to: string; rate: number; note?: string }) {
   const { data: { user } } = await supabase.auth.getUser();
   if (input.to < input.from) throw new Error("Invalid date range");
-  const property_id = input.property_id && input.property_id !== "all" ? input.property_id : "hotel-excella";
+  const property_id = requireConcreteRateProperty(input.property_id);
   const rows: any[] = [];
   for (let key = input.from; key <= input.to; key = addDaysISO(key, 1)) {
     rows.push({ property_id, room_type: input.room_type, date: key, rate: input.rate, note: input.note ?? null, created_by: user?.id });

@@ -66,11 +66,12 @@ export async function fetchLaundryBatchesInRange(from: string, to: string): Prom
 }
 
 export async function fetchLaundryQueueBefore(from: string, propertyId?: string): Promise<LaundryQueueRow[]> {
-  let q = propertyId
+  const pid = propertyId && propertyId !== "all" ? propertyId : undefined;
+  let q = pid
     ? supabase
         .from("laundry_queue" as any)
         .select("*, rooms!inner(property_id)")
-        .eq("rooms.property_id", propertyId)
+        .eq("rooms.property_id", pid)
     : supabase.from("laundry_queue" as any).select("*");
   const { data, error } = await q
     .eq("state", "queued")
@@ -81,11 +82,12 @@ export async function fetchLaundryQueueBefore(from: string, propertyId?: string)
 
 /** In-house washed = queue rows moved to `returned` with processing_method='in_house' whose business_date is in range. */
 export async function fetchInHouseReturnedInRange(from: string, to: string, propertyId?: string): Promise<number> {
-  let q = propertyId
+  const pid = propertyId && propertyId !== "all" ? propertyId : undefined;
+  let q = pid
     ? supabase
         .from("laundry_queue" as any)
         .select("qty, rooms!inner(property_id)")
-        .eq("rooms.property_id", propertyId)
+        .eq("rooms.property_id", pid)
     : supabase.from("laundry_queue" as any).select("qty");
   const { data, error } = await q
     .eq("state", "returned")

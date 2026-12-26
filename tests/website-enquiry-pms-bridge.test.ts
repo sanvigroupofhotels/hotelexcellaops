@@ -32,7 +32,8 @@ describe("Website Enquiry to PMS Notification Bridge", () => {
     expect(routeSrc).toContain('"/api/public/website-enquiry"');
     expect(routeSrc).toContain("upsertPublicLeadServer");
     expect(routeSrc).toContain('source_channel: "Website"');
-    expect(routeSrc).toContain("[Website Enquiry · hotelexcella.in]");
+    expect(routeSrc).toContain("[Website Enquiry · ${sourceLabel}]");
+    expect(routeSrc).toContain("resolvePropertyFromHost");
 
     const leadsSrc = fs.readFileSync(
       path.resolve(__dirname, "../src/lib/leads.functions.ts"),

@@ -42,13 +42,17 @@ export function buildRoomTypeCounts(
 
 function RoomsPage() {
   const qc = useQueryClient();
-  const propertyId = useActivePropertyId();
-  const { activeProperty } = useProperty();
-  const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
-  const propertyRoomTypes = usePropertyRoomTypes();
+  const rawPropertyId = useActivePropertyId();
+  const { properties, activeProperty } = useProperty();
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>("");
+  const propertyId = rawPropertyId === "all" ? selectedPropertyId : rawPropertyId;
+  const effectiveProp = properties.find((p) => p.id === propertyId) ?? activeProperty;
+  const propertyName = propertyId ? (effectiveProp?.name ?? getPropertyDisplayName(propertyId)) : "Select Property";
+  const propertyRoomTypes = usePropertyRoomTypes(propertyId || undefined);
   const { data: rooms = [], isLoading } = useQuery({
-    queryKey: ["rooms", propertyId],
+    queryKey: ["rooms", propertyId || "none"],
     queryFn: () => listRooms(false, propertyId),
+    enabled: Boolean(propertyId),
   });
   const [editing, setEditing] = useState<RoomRow | null>(null);
   const [guideRoom, setGuideRoom] = useState<RoomRow | null>(null);
@@ -63,8 +67,12 @@ function RoomsPage() {
   const refresh = () => { qc.invalidateQueries({ queryKey: ["rooms"] }); };
 
   const create = useMutation({
-    mutationFn: (v: { room_number: string; floor: number; room_type: string; active: boolean }) =>
-      createRoom({ ...v, property_id: resolveConcretePropertyId(propertyId) }),
+    mutationFn: (v: { room_number: string; floor: number; room_type: string; active: boolean }) => {
+      if (!propertyId || propertyId === "all") {
+        throw new Error("Please select a specific property to add a room.");
+      }
+      return createRoom({ ...v, property_id: propertyId });
+    },
     onSuccess: () => { refresh(); setAdding(false); toast.success("Room added"); },
     onError: (e: any) => toast.error(e.message),
   });
@@ -95,6 +103,29 @@ function RoomsPage() {
     <>
       <Topbar title="Room Master" subtitle={`Manage room inventory · ${propertyName}`} />
       <div className="px-4 md:px-8 py-6 md:py-8 max-w-[1200px] space-y-6">
+        {rawPropertyId === "all" && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card/60 p-2">
+            <span className="text-xs text-muted-foreground px-1">Property:</span>
+            {properties.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setSelectedPropertyId(p.id)}
+                className={cn(
+                  "rounded-md px-3 py-1.5 text-xs font-medium transition",
+                  propertyId === p.id
+                    ? "gold-gradient text-charcoal"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {p.name}
+              </button>
+            ))}
+            {!propertyId && (
+              <span className="text-xs text-amber-400 px-2">Select a property above to manage rooms.</span>
+            )}
+          </div>
+        )}
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           <Stat label="Total Rooms" value={rooms.length} />
           {countsByType.map((c) => (
@@ -110,7 +141,7 @@ function RoomsPage() {
           >
             <Printer className="h-4 w-4 text-gold shrink-0" /> <span className="truncate">Print QR Placards</span>
           </button>
-          <button onClick={() => setAdding(true)} className="inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-3 py-2 text-xs sm:text-sm font-medium text-charcoal">
+          <button onClick={() => setAdding(true)} disabled={!propertyId || propertyId === "all"} className="inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-3 py-2 text-xs sm:text-sm font-medium text-charcoal disabled:opacity-50">
             <Plus className="h-4 w-4 shrink-0" /> Add Room
           </button>
         </div>

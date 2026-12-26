@@ -130,9 +130,9 @@ function LaundryPage() {
 
 function QueueTab({ businessDate }: { businessDate: string }) {
   const rawPropertyId = useActivePropertyId();
-  const propertyId = resolveConcretePropertyId(rawPropertyId);
+  const propertyId = rawPropertyId === "all" ? undefined : rawPropertyId;
   const { data, isLoading } = useQuery({
-    queryKey: ["laundry-preview", businessDate, propertyId],
+    queryKey: ["laundry-preview", businessDate, rawPropertyId],
     queryFn: () => previewPickup(businessDate, propertyId),
   });
 
@@ -289,10 +289,15 @@ function PickupScreen({ businessDate, onClose, me }: {
 }) {
   const qc = useQueryClient();
   const rawPropertyId = useActivePropertyId();
-  const propertyId = resolveConcretePropertyId(rawPropertyId);
+  const { properties } = useProperty();
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string>(
+    rawPropertyId !== "all" ? rawPropertyId : "",
+  );
+  const propertyId = rawPropertyId === "all" ? selectedPropertyId : rawPropertyId;
   const { data: preview, isLoading } = useQuery({
-    queryKey: ["laundry-preview", businessDate, propertyId],
-    queryFn: () => previewPickup(businessDate, propertyId),
+    queryKey: ["laundry-preview", businessDate, propertyId || "none"],
+    queryFn: () => previewPickup(businessDate, propertyId || undefined),
+    enabled: Boolean(propertyId),
   });
   const { data: vendors = [] } = useQuery({
     queryKey: ["vendors-laundry"],
@@ -398,6 +403,7 @@ function PickupScreen({ businessDate, onClose, me }: {
         vendor_id: vendor.id,
         vendor_name_at_time: vendor.name,
         business_date: businessDate,
+        property_id: propertyId,
         vendor_slip_number: slipNumber || null,
         pickup_remarks: remarks || null,
         lines: [...lines, ...manualLines],
@@ -436,6 +442,27 @@ function PickupScreen({ businessDate, onClose, me }: {
           )}
         </div>
       </div>
+      {rawPropertyId === "all" && (
+        <div className="px-4 pt-3 max-w-3xl mx-auto">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card/60 p-2">
+            <span className="text-xs text-muted-foreground px-1">Property:</span>
+            {properties.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setSelectedPropertyId(p.id)}
+                className={cn(
+                  "rounded-md px-3 py-1 text-xs font-medium transition",
+                  propertyId === p.id ? "gold-gradient text-charcoal" : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {p.name}
+              </button>
+            ))}
+            {!propertyId && <span className="text-xs text-amber-400">Select a property to create a batch.</span>}
+          </div>
+        </div>
+      )}
 
       <div className="px-4 py-6 max-w-3xl mx-auto space-y-5">
         <div className="luxe-card rounded-lg p-3 space-y-2">
