@@ -161,6 +161,109 @@ interface Props {
   targetItemId?: string | null;
 }
 
+/** Count open (non-closed) room assignment segments overlapping the stay window. */
+export function countActiveAssignmentsInWindow(
+  assignments: ReadonlyArray<{ start_date: string; end_date: string; ended_reason?: string | null }>,
+  availabilityStart?: string | null,
+  checkOut?: string | null,
+): number {
+  const open = assignments.filter((a) => !a.ended_reason);
+  if (!availabilityStart || !checkOut) return open.length;
+  return open.filter((a) => a.start_date < checkOut && availabilityStart < a.end_date).length;
+}
+
+/**
+ * Resolve which booking item an assignment should attach to. Only reuses
+ * `targetItemId` if that item is still unassigned and has not already been
+ * assigned in this dialog session; otherwise falls back to the next active
+ * unassigned item so a sticky `targetItemId` never collides.
+ */
+export function resolveAssignmentTargetItemId(opts: {
+  fallbackCreatedItemId?: string | null;
+  targetItemId?: string | null;
+  activeItems: ReadonlyArray<{
+    id: string;
+    room_type?: string | null;
+    assigned_room_id?: string | null;
+    item_status?: string | null;
+    position?: number | null;
+  }>;
+  assignments: ReadonlyArray<{ item_id?: string | null; ended_reason?: string | null }>;
+  preferredCategory: string;
+  canonicalize: (raw?: string | null) => string;
+  sessionAssignedItemIds?: ReadonlySet<string>;
+}): string | null {
+  if (opts.fallbackCreatedItemId) return opts.fallbackCreatedItemId;
+  if (opts.targetItemId && !opts.sessionAssignedItemIds?.has(opts.targetItemId)) {
+    const targetRow = opts.activeItems.find((it) => it.id === opts.targetItemId);
+    const alreadyAssignedOnItem = Boolean(targetRow?.assigned_room_id);
+    const alreadyAssignedViaSeg = opts.assignments.some(
+      (a) => !a.ended_reason && a.item_id === opts.targetItemId,
+    );
+    if (!alreadyAssignedOnItem && !alreadyAssignedViaSeg) {
+      return opts.targetItemId;
+    }
+  }
+  return selectUnassignedItemIdForAssignment(
+    [...opts.activeItems],
+    opts.preferredCategory,
+    opts.canonicalize,
+    opts.sessionAssignedItemIds,
+  );
+}
+
+/**
+ * Determine whether `checkin-flow` assignment is complete after a save.
+ * - Single-room check-in (`targetItemId` set): completes as soon as that
+ *   specific item is assigned, without waiting for sibling rooms.
+ * - Booking-wide loop (`targetItemId` null): completes when active open
+ *   assignments meet active (non-Removed, non-Cancelled) required rooms.
+ */
+export function evaluateCheckInFlowCompletion(opts: {
+  targetItemId?: string | null;
+  assignedItemId?: string | null;
+  latestAssignments: ReadonlyArray<{
+    item_id?: string | null;
+    start_date: string;
+    end_date: string;
+    ended_reason?: string | null;
+  }>;
+  latestItems: ReadonlyArray<{ id: string; assigned_room_id?: string | null; item_status?: string | null }>;
+  availabilityStart?: string | null;
+  checkOut?: string | null;
+  fallbackRequired: number;
+}): { isComplete: boolean; latestCount: number; latestRequired: number } {
+  const activeLatestItems = opts.latestItems.filter(
+    (it) => !["Removed", "Cancelled"].includes(String(it.item_status ?? "")),
+  );
+  const latestCount = countActiveAssignmentsInWindow(
+    opts.latestAssignments,
+    opts.availabilityStart,
+    opts.checkOut,
+  );
+  const latestRequired =
+    activeLatestItems.length > 0
+      ? requiredRoomCount(activeLatestItems as any)
+      : opts.fallbackRequired;
+
+  if (opts.targetItemId) {
+    const targetRow = activeLatestItems.find((it) => it.id === opts.targetItemId);
+    const targetAssigned =
+      opts.assignedItemId === opts.targetItemId ||
+      Boolean(targetRow?.assigned_room_id) ||
+      opts.latestAssignments.some(
+        (a) => !a.ended_reason && a.item_id === opts.targetItemId,
+      );
+    return { isComplete: targetAssigned, latestCount, latestRequired };
+  }
+
+  return {
+    isComplete: latestCount >= latestRequired,
+    latestCount,
+    latestRequired,
+  };
+}
+
 /**
  * Shared Room Assignment dialog.
  *
@@ -334,8 +437,7 @@ export function RoomAssignmentDialog({
   // Room counter (current / required) for header.
   const totalAssigned = useMemo(() => {
     const co = booking?.check_out as string | undefined;
-    if (!availabilityStart || !co) return assignments.length;
-    return assignments.filter((a) => a.start_date < co && availabilityStart < a.end_date).length;
+    return countActiveAssignmentsInWindow(assignments, availabilityStart, co);
   }, [assignments, booking?.check_out, availabilityStart]);
   const slotNumber = mode === "change"
     ? null
@@ -480,15 +582,15 @@ export function RoomAssignmentDialog({
         });
         return { roomId: pickedRoomId, itemId: effectiveItemId };
       } else {
-        const resolvedItemId =
-          fallbackCreatedItemId ??
-          targetItemId ??
-          selectUnassignedItemIdForAssignment(
-            activeItems as any[],
-            canon(newRoom?.room_type) || pickedCategory,
-            canon,
-            sessionAssignedItemIds,
-          );
+        const resolvedItemId = resolveAssignmentTargetItemId({
+          fallbackCreatedItemId,
+          targetItemId,
+          activeItems: activeItems as any[],
+          assignments,
+          preferredCategory: canon(newRoom?.room_type) || pickedCategory,
+          canonicalize: canon,
+          sessionAssignedItemIds,
+        });
         const resolvedItem = resolvedItemId
           ? (activeItems as any[]).find((it) => it.id === resolvedItemId) ?? targetItem
           : targetItem;
@@ -552,15 +654,18 @@ export function RoomAssignmentDialog({
       await invalidate();
 
       const co = booking?.check_out as string | undefined;
-      const latestCount = availabilityStart && co
-        ? latestAssignments.filter((a) => a.start_date < co && availabilityStart < a.end_date).length
-        : latestAssignments.length;
-      const latestRequired = (latestItems as any[]).length > 0
-        ? requiredRoomCount(latestItems as any)
-        : required;
+      const { isComplete, latestCount, latestRequired } = evaluateCheckInFlowCompletion({
+        targetItemId,
+        assignedItemId: result?.itemId ?? null,
+        latestAssignments,
+        latestItems: latestItems as any[],
+        availabilityStart,
+        checkOut: co,
+        fallbackRequired: required,
+      });
 
-      if (latestCount >= latestRequired) {
-        toast.success("All rooms assigned");
+      if (isComplete) {
+        toast.success(targetItemId ? "Room assigned" : "All rooms assigned");
         // Prefer onAllAssigned directly when provided so controllers like
         // useCheckInController don't reset docsForced/bookingId before commit().
         if (onAllAssigned) {
@@ -623,7 +728,7 @@ export function RoomAssignmentDialog({
   // Title
   const title = mode === "change"
     ? "Change Room"
-    : mode === "assign-one"
+    : mode === "assign-one" || (mode === "checkin-flow" && !!targetItemId)
       ? "Assign Room"
       : `Assign Room ${slotNumber} of ${required}`;
 
@@ -638,6 +743,8 @@ export function RoomAssignmentDialog({
             <AlertDialogDescription>
               {mode === "change" && changingRoom ? (
                 <>Swap Room <span className="font-medium">{changingRoom.room_number}</span> ({changingRoom.room_type}) for another room.</>
+              ) : mode === "checkin-flow" && targetItemId ? (
+                <>Pick a Room Category and a specific Room. Check-In will proceed automatically once assigned.</>
               ) : mode === "checkin-flow" ? (
                 <>Pick a Room Category and a specific Room. Once all {required} rooms are assigned, Check-In will proceed automatically.</>
               ) : (
