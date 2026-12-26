@@ -8,52 +8,85 @@ export async function purgeExpiredDeletedBookings(
   supabaseAdmin: any,
   nowMs: number = Date.now(),
   retentionDays?: number,
+  propertyId?: string,
 ) {
-  let effectiveRetention = retentionDays;
-  if (effectiveRetention == null) {
-    const { data: settingRow } = await supabaseAdmin
-      .from("app_settings")
-      .select("value")
-      .eq("key", "recycle_bin_retention")
-      .maybeSingle();
-    const configured = Number((settingRow as any)?.value?.retention_days);
-    effectiveRetention = Number.isFinite(configured) && configured >= 1
-      ? Math.min(365, Math.round(configured))
-      : SOFT_DELETE_RETENTION_DAYS;
+  const { DEFAULT_PROPERTY_ID, PROPERTY_DOMAINS, scopedSettingKey } = await import("@/lib/property-domain");
+  let propertyIds: string[] = [];
+  if (propertyId && propertyId !== "all") {
+    propertyIds = [propertyId];
   } else {
-    effectiveRetention = Math.max(1, Math.min(365, Math.round(effectiveRetention)));
+    try {
+      const { data: propRows } = await supabaseAdmin.from("properties").select("id").order("id");
+      propertyIds = ((propRows ?? []) as any[]).map((r) => String(r.id ?? "").trim()).filter((id) => id && id !== "all");
+    } catch {
+      /* fallback */
+    }
+    if (propertyIds.length === 0) {
+      propertyIds = retentionDays != null ? [DEFAULT_PROPERTY_ID] : Object.keys(PROPERTY_DOMAINS);
+    }
   }
 
-  const cutoffIso = new Date(nowMs - effectiveRetention * 86_400_000).toISOString();
+  const allPurgedIds: string[] = [];
+  let totalSkippedRestored = 0;
+  let lastRetention = SOFT_DELETE_RETENTION_DAYS;
+  let lastCutoff = "";
 
-  const { data: expiredBookings, error: listErr } = await supabaseAdmin
-    .from("bookings")
-    .select("id, booking_reference")
-    .not("deleted_at", "is", null)
-    .lt("deleted_at", cutoffIso);
+  for (const pid of propertyIds) {
+    let effectiveRetention = retentionDays;
+    if (effectiveRetention == null) {
+      const { data: settingRow } = await supabaseAdmin
+        .from("app_settings")
+        .select("value")
+        .eq("key", scopedSettingKey("recycle_bin_retention", pid))
+        .maybeSingle();
+      const configured = Number((settingRow as any)?.value?.retention_days);
+      effectiveRetention = Number.isFinite(configured) && configured >= 1
+        ? Math.min(365, Math.round(configured))
+        : SOFT_DELETE_RETENTION_DAYS;
+    } else {
+      effectiveRetention = Math.max(1, Math.min(365, Math.round(effectiveRetention)));
+    }
 
-  if (listErr) throw listErr;
+    const cutoffIso = new Date(nowMs - effectiveRetention * 86_400_000).toISOString();
+    lastRetention = effectiveRetention;
+    lastCutoff = cutoffIso;
 
-  const ids = (expiredBookings ?? []).map((b: any) => b.id);
-  let purgedIds: string[] = [];
-  if (ids.length > 0) {
-    const { data: deletedRows, error: delErr } = await supabaseAdmin
+    let listQ = supabaseAdmin
       .from("bookings")
-      .delete()
-      .in("id", ids)
+      .select("id, booking_reference")
       .not("deleted_at", "is", null)
-      .lt("deleted_at", cutoffIso)
-      .select("id");
-    if (delErr) throw delErr;
-    purgedIds = (deletedRows ?? []).map((r: any) => String(r.id));
+      .lt("deleted_at", cutoffIso);
+    if (propertyIds.length > 1 || propertyId) {
+      listQ = listQ.eq("property_id", pid);
+    }
+    const { data: expiredBookings, error: listErr } = await listQ;
+    if (listErr) throw listErr;
+
+    const ids = (expiredBookings ?? []).map((b: any) => b.id);
+    if (ids.length > 0) {
+      let delQ = supabaseAdmin
+        .from("bookings")
+        .delete()
+        .in("id", ids)
+        .not("deleted_at", "is", null)
+        .lt("deleted_at", cutoffIso);
+      if (propertyIds.length > 1 || propertyId) {
+        delQ = delQ.eq("property_id", pid);
+      }
+      const { data: deletedRows, error: delErr } = await delQ.select("id");
+      if (delErr) throw delErr;
+      const purgedIds = (deletedRows ?? []).map((r: any) => String(r.id));
+      allPurgedIds.push(...purgedIds);
+      totalSkippedRestored += Math.max(0, ids.length - purgedIds.length);
+    }
   }
 
   return {
-    retention_days: effectiveRetention,
-    cutoff_iso: cutoffIso,
-    purged_bookings: purgedIds.length,
-    skipped_restored: Math.max(0, ids.length - purgedIds.length),
-    purged_ids: purgedIds,
+    retention_days: lastRetention,
+    cutoff_iso: lastCutoff,
+    purged_bookings: allPurgedIds.length,
+    skipped_restored: totalSkippedRestored,
+    purged_ids: allPurgedIds,
   };
 }
 

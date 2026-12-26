@@ -18,16 +18,26 @@ export interface LinenTypeRow {
   updated_at: string;
 }
 
-export async function listLinenTypes(activeOnly = false): Promise<LinenTypeRow[]> {
+export async function listLinenTypes(activeOnly = false, propertyId?: string | null): Promise<LinenTypeRow[]> {
   let q = supabase.from("linen_types" as any).select("*").order("sort_order").order("name");
   if (activeOnly) q = q.eq("active", true);
+  if (propertyId && propertyId !== "all") q = q.eq("property_id", propertyId);
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []) as unknown as LinenTypeRow[];
 }
 
-export async function createLinenType(input: { name: string; default_qty?: number; sort_order?: number; active?: boolean; }): Promise<LinenTypeRow> {
+export async function createLinenType(input: { property_id?: string | null; name: string; default_qty?: number; sort_order?: number; active?: boolean; }): Promise<LinenTypeRow> {
+  let pid = String(input.property_id ?? "").trim();
+  if (!pid && typeof window !== "undefined") {
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    pid = getRawActivePropertyIdSnapshot();
+  }
+  if (!pid || pid === "all") {
+    throw new Error("Please select a specific property to create a linen type.");
+  }
   const row = {
+    property_id: pid,
     name: input.name.trim(),
     default_qty: Math.max(1, Math.floor(input.default_qty ?? 1)),
     sort_order: input.sort_order ?? 0,

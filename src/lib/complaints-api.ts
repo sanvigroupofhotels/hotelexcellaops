@@ -73,18 +73,27 @@ export interface ComplaintInput {
 }
 
 // ---------- Categories ----------
-export async function listComplaintCategories(activeOnly = false) {
+export async function listComplaintCategories(activeOnly = false, propertyId?: string | null) {
   let q = supabase.from("complaint_categories" as any).select("*").order("name");
   if (activeOnly) q = q.eq("active", true);
+  if (propertyId && propertyId !== "all") q = q.eq("property_id", propertyId);
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []) as unknown as ComplaintCategoryRow[];
 }
-export async function createComplaintCategory(name: string) {
+export async function createComplaintCategory(name: string, propertyId?: string | null) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error("Not signed in");
+  let pid = String(propertyId ?? "").trim();
+  if (!pid && typeof window !== "undefined") {
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    pid = getRawActivePropertyIdSnapshot();
+  }
+  if (!pid || pid === "all") {
+    throw new Error("Please select a specific property to create a complaint category.");
+  }
   const { data, error } = await supabase.from("complaint_categories" as any)
-    .insert({ user_id: user.id, name } as any).select().single();
+    .insert({ user_id: user.id, name, property_id: pid } as any).select().single();
   if (error) throw error; return data as unknown as ComplaintCategoryRow;
 }
 export async function updateComplaintCategory(id: string, patch: Partial<Pick<ComplaintCategoryRow, "name" | "active">>) {

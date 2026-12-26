@@ -17,16 +17,26 @@ export interface HkIssueTypeRow {
   updated_at: string;
 }
 
-export async function listHkIssueTypes(activeOnly = false): Promise<HkIssueTypeRow[]> {
+export async function listHkIssueTypes(activeOnly = false, propertyId?: string | null): Promise<HkIssueTypeRow[]> {
   let q = supabase.from("hk_issue_types" as any).select("*").order("sort_order").order("label");
   if (activeOnly) q = q.eq("active", true);
+  if (propertyId && propertyId !== "all") q = q.eq("property_id", propertyId);
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []) as unknown as HkIssueTypeRow[];
 }
 
-export async function createHkIssueType(input: { label: string; sort_order?: number; active?: boolean; default_complaint_category_id?: string | null }): Promise<HkIssueTypeRow> {
+export async function createHkIssueType(input: { property_id?: string | null; label: string; sort_order?: number; active?: boolean; default_complaint_category_id?: string | null }): Promise<HkIssueTypeRow> {
+  let pid = String(input.property_id ?? "").trim();
+  if (!pid && typeof window !== "undefined") {
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    pid = getRawActivePropertyIdSnapshot();
+  }
+  if (!pid || pid === "all") {
+    throw new Error("Please select a specific property to create an issue type.");
+  }
   const row = {
+    property_id: pid,
     label: input.label.trim(),
     sort_order: input.sort_order ?? 0,
     active: input.active ?? true,

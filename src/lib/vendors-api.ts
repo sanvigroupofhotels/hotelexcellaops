@@ -120,10 +120,11 @@ function clean(input: VendorInput) {
   return out;
 }
 
-export async function listVendors(opts?: { activeOnly?: boolean; kind?: string }): Promise<VendorRow[]> {
+export async function listVendors(opts?: { activeOnly?: boolean; kind?: string; propertyId?: string | null }): Promise<VendorRow[]> {
   let q = supabase.from("vendors" as any).select("*").order("name");
   if (opts?.activeOnly) q = q.eq("active", true);
   if (opts?.kind) q = q.contains("vendor_kind", [opts.kind]);
+  if (opts?.propertyId && opts.propertyId !== "all") q = q.eq("property_id", opts.propertyId);
   const { data, error } = await q;
   if (error) throw error;
   return (data ?? []) as any;
@@ -135,9 +136,17 @@ export async function getVendor(id: string): Promise<VendorRow | null> {
   return (data ?? null) as any;
 }
 
-export async function createVendor(input: VendorInput): Promise<VendorRow> {
+export async function createVendor(input: VendorInput & { property_id?: string | null }): Promise<VendorRow> {
   const { data: u } = await supabase.auth.getUser();
-  const row = { ...clean(input), user_id: u?.user?.id ?? null };
+  let pid = String(input.property_id ?? "").trim();
+  if (!pid && typeof window !== "undefined") {
+    const { getRawActivePropertyIdSnapshot } = await import("@/context/property-context");
+    pid = getRawActivePropertyIdSnapshot();
+  }
+  if (!pid || pid === "all") {
+    throw new Error("Please select a specific property to create a vendor.");
+  }
+  const row = { ...clean(input), property_id: pid, user_id: u?.user?.id ?? null };
   const { data, error } = await supabase.from("vendors" as any).insert(row).select().single();
   if (error) throw error;
   return data as any;
