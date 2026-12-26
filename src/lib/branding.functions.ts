@@ -26,20 +26,24 @@ export const brandingSchema = z.object({
   portal_title: z.string().trim().max(200), welcome_message: z.string().trim().max(2000),
   invoice_footer: z.string().trim().max(2000), signatory_designation: z.string().trim().max(200),
 });
+export async function assertBrandingPermission(supabase: any): Promise<void> {
+  const { data: permsData, error: permsErr } = await supabase.rpc("my_permissions");
+  if (permsErr) throw new Error("Forbidden — could not verify settings.branding permission");
+  const perms = new Set(
+    ((permsData as any[]) ?? []).map((r) =>
+      typeof r === "string" ? r : (r?.my_permissions ?? r?.permission_key ?? null),
+    ).filter(Boolean),
+  );
+  if (!perms.has("settings.branding")) {
+    throw new Error("Forbidden — settings.branding permission required");
+  }
+}
+
 export const saveBranding = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => brandingSchema.parse(input))
   .handler(async ({ data, context }) => {
-    const { data: permsData, error: permsErr } = await (context.supabase as any).rpc("my_permissions");
-    if (permsErr) throw new Error("Forbidden — could not verify settings.branding permission");
-    const perms = new Set(
-      ((permsData as any[]) ?? []).map((r) =>
-        typeof r === "string" ? r : (r?.my_permissions ?? r?.permission_key ?? null),
-      ).filter(Boolean),
-    );
-    if (!perms.has("settings.branding")) {
-      throw new Error("Forbidden — settings.branding permission required");
-    }
+    await assertBrandingPermission(context.supabase);
 
     const propertyId = normalizePropertyId(data.property_id ?? DEFAULT_PROPERTY_ID);
     const { property_id: _ignored, ...value } = data;

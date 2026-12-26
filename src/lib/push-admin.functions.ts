@@ -12,7 +12,7 @@ import { hasAdministratorAccess } from "@/lib/access-policy";
  * All require a protected Owner/Admin role.
  */
 
-async function assertAdmin(ctx: any) {
+export async function assertAdmin(ctx: any) {
   const { data, error } = await ctx.supabase.from("user_roles").select("role").eq("user_id", ctx.userId);
   if (error || !hasAdministratorAccess((data ?? []).map((row: { role: string }) => row.role))) throw new Error("Forbidden — owner/admin role required");
   const { data: permsData, error: permsErr } = await ctx.supabase.rpc("my_permissions");

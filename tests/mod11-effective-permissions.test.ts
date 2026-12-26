@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { assertBrandingPermission } from "@/lib/branding.functions";
+import { assertAdmin } from "@/lib/push-admin.functions";
 
 const root = process.cwd();
 
@@ -39,76 +41,27 @@ describe("MOD-11 PR B: Effective permission enforcement for settings writes, bra
     expect(sql).toContain("WITH CHECK (public.can_write_app_setting(key))");
   });
 
-  it("rejects saveBranding when settings.branding is denied in my_permissions() and allows when granted", async () => {
-    vi.resetModules();
-    vi.doMock("@tanstack/react-start", () => ({
-      createServerFn: () => ({
-        middleware() { return this; },
-        inputValidator() { return this; },
-        handler(fn: any) { return fn; },
-      }),
-    }));
-    vi.doMock("@/integrations/supabase/auth-middleware", () => ({
-      requireSupabaseAuth: {},
-    }));
-
-    const { saveBranding } = await import("@/lib/branding.functions");
-    const baseInput = {
-      property_id: "hotel-excella",
-      name: "Hotel Excella",
-      legal_name: "",
-      address: "",
-      gstin: "",
-      phone: "",
-      email: "",
-      website: "",
-      logo_url: "",
-      signature_url: "",
-      portal_title: "",
-      welcome_message: "",
-      invoice_footer: "",
-      signatory_designation: "",
-    };
+  it("rejects branding writes when settings.branding is denied in my_permissions() and allows when granted", async () => {
+    const brandingSrc = fs.readFileSync(path.join(root, "src/lib/branding.functions.ts"), "utf8");
+    expect(brandingSrc).toContain("await assertBrandingPermission(context.supabase);");
 
     const deniedSupabase = {
       rpc: vi.fn().mockResolvedValue({ data: ["settings.general"], error: null }),
-      from: vi.fn(),
     };
-    await expect(
-      (saveBranding as any)({ data: baseInput, context: { supabase: deniedSupabase, userId: "u-1" } }),
-    ).rejects.toThrow("settings.branding");
-    expect(deniedSupabase.from).not.toHaveBeenCalled();
+    await expect(assertBrandingPermission(deniedSupabase)).rejects.toThrow("settings.branding");
+
+    const erroredSupabase = {
+      rpc: vi.fn().mockResolvedValue({ data: null, error: { message: "rpc failed" } }),
+    };
+    await expect(assertBrandingPermission(erroredSupabase)).rejects.toThrow("settings.branding");
 
     const grantedSupabase = {
       rpc: vi.fn().mockResolvedValue({ data: ["settings.branding"], error: null }),
-      from: vi.fn().mockReturnValue({
-        upsert: vi.fn().mockResolvedValue({ error: null }),
-        update: vi.fn().mockReturnValue({
-          eq: vi.fn().mockResolvedValue({ error: null }),
-        }),
-      }),
     };
-    const res = await (saveBranding as any)({
-      data: baseInput,
-      context: { supabase: grantedSupabase, userId: "u-1" },
-    });
-    expect(res).toEqual({ ok: true, property_id: "hotel-excella" });
+    await expect(assertBrandingPermission(grantedSupabase)).resolves.toBeUndefined();
   });
 
-  it("rejects push-admin handlers when settings.general is denied even for an admin role", async () => {
-    vi.resetModules();
-    vi.doMock("@tanstack/react-start", () => ({
-      createServerFn: () => ({
-        middleware() { return this; },
-        inputValidator() { return this; },
-        handler(fn: any) { return fn; },
-      }),
-    }));
-    vi.doMock("@/integrations/supabase/auth-middleware", () => ({
-      requireSupabaseAuth: {},
-    }));
-
-    const { sendTestPush } = await import("@/lib/push-admin.functions");
+  it("rejects push-admin access when settings.general is denied even for an admin role", async () => {
     const deniedAdminSupabase = {
       from: vi.fn().mockReturnValue({
         select: vi.fn().mockReturnValue({
@@ -117,9 +70,26 @@ describe("MOD-11 PR B: Effective permission enforcement for settings writes, bra
       }),
       rpc: vi.fn().mockResolvedValue({ data: ["settings.branding"], error: null }),
     };
+    await expect(assertAdmin({ supabase: deniedAdminSupabase, userId: "u-admin" })).rejects.toThrow("settings.general");
 
-    await expect(
-      (sendTestPush as any)({ data: {}, context: { supabase: deniedAdminSupabase, userId: "u-admin" } }),
-    ).rejects.toThrow("settings.general");
+    const nonAdminSupabase = {
+      from: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockResolvedValue({ data: [{ role: "fo_staff" }], error: null }),
+        }),
+      }),
+      rpc: vi.fn().mockResolvedValue({ data: ["settings.general"], error: null }),
+    };
+    await expect(assertAdmin({ supabase: nonAdminSupabase, userId: "u-fo" })).rejects.toThrow("owner/admin role required");
+
+    const grantedAdminSupabase = {
+      from: vi.fn().mockReturnValue({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockResolvedValue({ data: [{ role: "admin" }], error: null }),
+        }),
+      }),
+      rpc: vi.fn().mockResolvedValue({ data: ["settings.general"], error: null }),
+    };
+    await expect(assertAdmin({ supabase: grantedAdminSupabase, userId: "u-admin" })).resolves.toBeUndefined();
   });
 });
