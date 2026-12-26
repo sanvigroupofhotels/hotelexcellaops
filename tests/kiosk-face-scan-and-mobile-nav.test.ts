@@ -12,7 +12,8 @@ describe("Face Kiosk zero-candidate scanning, manual fallback security & mobile 
     );
     expect(kioskSrc).not.toContain("!modelsReady || candidates.length === 0 || scanning");
     expect(kioskSrc).not.toContain("!autoScan || !cameraReady || !modelsReady || candidates.length === 0");
-    expect(kioskSrc).toContain("if (candidates.length === 0)");
+    expect(kioskSrc).not.toContain("!modelsReady || enrolledCount === 0 || scanning");
+    expect(kioskSrc).toContain("if (enrolledCount === 0)");
     expect(kioskSrc).toContain("setUnregisteredFace(true)");
     expect(kioskSrc).toContain("[autoScan, cameraReady, modelsReady]");
 
