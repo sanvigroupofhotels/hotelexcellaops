@@ -425,10 +425,19 @@ export const listLeadActivities = createServerFn({ method: "POST" })
 
 export const listLeadActivitiesByCustomer = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input) => z.object({ customer_id: z.string().uuid() }).parse(input))
+  .inputValidator((input) =>
+    z.object({ customer_id: z.string().uuid(), property_id: z.string().optional().nullable() }).parse(input),
+  )
   .handler(async ({ data, context }) => {
-    const { data: leads } = await context.supabase
-      .from("leads").select("id").eq("customer_id", data.customer_id);
+    let q = context.supabase
+      .from("leads")
+      .select("id")
+      .eq("customer_id", data.customer_id);
+    const pid = data.property_id?.trim();
+    if (pid && pid !== "all") {
+      q = q.eq("property_id", pid);
+    }
+    const { data: leads } = await q;
     const ids = (leads ?? []).map((l: any) => l.id);
     if (ids.length === 0) return [];
     const { data: rows, error } = await context.supabase

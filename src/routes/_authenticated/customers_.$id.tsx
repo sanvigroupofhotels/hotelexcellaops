@@ -39,6 +39,7 @@ function CustomerDetail() {
     ["customers", "quotes", "bookings"],
     [["customer", id], ["customer-quotes", id], ["customer-bookings", id]],
     `cust-${id}`,
+    activePropertyId,
   );
 
   const { data: c, isLoading } = useQuery({ queryKey: ["customer", id], queryFn: () => getCustomer(id) });
@@ -325,10 +326,11 @@ function Panel({ title, children }: { title: string; children: React.ReactNode }
 }
 
 function LeadTimeline({ customerId }: { customerId: string }) {
+  const activePropertyId = useActivePropertyId();
   const fetchActs = useServerFn(listLeadActivitiesByCustomer);
   const { data: acts = [], isLoading } = useQuery({
-    queryKey: ["lead-activities", customerId],
-    queryFn: () => fetchActs({ data: { customer_id: customerId } }),
+    queryKey: ["lead-activities", customerId, activePropertyId],
+    queryFn: () => fetchActs({ data: { customer_id: customerId, property_id: activePropertyId } }),
   });
   if (isLoading) return null;
   if (!acts.length) return null;
