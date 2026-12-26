@@ -622,7 +622,7 @@ export const listOperationalStaffRosterFn = createServerFn({ method: "POST" })
       throw new Error("Forbidden: operational staff roster permission required.");
     }
 
-    const canSelectProperty = permSet.has("staff.master");
+    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
     const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
     const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
 
@@ -679,7 +679,7 @@ export const getOperationalAttendanceViewFn = createServerFn({ method: "POST" })
       throw new Error("Forbidden: effective staff.attendance permission required.");
     }
 
-    const canSelectProperty = permSet.has("staff.master");
+    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
     const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
     const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
 

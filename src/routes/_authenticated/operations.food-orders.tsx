@@ -1150,9 +1150,10 @@ function CollectDirectFoodPaymentModal({
   const [notes, setNotes] = useState("");
 
   const activePropertyId = useActivePropertyId();
+  const targetPropertyId = order.property_id ?? activePropertyId;
   const staffQ = useQuery({
-    queryKey: ["cashbook-staff", activePropertyId],
-    queryFn: () => listOperationalStaffRosterFn({ data: { propertyId: activePropertyId, activeOnly: true, availability: "cashbook" } }),
+    queryKey: ["cashbook-staff", targetPropertyId],
+    queryFn: () => listOperationalStaffRosterFn({ data: { propertyId: targetPropertyId, activeOnly: true, availability: "cashbook" } }),
   });
 
   const mut = useMutation({

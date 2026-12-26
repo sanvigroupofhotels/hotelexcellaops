@@ -65,7 +65,7 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
     expect(myHrSrc).toContain('context.supabase.rpc("my_permissions")');
     expect(myHrSrc).not.toContain('.from("role_permissions")');
     expect(myHrSrc).not.toContain('caller.isAdminOrOwner || permSet.has("staff.master")');
-    expect(myHrSrc).toContain('const canSelectProperty = permSet.has("staff.master");');
+    expect(myHrSrc).toContain('const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");');
     expect(myHrSrc).toContain('!permSet.has("staff.attendance")');
     expect(myHrSrc).toContain('.select("id, property_id, name, designation, department, default_shift_id, active")');
     expect(myHrSrc).toContain(
@@ -221,4 +221,18 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
       }
     },
   );
+
+  it("enforces has_face_enrolled in FaceEnrollmentPanel, admin+master cross-property guard, and order.property_id in food-orders", () => {
+    const facePanelSrc = readFileSync(resolve(process.cwd(), "src/components/face-enrollment-panel.tsx"), "utf8");
+    expect(facePanelSrc).toContain("has_face_enrolled");
+
+    const myHrSrc = readFileSync(resolve(process.cwd(), "src/lib/my-hr.functions.ts"), "utf8");
+    const matches = myHrSrc.match(/const canSelectProperty = caller\.isAdminOrOwner && permSet\.has\("staff\.master"\);/g) ?? [];
+    expect(matches).toHaveLength(2);
+
+    const foodOrdersSrc = readFileSync(resolve(process.cwd(), "src/routes/_authenticated/operations.food-orders.tsx"), "utf8");
+    expect(foodOrdersSrc).toContain("const targetPropertyId = order.property_id ?? activePropertyId;");
+    expect(foodOrdersSrc).toContain('queryKey: ["cashbook-staff", targetPropertyId]');
+    expect(foodOrdersSrc).toContain("propertyId: targetPropertyId");
+  });
 });
