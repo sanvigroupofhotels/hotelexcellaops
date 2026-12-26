@@ -434,7 +434,7 @@ export async function buildCopilotPreview(d: CopilotDraft, opts?: { propertyId?:
   const [rates, overrides, duplicates, taxInfo, ...avails] = await Promise.all([
     listRoomRates(propertyId),
     listRateOverrides({ from: masterDates.check_in, to: masterDates.check_out, propertyId }),
-    checkBookingDuplicates({ phone: draft.phone, checkIn: masterDates.check_in, checkOut: masterDates.check_out }).catch(() => []),
+    checkBookingDuplicates({ phone: draft.phone, checkIn: masterDates.check_in, checkOut: masterDates.check_out, propertyId }).catch(() => []),
     getPropertyTaxRate(propertyId).catch(() => ({ percent: DEFAULT_TAX_RATE * 100, rate: DEFAULT_TAX_RATE })),
     ...uniqueWindows.map((key) => {
       const [ci, co] = key.split("|");

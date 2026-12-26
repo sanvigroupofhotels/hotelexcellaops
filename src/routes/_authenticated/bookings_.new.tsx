@@ -410,7 +410,11 @@ function NewBooking() {
 
   const dupGuard = useDuplicateBookingGuard();
   const confirmNotDuplicate = () => dupGuard.confirm({
-    phone: stay.phone, customerId: linkedCustomerId ?? null, checkIn: stay.check_in, checkOut: stay.check_out,
+    phone: stay.phone,
+    customerId: linkedCustomerId ?? null,
+    checkIn: stay.check_in,
+    checkOut: stay.check_out,
+    propertyId: clonePrefill?.propertyId ?? (quote as any)?.property_id ?? propertyId,
   });
 
   const isSuperAdminBooking = isSuperAdminPaymentEmail(user?.email, role);

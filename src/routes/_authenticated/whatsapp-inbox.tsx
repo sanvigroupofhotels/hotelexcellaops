@@ -336,12 +336,19 @@ function LeadWorkspace({ lead, tplCtx, onLost }: {
     }, onSuccess: (message) => { setText(message); toast.success("Payment message ready"); },
     onError: (e) => toast.error(e.message),
   });
+  const dupPropertyId = leadPropertyId && leadPropertyId !== "all" ? leadPropertyId : "hotel-excella";
   const dups = useQuery({
-    queryKey: ["lead-dups", lead.id, lead.check_in, lead.check_out],
+    queryKey: ["lead-dups", lead.id, lead.check_in, lead.check_out, dupPropertyId],
     enabled: !!lead.check_in && !!lead.check_out,
     queryFn: () => {
       if (!lead.check_in || !lead.check_out) return [];
-      return checkBookingDuplicates({ phone: lead.phone, customerId: lead.customer_id, checkIn: lead.check_in, checkOut: lead.check_out });
+      return checkBookingDuplicates({
+        phone: lead.phone,
+        customerId: lead.customer_id,
+        checkIn: lead.check_in,
+        checkOut: lead.check_out,
+        propertyId: dupPropertyId,
+      });
     },
   });
   const lost = useMutation({
