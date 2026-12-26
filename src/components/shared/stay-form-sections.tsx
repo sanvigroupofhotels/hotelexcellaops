@@ -261,7 +261,13 @@ export function applyScheduleChange(
   }
 
   let nextDepartureTime = mode === "booking"
-    ? departureAfterDateChange(dates.check_in, dates.check_out, value.expected_departure_time)
+    ? departureAfterDateChange(
+        dates.check_in,
+        dates.check_out,
+        value.expected_departure_time,
+        value.check_in,
+        value.check_out,
+      )
     : value.expected_departure_time;
   if (
     first.late_check_out &&

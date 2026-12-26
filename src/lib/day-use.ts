@@ -10,8 +10,25 @@ export function billableStayDays(checkIn: string, checkOut: string) {
   return Math.max(1, Math.round((Date.parse(checkOut) - Date.parse(checkIn)) / 86400000));
 }
 
-export function departureAfterDateChange(checkIn: string, checkOut: string, current: string) {
-  return isDayUse(checkIn, checkOut) && !current ? DAY_USE_DEPARTURE_TIME : current;
+export function departureAfterDateChange(
+  checkIn: string,
+  checkOut: string,
+  current: string,
+  prevCheckIn?: string,
+  prevCheckOut?: string,
+) {
+  if (isDayUse(checkIn, checkOut)) {
+    return !current ? DAY_USE_DEPARTURE_TIME : current;
+  }
+  if (
+    prevCheckIn &&
+    prevCheckOut &&
+    isDayUse(prevCheckIn, prevCheckOut) &&
+    current === DAY_USE_DEPARTURE_TIME
+  ) {
+    return "";
+  }
+  return current;
 }
 
 /** Hotel-local times, independent of the operator device's timezone. */
