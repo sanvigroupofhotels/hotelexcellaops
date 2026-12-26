@@ -680,6 +680,13 @@
       "when": 1798280000000,
       "tag": "0096_harden_app_settings_confidentiality",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1798290000000,
+      "tag": "0097_enforce_settings_effective_permissions",
+      "breakpoints": true
     }
   ]
 }

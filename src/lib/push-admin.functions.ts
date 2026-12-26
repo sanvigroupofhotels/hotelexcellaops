@@ -15,6 +15,16 @@ import { hasAdministratorAccess } from "@/lib/access-policy";
 async function assertAdmin(ctx: any) {
   const { data, error } = await ctx.supabase.from("user_roles").select("role").eq("user_id", ctx.userId);
   if (error || !hasAdministratorAccess((data ?? []).map((row: { role: string }) => row.role))) throw new Error("Forbidden — owner/admin role required");
+  const { data: permsData, error: permsErr } = await ctx.supabase.rpc("my_permissions");
+  if (permsErr) throw new Error("Forbidden — could not verify settings.general permission");
+  const perms = new Set(
+    ((permsData as any[]) ?? []).map((r) =>
+      typeof r === "string" ? r : (r?.my_permissions ?? r?.permission_key ?? null),
+    ).filter(Boolean),
+  );
+  if (!perms.has("settings.general")) {
+    throw new Error("Forbidden — settings.general permission required");
+  }
 }
 
 export const getPushDispatchConfig = createServerFn({ method: "POST" })

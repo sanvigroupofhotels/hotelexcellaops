@@ -30,6 +30,17 @@ export const saveBranding = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => brandingSchema.parse(input))
   .handler(async ({ data, context }) => {
+    const { data: permsData, error: permsErr } = await (context.supabase as any).rpc("my_permissions");
+    if (permsErr) throw new Error("Forbidden — could not verify settings.branding permission");
+    const perms = new Set(
+      ((permsData as any[]) ?? []).map((r) =>
+        typeof r === "string" ? r : (r?.my_permissions ?? r?.permission_key ?? null),
+      ).filter(Boolean),
+    );
+    if (!perms.has("settings.branding")) {
+      throw new Error("Forbidden — settings.branding permission required");
+    }
+
     const propertyId = normalizePropertyId(data.property_id ?? DEFAULT_PROPERTY_ID);
     const { property_id: _ignored, ...value } = data;
     const key = scopedSettingKey("branding", propertyId);
