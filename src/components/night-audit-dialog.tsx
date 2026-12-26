@@ -5,7 +5,13 @@ import { Loader2, ShieldCheck, LogIn, LogOut, AlertTriangle, X, CheckCircle2, Us
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { getPendingForAudit, bulkSetStatus } from "@/lib/night-audit-api";
+import { getFreeRoomsForWindow, smartCheckInAllBookings } from "@/lib/night-audit-checkin";
 import { performNightAuditNow } from "@/lib/perform-night-audit";
+import { listRooms } from "@/lib/rooms-api";
+import { listActiveBlocks, isRoomBlockedInRange } from "@/lib/blocks-api";
+import { listBookingItems } from "@/lib/booking-items-api";
+import { addAssignment } from "@/lib/booking-room-assignments-api";
+import { supabase } from "@/integrations/supabase/client";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -35,6 +41,8 @@ export function NightAuditDialog({ open, onClose, inline = false }: { open: bool
   const activePropertyId = useActivePropertyId();
   const [cancelTarget, setCancelTarget] = useState<{ id: string; name: string } | null>(null);
   const [payFor, setPayFor] = useState<{ id: string; customerId: string | null; maxAmount: number } | null>(null);
+  const [selectedRoomByBooking, setSelectedRoomByBooking] = useState<Record<string, string>>({});
+  const [smartSummary, setSmartSummary] = useState<{ checkedIn: number; skipped: Array<{ id: string; booking_reference: string; guest_name: string; reason: string }> } | null>(null);
   const refreshAll = () => {
     for (const k of ["bookings", "night-audit-pending", "booking-items-all", "in-house-items", "house-view", "booking-room-assignments-all", "all-charge-totals"]) {
       qc.invalidateQueries({ queryKey: [k] });
@@ -46,6 +54,28 @@ export function NightAuditDialog({ open, onClose, inline = false }: { open: bool
     queryFn: () => getPendingForAudit(undefined, undefined, activePropertyId),
     enabled: open,
     refetchOnWindowFocus: false,
+  });
+
+  const { data: activeRooms = [] } = useQuery({
+    queryKey: ["rooms", "active", activePropertyId],
+    queryFn: () => listRooms(true, activePropertyId),
+    enabled: open,
+  });
+  const { data: activeBlocks = [] } = useQuery({
+    queryKey: ["blocks", "active", activePropertyId],
+    queryFn: () => listActiveBlocks(activePropertyId),
+    enabled: open,
+  });
+  const { data: openAssignments = [] } = useQuery({
+    queryKey: ["booking-room-assignments-open", activePropertyId],
+    queryFn: async () => {
+      const { data: rows } = await supabase
+        .from("booking_room_assignments" as any)
+        .select("room_id,start_date,end_date,ended_reason")
+        .is("ended_reason", null);
+      return (rows ?? []) as any[];
+    },
+    enabled: open,
   });
 
   const checkIn = useCheckInController({
@@ -99,12 +129,33 @@ export function NightAuditDialog({ open, onClose, inline = false }: { open: bool
 
   const bulk = useMutation({
     mutationFn: async ({ ids, status }: { ids: string[]; status: "Checked-In" | "Checked-Out" | "Cancelled" }) => {
+      if (status === "Checked-In") {
+        const res = await smartCheckInAllBookings({
+          bookings: ci.filter((b) => ids.includes(b.id)) as any[],
+          selectedRoomByBooking,
+          allowOverride: canManage,
+        });
+        return { kind: "smart-checkin" as const, res };
+      }
       await bulkSetStatus(ids, status, { allowOverride: canManage });
+      return { kind: "standard" as const, count: ids.length, status };
     },
-    onSuccess: (_d, vars) => {
-      toast.success(`${vars.ids.length} bookings → ${vars.status}`);
-      qc.invalidateQueries({ queryKey: ["bookings"] });
-      qc.invalidateQueries({ queryKey: ["night-audit-pending"] });
+    onSuccess: (out) => {
+      if (out.kind === "smart-checkin") {
+        const { checkedIn, skipped } = out.res;
+        setSmartSummary({ checkedIn: checkedIn.length, skipped });
+        if (checkedIn.length > 0 && skipped.length === 0) {
+          toast.success(`Checked in ${checkedIn.length} booking${checkedIn.length === 1 ? "" : "s"}`);
+        } else if (checkedIn.length > 0 && skipped.length > 0) {
+          toast.warning(`Checked in ${checkedIn.length} · ${skipped.length} skipped`);
+        } else if (skipped.length > 0) {
+          toast.error(skipped[0].reason);
+        }
+      } else {
+        toast.success(`${out.count} bookings → ${out.status}`);
+      }
+      refreshAll();
+      qc.invalidateQueries({ queryKey: ["booking-room-assignments-open"] });
       refetch();
     },
     onError: (e: any) => toast.error(e?.message ?? "Bulk action failed"),
@@ -117,9 +168,33 @@ export function NightAuditDialog({ open, onClose, inline = false }: { open: bool
     bulk.mutate({ ids, status });
   };
 
-  // Delegate to the shared Check-In controller (OTA phone → docs → rooms → commit).
-  const handleCheckIn = (bookingId: string) => {
-    checkIn.start(bookingId);
+  // Delegate to the shared Check-In controller (assign inline room first if selected).
+  const handleCheckIn = async (b: any) => {
+    const pickedRoomId = selectedRoomByBooking[b.id];
+    if (pickedRoomId && !b.room_number) {
+      try {
+        setBusyId(b.id);
+        const items = await listBookingItems(b.id);
+        const firstUnassigned = (items as any[]).find(
+          (it) => !it.assigned_room_id && ["Confirmed", "Pending", "Draft", ""].includes(String(it.item_status ?? "Confirmed")),
+        );
+        if (firstUnassigned) {
+          await addAssignment(b.id, pickedRoomId, {
+            item_id: firstUnassigned.id,
+            start_date: firstUnassigned.check_in || b.check_in,
+            end_date: firstUnassigned.check_out || b.check_out,
+          });
+          refreshAll();
+        }
+      } catch (e: any) {
+        toast.error(e?.message ?? "Could not assign selected room");
+        setBusyId(null);
+        return;
+      } finally {
+        setBusyId(null);
+      }
+    }
+    checkIn.start(b.id);
   };
 
   const perform = useMutation({
@@ -199,14 +274,40 @@ export function NightAuditDialog({ open, onClose, inline = false }: { open: bool
               renderActions={(b) => {
                 // No-Show is shown ONLY when checkout < business_date (stay window already past).
                 const showNoShow = !!bd && b.check_out < bd;
+                const freeRooms = !b.room_number
+                  ? getFreeRoomsForWindow({
+                      rooms: activeRooms as any[],
+                      assignments: openAssignments as any[],
+                      blocks: activeBlocks as any[],
+                      isBlocked: isRoomBlockedInRange as any,
+                      propertyId: (b as any).property_id ?? activePropertyId,
+                      checkIn: b.check_in,
+                      checkOut: b.check_out,
+                    })
+                  : [];
                 return (
                   <>
+                    {!b.room_number && (
+                      <select
+                        aria-label={`Select room for ${b.guest_name}`}
+                        value={selectedRoomByBooking[b.id] ?? ""}
+                        onChange={(e) => setSelectedRoomByBooking((prev) => ({ ...prev, [b.id]: e.target.value }))}
+                        className="rounded-md border border-border bg-input/70 px-2 py-1 text-[11px] max-w-[140px]"
+                      >
+                        <option value="">Auto Room</option>
+                        {freeRooms.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.room_number} · {r.room_type}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                     <Link to="/bookings/$id" params={{ id: b.id }} onClick={onClose}
                       className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2.5 py-1 text-[11px] hover:border-gold/40">
                       View
                     </Link>
                     <button
-                      onClick={() => handleCheckIn(b.id)}
+                      onClick={() => void handleCheckIn(b)}
                       disabled={busyId === b.id}
                       className="inline-flex items-center gap-1 rounded-md gold-gradient px-2.5 py-1 text-[11px] text-charcoal font-medium disabled:opacity-60">
                       <LogIn className="h-3 w-3" /> Check-In
@@ -262,6 +363,19 @@ export function NightAuditDialog({ open, onClose, inline = false }: { open: bool
               )}
             />
 
+
+            {smartSummary && smartSummary.skipped.length > 0 && (
+              <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-1">
+                <div className="font-medium text-amber-400">
+                  Check-In All: {smartSummary.checkedIn} checked in · {smartSummary.skipped.length} skipped
+                </div>
+                {smartSummary.skipped.slice(0, 5).map((s) => (
+                  <div key={s.id} className="text-[11px] text-muted-foreground">
+                    • <span className="text-foreground">{s.guest_name}</span> ({s.booking_reference}): {s.reason}
+                  </div>
+                ))}
+              </div>
+            )}
 
             <div className={cn("rounded-md border p-3 text-xs flex items-start gap-2",
               clear ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500" : "border-warning/40 bg-warning/10 text-warning")}>
