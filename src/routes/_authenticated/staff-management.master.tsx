@@ -252,7 +252,7 @@ function StaffPage() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          <div className="relative flex-1 min-w-[200px]">
+          <div className="relative w-full sm:flex-1 min-w-0">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input className="pl-9" placeholder="Search name, code, mobile..." value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
@@ -619,7 +619,7 @@ function StaffPage() {
                     </>
                   )}
                 </div>
-                <div className="sm:col-span-2 border-t border-border/50 pt-3 grid grid-cols-3 gap-3">
+                <div className="sm:col-span-2 border-t border-border/50 pt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <Field label="Annual Casual Leave (CL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_cl ?? 0} onChange={(e) => setForm({ ...form, leave_quota_cl: Number(e.target.value) || 0 })} /></Field>
                   <Field label="Annual Sick Leave (SL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_sl ?? 0} onChange={(e) => setForm({ ...form, leave_quota_sl: Number(e.target.value) || 0 })} /></Field>
                   <Field label="Annual Earned Leave (EL)"><input type="number" step="0.5" className={inputCls} value={form.leave_quota_el ?? 0} onChange={(e) => setForm({ ...form, leave_quota_el: Number(e.target.value) || 0 })} /></Field>

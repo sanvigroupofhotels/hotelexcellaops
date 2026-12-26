@@ -87,7 +87,7 @@ function PushNotificationCard() {
         Receive notifications even when Excella isn't open. In-app notifications keep working regardless.
       </p>
       <div className="flex items-start justify-between gap-3 flex-wrap">
-        <div className="space-y-1.5 flex-1 min-w-[200px]">
+        <div className="space-y-1.5 min-w-0 w-full sm:flex-1">
           <StatusBadge status={diag.status} />
           {help && <div className="text-[11px] text-muted-foreground max-w-[420px]">{help}</div>}
           {diag.errorDetail && (
@@ -139,7 +139,7 @@ function PushNotificationCard() {
       </div>
 
       <div className="flex items-center justify-between gap-3 pt-2 border-t border-border/60">
-        <div>
+        <div className="min-w-0">
           <div className="text-xs font-medium text-foreground">Active Screen Order Chime</div>
           <div className="text-[11px] text-muted-foreground">
             Default ON · Plays a 2-tone alert sound for new food orders while the screen is open.
@@ -148,7 +148,7 @@ function PushNotificationCard() {
         <button
           type="button"
           onClick={toggleSound}
-          className={`px-3 py-1.5 rounded-md border text-xs font-medium ${soundEnabled ? "border-gold/50 bg-gold-soft text-gold" : "border-border text-muted-foreground"}`}
+          className={`shrink-0 px-3 py-1.5 rounded-md border text-xs font-medium ${soundEnabled ? "border-gold/50 bg-gold-soft text-gold" : "border-border text-muted-foreground"}`}
         >
           {soundEnabled ? "ON" : "OFF"}
         </button>
@@ -162,7 +162,7 @@ function PushNotificationCard() {
       {/* Diagnostics — collapsed by default */}
       <details className="rounded-md border border-border/60 bg-muted/10 px-3 py-2 text-[11px]">
         <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Diagnostics</summary>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-1 mt-2 font-mono">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 mt-2 font-mono">
           <DiagRow label="Permission" value={diag.permission} />
           <DiagRow label="Secure context" value={String(diag.secureContext)} />
           <DiagRow label="ServiceWorker" value={String(diag.hasServiceWorker)} />
@@ -179,10 +179,10 @@ function PushNotificationCard() {
 
 function DiagRow({ label, value }: { label: string; value: string }) {
   return (
-    <>
-      <span className="text-muted-foreground">{label}</span>
-      <span className="truncate">{value}</span>
-    </>
+    <div className="flex items-baseline justify-between gap-2 sm:contents min-w-0">
+      <span className="text-muted-foreground shrink-0">{label}</span>
+      <span className="min-w-0 break-all text-right sm:text-left">{value}</span>
+    </div>
   );
 }
 
@@ -322,17 +322,18 @@ function NotificationRecipientsCard() {
 function StatusLine({ label, ok, detail }: { label: string; ok: boolean; detail: string }) {
   const Icon = ok ? CheckCircle2 : XCircle;
   return (
-    <div className="flex items-start justify-between gap-2 border-b border-border/40 pb-1.5">
-      <span className="text-muted-foreground">{label}</span>
-      <span className={cn("inline-flex items-center gap-1 text-right font-mono break-all", ok ? "text-emerald-400" : "text-rose-400")}>
-        <Icon className="h-3 w-3 flex-shrink-0" /> <span className="truncate max-w-[260px]">{detail}</span>
+    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3 border-b border-border/40 pb-2">
+      <span className="text-muted-foreground shrink-0">{label}</span>
+      <span className={cn("inline-flex items-start sm:items-center gap-1.5 font-mono min-w-0 sm:justify-end sm:max-w-[460px]", ok ? "text-emerald-400" : "text-rose-400")}>
+        <Icon className="h-3.5 w-3.5 flex-shrink-0 mt-0.5 sm:mt-0" />
+        <span className="min-w-0 break-all sm:text-right">{detail}</span>
       </span>
     </div>
   );
 }
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
-  return <div className="luxe-card rounded-xl p-5 space-y-4"><h3 className="font-display text-lg md:text-xl">{title}</h3>{children}</div>;
+  return <div className="luxe-card rounded-xl p-4 sm:p-5 space-y-4 overflow-hidden"><h3 className="font-display text-lg md:text-xl">{title}</h3>{children}</div>;
 }
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (<div className="space-y-1.5"><div className={labelCls}>{label}</div>{children}</div>);
