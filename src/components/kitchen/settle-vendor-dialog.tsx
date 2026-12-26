@@ -2,7 +2,8 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Banknote, CheckCircle2, Copy, Loader2, MessageCircle, X } from "lucide-react";
 import { toast } from "sonner";
-import { CASH_OUT_ATTACHMENT_THRESHOLD_INR, listStaff } from "@/lib/cash-api";
+import { CASH_OUT_ATTACHMENT_THRESHOLD_INR } from "@/lib/cash-api";
+import { listOperationalStaffRosterFn } from "@/lib/my-hr.functions";
 import {
   buildVendorSettlementWhatsAppLink,
   buildVendorSettlementWhatsAppMessage,
@@ -76,8 +77,8 @@ export function SettleVendorDialog({
   };
 
   const staffQ = useQuery({
-    queryKey: ["cashbook-staff"],
-    queryFn: () => listStaff(true, { availability: "cashbook" }),
+    queryKey: ["cashbook-staff", propertyId],
+    queryFn: () => listOperationalStaffRosterFn({ data: { propertyId, activeOnly: true, availability: "cashbook" } }),
   });
 
   const payoutMut = useMutation({

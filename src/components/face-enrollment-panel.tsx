@@ -27,7 +27,9 @@ export function FaceEnrollmentPanel({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
-  const isEnrolled = Array.isArray(staff.face_descriptor) && staff.face_descriptor.length > 0;
+  const isEnrolled =
+    Boolean((staff as { has_face_enrolled?: boolean }).has_face_enrolled) ||
+    (Array.isArray(staff.face_descriptor) && staff.face_descriptor.length > 0);
 
   useEffect(() => {
     return () => {
@@ -67,7 +69,7 @@ export function FaceEnrollmentPanel({
           },
         });
         toast.success("Your Face ID is enrolled for attendance kiosk");
-        onChanged({ ...staff, face_descriptor: descriptor, ...res });
+        onChanged({ ...staff, face_descriptor: descriptor, has_face_enrolled: true, ...res } as StaffHrRow);
       } else {
         const res = await enrollStaffFace({
           staffId: staff.id,
@@ -77,7 +79,7 @@ export function FaceEnrollmentPanel({
           descriptor,
         });
         toast.success(`Face ID enrolled for ${staff.name}`);
-        onChanged({ ...staff, face_descriptor: descriptor, ...res });
+        onChanged({ ...staff, face_descriptor: descriptor, has_face_enrolled: true, ...res } as StaffHrRow);
       }
     } catch (e: any) {
       toast.error(e?.message ?? "Face enrollment failed");
@@ -138,7 +140,13 @@ export function FaceEnrollmentPanel({
       }
       setPreviewUrl(null);
       toast.success("Cleared Face ID");
-      onChanged({ ...staff, face_descriptor: null, face_photo_path: null, face_enrolled_at: null });
+      onChanged({
+        ...staff,
+        face_descriptor: null,
+        face_photo_path: null,
+        face_enrolled_at: null,
+        has_face_enrolled: false,
+      } as StaffHrRow);
     } catch (e: any) {
       toast.error(e?.message ?? "Failed to clear");
     } finally {

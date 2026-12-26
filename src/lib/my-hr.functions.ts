@@ -14,7 +14,14 @@ import { DEFAULT_HR_SETTINGS, type HrSettings } from "@/lib/app-settings-api";
 import { evaluatePunchAgainstShift } from "@/lib/payroll-engine";
 import { assertStaffKioskGeofence } from "@/lib/staff-geofence";
 import { monthRange, remainingAdvanceBalance } from "@/lib/staff-hr-api";
-import { canAccessHomepageFaceKiosk, parseMyHrBankProfilePatch } from "@/lib/my-hr-helpers";
+import {
+  assertKioskAccessPermission,
+  assertKioskPunchMethodPermission,
+  assertSelfKioskStaffOwnership,
+  canAccessHomepageFaceKiosk,
+  parseMyHrBankProfilePatch,
+} from "@/lib/my-hr-helpers";
+import { findBestFaceMatch, type FaceCandidate } from "@/lib/face-recognition";
 
 const STAFF_DOC_BUCKET = "staff-documents";
 const ALLOWED_ROLES_PRIORITY = ["admin", "owner", "fo_staff", "housekeeping", "kitchen"] as const;
@@ -120,10 +127,15 @@ export const getMyHrBundle = createServerFn({ method: "POST" })
 
     const advList = (advances ?? []) as any[];
     const unrecoveredAdvanceBalance = advList.reduce((sum, a) => sum + remainingAdvanceBalance(a), 0);
+    const { face_descriptor: rawDescriptor, ...safeStaff } = s as Record<string, any>;
+    const staffPayload: any = {
+      ...safeStaff,
+      has_face_enrolled: Array.isArray(rawDescriptor) && rawDescriptor.length > 0,
+    };
 
     return {
       linked: true as const,
-      staff: s,
+      staff: staffPayload,
       property: (propRow ?? null) as {
         id: string;
         name: string;
@@ -451,9 +463,36 @@ async function loadPropertyHrSettings(dbAdmin: any, propertyId: string): Promise
 }
 
 /**
+ * Resolves the caller's role/kitchen context together with canonical effective permissions
+ * from `my_permissions()` (honoring per-user denials/grants and 0069 Super Admin policy).
+ */
+async function resolveEffectiveKioskCaller(context: { userId: string; supabase: any }) {
+  const [caller, { data: effectivePerms, error: permErr }] = await Promise.all([
+    resolveCallerRoleAndKitchen(context.userId),
+    context.supabase.rpc("my_permissions"),
+  ]);
+  if (permErr) throw permErr;
+  const permSet = new Set(
+    ((effectivePerms ?? []) as any[]).map((p) =>
+      typeof p === "string" ? p : String(p?.permission_key ?? p?.key ?? ""),
+    ),
+  );
+  if (
+    !canAccessHomepageFaceKiosk({
+      role: caller.role,
+      isKitchen: caller.isKitchen,
+      activeKitchenType: caller.activeKitchenType,
+    })
+  ) {
+    throw new Error("Attendance Kiosk is not available for third-party kitchen vendors.");
+  }
+  return { caller, permSet };
+}
+
+/**
  * Loads kiosk-safe active staff, shifts, HR settings, and today's attendance
- * for any internal hotel user (Owner, Admin, Front Desk, Housekeeping, In-House Kitchen).
- * Explicitly blocks third-party external kitchen vendors.
+ * for internal hotel users with effective `staff.kiosk` permission.
+ * Explicitly blocks third-party external kitchen vendors and denied users.
  */
 export const getUniversalKioskDataFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -464,19 +503,12 @@ export const getUniversalKioskDataFn = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    const caller = await resolveCallerRoleAndKitchen(context.userId);
-    if (
-      !canAccessHomepageFaceKiosk({
-        role: caller.role,
-        isKitchen: caller.isKitchen,
-        activeKitchenType: caller.activeKitchenType,
-      })
-    ) {
-      throw new Error("Attendance Kiosk is not available for third-party kitchen vendors.");
-    }
+    const { caller, permSet } = await resolveEffectiveKioskCaller(context);
+    assertKioskAccessPermission(permSet);
 
+    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
     const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
-    const concreteProp = caller.isAdminOrOwner ? requestedProp : caller.assignedPropertyId;
+    const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
     const dbAdmin = supabaseAdmin as any;
 
     const [hrSettings, { data: staffRows, error: stErr }, { data: shifts, error: shErr }, { data: attRows, error: attErr }] =
@@ -496,7 +528,7 @@ export const getUniversalKioskDataFn = createServerFn({ method: "POST" })
           .order("start_time"),
         dbAdmin
           .from("staff_attendance")
-          .select("*, staff!inner(property_id)")
+          .select("id, staff_id, date, status, check_in_time, check_out_time, punch_method, late_minutes, early_out_minutes, overtime_minutes, geo_verified, staff!inner(property_id)")
           .eq("staff.property_id", concreteProp)
           .eq("date", data.date)
           .order("date"),
@@ -506,12 +538,194 @@ export const getUniversalKioskDataFn = createServerFn({ method: "POST" })
     if (shErr) throw shErr;
     if (attErr) throw attErr;
 
+    const sanitizedStaff = ((staffRows ?? []) as any[]).map((s) => ({
+      id: s.id,
+      name: s.name,
+      designation: s.designation,
+      department: s.department,
+      default_shift_id: s.default_shift_id,
+      geofence_required: s.geofence_required,
+      has_face_enrolled: Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0,
+      property_id: s.property_id,
+      active: s.active,
+    }));
+
     return {
       propertyId: concreteProp,
       hrSettings,
-      staff: (staffRows ?? []) as any[],
+      staff: sanitizedStaff,
       shifts: (shifts ?? []) as any[],
       todayAttendance: (attRows ?? []) as any[],
+    };
+  });
+
+/**
+ * Server-side biometric verification for the Attendance Kiosk.
+ * Compares the live camera descriptor against property staff descriptors on the server
+ * so raw `face_descriptor` templates are never exposed to the browser.
+ */
+export const verifyKioskFaceDescriptorFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z.object({
+      propertyId: z.string().optional().nullable(),
+      descriptor: z.array(z.number().finite()).min(1).max(512),
+    }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { caller, permSet } = await resolveEffectiveKioskCaller(context);
+    assertKioskAccessPermission(permSet);
+
+    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
+    const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
+    const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
+    const dbAdmin = supabaseAdmin as any;
+
+    const [{ data: staffRows, error }, hrSettings] = await Promise.all([
+      dbAdmin
+        .from("staff")
+        .select("id, name, face_descriptor")
+        .eq("property_id", concreteProp)
+        .eq("active", true),
+      loadPropertyHrSettings(dbAdmin, concreteProp),
+    ]);
+    if (error) throw error;
+
+    const candidates: FaceCandidate[] = ((staffRows ?? []) as any[])
+      .filter((s) => Array.isArray(s.face_descriptor) && s.face_descriptor.length > 0)
+      .map((s) => ({
+        staffId: String(s.id),
+        name: String(s.name),
+        descriptor: s.face_descriptor as number[],
+      }));
+
+    if (candidates.length === 0) {
+      return { hasEnrolledFaces: false, matched: null };
+    }
+
+    const threshold = hrSettings.face_match_threshold ?? 0.45;
+    const matched = findBestFaceMatch(data.descriptor, candidates, threshold);
+    return { hasEnrolledFaces: true, matched };
+  });
+
+/**
+ * Restricted operational staff roster for CashBook, Dues, and Complaints selectors.
+ * Evaluates effective `my_permissions()` and returns only non-sensitive operational fields
+ * (excluding salary, bank/IFSC/UPI, mobile, and biometric templates).
+ */
+export const listOperationalStaffRosterFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z.object({
+      propertyId: z.string().optional().nullable(),
+      activeOnly: z.boolean().optional().default(true),
+      availability: z.enum(["cashbook", "dues", "complaints"]).optional(),
+    }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const caller = await resolveCallerRoleAndKitchen(context.userId);
+    const { data: effectivePerms, error: permErr } = await context.supabase.rpc("my_permissions");
+    if (permErr) throw permErr;
+    const permSet = new Set(
+      ((effectivePerms ?? []) as any[]).map((p) => (typeof p === "string" ? p : String(p?.permission_key ?? p?.key ?? ""))),
+    );
+
+    const hasRosterPerm =
+      permSet.has("staff.master") ||
+      (data.availability === "cashbook" && (permSet.has("cash.view") || permSet.has("cash.add_income"))) ||
+      (data.availability === "complaints" && (permSet.has("complaints.view") || permSet.has("complaints.create"))) ||
+      (data.availability === "dues" && (permSet.has("dues.view") || permSet.has("dues.receive_payment"))) ||
+      (!data.availability && permSet.has("staff.attendance"));
+
+    if (!hasRosterPerm) {
+      throw new Error("Forbidden: operational staff roster permission required.");
+    }
+
+    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
+    const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
+    const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
+
+    const dbAdmin = supabaseAdmin as any;
+    let q = dbAdmin
+      .from("staff")
+      .select("id, name, designation, department, property_id, active, weekly_off_days, alternate_week_off, available_in_cashbook, available_in_dues, available_in_complaints")
+      .eq("property_id", concreteProp)
+      .order("name");
+    if (data.activeOnly) q = q.eq("active", true);
+    if (data.availability === "cashbook") q = q.eq("available_in_cashbook", true);
+    if (data.availability === "dues") q = q.eq("available_in_dues", true);
+    if (data.availability === "complaints") q = q.eq("available_in_complaints", true);
+
+    const { data: rows, error } = await q;
+    if (error) throw error;
+    return (rows ?? []) as Array<{
+      id: string;
+      name: string;
+      designation: string | null;
+      department: string | null;
+      property_id: string;
+      active: boolean;
+      weekly_off_days: number[] | null;
+      alternate_week_off: boolean | null;
+      available_in_cashbook: boolean;
+      available_in_dues: boolean;
+      available_in_complaints: boolean;
+    }>;
+  });
+
+/**
+ * Restricted operational attendance view for FO Staff (`staff.attendance`).
+ * Returns only operational roster and attendance status fields, explicitly excluding
+ * salary, bank/IFSC/UPI, biometric templates, GPS coordinates, and selfie references.
+ */
+export const getOperationalAttendanceViewFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z.object({
+      propertyId: z.string().optional().nullable(),
+      from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const caller = await resolveCallerRoleAndKitchen(context.userId);
+    const dbAdmin = supabaseAdmin as any;
+
+    const { data: effectivePerms, error: permErr } = await context.supabase.rpc("my_permissions");
+    if (permErr) throw permErr;
+    const permSet = new Set(
+      ((effectivePerms ?? []) as any[]).map((p) => (typeof p === "string" ? p : String(p?.permission_key ?? p?.key ?? ""))),
+    );
+    if (!permSet.has("staff.attendance")) {
+      throw new Error("Forbidden: effective staff.attendance permission required.");
+    }
+
+    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
+    const requestedProp = data.propertyId && data.propertyId !== "all" ? data.propertyId : caller.assignedPropertyId;
+    const concreteProp = canSelectProperty ? requestedProp : caller.assignedPropertyId;
+
+    const [{ data: staffRows, error: stErr }, { data: attRows, error: attErr }] = await Promise.all([
+      dbAdmin
+        .from("staff")
+        .select("id, property_id, name, designation, department, default_shift_id, active, weekly_off_days, alternate_week_off")
+        .eq("property_id", concreteProp)
+        .eq("active", true)
+        .order("name"),
+      dbAdmin
+        .from("staff_attendance")
+        .select("id, staff_id, date, status, check_in_time, check_out_time, punch_method, late_minutes, early_out_minutes, overtime_minutes, geo_verified, notes, staff!inner(property_id)")
+        .eq("staff.property_id", concreteProp)
+        .gte("date", data.from)
+        .lte("date", data.to)
+        .order("date"),
+    ]);
+    if (stErr) throw stErr;
+    if (attErr) throw attErr;
+
+    return {
+      propertyId: concreteProp,
+      staff: (staffRows ?? []) as any[],
+      attendance: (attRows ?? []) as any[],
     };
   });
 
@@ -538,19 +752,15 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    const caller = await resolveCallerRoleAndKitchen(context.userId);
-    if (
-      !canAccessHomepageFaceKiosk({
-        role: caller.role,
-        isKitchen: caller.isKitchen,
-        activeKitchenType: caller.activeKitchenType,
-      })
-    ) {
-      throw new Error("Attendance Kiosk is not available for third-party kitchen vendors.");
-    }
+    const { caller, permSet } = await resolveEffectiveKioskCaller(context);
     if (data.method === "manual" && !caller.isAdminOrOwner) {
       throw new Error("Manual attendance fallback is restricted to Hotel Admin and Super Admin.");
     }
+    assertKioskPunchMethodPermission({
+      method: data.method,
+      permSet,
+      isAdminOrOwner: caller.isAdminOrOwner,
+    });
 
     const dbAdmin = supabaseAdmin as any;
     const { data: targetStaff, error: staffErr } = await dbAdmin
@@ -562,7 +772,13 @@ export const recordUniversalKioskPunchFn = createServerFn({ method: "POST" })
     if (!targetStaff || targetStaff.active === false) {
       throw new Error("Active staff profile not found");
     }
-    if (!caller.isAdminOrOwner && targetStaff.property_id !== caller.assignedPropertyId) {
+    assertSelfKioskStaffOwnership({
+      method: data.method,
+      callerUserId: context.userId,
+      targetAuthUserId: targetStaff.auth_user_id,
+    });
+    const canSelectProperty = caller.isAdminOrOwner && permSet.has("staff.master");
+    if (!canSelectProperty && targetStaff.property_id !== caller.assignedPropertyId) {
       throw new Error("Staff member belongs to another property");
     }
 

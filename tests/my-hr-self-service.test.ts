@@ -135,7 +135,7 @@ describe("Universal Kiosk Access & Homepage Shortcut Visibility", () => {
     expect(kitchenSrc).toContain("FloatingFaceKioskButton");
     expect(btnSrc).toContain('navigate({ to: "/staff-management/kiosk" })');
     expect(btnSrc).toContain("fixed bottom-6 right-6 z-40");
-    expect(kioskSrc).toContain('anyOf={["staff.kiosk", "staff.self_service"]}');
+    expect(kioskSrc).toContain('anyOf={["staff.kiosk"]}');
     expect(kioskSrc).toContain("useCanAccessFaceKiosk");
   });
 

@@ -1,6 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { getOperationalAttendanceViewFn } from "@/lib/my-hr.functions";
 import { Topbar } from "@/components/topbar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -39,7 +41,9 @@ const STATUS_COLOR: Record<AttendanceStatus, string> = {
 
 export function AttendancePage() {
   const qc = useQueryClient();
-  const { isAdmin } = useUserRole();
+  const { isAdmin, isOwner } = useUserRole();
+  const isHrAdmin = isAdmin || isOwner;
+  const fetchOperationalAttendance = useServerFn(getOperationalAttendanceViewFn);
   const { activePropertyId, isAllPropertiesMode } = useProperty();
   const [monthDate, setMonthDate] = useState(() => { const d = new Date(); d.setDate(1); return d; });
   const [activeView, setActiveView] = useState<"rollcall" | "muster">("rollcall");
@@ -62,22 +66,40 @@ export function AttendancePage() {
   });
   const isMonthLocked = monthLock?.status === "locked";
 
-  const { data: staff = [] } = useQuery({
+  const { data: opMuster } = useQuery({
+    queryKey: ["operational-attendance", activePropertyId, range.from, range.to],
+    enabled: !isHrAdmin,
+    queryFn: () => fetchOperationalAttendance({ data: { propertyId: activePropertyId, from: range.from, to: range.to } }),
+  });
+  const { data: opRollcall } = useQuery({
+    queryKey: ["operational-attendance", activePropertyId, rcRange.from, rcRange.to],
+    enabled: !isHrAdmin,
+    queryFn: () => fetchOperationalAttendance({ data: { propertyId: activePropertyId, from: rcRange.from, to: rcRange.to } }),
+  });
+
+  const { data: adminStaff = [] } = useQuery({
     queryKey: ["staff-hr-active", activePropertyId],
+    enabled: isHrAdmin,
     queryFn: () => listStaffHr(true, activePropertyId),
   });
   const { data: shifts = [] } = useQuery({
     queryKey: ["staff-shifts", activePropertyId],
     queryFn: () => listStaffShifts({ activeOnly: true, propertyId: activePropertyId }),
   });
-  const { data: att = [] } = useQuery({
+  const { data: adminAtt = [] } = useQuery({
     queryKey: ["attendance", activePropertyId, range.from, range.to],
+    enabled: isHrAdmin,
     queryFn: () => listAttendance({ from: range.from, to: range.to, propertyId: activePropertyId }),
   });
-  const { data: rollcallAtt = [] } = useQuery({
+  const { data: adminRollcallAtt = [] } = useQuery({
     queryKey: ["attendance", activePropertyId, rcRange.from, rcRange.to],
+    enabled: isHrAdmin,
     queryFn: () => listAttendance({ from: rcRange.from, to: rcRange.to, propertyId: activePropertyId }),
   });
+
+  const staff = isHrAdmin ? adminStaff : ((opMuster?.staff ?? opRollcall?.staff ?? []) as StaffHrRow[]);
+  const att = isHrAdmin ? adminAtt : ((opMuster?.attendance ?? []) as AttendanceRow[]);
+  const rollcallAtt = isHrAdmin ? adminRollcallAtt : ((opRollcall?.attendance ?? []) as AttendanceRow[]);
   const { data: rollcallMonthLock } = useQuery({
     queryKey: ["payroll-month-lock", activePropertyId, rollcallMonth],
     enabled: !isAllPropertiesMode,
