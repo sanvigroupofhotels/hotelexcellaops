@@ -10,8 +10,9 @@
  * This is the ONLY caller-facing way to advance Business Date.
  */
 import { supabase } from "@/integrations/supabase/client";
+import { hasAdministratorAccess, isSuperAdminCaller } from "@/lib/access-policy";
 import { getPendingForAudit } from "@/lib/night-audit-api";
-import { openOrResumeSession, closeSession } from "@/lib/night-audit-sessions-api";
+import { openOrResumeSession, closeSession, NightAuditPendingError } from "@/lib/night-audit-sessions-api";
 import { countOccupiedRoomsOnDate } from "@/lib/room-counts";
 import { groupStayItems, groupStayAssignments } from "@/lib/stay-segments";
 
@@ -25,7 +26,9 @@ export interface PerformResult {
   reason?: "pending";
 }
 
-export async function performNightAuditNow(opts: { notes?: string; propertyId?: string } = {}): Promise<PerformResult> {
+export async function performNightAuditNow(
+  opts: { notes?: string; propertyId?: string; skipContinueServiceTasks?: boolean } = {},
+): Promise<PerformResult> {
   const concretePropertyId = opts.propertyId && opts.propertyId !== "all" ? opts.propertyId : "hotel-excella";
   const pending = await getPendingForAudit(undefined, undefined, concretePropertyId);
   if (pending.pendingCheckIns.length > 0 || pending.pendingCheckOuts.length > 0) {
@@ -48,8 +51,212 @@ export async function performNightAuditNow(opts: { notes?: string; propertyId?: 
     sessionId: session.id,
     totals,
     propertyId: concretePropertyId,
+    skipContinueServiceTasks: opts.skipContinueServiceTasks,
   });
   return { ok: true, previousBusinessDate: bd, newBusinessDate };
+}
+
+export function getTodayKolkataYmd(now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+}
+
+export function addDaysYmd(ymd: string, delta: number): string {
+  const [y, m, d] = ymd.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + delta));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+}
+
+export function diffDaysYmd(fromYmd: string, toYmd: string): number {
+  const [y1, m1, d1] = fromYmd.split("-").map(Number);
+  const [y2, m2, d2] = toYmd.split("-").map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+}
+
+export function canShowBulkNightAudit(
+  businessDate?: string | null,
+  todayYmd: string = getTodayKolkataYmd(),
+): boolean {
+  if (!businessDate) return false;
+  return diffDaysYmd(businessDate, todayYmd) >= 2;
+}
+
+export interface BulkNightAuditProgress {
+  currentDay: number;
+  totalDays: number;
+  closingDate: string;
+}
+
+export interface BulkNightAuditResult {
+  ok: boolean;
+  propertyId: string;
+  startBusinessDate: string;
+  targetDate: string;
+  finalBusinessDate: string;
+  closedDates: string[];
+  blockedOnDate?: string;
+  pendingCheckIns?: number;
+  pendingCheckOuts?: number;
+}
+
+export interface BulkNightAuditDeps {
+  verifyRole?: () => Promise<{ roles: string[]; email: string | null }>;
+  getCurrentBusinessDate?: (propertyId: string) => Promise<string>;
+  performSingleDay?: (opts: {
+    notes: string;
+    propertyId: string;
+    skipContinueServiceTasks: boolean;
+  }) => Promise<PerformResult>;
+  generateContinueTasks?: (businessDate: string, propertyId: string) => Promise<unknown>;
+  todayYmd?: string;
+}
+
+async function verifyBulkNightAuditCallerRole(): Promise<{ roles: string[]; email: string | null }> {
+  const { data: userData, error: userErr } = await supabase.auth.getUser();
+  if (userErr || !userData?.user?.id) {
+    throw new Error("Unauthorized: Please sign in to run Bulk Night Audit.");
+  }
+  const { data: roleRows, error: roleErr } = await supabase
+    .from("user_roles" as any)
+    .select("role")
+    .eq("user_id", userData.user.id);
+  if (roleErr) throw roleErr;
+  const roles = ((roleRows as any[]) ?? []).map((r) => String(r?.role ?? ""));
+  return { roles, email: userData.user.email ?? null };
+}
+
+/**
+ * Sequential day-by-day Bulk Night Audit (Catch-Up) for Admin / Owner / Super Admin.
+ * Advances one Business Date at a time through the canonical session close flow,
+ * stops cleanly on any pending check-in/check-out blocker, and runs housekeeping
+ * continue-service task generation once for the final Business Date reached.
+ */
+export async function performBulkNightAudit(
+  opts: {
+    propertyId: string;
+    targetDate: string;
+    reason: string;
+    onProgress?: (progress: BulkNightAuditProgress) => void;
+  },
+  deps: BulkNightAuditDeps = {},
+): Promise<BulkNightAuditResult> {
+  const caller = await (deps.verifyRole ?? verifyBulkNightAuditCallerRole)();
+  if (!hasAdministratorAccess(caller.roles) && !isSuperAdminCaller(caller.roles, caller.email)) {
+    throw new Error("Forbidden: Only Admin, Owner, or Super Admin can run Bulk Night Audit.");
+  }
+
+  const propertyId = String(opts.propertyId ?? "").trim();
+  if (!propertyId || propertyId === "all") {
+    throw new Error("Select a single property before running Bulk Night Audit.");
+  }
+
+  const reason = String(opts.reason ?? "").trim();
+  if (!reason) {
+    throw new Error("A catch-up reason is required.");
+  }
+
+  const todayYmd = deps.todayYmd ?? getTodayKolkataYmd();
+  const targetDate = String(opts.targetDate ?? "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+    throw new Error("Invalid target Business Date.");
+  }
+  if (targetDate > todayYmd) {
+    throw new Error(
+      `Target Business Date (${targetDate}) cannot exceed today's calendar date (${todayYmd}).`,
+    );
+  }
+
+  const readBd =
+    deps.getCurrentBusinessDate ??
+    (async (pid: string) => {
+      const p = await getPendingForAudit(undefined, undefined, pid);
+      return p.businessDate;
+    });
+  const startBusinessDate = await readBd(propertyId);
+  if (targetDate <= startBusinessDate) {
+    throw new Error(
+      `Target Business Date (${targetDate}) must be after the current Business Date (${startBusinessDate}).`,
+    );
+  }
+
+  const runSingleDay = deps.performSingleDay ?? performNightAuditNow;
+  const runHkTasks =
+    deps.generateContinueTasks ??
+    (async (bd: string, pid: string) => {
+      const { generateContinueServiceTasks } = await import("@/lib/hk-generator");
+      await generateContinueServiceTasks(bd, pid);
+    });
+
+  const totalDays = diffDaysYmd(startBusinessDate, targetDate);
+  const closedDates: string[] = [];
+  let currentBd = startBusinessDate;
+  let finalBusinessDate = startBusinessDate;
+  let blockedOnDate: string | undefined;
+  let pendingCheckIns: number | undefined;
+  let pendingCheckOuts: number | undefined;
+
+  while (currentBd < targetDate) {
+    const dayIndex = closedDates.length + 1;
+    opts.onProgress?.({
+      currentDay: dayIndex,
+      totalDays,
+      closingDate: currentBd,
+    });
+
+    try {
+      const res = await runSingleDay({
+        notes: reason,
+        propertyId,
+        skipContinueServiceTasks: true,
+      });
+
+      if (!res.ok) {
+        blockedOnDate = currentBd;
+        pendingCheckIns = res.pendingCheckIns ?? 0;
+        pendingCheckOuts = res.pendingCheckOuts ?? 0;
+        break;
+      }
+
+      const closedBd = res.previousBusinessDate ?? currentBd;
+      const nextBd = res.newBusinessDate ?? addDaysYmd(closedBd, 1);
+      closedDates.push(closedBd);
+      currentBd = nextBd;
+      finalBusinessDate = nextBd;
+    } catch (err: any) {
+      if (err instanceof NightAuditPendingError || err?.name === "NightAuditPendingError") {
+        blockedOnDate = err.businessDate ?? currentBd;
+        pendingCheckIns = err.pendingCheckIns?.length ?? 0;
+        pendingCheckOuts = err.pendingCheckOuts?.length ?? 0;
+        break;
+      }
+      throw err;
+    }
+  }
+
+  // Generate continue-service tasks once for the final Business Date reached.
+  if (closedDates.length > 0) {
+    try {
+      await runHkTasks(finalBusinessDate, propertyId);
+    } catch {
+      // Best-effort — do not roll back completed audit closures
+    }
+  }
+
+  return {
+    ok: !blockedOnDate,
+    propertyId,
+    startBusinessDate,
+    targetDate,
+    finalBusinessDate,
+    closedDates,
+    blockedOnDate,
+    pendingCheckIns,
+    pendingCheckOuts,
+  };
 }
 
 /** Lightweight snapshot persisted into night_audit_sessions.totals for the EOD report. */

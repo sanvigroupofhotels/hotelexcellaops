@@ -152,6 +152,7 @@ export async function closeSession(opts: {
   overrideReason?: string | null;
   actorName?: string | null;
   propertyId?: string;
+  skipContinueServiceTasks?: boolean;
 }): Promise<{ newBusinessDate: string }> {
   const { data: userRes } = await db().auth.getUser();
   const uid = userRes?.user?.id ?? null;
@@ -256,12 +257,14 @@ export async function closeSession(opts: {
 
   // Fire-and-forget: generate continue-service tasks for the new business date.
   // Best-effort — a generator failure must not roll back a completed audit.
-  void (async () => {
-    try {
-      const { generateContinueServiceTasks } = await import("@/lib/hk-generator");
-      await generateContinueServiceTasks(next, resolvedPropertyId);
-    } catch { /* logged inside the generator on partial failure */ }
-  })();
+  if (!opts.skipContinueServiceTasks) {
+    void (async () => {
+      try {
+        const { generateContinueServiceTasks } = await import("@/lib/hk-generator");
+        await generateContinueServiceTasks(next, resolvedPropertyId);
+      } catch { /* logged inside the generator on partial failure */ }
+    })();
+  }
 
   return { newBusinessDate: next };
 }
