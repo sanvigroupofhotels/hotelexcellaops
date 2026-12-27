@@ -131,8 +131,8 @@ describe("OTA room parsing, Unassigned fallback, and House View placement", () =
       businessDate: "2026-12-31",
     });
 
-    expect(placed.chipsByRoom.get("r1") ?? []).toHaveLength(0);
-    expect(placed.chipsByRoom.get("r2") ?? []).toHaveLength(0);
+    expect(placed.byRoom.get("r1") ?? []).toHaveLength(0);
+    expect(placed.byRoom.get("r2") ?? []).toHaveLength(0);
     expect(placed.pendingArrivals).toHaveLength(2);
     expect(placed.pendingArrivals[0]?.tbaReason).toContain('Unrecognized room type "Adults: 2"');
     expect(placed.pendingArrivals[1]?.tbaReason).toContain("Unassigned");
