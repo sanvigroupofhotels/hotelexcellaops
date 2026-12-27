@@ -230,7 +230,7 @@ describe("Phase 2.3 — Automated Guest WhatsApp Status Updates & Privacy", () =
 });
 
 describe("Phase 2.4 — External Website Bridge Auth & Migration 0052 Invariants", () => {
-  it("validates standard apikey header against SUPABASE_PUBLISHABLE_KEY or WEBSITE_ORDER_API_KEY", () => {
+  it("requires WEBSITE_ORDER_API_KEY and rejects SUPABASE_PUBLISHABLE_KEY substitution", () => {
     const env = {
       SUPABASE_PUBLISHABLE_KEY: "sb_publishable_abc123",
       WEBSITE_ORDER_API_KEY: "web_secret_xyz",
@@ -243,7 +243,7 @@ describe("Phase 2.4 — External Website Bridge Auth & Migration 0052 Invariants
         }),
         env,
       ),
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       isWebsiteBridgeAuthorized(
@@ -257,9 +257,27 @@ describe("Phase 2.4 — External Website Bridge Auth & Migration 0052 Invariants
     expect(
       isWebsiteBridgeAuthorized(
         new Request("https://ops.hotelexcella.in/api/public/food-orders", {
+          headers: { "x-website-order-key": "web_secret_xyz" },
+        }),
+        env,
+      ),
+    ).toBe(true);
+
+    expect(
+      isWebsiteBridgeAuthorized(
+        new Request("https://ops.hotelexcella.in/api/public/food-orders", {
           headers: { apikey: "wrong-key" },
         }),
         env,
+      ),
+    ).toBe(false);
+
+    expect(
+      isWebsiteBridgeAuthorized(
+        new Request("https://ops.hotelexcella.in/api/public/food-orders", {
+          headers: { apikey: "sb_publishable_abc123" },
+        }),
+        { SUPABASE_PUBLISHABLE_KEY: "sb_publishable_abc123" },
       ),
     ).toBe(false);
 
