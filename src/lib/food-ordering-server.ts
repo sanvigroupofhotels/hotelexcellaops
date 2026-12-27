@@ -963,17 +963,19 @@ export const WEBSITE_BRIDGE_CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type, apikey, x-website-order-key",
 } as const;
 
+import { createHash, timingSafeEqual } from "node:crypto";
+
 /**
- * Matches external website / cron bridge callers using standard `apikey` header
- * against `SUPABASE_PUBLISHABLE_KEY` or optional `WEBSITE_ORDER_API_KEY`.
+ * Matches external website / cron bridge callers using `apikey` or `x-website-order-key`
+ * strictly against server-side `WEBSITE_ORDER_API_KEY` (never `SUPABASE_PUBLISHABLE_KEY`).
  */
 export function isWebsiteBridgeAuthorized(request: Request, env: Record<string, string | undefined> = process.env): boolean {
   const provided = (request.headers.get("apikey") || request.headers.get("x-website-order-key") || "").trim();
-  if (!provided) return false;
-  const candidates = [env.SUPABASE_PUBLISHABLE_KEY, env.WEBSITE_ORDER_API_KEY]
-    .map((v) => (v ?? "").trim())
-    .filter(Boolean);
-  return candidates.includes(provided);
+  const expected = (env.WEBSITE_ORDER_API_KEY ?? "").trim();
+  if (!provided || !expected) return false;
+  const a = createHash("sha256").update(provided).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
 }
 
 /**
