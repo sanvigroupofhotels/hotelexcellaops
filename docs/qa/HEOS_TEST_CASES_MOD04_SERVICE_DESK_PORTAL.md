@@ -2,7 +2,7 @@
 
 - **Routes:** `/operations/service-desk`, `/complaints`, `/complaints/$id`, `/portal`, `/portal/$token`
 - **Roles:** `super_admin`, `owner`, `admin`, `fo_staff`, `housekeeping`, Public Guest (`/portal`, `/portal/$token`)
-- **Execution Target:** DEV (`ggfkhtmwiozknbfugdtj`) | **Status:** Executed (`5 PASS`, `0 FAIL`, `0 BLOCKED`)
+- **Execution Target:** DEV (`ggfkhtmwiozknbfugdtj`) | **Current Overall Status:** **PASS** (Post-merge `79fcad3c` browser & functional acceptance, Antigravity execution; historical backend-only baseline: `5 PASS`, `0 FAIL`, `0 BLOCKED`)
 
 | Test ID | Req / PR | Scenario & Type | Observed Result | Status | Evidence | Sev | Cleanup |
 | :--- | :--- | :--- | :--- | :---: | :--- | :--- | :--- |

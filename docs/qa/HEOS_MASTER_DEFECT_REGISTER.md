@@ -1,7 +1,8 @@
 # HEOS — Master Defect Register
 
-> **Verified `main` Baseline:** `d74be9aaf38ed5fc0c34cb6592508abc6b418723` (`PR #238`)  
-> **Rule:** Previously fixed bugs remain listed as mandatory regression checks; Codex review findings were reconciled directly against `d74be9aa` code.
+> **Current Post-Merge Acceptance Baseline (`main`):** `79fcad3c3ad9b48323f119f36bb4627787e4ba98` (**PR #308**; includes PRs `#303`, `#304`, `#307`, `#308`)
+> **Historical Reconciliation Baseline (Sections 1–2):** `d74be9aaf38ed5fc0c34cb6592508abc6b418723` (`PR #238`)
+> **Rule:** Previously fixed bugs remain listed as mandatory regression checks; Codex review findings in Section 2 were reconciled against `d74be9aa`, and post-merge MOD-04–MOD-09 acceptance in Section 4 was executed by Antigravity on `79fcad3c` against DEV `ggfkhtmwiozknbfugdtj`. Production (`zkvstlhjrzvdsllasvsx`) was never tested or modified.
 
 ## 1. Historical Regressions (Fixed — Mandatory Regression Checks)
 
@@ -56,7 +57,23 @@
   - **MOD-09 (`DEF-MOD09-003`):** **Closed** (PR #303 `a18837c7` + `79fcad3c` DEV mobile verification).
   - **MOD-10:** **SIGNED OFF** (preserved). **MOD-11:** **CLOSED** (preserved).
 - **Separate Operational Gates (Unchanged / Read-Only Investigated):**
-  - **DEV Drizzle migration history (`0092`–`0097`):** Source files present in `drizzle/migrations/` and `supabase/migrations/` (`_journal.json` at `idx: 101`); target DEV objects confirmed present, but `drizzle.__drizzle_migrations` and `public.__drizzle_migrations` do **not** exist on DEV (`NULL`). Requires separate controlled reconciliation before `drizzle-kit migrate`.
+  - **DEV Drizzle Migration History Reconciliation (`0092`–`0099` / `_journal.json` `idx: 92`–`101`):**
+    - *Distinction:* **Source migration exists** ≠ **Schema objects exist** ≠ **Migration execution is evidenced** ≠ **Migration tracking is evidenced**.
+    - *Authoritative future mechanism:* Dual migration streams exist (`drizzle/migrations/` with `drizzle-kit` `_journal.json` up to `idx: 101`, and timestamped `supabase/migrations/`). Migrations `0092`–`0097` were applied directly via Supabase SQL Editor on DEV (`ggfkhtmwiozknbfugdtj`); consequently `drizzle.__drizzle_migrations` and `public.__drizzle_migrations` are `NULL` on DEV (no Drizzle tracking table exists). Do **not** run `drizzle-kit migrate` against DEV until a full catalog diff (`0000`–`0101`) reconciles and seeds tracking safely.
+
+| Drizzle File (`idx`) | Supabase Mirror | Intended Changes | DEV Schema Evidence (`ggfkhtmwiozknbfugdtj`) | Tracking Evidence | Disposition |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `0092_fix_voice_fenced_complaint_priority.sql` (`92`) | `20261226080000_fix_voice_fenced_complaint_priority.sql` | Cast `v_complaint_priority` to `complaint_priority` & map `urgent` → `Critical` | `create_fenced_voice_service_ticket(uuid,uuid,...,text)` present; 3 destinations & priorities verified | No `drizzle.__drizzle_migrations` (`NULL`) | Source + Objects + Execution evidenced; Tracking absent |
+| `0093_enforce_least_privilege_hr_rls.sql` (`93`) | `20261226090000_enforce_least_privilege_hr_rls.sql` | Least-privilege RLS on `staff`, `staff_attendance`, `salary_advances`, `salary_payments` | 24 `pg_policies` on HR/settings tables present; MOD-10 DEV probes passed | No `drizzle.__drizzle_migrations` (`NULL`) | Source + Objects + Execution evidenced; Tracking absent |
+| `0094_enforce_face_enroll_rpc_permissions.sql` (`94`) | `20261226100000_enforce_face_enroll_rpc_permissions.sql` | Enforce `my_permissions()` in `enroll_staff_face_for_kiosk` | Verified in DEV `0094` live test (`16/16`) | No `drizzle.__drizzle_migrations` (`NULL`) | Source + Objects + Execution evidenced; Tracking absent |
+| `0095_harden_kiosk_attendance_and_self_face_rls.sql` (`95`) | `20261226110000_harden_kiosk_attendance_and_self_face_rls.sql` | Drop legacy kiosk PostgREST writes; add `kiosk_face_attestations` | `kiosk_face_attestations` table present on DEV | No `drizzle.__drizzle_migrations` (`NULL`) | Source + Objects + Execution evidenced; Tracking absent |
+| `0096_harden_app_settings_confidentiality.sql` (`96`) | `20261226120000_harden_app_settings_confidentiality.sql` | Isolate secrets in `internal_dispatch_config`; scope `app_settings` `SELECT` | `internal_dispatch_config` present; MOD-11 cross-prop read blocked | No `drizzle.__drizzle_migrations` (`NULL`) | Source + Objects + Execution evidenced; Tracking absent |
+| `0097_enforce_settings_effective_permissions.sql` (`97`) | `20261226130000_enforce_settings_effective_permissions.sql` | Add `can_write_app_setting(key)` enforcing `my_permissions()` | `can_write_app_setting` / `set_app_setting` / `delete_app_setting` present; deny override blocked (`42501`) | No `drizzle.__drizzle_migrations` (`NULL`) | Source + Objects + Execution evidenced; Tracking absent |
+| `0098_multi_property_segregation.sql` (`98`) | `20261226140000_multi_property_segregation.sql` | `AS RESTRICTIVE` `has_property_access(property_id)` on follow-ups/leads/catalog | Not separately queried in MOD-04–09 sweep | No `drizzle.__drizzle_migrations` (`NULL`) | Source exists; DEV tracking absent |
+| `0099_apply_pending_security_and_property_migrations.sql` (`99`) | *(None — Drizzle no-op `SELECT 1;`)* | Drizzle journal placeholder (`SELECT 1;`) | N/A (`SELECT 1;`) | No `drizzle.__drizzle_migrations` (`NULL`) | Source placeholder; Tracking absent |
+| `0100_harden_activity_tables_rls.sql` (`100`) | `20261227070000_harden_activity_tables_rls.sql` | `AS RESTRICTIVE` property RLS on `cash_audit_activities` & `lead_activities` | Not separately queried in MOD-04–09 sweep | No `drizzle.__drizzle_migrations` (`NULL`) | Source exists; DEV tracking absent |
+| `0101_rooms_rates_consolidation_and_block_reasons_rls.sql` (`101`) | `20261227080000_rooms_rates_consolidation_and_block_reasons_rls.sql` | Restrict `master_data(block_reason)` writes to Super Admin; `rename_room_category` RPC | Not separately queried in MOD-04–09 sweep | No `drizzle.__drizzle_migrations` (`NULL`) | Source exists; DEV tracking absent |
+
   - **Remote DEV hosting workflow:** `wrangler.jsonc` + `@cloudflare/vite-plugin` exist, but no GitHub Actions remote DEV deploy workflow or `wrangler deploy` script exists (`.github/workflows/dev-browser-uat.yml` runs `bun run dev` locally in Ubuntu).
   - **Conversion/outbox, Voice AI Production readiness, tenant audit/SAN backlog, Production cutover:** Remain separate gates; Production (`zkvstlhjrzvdsllasvsx`) untouched.
 - **DEV Baseline & Cleanup:** `cleanupVerified: true` (`properties: 0`, `profiles: 0`, `rooms: 0`, `bookings: 0`, `menu_items: 0`, `kitchens: 0`, `booking_tokens: 0`, `complaints: 0`, `guest_documents: 0`, `authUsers: 0`; pre-existing `customers: 3`, `booking_payment_activities: 8` preserved).
