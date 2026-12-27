@@ -303,11 +303,14 @@ function NavItems({
   });
   const liveLeads = liveLeadsQ.data ?? 0;
 
-  // Kitchen role: isolated portal showing Kitchen Queue and Menu Items only (never My HR & Payslips).
+  // Kitchen role: isolated portal showing Kitchen Queue, Menu Items, and My HR (when staff.self_service is granted).
   if (isKitchen) {
     const kitchenNav = [
       { to: "/kitchen", label: "Kitchen Queue", icon: ChefHat },
       { to: "/menu", label: "Menu Items", icon: UtensilsCrossed },
+      ...(has("staff.self_service")
+        ? [{ to: "/my-hr", label: "My HR & Payslips", icon: UserCheck }]
+        : []),
     ];
     const filteredKitchen = searchQuery.trim()
       ? filterSidebarSearchItems(
@@ -633,6 +636,9 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
           { to: "/kitchen", label: "Kitchen Queue", icon: ChefHat },
           { to: "/menu", label: "Menu Items", icon: UtensilsCrossed },
         );
+        if (has("staff.self_service")) {
+          items.push({ to: "/my-hr", label: "My HR & Payslips", icon: UserCheck });
+        }
       } else if (isHousekeeping) {
         items.push({ to: "/housekeeping", label: "Today's Tasks", icon: ListChecks });
         if (has("laundry.view") || has("laundry.manage")) {

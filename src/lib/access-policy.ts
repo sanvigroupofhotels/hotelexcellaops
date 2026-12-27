@@ -68,6 +68,14 @@ export function isHousekeepingAllowedPath(pathname: string): boolean {
   );
 }
 
+export const ALLOWED_KITCHEN_PATHS = ["/kitchen", "/menu", "/my-hr", "/staff-management/kiosk"] as const;
+
+export function isKitchenAllowedPath(pathname: string): boolean {
+  return ALLOWED_KITCHEN_PATHS.some(
+    (p) => pathname === p || pathname.startsWith(`${p}/`),
+  );
+}
+
 export function inheritedRolePermissions(role: string, matrix: readonly { role_key: string; permission_key: string }[]) {
   return new Set(matrix.filter((row) => row.role_key === role || (role === "owner" && row.role_key === "admin")).map((row) => row.permission_key));
 }
