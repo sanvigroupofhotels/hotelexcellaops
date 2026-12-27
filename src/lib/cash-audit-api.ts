@@ -105,12 +105,14 @@ export async function reopenCashAuditClose(id: string, reason: string): Promise<
 }
 
 export async function listCashAuditActivities(propertyId?: string | null): Promise<CashAuditActivity[]> {
-  let q = supabase
-    .from("cash_audit_activities" as any)
-    .select("*");
-  if (propertyId && propertyId !== "all") {
-    q = q.eq("property_id", propertyId);
-  }
+  let q = propertyId && propertyId !== "all"
+    ? supabase
+        .from("cash_audit_activities" as any)
+        .select("*, cash_audit_closes!inner(property_id)")
+        .eq("cash_audit_closes.property_id", propertyId)
+    : supabase
+        .from("cash_audit_activities" as any)
+        .select("*");
   const { data, error } = await q
     .order("created_at", { ascending: false })
     .limit(100);

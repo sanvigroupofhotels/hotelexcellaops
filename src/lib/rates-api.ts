@@ -50,6 +50,43 @@ export async function upsertRoomRate(input: {
   if (error) throw error;
 }
 
+export async function deleteRoomRate(
+  room_type: string,
+  propertyId?: string,
+  client: any = supabase,
+): Promise<void> {
+  const pid = requireConcreteRateProperty(propertyId);
+  const cleanType = room_type.trim();
+  if (!cleanType) throw new Error("Category name is required.");
+
+  const { data: roomsUsing, error: roomCheckErr } = await client
+    .from("rooms")
+    .select("id")
+    .eq("property_id", pid)
+    .eq("room_type", cleanType);
+  if (roomCheckErr) throw roomCheckErr;
+  const count = (roomsUsing ?? []).length;
+  if (count > 0) {
+    throw new Error(
+      `${count} physical room${count === 1 ? "" : "s"} in Room Master still use "${cleanType}". Reassign them in Room Master first before deleting this category.`,
+    );
+  }
+
+  const { error: ovrErr } = await client
+    .from("rate_overrides")
+    .delete()
+    .eq("property_id", pid)
+    .eq("room_type", cleanType);
+  if (ovrErr) throw ovrErr;
+
+  const { error: rateErr } = await client
+    .from("room_rates")
+    .delete()
+    .eq("property_id", pid)
+    .eq("room_type", cleanType);
+  if (rateErr) throw rateErr;
+}
+
 export async function listRateOverrides(opts?: { from?: string; to?: string; room_type?: string; room_types?: string[]; propertyId?: string }): Promise<RateOverrideRow[]> {
   let q = supabase.from("rate_overrides" as any).select("*");
   if (opts?.propertyId && opts.propertyId !== "all") q = q.eq("property_id", opts.propertyId);

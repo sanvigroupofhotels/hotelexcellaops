@@ -44,6 +44,7 @@ import { resolveAverageRate } from "@/lib/rates";
 import { useRoomTypeAvailability, maxSelectableRooms } from "@/lib/room-inventory";
 import { defaultLeadSourceForCreator, submitNewBooking } from "@/lib/booking-create";
 import { useDuplicateBookingGuard } from "@/components/duplicate-booking-warning-dialog";
+import { formatBookingSaveError, runBookingCreateAttempt } from "@/lib/offline-network";
 import { AdvanceAttachmentDialog, type AdvanceAttachmentPayload } from "@/components/advance-attachment-dialog";
 import { assertZeroBookingAllowed, updateBooking, type BookingInput } from "@/lib/bookings-api";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
@@ -466,6 +467,7 @@ function QuickBookingPage() {
       return created;
     },
     onSuccess: (b) => {
+      setSubmissionError(null);
       setAdvanceDialogOpen(false);
       qc.invalidateQueries({ queryKey: ["bookings"] });
       setCreatedBookingId(b.id);
@@ -473,7 +475,11 @@ function QuickBookingPage() {
       savedSnapshotRef.current = currentSnapshot();
       toast.success(`Booking ${b.booking_reference} created`);
     },
-    onError: (e: any) => toast.error(e?.message ?? "Could not create booking"),
+    onError: (e: any) => {
+      const msg = formatBookingSaveError(e);
+      setSubmissionError(msg);
+      toast.error(msg);
+    },
   });
 
   // ----------------------------------------------------------------------
@@ -581,23 +587,30 @@ function QuickBookingPage() {
       }
     },
     onSuccess: () => {
+      setSubmissionError(null);
       qc.invalidateQueries({ queryKey: ["bookings"] });
       qc.invalidateQueries({ queryKey: ["booking", createdBookingId] });
       qc.invalidateQueries({ queryKey: ["booking-items", createdBookingId] });
       savedSnapshotRef.current = currentSnapshot();
       toast.success("Booking updated");
     },
-    onError: (e: any) => toast.error(e?.message ?? "Could not update booking"),
+    onError: (e: any) => {
+      const msg = formatBookingSaveError(e);
+      setSubmissionError(msg);
+      toast.error(msg);
+    },
   });
 
   // After creation, allow Reception to keep adding charges/payments OR jump to detail.
   const [chargeOpen, setChargeOpen] = useState(false);
   const [paymentOpen, setPaymentOpen] = useState(false);
+  const [submissionError, setSubmissionError] = useState<string | null>(null);
 
   // Single source of truth: Charge Catalog (Operations → Charge Catalog).
   const { values: chargeCategories } = useChargeCategories();
 
   async function ensureBookingThen(open: (id: string) => void) {
+    setSubmissionError(null);
     if (createdBookingId) {
       // If the user changed something after creation, persist before opening
       // the charge / payment dialog — guarantees pricing & balance are current.
@@ -608,9 +621,35 @@ function QuickBookingPage() {
       return;
     }
     if (errors.length > 0) { toast.error(errors[0]); return; }
-    if (!(await confirmNotDuplicate())) return;
-    const b = await save.mutateAsync({}).catch(() => null);
-    if (b?.id) open(b.id);
+    await runBookingCreateAttempt({
+      confirmNotDuplicate,
+      onError: (msg) => {
+        setSubmissionError(msg);
+        toast.error(msg);
+      },
+      onProceed: async () => {
+        const b = await save.mutateAsync({}).catch(() => null);
+        if (b?.id) open(b.id);
+      },
+    });
+  }
+
+  async function handleCreateBookingClick() {
+    setSubmissionError(null);
+    await runBookingCreateAttempt({
+      confirmNotDuplicate,
+      onError: (msg) => {
+        setSubmissionError(msg);
+        toast.error(msg);
+      },
+      onProceed: () => {
+        if (advanceAmount > 0 && paymentMode && paymentMode.trim().toLowerCase() !== "cash") {
+          setAdvanceDialogOpen(true);
+          return;
+        }
+        save.mutate({});
+      },
+    });
   }
 
   // (Stepper class removed — Adults / Kids / Rooms use the shared NumField.)
@@ -896,6 +935,13 @@ function QuickBookingPage() {
 
       {/* Sticky action bar */}
       <div className="fixed bottom-0 left-0 right-0 z-30 bg-card/95 backdrop-blur border-t border-border" style={{ paddingBottom: "env(safe-area-inset-bottom)" }}>
+        {submissionError && (
+          <div className="mx-auto max-w-2xl px-3 pt-2">
+            <div role="alert" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {submissionError}
+            </div>
+          </div>
+        )}
         <div className="mx-auto max-w-2xl px-3 py-2.5 flex items-center gap-2">
           <button
             type="button"
@@ -916,14 +962,7 @@ function QuickBookingPage() {
           {!createdBookingId ? (
             <button
               type="button"
-              onClick={async () => {
-                if (!(await confirmNotDuplicate())) return;
-                if (advanceAmount > 0 && paymentMode && paymentMode.trim().toLowerCase() !== "cash") {
-                  setAdvanceDialogOpen(true);
-                  return;
-                }
-                save.mutate({});
-              }}
+              onClick={handleCreateBookingClick}
               disabled={save.isPending || errors.length > 0}
               className="flex-[1.2] inline-flex items-center justify-center gap-1.5 rounded-md gold-gradient text-charcoal text-sm py-2.5 font-medium disabled:opacity-50"
             >

@@ -257,6 +257,6 @@ describe("PR 1 multi-property isolation", () => {
     await expect(createCashAuditClose("2026-07-02", "all")).rejects.toThrow(/specific property/i);
 
     await listCashAuditActivities("hotel-the-sunrise-inn");
-    expect(state.cashAuditQueries[0]?.eqs).toContainEqual(["property_id", "hotel-the-sunrise-inn"]);
+    expect(state.cashAuditQueries[0]?.eqs).toContainEqual(["cash_audit_closes.property_id", "hotel-the-sunrise-inn"]);
   });
 });
