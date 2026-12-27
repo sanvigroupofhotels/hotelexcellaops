@@ -50,7 +50,7 @@ describe("Activity tables AS RESTRICTIVE RLS hardening (0100)", () => {
     expect(sql).toContain("l.id = lead_activities.lead_id");
     expect(sql).toContain("public.has_property_access(l.property_id)");
 
-    const restrictiveMatches = sql.match(/AS RESTRICTIVE/g) ?? [];
+    const restrictiveMatches = sql.match(/^\s*AS RESTRICTIVE$/gm) ?? [];
     expect(restrictiveMatches.length).toBe(2);
   });
 });
