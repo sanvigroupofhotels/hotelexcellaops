@@ -163,62 +163,86 @@ export async function completeRazorpayCapture(
   if (feeAmount > 0) {
     // Non-blocking — the guest credit already landed.
     try {
-      // Shared charge creation path: the row is shaped and validated by the
-      // canonical builder, so gateway fees are identical to staff-entered
-      // charges (amount arithmetic, defaults, `occurred_at`).
-      const feeRow = buildBookingChargeRow(
-        {
-          booking_id: bookingId,
-          category: "Razorpay Charges",
-          quantity: 1,
-          unit_price: feeAmount,
-          // `[system-generated]` drives the "Auto" badge in the charges list.
-          notes: `[system-generated] Payment gateway fee · Razorpay ${razorpayPaymentId}`,
-          added_by: "System (Razorpay)",
-          // Gateway fees are always booking-level (never room-attributed).
-          item_id: null,
-        },
-        (booking as any).user_id,
-      );
-      const { error: chErr } = await supabaseAdmin
+      const feeChargeNotes = `[system-generated] Payment gateway fee · Razorpay ${razorpayPaymentId}`;
+      const { data: existingCharge } = await supabaseAdmin
         .from("booking_charges")
-        .insert(feeRow as any);
-      if (chErr) throw chErr;
+        .select("id")
+        .eq("booking_id", bookingId)
+        .eq("category", "Razorpay Charges")
+        .eq("notes", feeChargeNotes)
+        .limit(1)
+        .maybeSingle();
 
-      await supabaseAdmin.from("booking_payments").insert({
-        booking_id: bookingId,
-        customer_id: (booking as any).customer_id,
-        amount: feeAmount,
-        payment_mode: "Razorpay",
-        collected_by: collectedBy,
-        occurred_at: new Date().toISOString(),
-        notes: `Razorpay convenience fee · settles gateway charge for ${razorpayPaymentId}`,
-        utr: razorpayPaymentId,
-        user_id: (booking as any).user_id,
-        razorpay_order_id: razorpayOrderId,
-        razorpay_payment_id: null,
-        razorpay_method: method,
-      } as any);
+      if (!existingCharge) {
+        // Shared charge creation path: the row is shaped and validated by the
+        // canonical builder, so gateway fees are identical to staff-entered
+        // charges (amount arithmetic, defaults, `occurred_at`).
+        const feeRow = buildBookingChargeRow(
+          {
+            booking_id: bookingId,
+            category: "Razorpay Charges",
+            quantity: 1,
+            unit_price: feeAmount,
+            // `[system-generated]` drives the "Auto" badge in the charges list.
+            notes: feeChargeNotes,
+            added_by: "System (Razorpay)",
+            // Gateway fees are always booking-level (never room-attributed).
+            item_id: null,
+          },
+          (booking as any).user_id,
+        );
+        const { error: chErr } = await supabaseAdmin
+          .from("booking_charges")
+          .insert(feeRow as any);
+        if (chErr) throw chErr;
 
-      await supabaseAdmin.from("booking_activities").insert({
-        booking_id: bookingId,
-        action: "razorpay_fee_adjustment" as any,
-        from_status: null,
-        to_status: null,
-        actor_id: null,
-        actor_name: "System",
-        actor_role: "system",
-        notes: `Razorpay convenience fee ₹${feeAmount.toFixed(2)} recorded as In-house Charge (Razorpay Charges) · auto-generated for ${razorpayPaymentId}`,
-        metadata: {
-          razorpay_payment_id: razorpayPaymentId,
+        await supabaseAdmin.from("booking_activities").insert({
+          booking_id: bookingId,
+          action: "razorpay_fee_adjustment" as any,
+          from_status: null,
+          to_status: null,
+          actor_id: null,
+          actor_name: "System",
+          actor_role: "system",
+          notes: `Razorpay convenience fee ₹${feeAmount.toFixed(2)} recorded as In-house Charge (Razorpay Charges) · auto-generated for ${razorpayPaymentId}`,
+          metadata: {
+            razorpay_payment_id: razorpayPaymentId,
+            razorpay_order_id: razorpayOrderId,
+            fee_amount: feeAmount,
+            order_amount: orderAmountInr,
+            booking_due_at_capture: outstanding,
+            amount_captured: amountInr,
+            system_generated: true,
+          },
+        } as any);
+      }
+
+      const { data: existingFeePayment } = await supabaseAdmin
+        .from("booking_payments")
+        .select("id")
+        .eq("booking_id", bookingId)
+        .eq("razorpay_order_id", razorpayOrderId)
+        .eq("utr", razorpayPaymentId)
+        .is("razorpay_payment_id", null)
+        .limit(1)
+        .maybeSingle();
+
+      if (!existingFeePayment) {
+        await supabaseAdmin.from("booking_payments").insert({
+          booking_id: bookingId,
+          customer_id: (booking as any).customer_id,
+          amount: feeAmount,
+          payment_mode: "Razorpay",
+          collected_by: collectedBy,
+          occurred_at: new Date().toISOString(),
+          notes: `Razorpay convenience fee · settles gateway charge for ${razorpayPaymentId}`,
+          utr: razorpayPaymentId,
+          user_id: (booking as any).user_id,
           razorpay_order_id: razorpayOrderId,
-          fee_amount: feeAmount,
-          order_amount: orderAmountInr,
-          booking_due_at_capture: outstanding,
-          amount_captured: amountInr,
-          system_generated: true,
-        },
-      } as any);
+          razorpay_payment_id: null,
+          razorpay_method: method,
+        } as any);
+      }
     } catch (feeErr) {
       console.error("Razorpay fee split failed (non-blocking):", feeErr);
     }
