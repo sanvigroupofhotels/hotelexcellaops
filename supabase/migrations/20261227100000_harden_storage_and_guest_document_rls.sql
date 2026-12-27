@@ -140,7 +140,17 @@ CREATE POLICY "Restrict operational storage buckets to accessible properties"
           (
             split_part(name, '/', 1) IN ('_orphan', '_copilot')
             AND public.can_access_frontdesk_data()
-            AND (owner = auth.uid() OR owner IS NULL OR public.is_admin())
+            AND (
+              owner = auth.uid()
+              OR public.is_admin()
+              OR EXISTS (
+                SELECT 1
+                FROM public.booking_payments bp
+                JOIN public.bookings b ON b.id = bp.booking_id
+                WHERE bp.ocr_image_path = storage.objects.name
+                  AND public.has_property_access(b.property_id)
+              )
+            )
           )
           OR (
             split_part(name, '/', 1) NOT IN ('_orphan', '_copilot')

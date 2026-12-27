@@ -17,6 +17,7 @@ function evaluateStorage0102Policy(ctx: {
   callerUserId: string;
   bookings: Array<{ id: string; property_id: string; customer_id?: string | null }>;
   cashTx: Array<{ id: string; property_id: string }>;
+  bookingPayments?: Array<{ ocr_image_path: string; property_id: string }>;
   staff: Array<{ id: string; property_id: string }>;
   inventoryItems: Array<{ id: string; property_id: string }>;
   laundryBatches: Array<{ id: string; property_id: string }>;
@@ -44,7 +45,13 @@ function evaluateStorage0102Policy(ctx: {
       if (p1 === "_orphan" || p1 === "_copilot") {
         if (!ctx.canAccessFrontdesk) return false;
         if (ctx.op === "INSERT") return true;
-        return ctx.ownerId === ctx.callerUserId || ctx.ownerId == null || ctx.isAdmin;
+        return (
+          ctx.ownerId === ctx.callerUserId ||
+          ctx.isAdmin ||
+          (ctx.bookingPayments ?? []).some(
+            (bp) => bp.ocr_image_path === ctx.name && hasProp(bp.property_id),
+          )
+        );
       }
       return ctx.bookings.some((b) => b.id === p1 && hasProp(b.property_id));
     case "cash-tx-attachments":
@@ -173,13 +180,45 @@ describe("DEF-SEC-002 & DEF-SEC-003 — Migration 0102 Storage & Guest Document 
         op: "SELECT",
       }),
     ).toBe(true);
-    // Other user's _orphan upload cannot be read by non-admin
+    // Other user's unlinked _orphan upload cannot be read by non-admin
     expect(
       evaluateStorage0102Policy({
         ...baseCtx,
         bucketId: "payment-screenshots",
         name: "_orphan/temp.jpg",
         ownerId: "user-b",
+        op: "SELECT",
+      }),
+    ).toBe(false);
+    // Legacy owner=NULL unlinked _orphan/_copilot object cannot be read by non-admin (blocks cross-property leak)
+    expect(
+      evaluateStorage0102Policy({
+        ...baseCtx,
+        bucketId: "payment-screenshots",
+        name: "_copilot/legacy-null-owner.jpg",
+        ownerId: null,
+        op: "SELECT",
+      }),
+    ).toBe(false);
+    // _copilot receipt linked to a Property A booking_payments row IS readable by another Property A staff member
+    expect(
+      evaluateStorage0102Policy({
+        ...baseCtx,
+        bucketId: "payment-screenshots",
+        name: "_copilot/receipt-a.jpg",
+        ownerId: "user-a2",
+        bookingPayments: [{ ocr_image_path: "_copilot/receipt-a.jpg", property_id: "prop-a" }],
+        op: "SELECT",
+      }),
+    ).toBe(true);
+    // _copilot receipt linked to Property B booking_payments row is DENIED to Property A staff
+    expect(
+      evaluateStorage0102Policy({
+        ...baseCtx,
+        bucketId: "payment-screenshots",
+        name: "_copilot/receipt-b.jpg",
+        ownerId: "user-b",
+        bookingPayments: [{ ocr_image_path: "_copilot/receipt-b.jpg", property_id: "prop-b" }],
         op: "SELECT",
       }),
     ).toBe(false);
@@ -198,7 +237,92 @@ describe("DEF-SEC-002 & DEF-SEC-003 — Migration 0102 Storage & Guest Document 
     "Live PostgreSQL RLS Integration (requires 0102 applied on isolated test DB)",
     () => {
       it("verifies live cross-property denial on booking_tokens, guest_documents, and storage.objects", async () => {
-        expect(runSecurityRlsDbTests).toBe(true);
+        const { createClient } = await import("@supabase/supabase-js");
+        const { assertSafeTestSupabaseEnv } = await import("../src/lib/test-db-preflight");
+        const env = assertSafeTestSupabaseEnv(process.env);
+        const admin = createClient(env.url, env.serviceRoleKey, {
+          auth: { persistSession: false, autoRefreshToken: false },
+        });
+        const anonKey = process.env.TEST_SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || "";
+        if (!anonKey) throw new Error("TEST_SUPABASE_ANON_KEY or VITE_SUPABASE_PUBLISHABLE_KEY required");
+
+        const tag = Date.now();
+        const propA = `qa-rls-a-${tag}`;
+        const propB = `qa-rls-b-${tag}`;
+        const emailA = `qa_rls_a_${tag}@example.test`;
+        const emailB = `qa_rls_b_${tag}@example.test`;
+        const pw = `QaRls!${tag}`;
+        let uidA: string | null = null;
+        let uidB: string | null = null;
+
+        try {
+          await admin.from("properties").insert([
+            { id: propA, name: `QA RLS A ${tag}`, code: "QRA" },
+            { id: propB, name: `QA RLS B ${tag}`, code: "QRB" },
+          ]);
+          const uA = await admin.auth.admin.createUser({ email: emailA, password: pw, email_confirm: true });
+          const uB = await admin.auth.admin.createUser({ email: emailB, password: pw, email_confirm: true });
+          uidA = uA.data.user?.id ?? null;
+          uidB = uB.data.user?.id ?? null;
+          await admin.from("profiles").upsert([
+            { id: uidA, full_name: "QA A", assigned_property_id: propA },
+            { id: uidB, full_name: "QA B", assigned_property_id: propB },
+          ]);
+          await admin.from("user_roles").delete().in("user_id", [uidA!, uidB!]);
+          await admin.from("user_roles").insert([
+            { user_id: uidA!, role: "fo_staff" },
+            { user_id: uidB!, role: "fo_staff" },
+          ]);
+
+          const { data: bkB } = await admin
+            .from("bookings")
+            .insert({
+              property_id: propB,
+              booking_reference: `QAB-${tag}`,
+              guest_name: "QA Guest B",
+              phone: "9999900001",
+              check_in: "2026-12-27",
+              check_out: "2026-12-28",
+              amount: 1000,
+              status: "Confirmed",
+            })
+            .select("id")
+            .single();
+          await admin.from("booking_tokens").insert({
+            booking_id: bkB!.id,
+            token: `tok-${tag}`,
+            user_id: uidB,
+          });
+          await admin.from("guest_documents").insert({
+            booking_id: bkB!.id,
+            guest_name: "QA Guest B",
+            doc_type: "Aadhaar",
+          });
+
+          const clientA = createClient(env.url, anonKey, { auth: { persistSession: false } });
+          await clientA.auth.signInWithPassword({ email: emailA, password: pw });
+
+          const { data: tokRows } = await clientA.from("booking_tokens").select("id").eq("booking_id", bkB!.id);
+          const { data: docRows } = await clientA.from("guest_documents").select("id").eq("booking_id", bkB!.id);
+          expect(tokRows ?? []).toHaveLength(0);
+          expect(docRows ?? []).toHaveLength(0);
+
+          const upRes = await clientA.storage
+            .from("guest-documents")
+            .upload(`${bkB!.id}/test/front.txt`, Buffer.from("x"), { contentType: "text/plain" });
+          expect(upRes.error).not.toBeNull();
+        } finally {
+          await admin.from("guest_documents").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+          await admin.from("booking_tokens").delete().neq("id", "00000000-0000-0000-0000-000000000000");
+          await admin.from("bookings").delete().in("property_id", [propA, propB]);
+          if (uidA || uidB) {
+            const ids = [uidA, uidB].filter(Boolean) as string[];
+            await admin.from("user_roles").delete().in("user_id", ids);
+            await admin.from("profiles").delete().in("id", ids);
+            for (const id of ids) await admin.auth.admin.deleteUser(id);
+          }
+          await admin.from("properties").delete().in("id", [propA, propB]);
+        }
       });
     },
   );
