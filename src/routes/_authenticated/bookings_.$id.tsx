@@ -8,7 +8,6 @@ import { reactivateCancelledBooking } from "@/lib/booking-status";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
 import { checkBookingRazorpayOrders } from "@/lib/razorpay-reconcile.functions";
 import { Topbar } from "@/components/topbar";
 import {
@@ -3054,7 +3053,7 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
         .eq("booking_id", bookingId)
         .order("created_at", { ascending: false })
         .limit(5);
-      return (data ?? []) as Array<{ order_id: string; status: string; amount_paise: number; created_at: string }>;
+      return (data ?? []) as unknown as Array<{ order_id: string; status: string; amount_paise: number; created_at: string }>;
     },
   });
   const hasOpenRazorpayOrder = razorpayOrders.some((o) => o.status !== "paid");

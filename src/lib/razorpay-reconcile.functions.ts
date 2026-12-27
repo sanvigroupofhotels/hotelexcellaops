@@ -76,10 +76,14 @@ export const checkBookingRazorpayOrders = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => z.object({ bookingId: z.string().uuid() }).parse(input))
   .handler(async ({ data, context }) => {
+    const { data: { user } } = await context.supabase.auth.getUser();
+    if (!user?.id) {
+      throw new Error("Unauthorized: authentication required");
+    }
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     return reconcileBookingRazorpayForStaff({
       callerSupabase: context.supabase,
-      callerUserId: context.user.id,
+      callerUserId: user.id,
       supabaseAdmin,
       bookingId: data.bookingId,
     });
