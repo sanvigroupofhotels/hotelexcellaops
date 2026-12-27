@@ -3056,7 +3056,7 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
       return (data ?? []) as unknown as Array<{ order_id: string; status: string; amount_paise: number; created_at: string }>;
     },
   });
-  const hasOpenRazorpayOrder = hasUnrecordedRazorpayOrder(razorpayOrders, payments);
+  const hasOpenRazorpayOrder = hasUnrecordedRazorpayOrder(razorpayOrders, payments as any);
   const checkRazorpayFn = useServerFn(checkBookingRazorpayOrders);
   const checkRazorpayMut = useMutation({
     mutationFn: () => checkRazorpayFn({ data: { bookingId } }),
