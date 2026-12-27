@@ -68,7 +68,7 @@ export function isHousekeepingAllowedPath(pathname: string): boolean {
   );
 }
 
-export const ALLOWED_KITCHEN_PATHS = ["/kitchen", "/menu"] as const;
+export const ALLOWED_KITCHEN_PATHS = ["/kitchen", "/menu", "/my-hr", "/staff-management/kiosk"] as const;
 
 export function isKitchenAllowedPath(pathname: string): boolean {
   return ALLOWED_KITCHEN_PATHS.some(

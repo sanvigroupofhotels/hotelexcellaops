@@ -6,15 +6,20 @@ import { ALLOWED_KITCHEN_PATHS, isKitchenAllowedPath } from "@/lib/access-policy
 const REPO_ROOT = process.cwd();
 
 describe("DEF-SEC-007 — KitchenRouteGuard & Notifications Property Segregation", () => {
-  it("restricts KitchenRouteGuard strictly to /kitchen and /menu", () => {
-    expect(ALLOWED_KITCHEN_PATHS).toEqual(["/kitchen", "/menu"]);
+  it("allows KitchenRouteGuard access to /kitchen, /menu, /my-hr, and /staff-management/kiosk while blocking operational/admin routes", () => {
+    expect(ALLOWED_KITCHEN_PATHS).toEqual([
+      "/kitchen",
+      "/menu",
+      "/my-hr",
+      "/staff-management/kiosk",
+    ]);
 
     expect(isKitchenAllowedPath("/kitchen")).toBe(true);
     expect(isKitchenAllowedPath("/menu")).toBe(true);
+    expect(isKitchenAllowedPath("/my-hr")).toBe(true);
+    expect(isKitchenAllowedPath("/staff-management/kiosk")).toBe(true);
 
-    // Other operational/HR/admin routes remain strictly blocked for kitchen
-    expect(isKitchenAllowedPath("/my-hr")).toBe(false);
-    expect(isKitchenAllowedPath("/staff-management/kiosk")).toBe(false);
+    // Other operational/admin routes remain strictly blocked for kitchen
     expect(isKitchenAllowedPath("/bookings")).toBe(false);
     expect(isKitchenAllowedPath("/staff-management")).toBe(false);
     expect(isKitchenAllowedPath("/settings")).toBe(false);
@@ -23,12 +28,12 @@ describe("DEF-SEC-007 — KitchenRouteGuard & Notifications Property Segregation
     expect(isKitchenAllowedPath("/cashbook")).toBe(false);
   });
 
-  it("preserves explicit kitchen redirect on /my-hr and uses isKitchenAllowedPath in KitchenRouteGuard", () => {
+  it("gates /my-hr via staff.self_service PermissionGate (honoring explicit denies) and uses isKitchenAllowedPath", () => {
     const myHrSrc = readFileSync(
       path.join(REPO_ROOT, "src/routes/_authenticated/my-hr.tsx"),
       "utf8",
     );
-    expect(myHrSrc).toContain('if (isKitchen) return <Navigate to="/kitchen" />');
+    expect(myHrSrc).not.toContain('if (isKitchen) return <Navigate to="/kitchen" />');
     expect(myHrSrc).toContain('<PermissionGate permission="staff.self_service">');
 
     const authSrc = readFileSync(

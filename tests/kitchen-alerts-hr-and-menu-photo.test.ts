@@ -18,14 +18,14 @@ import {
 const REPO_ROOT = path.resolve(__dirname, "..");
 
 describe("Kitchen alerts, My HR hiding & Menu Photo AI import", () => {
-  it("1. hides My HR & Payslips from kitchen role in sidebar and redirects direct /my-hr access", () => {
+  it("1. keeps operational/admin routes hidden from kitchen role in sidebar and gates /my-hr via staff.self_service", () => {
     const sidebarSrc = fs.readFileSync(path.join(REPO_ROOT, "src/components/app-sidebar.tsx"), "utf8");
     const kitchenBlock = sidebarSrc.slice(sidebarSrc.indexOf("if (isKitchen)"), sidebarSrc.indexOf("if (isHousekeeping)"));
-    expect(kitchenBlock).not.toContain("/my-hr");
-    expect(kitchenBlock).not.toContain("My HR & Payslips");
+    expect(kitchenBlock).not.toContain("/bookings");
+    expect(kitchenBlock).not.toContain("/night-audit");
 
     const myHrSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/my-hr.tsx"), "utf8");
-    expect(myHrSrc).toContain("if (isKitchen) return <Navigate to=\"/kitchen\" />;");
+    expect(myHrSrc).toContain('<PermissionGate permission="staff.self_service">');
   });
 
   it("2. defaults push and chime alerts ON and strips prices from third-party kitchen push payloads", () => {
