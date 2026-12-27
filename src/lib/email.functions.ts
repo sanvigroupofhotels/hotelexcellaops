@@ -8,6 +8,25 @@ import { DEFAULT_PROPERTY_ID, getGuestPortalUrl } from "@/lib/property-domain";
 import { resolvePropertyBranding } from "@/lib/branding";
 import { buildInvoiceDocument } from "@/lib/invoice-document";
 
+export async function assertBookingEmailAuthorized(
+  callerSupabase: any,
+  bookingId: string,
+): Promise<void> {
+  if (!callerSupabase || !bookingId) {
+    throw new Error("Unauthorized");
+  }
+  const [{ data: canAccess, error: roleErr }, { data: visibleBooking, error: visErr }] =
+    await Promise.all([
+      callerSupabase.rpc("can_access_frontdesk_data"),
+      callerSupabase.from("bookings").select("id").eq("id", bookingId).maybeSingle(),
+    ]);
+  if (roleErr) throw roleErr;
+  if (visErr) throw visErr;
+  if (!canAccess || !visibleBooking?.id) {
+    throw new Error("Forbidden: not authorized to email this booking.");
+  }
+}
+
 export const sendBookingConfirmationEmailFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) =>
@@ -16,7 +35,8 @@ export const sendBookingConfirmationEmailFn = createServerFn({ method: "POST" })
       to_email: z.string().trim().email().optional(),
     }).parse(input),
   )
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
+    await assertBookingEmailAuthorized(context.supabase, data.booking_id);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: booking, error } = await supabaseAdmin
       .from("bookings")
@@ -90,7 +110,8 @@ export const sendInvoiceEmailFn = createServerFn({ method: "POST" })
       to_email: z.string().trim().email().optional(),
     }).parse(input),
   )
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
+    await assertBookingEmailAuthorized(context.supabase, data.booking_id);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const [{ data: booking }, { data: items }, { data: payments }, { data: charges }] = await Promise.all([
       supabaseAdmin.from("bookings").select("*").eq("id", data.booking_id).maybeSingle(),

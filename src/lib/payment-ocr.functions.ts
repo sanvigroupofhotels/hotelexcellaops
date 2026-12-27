@@ -17,6 +17,17 @@ import {
  *
  * The handler NEVER auto-saves payment records.
  */
+export async function assertPaymentOcrAuthorized(callerSupabase: any): Promise<void> {
+  if (!callerSupabase) {
+    throw new Error("Unauthorized");
+  }
+  const { data: canAccess, error } = await callerSupabase.rpc("can_access_frontdesk_data");
+  if (error) throw error;
+  if (!canAccess) {
+    throw new Error("Forbidden: front-desk authorization required for payment OCR.");
+  }
+}
+
 export const extractPaymentDetails = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { imagePath?: string; imageData?: string }) => {
@@ -27,7 +38,8 @@ export const extractPaymentDetails = createServerFn({ method: "POST" })
     }
     return data;
   })
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
+    await assertPaymentOcrAuthorized(context.supabase);
     const gatewayKey = process.env.LOVABLE_API_KEY;
     if (!gatewayKey) throw new Error("LOVABLE_API_KEY not configured");
 
