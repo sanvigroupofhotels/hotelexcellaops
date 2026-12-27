@@ -143,7 +143,7 @@ function PushNotificationCard() {
         <div className="min-w-0">
           <div className="text-xs font-medium text-foreground">Active Screen Order Chime</div>
           <div className="text-[11px] text-muted-foreground">
-            Default ON · Plays a 2-tone alert sound for new food orders while the screen is open.
+            Default ON · Plays a loud multi-burst alert chime for new food orders across the PMS and Kitchen screens.
           </div>
         </div>
         <button

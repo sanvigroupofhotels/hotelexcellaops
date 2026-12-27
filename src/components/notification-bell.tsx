@@ -16,6 +16,7 @@ import { getPropertyDisplayName } from "@/lib/property-domain";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useUserRole } from "@/hooks/use-role";
 import { FoodOrderNotificationActions } from "@/components/food-order-notification-actions";
+import { useKdsAudio } from "@/lib/kds-audio";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -48,6 +49,7 @@ export function NotificationBell({
   const { activePropertyId, isAllPropertiesMode } = useProperty();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
+  const { triggerChimeIfEnabled } = useKdsAudio();
 
   const active = (variant === "mobile" ? isMobile : !isMobile) && !isKitchen;
 
@@ -79,9 +81,21 @@ export function NotificationBell({
       channel.on(
         "postgres_changes",
         { event: "*", schema: "public", table: "notifications" },
-        () => {
+        (payload) => {
           invalidate();
           try { bc?.postMessage({ kind: "remote-change" }); } catch { /* noop */ }
+          if (payload.eventType === "INSERT" && !isHousekeeping) {
+            const rec = payload.new as Partial<NotificationRow> | undefined;
+            const propertyMatches =
+              activePropertyId === "all" || !rec?.property_id || rec.property_id === activePropertyId;
+            if (rec?.entity_type === "food_order" && propertyMatches) {
+              triggerChimeIfEnabled();
+              toast.info(rec.title || "New Food Order Received", {
+                description: rec.body || undefined,
+                duration: 8000,
+              });
+            }
+          }
         },
       );
       channel.subscribe(() => { /* CHANNEL_ERROR / TIMED_OUT fall through to polling */ });
@@ -98,7 +112,7 @@ export function NotificationBell({
       if (channel) { try { supabase.removeChannel(channel); } catch { /* noop */ } }
       if (bc) { try { bc.close(); } catch { /* noop */ } }
     };
-  }, [qc, active, variant]);
+  }, [qc, active, variant, isHousekeeping, activePropertyId, triggerChimeIfEnabled]);
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ["notifications"] });
   const broadcast = () => {
