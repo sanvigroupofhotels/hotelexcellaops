@@ -23,6 +23,7 @@ import { listBookingPayments, deleteBookingPayment, signedAttachmentUrl, type Bo
 import { listBookingPaymentActivities } from "@/lib/booking-payment-activities-api";
 import { listBookingActivities, logBookingActivity } from "@/lib/booking-activities-api";
 import { AddBookingPaymentModal } from "@/components/add-booking-payment-modal";
+import { extractOverpaymentAmount } from "@/components/overpayment-refund-dialog";
 import { InvoiceDialog, CompanyBillingDialog } from "@/components/invoice-dialog";
 import { InHouseChargesSection } from "@/components/in-house-charges-section";
 import { SecurityDepositCard } from "@/components/security-deposit-card";
@@ -496,7 +497,7 @@ function BookingDetail() {
   const [refundRef, setRefundRef] = useState<string>("");
   const [refundBy, setRefundBy] = useState<string>("");
   const [refundReason, setRefundReason] = useState<string>("Overpayment refund");
-  const [refundAfterAction, setRefundAfterAction] = useState<"checkout" | null>(null);
+  const [refundAfterAction, setRefundAfterAction] = useState<"checkout" | { type: "item-checkout"; itemId: string } | null>(null);
 
   const refundMut = useMutation({
     mutationFn: async () => {
@@ -527,6 +528,8 @@ function BookingDetail() {
       setRefundAfterAction(null);
       if (after === "checkout") {
         setTimeout(() => status.mutate("Checked-Out" as any), 300);
+      } else if (after && typeof after === "object" && after.type === "item-checkout") {
+        setTimeout(() => itemCheckOut.mutate(after.itemId), 300);
       }
     },
     onError: (e: any) => toast.error(e?.message ?? "Refund failed"),
@@ -564,9 +567,20 @@ function BookingDetail() {
       await runCheckoutWithOverride(id, canManage, (o) => checkOutBookingItem(itemId, o));
     },
     onSuccess: () => { invalidateAll(); qc.invalidateQueries({ queryKey: ["booking-item-activities", id] }); toast.success("Room item checked out"); },
-    onError: (e: any) => {
+    onError: (e: any, itemId: string) => {
       if (e?.code === "ACTIVE_FOOD_ORDER_BLOCKER" && e?.foodOrder) {
         setFoodCheckoutBlocker({ order: e.foodOrder, retry: () => void invalidateAll() });
+        return;
+      }
+      const overpaid = extractOverpaymentAmount(e);
+      if (overpaid && overpaid > 0) {
+        setRefundAmount(overpaid);
+        setRefundMode("Cash");
+        setRefundRef("");
+        setRefundBy("");
+        setRefundReason("Overpayment refund");
+        setRefundAfterAction({ type: "item-checkout", itemId });
+        setRefundOpen(true);
         return;
       }
       toast.error(e?.message ?? "Could not check out room item");
@@ -1578,7 +1592,7 @@ function BookingDetail() {
           <div className="luxe-card rounded-xl w-full max-w-md p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
             <h3 className="font-display text-lg">Process Refund</h3>
             <p className="text-xs text-muted-foreground">
-              {refundAfterAction === "checkout"
+              {refundAfterAction
                 ? "Refund the overpaid balance, then continue with check-out."
                 : "Issue a refund against this booking. It will reflect in Payments, CashBook (if Cash) and Payment Reports."}
             </p>
@@ -1625,7 +1639,7 @@ function BookingDetail() {
                 }}
                 disabled={refundMut.isPending}
                 className="rounded-md gold-gradient text-charcoal px-3 py-2 text-xs font-medium disabled:opacity-50">
-                {refundMut.isPending ? "Working…" : (refundAfterAction === "checkout" ? "Refund & Check-Out" : "Process Refund")}
+                {refundMut.isPending ? "Working…" : (refundAfterAction ? "Refund & Check-Out" : "Process Refund")}
               </button>
             </div>
           </div>
