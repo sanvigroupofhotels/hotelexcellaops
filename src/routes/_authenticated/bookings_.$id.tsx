@@ -8,7 +8,7 @@ import { reactivateCancelledBooking } from "@/lib/booking-status";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { checkBookingRazorpayOrders } from "@/lib/razorpay-reconcile.functions";
+import { checkBookingRazorpayOrders, hasUnrecordedRazorpayOrder } from "@/lib/razorpay-reconcile.functions";
 import { Topbar } from "@/components/topbar";
 import {
   getBooking,
@@ -3056,7 +3056,7 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
       return (data ?? []) as unknown as Array<{ order_id: string; status: string; amount_paise: number; created_at: string }>;
     },
   });
-  const hasOpenRazorpayOrder = razorpayOrders.some((o) => o.status !== "paid");
+  const hasOpenRazorpayOrder = hasUnrecordedRazorpayOrder(razorpayOrders, payments as any);
   const checkRazorpayFn = useServerFn(checkBookingRazorpayOrders);
   const checkRazorpayMut = useMutation({
     mutationFn: () => checkRazorpayFn({ data: { bookingId } }),
@@ -3090,6 +3090,7 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
       const { refreshAfterBookingMutation } = await import("@/lib/booking-pricing-sync");
       await refreshAfterBookingMutation(qc, bookingId);
       qc.invalidateQueries({ queryKey: ["booking-payment-activities", bookingId] });
+      qc.invalidateQueries({ queryKey: ["booking-razorpay-orders", bookingId] });
       qc.invalidateQueries({ queryKey: ["cash"] });
       toast.success("Payment removed");
       setDeleteId(null);

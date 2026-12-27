@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { completeRazorpayCapture } from "@/lib/razorpay-completion.server";
 import { reconcileRazorpayOrder } from "@/lib/razorpay-reconcile.server";
-import { reconcileBookingRazorpayForStaff } from "@/lib/razorpay-reconcile.functions";
+import { hasUnrecordedRazorpayOrder, reconcileBookingRazorpayForStaff } from "@/lib/razorpay-reconcile.functions";
 import { handleOrderPaidEvent } from "@/routes/api/public/razorpay-webhook";
 
 function makeMockSupabaseAdmin(seed: {
@@ -36,6 +36,10 @@ function makeMockSupabaseAdmin(seed: {
       select: () => chain,
       eq: (col: string, val: any) => {
         filters.push((r) => r[col] === val);
+        return chain;
+      },
+      is: (col: string, val: any) => {
+        filters.push((r) => (val === null ? r[col] == null : r[col] === val));
         return chain;
       },
       limit: () => chain,
@@ -301,5 +305,126 @@ describe("Razorpay order reconciliation & order.paid hardening", () => {
         razorpayPaymentId: "pay_1",
       }),
     ).rejects.toMatchObject({ message: "column bookings.ota_provider does not exist" });
+  });
+
+  it("shows Check Razorpay and reconciles older paid order when primary payment was deleted (even with leftover fee row)", async () => {
+    // 1. Paid order with matching primary payment -> hidden
+    expect(
+      hasUnrecordedRazorpayOrder(
+        [{ order_id: "order_1", status: "paid" }],
+        [{ razorpay_order_id: "order_1", razorpay_payment_id: "pay_1" }],
+      ),
+    ).toBe(false);
+
+    // 2. Paid order after primary payment deleted, leftover fee row (razorpay_payment_id: null) -> visible
+    expect(
+      hasUnrecordedRazorpayOrder(
+        [{ order_id: "order_1", status: "paid" }],
+        [{ razorpay_order_id: "order_1", razorpay_payment_id: null }],
+      ),
+    ).toBe(true);
+
+    // 3. Multi-order: newer order_new is paid with payment, older order_old is paid but missing primary payment
+    const callerSupabase = {
+      from: (table: string) => {
+        const chain: any = {
+          select: () => chain,
+          eq: () => chain,
+          maybeSingle: async () => ({ data: { id: "bk-multi", property_id: "hotel-excella" }, error: null }),
+          then: (resolve: any) =>
+            resolve({
+              data: table === "user_roles" ? [{ role: "fo_staff" }] : [],
+              error: null,
+            }),
+        };
+        return chain;
+      },
+    };
+    const multiDb = makeMockSupabaseAdmin({
+      payments: [
+        { booking_id: "bk-multi", razorpay_order_id: "order_new", razorpay_payment_id: "pay_new" },
+        { booking_id: "bk-multi", razorpay_order_id: "order_old", razorpay_payment_id: null },
+      ],
+    });
+    multiDb.tables.razorpay_orders.push(
+      { order_id: "order_new", booking_id: "bk-multi", status: "paid", created_at: "2026-12-27T10:00:00Z" },
+      { order_id: "order_old", booking_id: "bk-multi", status: "paid", created_at: "2026-12-27T09:00:00Z" },
+    );
+    const reconcileSpy = vi.fn().mockResolvedValue({
+      status: "recorded",
+      orderId: "order_old",
+      paymentId: "pay_old",
+      amountInr: 6000,
+    });
+
+    const staffRes = await reconcileBookingRazorpayForStaff({
+      callerSupabase,
+      callerUserId: "u-fo",
+      supabaseAdmin: multiDb,
+      bookingId: "bk-multi",
+      reconcileOrderImpl: reconcileSpy,
+    });
+    expect(reconcileSpy).toHaveBeenCalledTimes(1);
+    expect(reconcileSpy).toHaveBeenCalledWith({ supabaseAdmin: multiDb, orderId: "order_old" });
+    expect(staffRes.status).toBe("recorded");
+  });
+
+  it("re-running completeRazorpayCapture after deleting primary payment does not duplicate Razorpay Charges or fee payment", async () => {
+    const db = makeMockSupabaseAdmin({
+      booking: {
+        id: "bk-fee",
+        user_id: "u-1",
+        customer_id: "c-1",
+        booking_reference: "HEXB-FEE",
+        amount: 6000,
+        advance_paid: 0,
+        status: "Checked-In",
+        property_id: "hotel-excella",
+      },
+      order: {
+        order_id: "order_fee",
+        booking_id: "bk-fee",
+        amount_paise: 600000,
+        status: "paid",
+      },
+      charges: [
+        {
+          id: "ch-existing",
+          booking_id: "bk-fee",
+          category: "Razorpay Charges",
+          notes: "[system-generated] Payment gateway fee · Razorpay pay_fee",
+          amount: 120,
+        },
+      ],
+      payments: [
+        {
+          id: "pay-fee-existing",
+          booking_id: "bk-fee",
+          razorpay_order_id: "order_fee",
+          razorpay_payment_id: null,
+          utr: "pay_fee",
+          amount: 120,
+        },
+      ],
+    });
+
+    const res = await completeRazorpayCapture({
+      supabaseAdmin: db,
+      bookingId: "bk-fee",
+      amountInr: 6120,
+      razorpayOrderId: "order_fee",
+      razorpayPaymentId: "pay_fee",
+      method: "upi",
+    });
+
+    expect(res).toEqual({
+      ok: true,
+      alreadyRecorded: false,
+      primaryAmount: 6000,
+      feeAmount: 120,
+    });
+    expect(db.tables.booking_charges).toHaveLength(1);
+    expect(db.tables.booking_payments).toHaveLength(2); // 1 existing fee row + 1 re-created primary row
+    expect(db.tables.booking_activities.filter((a) => a.action === "razorpay_fee_adjustment")).toHaveLength(0);
   });
 });

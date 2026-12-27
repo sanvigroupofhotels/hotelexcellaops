@@ -4,6 +4,18 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { canAccessFrontdeskData } from "@/lib/access-policy";
 import type { ReconcileOrderResult } from "@/lib/razorpay-reconcile.server";
 
+export function hasUnrecordedRazorpayOrder(
+  orders: ReadonlyArray<{ order_id: string; status: string }>,
+  payments: ReadonlyArray<{ razorpay_order_id?: string | null; razorpay_payment_id?: string | null }>,
+): boolean {
+  const recordedOrderIds = new Set(
+    payments
+      .filter((p) => Boolean(p.razorpay_order_id) && Boolean(p.razorpay_payment_id))
+      .map((p) => String(p.razorpay_order_id)),
+  );
+  return orders.some((o) => o.status !== "paid" || !recordedOrderIds.has(o.order_id));
+}
+
 export async function reconcileBookingRazorpayForStaff(opts: {
   callerSupabase: any;
   callerUserId: string;
@@ -37,16 +49,29 @@ export async function reconcileBookingRazorpayForStaff(opts: {
     throw new Error("Forbidden: booking not found or no property access");
   }
 
-  const { data: orders, error: ordErr } = await supabaseAdmin
-    .from("razorpay_orders")
-    .select("order_id, status, created_at")
-    .eq("booking_id", bookingId)
-    .order("created_at", { ascending: false })
-    .limit(5);
+  const [{ data: orders, error: ordErr }, { data: existingPayments, error: payErr }] = await Promise.all([
+    supabaseAdmin
+      .from("razorpay_orders")
+      .select("order_id, status, created_at")
+      .eq("booking_id", bookingId)
+      .order("created_at", { ascending: false })
+      .limit(5),
+    supabaseAdmin
+      .from("booking_payments")
+      .select("razorpay_order_id, razorpay_payment_id")
+      .eq("booking_id", bookingId),
+  ]);
   if (ordErr) throw ordErr;
+  if (payErr) throw payErr;
+
+  const recordedOrderIds = new Set(
+    ((existingPayments ?? []) as Array<{ razorpay_order_id?: string | null; razorpay_payment_id?: string | null }>)
+      .filter((p) => Boolean(p.razorpay_order_id) && Boolean(p.razorpay_payment_id))
+      .map((p) => String(p.razorpay_order_id)),
+  );
 
   const orderList = (orders ?? []) as Array<{ order_id: string; status: string }>;
-  const openOrders = orderList.filter((o) => o.status !== "paid");
+  const openOrders = orderList.filter((o) => o.status !== "paid" || !recordedOrderIds.has(o.order_id));
   const candidates = openOrders.length > 0 ? openOrders : orderList.slice(0, 1);
 
   if (candidates.length === 0) {
