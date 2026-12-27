@@ -17,6 +17,43 @@ import {
  *
  * The handler NEVER auto-saves payment records.
  */
+const UUID_SEGMENT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function assertPaymentOcrAuthorized(
+  callerSupabase: any,
+  imagePath?: string,
+): Promise<void> {
+  if (!callerSupabase) {
+    throw new Error("Unauthorized");
+  }
+  const { data: canAccess, error } = await callerSupabase.rpc("can_access_frontdesk_data");
+  if (error) throw error;
+  if (!canAccess) {
+    throw new Error("Forbidden: front-desk authorization required for payment OCR.");
+  }
+
+  if (imagePath) {
+    const normalized = imagePath.trim().replace(/^\/+/, "");
+    if (!normalized || normalized.includes("..") || normalized.includes("\\")) {
+      throw new Error("Forbidden: invalid payment screenshot path.");
+    }
+    const prefix = normalized.split("/")[0] ?? "";
+    if (UUID_SEGMENT_RE.test(prefix)) {
+      const { data: visibleBooking, error: visErr } = await callerSupabase
+        .from("bookings")
+        .select("id")
+        .eq("id", prefix)
+        .maybeSingle();
+      if (visErr) throw visErr;
+      if (!visibleBooking?.id) {
+        throw new Error("Forbidden: not authorized to access this booking's payment screenshot.");
+      }
+    } else if (prefix !== "_orphan") {
+      throw new Error("Forbidden: invalid payment screenshot path scope.");
+    }
+  }
+}
+
 export const extractPaymentDetails = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((data: { imagePath?: string; imageData?: string }) => {
@@ -27,7 +64,8 @@ export const extractPaymentDetails = createServerFn({ method: "POST" })
     }
     return data;
   })
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
+    await assertPaymentOcrAuthorized(context.supabase, data.imagePath);
     const gatewayKey = process.env.LOVABLE_API_KEY;
     if (!gatewayKey) throw new Error("LOVABLE_API_KEY not configured");
 
