@@ -92,11 +92,12 @@ export async function completeRazorpayCapture(
     collectedBy = "Guest Portal",
   } = input;
 
-  const { data: booking } = await supabaseAdmin
+  const { data: booking, error: bookingErr } = await supabaseAdmin
     .from("bookings")
-    .select("id, user_id, customer_id, amount, advance_paid, booking_reference, status, lead_source, source_channel, ota_provider, property_id, phone, created_at, attribution")
+    .select("id, user_id, customer_id, amount, advance_paid, booking_reference, status, lead_source, source_channel, property_id, phone, created_at, attribution")
     .eq("id", bookingId)
     .maybeSingle();
+  if (bookingErr) throw bookingErr;
   if (!booking) throw new Error("Booking not found");
 
   // Intended (requested) amount for this order.

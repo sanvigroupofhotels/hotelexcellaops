@@ -140,11 +140,12 @@ export async function checkInBookingItem(
   if (linkError) throw linkError;
   const item = await getItem(itemId);
   if (!item.assigned_room_id) throw new Error("Assign a room before item check-in.");
-  const { data: bk } = await supabase
+  const { data: bk, error: bkErr } = await supabase
     .from("bookings" as any)
-    .select("lead_source, source_channel, ota_provider, booking_reference")
+    .select("lead_source, source_channel, booking_reference")
     .eq("id", item.booking_id)
     .maybeSingle();
+  if (bkErr) throw bkErr;
   const { isFabHotelsChannelBooking } = await import("@/lib/fabhotels-rates");
   const isFab = isFabHotelsChannelBooking(bk as any);
   if (!opts.allowOverride || isFab) {
