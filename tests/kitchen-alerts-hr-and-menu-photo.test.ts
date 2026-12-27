@@ -18,11 +18,13 @@ import {
 const REPO_ROOT = path.resolve(__dirname, "..");
 
 describe("Kitchen alerts, My HR hiding & Menu Photo AI import", () => {
-  it("1. keeps operational/admin routes hidden from kitchen role in sidebar and gates /my-hr via staff.self_service", () => {
+  it("1. keeps operational/admin routes hidden from kitchen role in sidebar, includes My HR gated by staff.self_service, and gates /my-hr via staff.self_service", () => {
     const sidebarSrc = fs.readFileSync(path.join(REPO_ROOT, "src/components/app-sidebar.tsx"), "utf8");
     const kitchenBlock = sidebarSrc.slice(sidebarSrc.indexOf("if (isKitchen)"), sidebarSrc.indexOf("if (isHousekeeping)"));
     expect(kitchenBlock).not.toContain("/bookings");
     expect(kitchenBlock).not.toContain("/night-audit");
+    expect(kitchenBlock).toContain('has("staff.self_service")');
+    expect(kitchenBlock).toContain('to: "/my-hr"');
 
     const myHrSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/my-hr.tsx"), "utf8");
     expect(myHrSrc).toContain('<PermissionGate permission="staff.self_service">');
