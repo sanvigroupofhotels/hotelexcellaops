@@ -429,7 +429,11 @@ export function RoomAssignmentDialog({
     if (mode === "change") {
       setPickedCategory(changingRoom?.room_type ?? "");
     } else {
-      setPickedCategory(nextSlotType ?? categories[0] ?? "");
+      const validNext =
+        nextSlotType && nextSlotType.trim().toLowerCase() !== "unassigned" && categories.includes(nextSlotType)
+          ? nextSlotType
+          : (categories[0] ?? "");
+      setPickedCategory(validNext);
     }
     setPickedRoomId("");
   }, [open, mode, changingRoom?.room_type, nextSlotType, categories.join("|")]);
