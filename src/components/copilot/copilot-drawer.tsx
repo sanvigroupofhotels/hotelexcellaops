@@ -1,7 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import { openWhatsAppPitch } from "@/components/whatsapp-pitch";
 import { ArrowDown, History, BotMessageSquare, Loader2, Mic, MicOff, Paperclip, Pencil, Plus, RotateCcw, Send, Square, Volume2, VolumeX, X } from "lucide-react";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -1160,13 +1160,16 @@ export function CopilotDrawer() {
     }
   };
 
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isVoiceAiConsole = pathname.startsWith("/operations/voice-ai");
+
   return (
     <>
       <button
         aria-label="Open HEOS Copilot"
         onClick={() => setOpen(true)}
         style={{ bottom: lift ? "calc(5.5rem + env(safe-area-inset-bottom))" : "calc(1.25rem + env(safe-area-inset-bottom))" }}
-        className="fixed left-4 md:left-[17rem] z-40 transition-[bottom] h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center hover:scale-105 transition"
+        className={`fixed ${isVoiceAiConsole ? "right-4 md:right-auto md:left-[17rem]" : "left-4 md:left-[17rem]"} z-40 transition-[bottom] h-14 w-14 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center hover:scale-105 transition`}
       >
         <BotMessageSquare className="h-6 w-6" />
       </button>

@@ -212,7 +212,7 @@ function VoiceAiPage() {
   return (
     <PermissionGate anyOf={["voice_ai.manage", "voice_ai.calls.view"]}>
       <Topbar title="Voice AI" subtitle="Central technology. Independent property operations." />
-      <div className="space-y-6 p-4 md:p-6 lg:p-8">
+      <div className="space-y-6 p-4 pb-24 md:p-6 md:pb-8 lg:p-8">
         <div className="flex items-start gap-3 rounded-xl border border-gold/25 bg-gold/5 p-4">
           <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-gold" />
           <div className="text-sm"><p className="font-medium text-foreground">Simulation mode — no live calling</p><p className="mt-1 text-muted-foreground">Numbers and agents stay disabled until provider, compliance, and rollout approval. This console never places calls, records audio, creates bookings, or charges guests.</p></div>
