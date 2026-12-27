@@ -37,14 +37,15 @@ export async function assertBookingConversionEnqueueAuthorized(
   if (!visibleBooking?.id) return false;
 
   const permSet = new Set(Array.isArray(perms) ? perms.map((p: unknown) => String(p)) : []);
-  const allowedPerms = ["bookings.edit", "bookings.create", "bookings.checkin", "payments.record", "payments.create"];
-  if (allowedPerms.some((p) => permSet.has(p))) {
-    return true;
-  }
-
-  const { data: isAdmin, error: adminErr } = await callerSupabase.rpc("is_admin");
-  if (adminErr) throw adminErr;
-  return Boolean(isAdmin);
+  const allowedPerms = [
+    "bookings.edit",
+    "bookings.checkin",
+    "house_view.checkin",
+    "house_view.add_payments",
+    "payments.record",
+    "payments.create",
+  ];
+  return allowedPerms.some((p) => permSet.has(p));
 }
 
 /**

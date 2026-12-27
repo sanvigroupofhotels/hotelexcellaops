@@ -59,23 +59,41 @@ describe("Conversion scoping, authz, and OTA filter safeguards", () => {
     ).resolves.toBe(false);
   });
 
-  it("allows enqueue authorization when booking is RLS-visible and caller holds bookings.edit or is_admin", async () => {
-    const staffCaller = makeCallerSupabase({
+  it("denies create-only callers and explicit admin permission denies, while allowing reception operational permissions", async () => {
+    const createOnlyCaller = makeCallerSupabase({
       visibleBookingId: "booking-1",
-      perms: ["bookings.edit"],
+      perms: ["bookings.create"],
       isAdmin: false,
     });
     await expect(
-      assertBookingConversionEnqueueAuthorized(staffCaller, "user-1", "booking-1"),
-    ).resolves.toBe(true);
+      assertBookingConversionEnqueueAuthorized(createOnlyCaller, "user-1", "booking-1"),
+    ).resolves.toBe(false);
 
-    const adminCaller = makeCallerSupabase({
+    const adminDeniedCaller = makeCallerSupabase({
       visibleBookingId: "booking-1",
       perms: [],
       isAdmin: true,
     });
     await expect(
-      assertBookingConversionEnqueueAuthorized(adminCaller, "user-1", "booking-1"),
+      assertBookingConversionEnqueueAuthorized(adminDeniedCaller, "user-1", "booking-1"),
+    ).resolves.toBe(false);
+
+    const checkinCaller = makeCallerSupabase({
+      visibleBookingId: "booking-1",
+      perms: ["house_view.checkin"],
+      isAdmin: false,
+    });
+    await expect(
+      assertBookingConversionEnqueueAuthorized(checkinCaller, "user-1", "booking-1"),
+    ).resolves.toBe(true);
+
+    const paymentCaller = makeCallerSupabase({
+      visibleBookingId: "booking-1",
+      perms: ["house_view.add_payments"],
+      isAdmin: false,
+    });
+    await expect(
+      assertBookingConversionEnqueueAuthorized(paymentCaller, "user-1", "booking-1"),
     ).resolves.toBe(true);
   });
 
@@ -120,8 +138,8 @@ describe("Conversion scoping, authz, and OTA filter safeguards", () => {
     expect(eqCalls).toContainEqual(["property_id", "sunrise-inn"]);
   });
 
-  it("includes Confirmed status in reconcileMissingPurchaseConversions while excluding OTA bookings", async () => {
-    let statusFilter: unknown[] = [];
+  it("filters Confirmed with advance_paid > 0 in reconcileMissingPurchaseConversions while excluding OTA bookings", async () => {
+    let orFilter = "";
     const upsertedRows: any[] = [];
 
     const supabaseAdmin = {
@@ -131,8 +149,8 @@ describe("Conversion scoping, authz, and OTA filter safeguards", () => {
             select: () => chain,
             is: () => chain,
             gt: () => chain,
-            in: (col: string, vals: unknown[]) => {
-              if (col === "status") statusFilter = vals;
+            or: (expr: string) => {
+              orFilter = expr;
               return chain;
             },
             gte: () => chain,
@@ -212,7 +230,7 @@ describe("Conversion scoping, authz, and OTA filter safeguards", () => {
       now: new Date("2026-12-27T10:00:00.000Z"),
     });
 
-    expect(statusFilter).toContain("Confirmed");
+    expect(orFilter).toContain("and(status.eq.Confirmed,advance_paid.gt.0)");
     expect(res.missing).toBe(1);
     expect(res.enqueuedQueued).toBe(1);
     expect(upsertedRows).toHaveLength(1);

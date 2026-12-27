@@ -695,7 +695,9 @@ export async function reconcileMissingPurchaseConversions(input: {
     )
     .is("deleted_at", null)
     .gt("amount", 0)
-    .in("status", ["Confirmed", "Advance Paid", "Full Paid", "Checked-In", "Checked-Out", "Stay Completed"])
+    .or(
+      "status.in.(Advance Paid,Full Paid,Checked-In,Checked-Out,Stay Completed),and(status.eq.Confirmed,advance_paid.gt.0)",
+    )
     .gte("created_at", sinceIso)
     .order("created_at", { ascending: false })
     .limit(limit);
