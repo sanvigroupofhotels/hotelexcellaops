@@ -39,15 +39,33 @@ jobs:
             echo "ERROR: Missing required 'test' environment secrets (TEST_SUPABASE_URL, TEST_SUPABASE_SERVICE_ROLE_KEY, TEST_SUPABASE_PROJECT_REF)."
             exit 1
           fi
-          case "$SUPABASE_URL" in
-            "https://${TEST_SUPABASE_PROJECT_REF}.supabase.co"*)
-              echo "Preflight OK: target matches dedicated test project ref."
-              ;;
-            *)
-              echo "ERROR: TEST_SUPABASE_URL does not match TEST_SUPABASE_PROJECT_REF."
-              exit 1
-              ;;
-          esac
+          node - <<'NODE'
+          const raw = process.env.SUPABASE_URL || "";
+          const expectedRef = process.env.TEST_SUPABASE_PROJECT_REF || "";
+          let url;
+          try {
+            url = new URL(raw);
+          } catch {
+            console.error("ERROR: TEST_SUPABASE_URL is not a valid URL.");
+            process.exit(1);
+          }
+          const expectedHost = `${expectedRef}.supabase.co`;
+          if (
+            !expectedRef ||
+            url.protocol !== "https:" ||
+            url.hostname !== expectedHost ||
+            url.port !== "" ||
+            url.username !== "" ||
+            url.password !== "" ||
+            (url.pathname !== "" && url.pathname !== "/") ||
+            url.search !== "" ||
+            url.hash !== ""
+          ) {
+            console.error("ERROR: TEST_SUPABASE_URL must be the exact HTTPS host for TEST_SUPABASE_PROJECT_REF.");
+            process.exit(1);
+          }
+          console.log("Preflight OK: exact dedicated test Supabase host verified.");
+          NODE
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
