@@ -46,11 +46,22 @@ describe("Booking email & Payment OCR authorization guards", () => {
     await expect(assertBookingEmailAuthorized(caller, "booking-1")).resolves.toBeUndefined();
   });
 
-  it("rejects payment OCR when caller lacks frontdesk access and allows authorized frontdesk callers", async () => {
+  it("rejects payment OCR when caller lacks frontdesk access and enforces booking-path RLS", async () => {
     const deniedCaller = makeCaller({ canAccess: false, visibleBookingId: null });
     await expect(assertPaymentOcrAuthorized(deniedCaller)).rejects.toThrow(/Forbidden/);
 
-    const okCaller = makeCaller({ canAccess: true, visibleBookingId: null });
+    const okCaller = makeCaller({ canAccess: true, visibleBookingId: "11111111-1111-4111-8111-111111111111" });
     await expect(assertPaymentOcrAuthorized(okCaller)).resolves.toBeUndefined();
+    await expect(
+      assertPaymentOcrAuthorized(okCaller, "11111111-1111-4111-8111-111111111111/receipt.jpg"),
+    ).resolves.toBeUndefined();
+    await expect(assertPaymentOcrAuthorized(okCaller, "_orphan/receipt.jpg")).resolves.toBeUndefined();
+
+    const crossPropertyCaller = makeCaller({ canAccess: true, visibleBookingId: null });
+    await expect(
+      assertPaymentOcrAuthorized(crossPropertyCaller, "22222222-2222-4222-8222-222222222222/receipt.jpg"),
+    ).rejects.toThrow(/Forbidden/);
+    await expect(assertPaymentOcrAuthorized(okCaller, "other-folder/receipt.jpg")).rejects.toThrow(/Forbidden/);
+    await expect(assertPaymentOcrAuthorized(okCaller, "../secret.jpg")).rejects.toThrow(/Forbidden/);
   });
 });
