@@ -701,6 +701,13 @@
       "when": 1798310220849,
       "tag": "0099_apply_pending_security_and_property_migrations",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1798320000000,
+      "tag": "0100_harden_activity_tables_rls",
+      "breakpoints": true
     }
   ]
 }
