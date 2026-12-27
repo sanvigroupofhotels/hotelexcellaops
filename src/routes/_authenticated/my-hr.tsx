@@ -34,15 +34,6 @@ export const Route = createFileRoute("/_authenticated/my-hr")({
 });
 
 function GatedMyHrPage() {
-  const { isKitchen, isLoading: roleLoading } = useUserRole();
-  if (roleLoading) {
-    return (
-      <div className="p-20 flex justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-gold" />
-      </div>
-    );
-  }
-  if (isKitchen) return <Navigate to="/kitchen" />;
   return (
     <PermissionGate permission="staff.self_service">
       <MyHrPage />
