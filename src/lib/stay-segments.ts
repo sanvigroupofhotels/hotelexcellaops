@@ -16,6 +16,7 @@ export type StayItemLike = {
   rooms?: number | null;
   adults?: number | null;
   extra_adults?: number | null;
+  extra_bed?: number | null;
   children?: number | null;
   check_in?: string | null;
   check_out?: string | null;
@@ -67,6 +68,10 @@ export type StaySlot = {
   adults?: number | null;
   /** Per-room child count (distributed when rooms > 1). */
   children?: number | null;
+  /** Per-room extra bed count (distributed when rooms > 1). */
+  extra_bed?: number | null;
+  /** Per-room extra adult count (distributed when rooms > 1). */
+  extra_adults?: number | null;
   /**
    * Closed segment covering zero nights (arrival and departure on the same
    * day). It is real occupancy history and must stay visible, but it releases
@@ -165,6 +170,8 @@ export function expandStaySlots(booking: StayBookingLike, items: StayItemLike[])
       occupant_name: null,
       adults: booking.adults ?? null,
       children: booking.children ?? null,
+      extra_bed: 0,
+      extra_adults: 0,
     }] satisfies StaySlot[];
   }
 
@@ -185,6 +192,8 @@ export function expandStaySlots(booking: StayBookingLike, items: StayItemLike[])
       ? Math.max(0, Number(item.adults) || 0)
       : (Number(item.extra_adults) || 0);
     const itemChildren = Number(item.children) || 0;
+    const itemExtraBed = Math.max(0, Number(item.extra_bed) || 0);
+    const itemExtraAdults = Math.max(0, Number(item.extra_adults) || 0);
     return Array.from({ length: count }, (_, roomIndex) => {
       const slotIdx = globalSlotIndex++;
       const adults = hasItemCounts
@@ -193,6 +202,8 @@ export function expandStaySlots(booking: StayBookingLike, items: StayItemLike[])
       const children = hasItemCounts
         ? distributeCount(itemChildren, count, roomIndex)
         : (booking.children != null ? distributeCount(Number(booking.children) || 0, totalSlots, slotIdx) : null);
+      const extra_bed = distributeCount(itemExtraBed, count, roomIndex);
+      const extra_adults = distributeCount(itemExtraAdults, count, roomIndex);
       return {
         key: `${booking.id}:${item.id ?? item.position ?? itemIndex}:${roomIndex}`,
         booking_id: booking.id,
@@ -205,6 +216,8 @@ export function expandStaySlots(booking: StayBookingLike, items: StayItemLike[])
         occupant_name: item.primary_occupant_name ?? null,
         adults,
         children,
+        extra_bed,
+        extra_adults,
       } satisfies StaySlot;
     });
   });

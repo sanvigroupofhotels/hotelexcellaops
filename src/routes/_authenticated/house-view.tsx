@@ -1622,7 +1622,7 @@ function HouseView() {
 
       {statsOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm" onClick={() => setStatsOpen(false)}>
-          <div className="luxe-card rounded-xl w-full max-w-3xl p-4 sm:p-5 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
+          <div className="luxe-card rounded-xl w-full max-w-5xl p-4 sm:p-5 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="font-display text-lg sm:text-xl flex items-center gap-2">
@@ -1772,27 +1772,91 @@ function HouseView() {
               </div>
             </div>
 
-            {/* Pending Dues Breakdown */}
-            <div className="rounded-lg border border-gold/30 bg-gold-soft/10 p-3 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-gold">Pending Dues to Collect</span>
-                <span className="text-sm font-bold text-foreground tabular-nums">
-                  Total: ₹{modalInsights.pendingDues.totalDueToday.toLocaleString("en-IN")}
-                </span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="space-y-1.5">
+            {/* Pending Dues Breakdown & Extra Mattresses Possibly Needed Today */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
+              <div className="rounded-lg border border-gold/30 bg-gold-soft/10 p-3 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-gold">Pending Dues to Collect</span>
+                  <span className="text-sm font-bold text-foreground tabular-nums">
+                    Total: ₹{modalInsights.pendingDues.totalDueToday.toLocaleString("en-IN")}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 gap-3">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-medium">
+                      <span>Checkouts Due Today ({modalInsights.pendingDues.checkoutsDueToday.count})</span>
+                      <span className="text-amber-400 tabular-nums">
+                        ₹{modalInsights.pendingDues.checkoutsDueToday.totalAmount.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                    {modalInsights.pendingDues.checkoutsDueToday.items.length === 0 ? (
+                      <p className="text-[11px] text-muted-foreground italic">None due today.</p>
+                    ) : (
+                      <div className="space-y-1 max-h-36 overflow-y-auto">
+                        {modalInsights.pendingDues.checkoutsDueToday.items.map((d) => (
+                          <button
+                            key={d.bookingId}
+                            type="button"
+                            onClick={() => { setStatsOpen(false); navigate({ to: "/bookings/$id", params: { id: d.bookingId } }); }}
+                            className="w-full text-left rounded border border-border/60 bg-background/60 px-2.5 py-1.5 text-xs hover:border-gold/50 transition flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="font-medium text-foreground">{d.guestName}</span>
+                              <span className="text-muted-foreground"> · {d.roomNumbers.join(", ")} · {d.bookingReference}</span>
+                            </div>
+                            <span className="shrink-0 font-semibold text-amber-400 tabular-nums">
+                              ₹{Math.round(d.balanceDue).toLocaleString("en-IN")}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs font-medium">
+                      <span>Continuing In-House ({modalInsights.pendingDues.continuingInHouse.count})</span>
+                      <span className="text-amber-400 tabular-nums">
+                        ₹{modalInsights.pendingDues.continuingInHouse.totalAmount.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                    {modalInsights.pendingDues.continuingInHouse.items.length === 0 ? (
+                      <p className="text-[11px] text-muted-foreground italic">None pending.</p>
+                    ) : (
+                      <div className="space-y-1 max-h-36 overflow-y-auto">
+                        {modalInsights.pendingDues.continuingInHouse.items.map((d) => (
+                          <button
+                            key={d.bookingId}
+                            type="button"
+                            onClick={() => { setStatsOpen(false); navigate({ to: "/bookings/$id", params: { id: d.bookingId } }); }}
+                            className="w-full text-left rounded border border-border/60 bg-background/60 px-2.5 py-1.5 text-xs hover:border-gold/50 transition flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="font-medium text-foreground">{d.guestName}</span>
+                              <span className="text-muted-foreground"> · {d.roomNumbers.join(", ")} · Out {d.checkOut}</span>
+                            </div>
+                            <span className="shrink-0 font-semibold text-amber-400 tabular-nums">
+                              ₹{Math.round(d.balanceDue).toLocaleString("en-IN")}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t border-border/50">
                   <div className="flex items-center justify-between text-xs font-medium">
-                    <span>Checkouts Due Today ({modalInsights.pendingDues.checkoutsDueToday.count})</span>
+                    <span>Check-Ins Today ({modalInsights.pendingDues.checkInsDueToday.count})</span>
                     <span className="text-amber-400 tabular-nums">
-                      ₹{modalInsights.pendingDues.checkoutsDueToday.totalAmount.toLocaleString("en-IN")}
+                      ₹{modalInsights.pendingDues.checkInsDueToday.totalAmount.toLocaleString("en-IN")}
                     </span>
                   </div>
-                  {modalInsights.pendingDues.checkoutsDueToday.items.length === 0 ? (
+                  {modalInsights.pendingDues.checkInsDueToday.items.length === 0 ? (
                     <p className="text-[11px] text-muted-foreground italic">None due today.</p>
                   ) : (
                     <div className="space-y-1 max-h-36 overflow-y-auto">
-                      {modalInsights.pendingDues.checkoutsDueToday.items.map((d) => (
+                      {modalInsights.pendingDues.checkInsDueToday.items.map((d) => (
                         <button
                           key={d.bookingId}
                           type="button"
@@ -1801,38 +1865,7 @@ function HouseView() {
                         >
                           <div className="min-w-0 truncate">
                             <span className="font-medium text-foreground">{d.guestName}</span>
-                            <span className="text-muted-foreground"> · {d.roomNumbers.join(", ")} · {d.bookingReference}</span>
-                          </div>
-                          <span className="shrink-0 font-semibold text-amber-400 tabular-nums">
-                            ₹{Math.round(d.balanceDue).toLocaleString("en-IN")}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs font-medium">
-                    <span>Continuing In-House ({modalInsights.pendingDues.continuingInHouse.count})</span>
-                    <span className="text-amber-400 tabular-nums">
-                      ₹{modalInsights.pendingDues.continuingInHouse.totalAmount.toLocaleString("en-IN")}
-                    </span>
-                  </div>
-                  {modalInsights.pendingDues.continuingInHouse.items.length === 0 ? (
-                    <p className="text-[11px] text-muted-foreground italic">None pending.</p>
-                  ) : (
-                    <div className="space-y-1 max-h-36 overflow-y-auto">
-                      {modalInsights.pendingDues.continuingInHouse.items.map((d) => (
-                        <button
-                          key={d.bookingId}
-                          type="button"
-                          onClick={() => { setStatsOpen(false); navigate({ to: "/bookings/$id", params: { id: d.bookingId } }); }}
-                          className="w-full text-left rounded border border-border/60 bg-background/60 px-2.5 py-1.5 text-xs hover:border-gold/50 transition flex items-center justify-between gap-2"
-                        >
-                          <div className="min-w-0 truncate">
-                            <span className="font-medium text-foreground">{d.guestName}</span>
-                            <span className="text-muted-foreground"> · {d.roomNumbers.join(", ")} · Out {d.checkOut}</span>
+                            <span className="text-muted-foreground"> · {d.roomNumbers.join(", ")} · {d.bookingReference} · Out {d.checkOut}</span>
                           </div>
                           <span className="shrink-0 font-semibold text-amber-400 tabular-nums">
                             ₹{Math.round(d.balanceDue).toLocaleString("en-IN")}
@@ -1844,31 +1877,56 @@ function HouseView() {
                 </div>
               </div>
 
-              <div className="space-y-1.5 pt-2 border-t border-border/50">
-                <div className="flex items-center justify-between text-xs font-medium">
-                  <span>Check-Ins Today ({modalInsights.pendingDues.checkInsDueToday.count})</span>
-                  <span className="text-amber-400 tabular-nums">
-                    ₹{modalInsights.pendingDues.checkInsDueToday.totalAmount.toLocaleString("en-IN")}
+              <div className="rounded-lg border border-border bg-card/60 p-3 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-gold">
+                    Extra Mattresses Possibly Needed Today
+                  </span>
+                  <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                    Confirmed: {modalInsights.extraMattressesToday.confirmedRooms} · Possible: {modalInsights.extraMattressesToday.possibleRooms}
                   </span>
                 </div>
-                {modalInsights.pendingDues.checkInsDueToday.items.length === 0 ? (
-                  <p className="text-[11px] text-muted-foreground italic">None due today.</p>
+                {modalInsights.extraMattressesToday.items.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground italic">None needed today.</p>
                 ) : (
-                  <div className="space-y-1 max-h-36 overflow-y-auto">
-                    {modalInsights.pendingDues.checkInsDueToday.items.map((d) => (
+                  <div className="space-y-1.5 max-h-80 overflow-y-auto">
+                    {modalInsights.extraMattressesToday.items.map((m) => (
                       <button
-                        key={d.bookingId}
+                        key={m.key}
                         type="button"
-                        onClick={() => { setStatsOpen(false); navigate({ to: "/bookings/$id", params: { id: d.bookingId } }); }}
-                        className="w-full text-left rounded border border-border/60 bg-background/60 px-2.5 py-1.5 text-xs hover:border-gold/50 transition flex items-center justify-between gap-2"
+                        onClick={() => { setStatsOpen(false); navigate({ to: "/bookings/$id", params: { id: m.bookingId } }); }}
+                        className="w-full text-left rounded border border-border/60 bg-background/60 px-2.5 py-2 text-xs hover:border-gold/50 transition space-y-1"
                       >
-                        <div className="min-w-0 truncate">
-                          <span className="font-medium text-foreground">{d.guestName}</span>
-                          <span className="text-muted-foreground"> · {d.roomNumbers.join(", ")} · {d.bookingReference} · Out {d.checkOut}</span>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0 truncate">
+                            <span className="font-medium text-foreground">{m.guestName}</span>
+                            <span className="text-muted-foreground"> · {m.roomNumber} · {m.bookingReference}</span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className={cn(
+                              "rounded-full px-2 py-0.5 text-[10px] font-medium border",
+                              m.stayState === "in_house"
+                                ? "border-border bg-secondary/60 text-foreground"
+                                : "border-gold/40 bg-gold-soft text-gold",
+                            )}>
+                              {m.stayState === "in_house" ? "In-House" : "Arriving"}
+                            </span>
+                            <span className={cn(
+                              "rounded-full px-2 py-0.5 text-[10px] font-medium border",
+                              m.kind === "confirmed"
+                                ? "border-gold/50 bg-gold-soft text-gold"
+                                : "border-border bg-muted/60 text-muted-foreground",
+                            )}>
+                              {m.kind === "confirmed" ? "Confirmed" : "Possible"}
+                            </span>
+                          </div>
                         </div>
-                        <span className="shrink-0 font-semibold text-amber-400 tabular-nums">
-                          ₹{Math.round(d.balanceDue).toLocaleString("en-IN")}
-                        </span>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                          <span className="truncate">{m.reasonLabel}</span>
+                          <span className="shrink-0 font-medium text-foreground tabular-nums">
+                            ~{m.estimatedMattresses} {m.estimatedMattresses === 1 ? "mattress" : "mattresses"}
+                          </span>
+                        </div>
                       </button>
                     ))}
                   </div>
