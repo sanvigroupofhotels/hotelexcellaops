@@ -11,7 +11,7 @@ import { listBookingItems } from "@/lib/booking-items-api";
 import { supabase } from "@/integrations/supabase/client";
 import { updateBookingStay } from "@/lib/booking-stay";
 import { listAvailableRoomsForStay, type AvailableRoomRow } from "@/lib/room-availability";
-import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble, Moon, Wallet, Mail, CheckCircle2, Pencil } from "lucide-react";
+import { ChevronLeft, ChevronRight, Loader2, X, Phone, Hotel, UtensilsCrossed, AlertTriangle, FileText, Plus, Ban, MessageCircle, Link2, ShieldCheck, Move, BarChart3, ChevronDown, BedDouble, Moon, Wallet, Mail, CheckCircle2, Pencil, Copy, Check } from "lucide-react";
 import { NightAuditDialog } from "@/components/night-audit-dialog";
 import { useOpsTimeLabels } from "@/lib/check-times";
 import {
@@ -52,7 +52,7 @@ import {
   groupStayAssignments, groupStayItems, pairStaySlotsToRooms,
   segmentCoversDate, segmentOverlapsRange, segmentsOverlap, stayRoomTypesMatch, slotEndExclusive,
 } from "@/lib/stay-segments";
-import { computeHouseViewInsights } from "@/lib/house-view-insights";
+import { computeHouseViewInsights, buildExtraMattressesWhatsAppMessage } from "@/lib/house-view-insights";
 import { countOccupiedRoomsOnDate, sumCommittedRoomsOnDate, computeDailyOccupancyInfoMap } from "@/lib/room-counts";
 import { earlyCheckInFraction, placeHouseViewChips, resolveHouseViewChipRoomLabel } from "@/lib/house-view-placement";
 import { houseViewGroupLayout } from "@/lib/house-view-group-layout";
@@ -398,6 +398,7 @@ function HouseView() {
   const [editBlock, setEditBlock] = useState<any | null>(null);
   const [vacantAction, setVacantAction] = useState<{ room: any; date: string } | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
+  const [copiedMattresses, setCopiedMattresses] = useState(false);
   const [insightsDate, setInsightsDate] = useState<string | null>(null);
   const [searchQ, setSearchQ] = useState("");
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -1883,9 +1884,36 @@ function HouseView() {
                   <span className="text-xs font-semibold uppercase tracking-wider text-gold">
                     Extra Mattresses Possibly Needed Today
                   </span>
-                  <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
-                    Confirmed: {modalInsights.extraMattressesToday.confirmedRooms} · Possible: {modalInsights.extraMattressesToday.possibleRooms}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                      Confirmed: {modalInsights.extraMattressesToday.confirmedRooms} · Possible: {modalInsights.extraMattressesToday.possibleRooms}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={modalInsights.extraMattressesToday.items.length === 0}
+                      aria-label="Copy extra mattresses list"
+                      title="Copy WhatsApp list"
+                      onClick={async () => {
+                        const msg = buildExtraMattressesWhatsAppMessage({
+                          dateLabel: insightsDateLabel,
+                          propertyName: activeProperty?.name,
+                          items: modalInsights.extraMattressesToday.items,
+                          totalEstimatedMattresses: modalInsights.extraMattressesToday.totalEstimatedMattresses,
+                        });
+                        try {
+                          await navigator.clipboard.writeText(msg);
+                          setCopiedMattresses(true);
+                          toast.success("Extra mattresses list copied");
+                          setTimeout(() => setCopiedMattresses(false), 2000);
+                        } catch {
+                          toast.error("Could not copy to clipboard");
+                        }
+                      }}
+                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-border bg-background/60 text-muted-foreground hover:border-gold/50 hover:text-gold disabled:opacity-40 transition"
+                    >
+                      {copiedMattresses ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
                 </div>
                 {modalInsights.extraMattressesToday.items.length === 0 ? (
                   <p className="text-[11px] text-muted-foreground italic">None needed today.</p>
