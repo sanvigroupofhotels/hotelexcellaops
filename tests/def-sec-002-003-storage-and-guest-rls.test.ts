@@ -254,27 +254,35 @@ describe("DEF-SEC-002 & DEF-SEC-003 — Migration 0102 Storage & Guest Document 
         const pw = `QaRls!${tag}`;
         let uidA: string | null = null;
         let uidB: string | null = null;
+        let bkBId: string | null = null;
+        let tokId: string | null = null;
+        let docId: string | null = null;
 
         try {
-          await admin.from("properties").insert([
+          const { error: pErr } = await admin.from("properties").insert([
             { id: propA, name: `QA RLS A ${tag}`, code: "QRA" },
             { id: propB, name: `QA RLS B ${tag}`, code: "QRB" },
           ]);
+          if (pErr) throw pErr;
           const uA = await admin.auth.admin.createUser({ email: emailA, password: pw, email_confirm: true });
           const uB = await admin.auth.admin.createUser({ email: emailB, password: pw, email_confirm: true });
+          if (uA.error) throw uA.error;
+          if (uB.error) throw uB.error;
           uidA = uA.data.user?.id ?? null;
           uidB = uB.data.user?.id ?? null;
-          await admin.from("profiles").upsert([
+          const { error: profErr } = await admin.from("profiles").upsert([
             { id: uidA, full_name: "QA A", assigned_property_id: propA },
             { id: uidB, full_name: "QA B", assigned_property_id: propB },
           ]);
+          if (profErr) throw profErr;
           await admin.from("user_roles").delete().in("user_id", [uidA!, uidB!]);
-          await admin.from("user_roles").insert([
+          const { error: roleErr } = await admin.from("user_roles").insert([
             { user_id: uidA!, role: "fo_staff" },
             { user_id: uidB!, role: "fo_staff" },
           ]);
+          if (roleErr) throw roleErr;
 
-          const { data: bkB } = await admin
+          const { data: bkB, error: bkErr } = await admin
             .from("bookings")
             .insert({
               property_id: propB,
@@ -288,40 +296,63 @@ describe("DEF-SEC-002 & DEF-SEC-003 — Migration 0102 Storage & Guest Document 
             })
             .select("id")
             .single();
-          await admin.from("booking_tokens").insert({
-            booking_id: bkB!.id,
-            token: `tok-${tag}`,
-            user_id: uidB,
-          });
-          await admin.from("guest_documents").insert({
-            booking_id: bkB!.id,
-            guest_name: "QA Guest B",
-            doc_type: "Aadhaar",
-          });
+          if (bkErr) throw bkErr;
+          bkBId = bkB.id;
+
+          const { data: tokRow, error: tokErr } = await admin
+            .from("booking_tokens")
+            .insert({
+              booking_id: bkBId,
+              token: `tok-${tag}`,
+              user_id: uidB,
+            })
+            .select("id")
+            .single();
+          if (tokErr) throw tokErr;
+          tokId = tokRow.id;
+
+          const { data: docRow, error: docErr } = await admin
+            .from("guest_documents")
+            .insert({
+              booking_id: bkBId,
+              guest_name: "QA Guest B",
+              doc_type: "Aadhaar",
+            })
+            .select("id")
+            .single();
+          if (docErr) throw docErr;
+          docId = docRow.id;
 
           const clientA = createClient(env.url, anonKey, { auth: { persistSession: false } });
           await clientA.auth.signInWithPassword({ email: emailA, password: pw });
 
-          const { data: tokRows } = await clientA.from("booking_tokens").select("id").eq("booking_id", bkB!.id);
-          const { data: docRows } = await clientA.from("guest_documents").select("id").eq("booking_id", bkB!.id);
+          const { data: tokRows } = await clientA.from("booking_tokens").select("id").eq("booking_id", bkBId);
+          const { data: docRows } = await clientA.from("guest_documents").select("id").eq("booking_id", bkBId);
           expect(tokRows ?? []).toHaveLength(0);
           expect(docRows ?? []).toHaveLength(0);
 
           const upRes = await clientA.storage
             .from("guest-documents")
-            .upload(`${bkB!.id}/test/front.txt`, Buffer.from("x"), { contentType: "text/plain" });
+            .upload(`${bkBId}/test/front.txt`, Buffer.from("x"), { contentType: "text/plain" });
           expect(upRes.error).not.toBeNull();
         } finally {
-          await admin.from("guest_documents").delete().neq("id", "00000000-0000-0000-0000-000000000000");
-          await admin.from("booking_tokens").delete().neq("id", "00000000-0000-0000-0000-000000000000");
-          await admin.from("bookings").delete().in("property_id", [propA, propB]);
+          const cleanupErrors: string[] = [];
+          const track = (label: string, err: { message: string } | null) => {
+            if (err) cleanupErrors.push(`${label}: ${err.message}`);
+          };
+          if (docId) track("guest_documents", (await admin.from("guest_documents").delete().eq("id", docId)).error);
+          if (tokId) track("booking_tokens", (await admin.from("booking_tokens").delete().eq("id", tokId)).error);
+          if (bkBId) track("bookings", (await admin.from("bookings").delete().eq("id", bkBId)).error);
           if (uidA || uidB) {
             const ids = [uidA, uidB].filter(Boolean) as string[];
-            await admin.from("user_roles").delete().in("user_id", ids);
-            await admin.from("profiles").delete().in("id", ids);
-            for (const id of ids) await admin.auth.admin.deleteUser(id);
+            track("user_roles", (await admin.from("user_roles").delete().in("user_id", ids)).error);
+            track("profiles", (await admin.from("profiles").delete().in("id", ids)).error);
+            for (const id of ids) track(`auth.user(${id})`, (await admin.auth.admin.deleteUser(id)).error);
           }
-          await admin.from("properties").delete().in("id", [propA, propB]);
+          track("properties", (await admin.from("properties").delete().in("id", [propA, propB])).error);
+          if (cleanupErrors.length > 0) {
+            throw new Error(`Synthetic RLS test cleanup failed: ${cleanupErrors.join("; ")}`);
+          }
         }
       });
     },
