@@ -32,18 +32,24 @@
 
 ## 3. Recent Range (`0092`–`0101`) & Live DEV Schema Probes (`ggfkhtmwiozknbfugdtj`)
 
-| Drizzle (`idx`) | Supabase Mirror | Objects Introduced / Modified | Live DEV Schema Evidence (`2026-12-27`) | Drizzle Tracking | Recommended Disposition |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| `0092` (`92`) | `20261226080000` | `create_fenced_voice_service_ticket()` enum cast + priority map | Verified in DEV MOD-09 live test (`3` destinations, `6` priorities) | Absent (`NULL`) | Applied to DEV; seed tracking during reconciliation |
-| `0093` (`93`) | `20261226090000` | Least-privilege HR RLS on `staff`, `staff_attendance`, `salary_advances`, `salary_payments` | Verified in DEV MOD-10 live tests | Absent (`NULL`) | Applied to DEV; seed tracking during reconciliation |
-| `0094` (`94`) | `20261226100000` | `enroll_staff_face_for_kiosk` `my_permissions()` + storage RLS | Verified in DEV MOD-10 live tests | Absent (`NULL`) | Applied to DEV; seed tracking during reconciliation |
-| `0095` (`95`) | `20261226110000` | `kiosk_face_attestations` table; drop direct kiosk attendance writes | `kiosk_face_attestations` present (`count=0`) | Absent (`NULL`) | Applied to DEV; seed tracking during reconciliation |
-| `0096` (`96`) | `20261226120000` | `internal_dispatch_config`; dispatch triggers; scoped `app_settings` `SELECT` | `internal_dispatch_config` present (`count=0`); MOD-11 verified | Absent (`NULL`) | Applied to DEV; seed tracking during reconciliation |
-| `0097` (`97`) | `20261226130000` | `can_write_app_setting(key)` + `app_settings` write policy | `can_write_app_setting` RPC probe `OK`; MOD-11 verified | Absent (`NULL`) | Applied to DEV; seed tracking during reconciliation |
-| `0098` (`98`) | `20261226140000` | Add `property_id` + `AS RESTRICTIVE` RLS on `followups`, `vendors`, `master_data`, `hk_issue_types`, `linen_types`, `complaint_categories` | **NOT APPLIED:** `42703: column ...property_id does not exist` on all 6 tables | Absent (`NULL`) | **Pending DEV application** (with owner approval) |
-| `0099` (`99`) | *(None)* | No-op placeholder (`SELECT 1;`) | N/A | Absent (`NULL`) | No-op; mark reconciled when seeding tracking |
-| `0100` (`100`) | `20261227070000` | Enable RLS + `AS RESTRICTIVE` property policies on `cash_audit_activities`, `lead_activities` | Tables exist (`count=0`); inferred **unapplied** alongside `0098`/`0101` (verify `pg_class.relrowsecurity` via SQL Editor) | Absent (`NULL`) | **Verify & apply on DEV** alongside `0098` & `0101` |
-| `0101` (`101`) | `20261227080000` | `master_data` `block_reason` Super Admin RLS; `rename_room_category` RPC | **NOT APPLIED:** `PGRST202: Could not find function public.rename_room_category` | Absent (`NULL`) | **Pending DEV application** (with owner approval) |
+> **Evidence Classification Model (Required Distinctions):**
+> 1. **Schema effect verified** — target table/column/function/policy observed via read-only DEV probe (does *not* by itself prove a specific migration file executed).
+> 2. **Migration execution independently evidenced** — explicit DEV SQL execution + behavioral test recorded in QA logs.
+> 3. **Tracking record verified** — migration recorded in `drizzle.__drizzle_migrations` or `supabase_migrations.schema_migrations`.
+> 4. **Execution history unknown** — object/table may exist from an earlier baseline, or RLS/policy state was not directly queried via `pg_class`/`pg_policies`.
+
+| Drizzle (`idx`) | Supabase Mirror | Objects Introduced / Modified | Live DEV Schema & Execution Evidence (`2026-12-27`) | Classification | Drizzle Tracking | Recommended Disposition |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `0092` (`92`) | `20261226080000` | `create_fenced_voice_service_ticket()` enum cast + priority map | Verified in DEV MOD-09 live test (`3` destinations, `6` priorities) | **Migration execution independently evidenced** + Schema effect verified | Absent (`NULL`) | Seed tracking during reconciliation |
+| `0093` (`93`) | `20261226090000` | Least-privilege HR RLS on `staff`, `staff_attendance`, `salary_advances`, `salary_payments` | Verified in DEV MOD-10 live tests | **Migration execution independently evidenced** + Schema effect verified | Absent (`NULL`) | Seed tracking during reconciliation |
+| `0094` (`94`) | `20261226100000` | `enroll_staff_face_for_kiosk` `my_permissions()` + storage RLS | Verified in DEV MOD-10 live tests | **Migration execution independently evidenced** + Schema effect verified | Absent (`NULL`) | Seed tracking during reconciliation |
+| `0095` (`95`) | `20261226110000` | `kiosk_face_attestations` table; drop direct kiosk attendance writes | `kiosk_face_attestations` present (`count=0`) and MOD-10 live tests passed; **table existence alone does not prove `0095` executed via a migration runner** | **Schema effect verified** + Migration execution independently evidenced (MOD-10 live run) | Absent (`NULL`) | Seed tracking during reconciliation |
+| `0096` (`96`) | `20261226120000` | `internal_dispatch_config`; dispatch triggers; scoped `app_settings` `SELECT` | `internal_dispatch_config` present (`count=0`); MOD-11 live probes passed | **Migration execution independently evidenced** + Schema effect verified | Absent (`NULL`) | Seed tracking during reconciliation |
+| `0097` (`97`) | `20261226130000` | `can_write_app_setting(key)` + `app_settings` write policy | `can_write_app_setting` RPC probe `OK`; MOD-11 deny-override probe passed (`42501`) | **Migration execution independently evidenced** + Schema effect verified | Absent (`NULL`) | Seed tracking during reconciliation |
+| `0098` (`98`) | `20261226140000` | Add `property_id` + `AS RESTRICTIVE` RLS on `followups`, `vendors`, `master_data`, `hk_issue_types`, `linen_types`, `complaint_categories` | **Not applied:** `42703: column ...property_id does not exist` on all 6 tables | **Not applied (Schema effect absent)** | Absent (`NULL`) | **Pending DEV application** (with owner approval) |
+| `0099` (`99`) | *(None)* | No-op placeholder (`SELECT 1;`) | N/A | No-op source placeholder | Absent (`NULL`) | Mark reconciled when seeding tracking |
+| `0100` (`100`) | `20261227070000` | Enable RLS + `AS RESTRICTIVE` property policies on `cash_audit_activities`, `lead_activities` | Base tables exist (`count=0`); `pg_class.relrowsecurity` & `pg_policies` were **not directly queried** via SQL Editor | **Execution history unknown** (RLS/policy state unverified) | Absent (`NULL`) | **Inspect `pg_class`/`pg_policies` on DEV**, then apply if missing (with owner approval) |
+| `0101` (`101`) | `20261227080000` | `master_data` `block_reason` Super Admin RLS; `rename_room_category` RPC | **Not applied:** `PGRST202: Could not find function public.rename_room_category` | **Not applied (Schema effect absent)** | Absent (`NULL`) | **Pending DEV application** (with owner approval) |
 
 ## 4. Safe Future Reconciliation Plan
 1. **Do not run `drizzle-kit migrate` on DEV** until `drizzle.__drizzle_migrations` is reconciled.
