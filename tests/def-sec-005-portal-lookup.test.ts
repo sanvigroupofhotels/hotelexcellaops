@@ -183,4 +183,23 @@ describe("DEF-SEC-005 — Shared DB Portal Token Lookup Rate Limiting & DB Phone
     expect(dSql).toContain("pg_advisory_xact_lock");
     expect(dSql).toContain("GRANT EXECUTE ON FUNCTION public.consume_portal_lookup_attempt");
   });
+
+  it("registers migration 0103 in Drizzle _journal.json with consistent metadata", () => {
+    const journal = JSON.parse(
+      readFileSync(path.join(REPO_ROOT, "drizzle/migrations/meta/_journal.json"), "utf8"),
+    ) as {
+      entries: Array<{ idx: number; version: string; when: number; tag: string; breakpoints: boolean }>;
+    };
+    const prev = journal.entries.find((e) => e.idx === 102);
+    const entry = journal.entries.find((e) => e.tag === "0103_portal_lookup_rate_limit_rpc");
+    expect(prev).toBeDefined();
+    expect(entry).toEqual({
+      idx: 103,
+      version: "7",
+      when: expect.any(Number),
+      tag: "0103_portal_lookup_rate_limit_rpc",
+      breakpoints: true,
+    });
+    expect(entry!.when).toBeGreaterThan(prev!.when);
+  });
 });

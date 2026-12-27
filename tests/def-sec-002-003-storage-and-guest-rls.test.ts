@@ -91,10 +91,12 @@ describe("DEF-SEC-002 & DEF-SEC-003 — Migration 0102 Storage & Guest Document 
 
     const journal = JSON.parse(
       readFileSync(path.join(REPO_ROOT, "drizzle/migrations/meta/_journal.json"), "utf8"),
+    ) as { entries: Array<{ idx: number; tag: string }> };
+    const entry = journal.entries.find(
+      (item) => item.tag === "0102_harden_storage_and_guest_document_rls",
     );
-    const last = journal.entries[journal.entries.length - 1];
-    expect(last.idx).toBe(102);
-    expect(last.tag).toBe("0102_harden_storage_and_guest_document_rls");
+    expect(entry).toBeDefined();
+    expect(entry?.idx).toBe(102);
   });
 
   it("enforces AS RESTRICTIVE has_property_access policies on booking_tokens and guest_documents", () => {

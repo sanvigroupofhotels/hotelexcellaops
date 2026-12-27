@@ -722,6 +722,13 @@
       "when": 1798390000000,
       "tag": "0102_harden_storage_and_guest_document_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1798400000000,
+      "tag": "0103_portal_lookup_rate_limit_rpc",
+      "breakpoints": true
     }
   ]
 }
