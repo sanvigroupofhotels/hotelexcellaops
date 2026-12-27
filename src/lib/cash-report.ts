@@ -1,10 +1,9 @@
 import type { CashTxRow } from "./cash-api";
 
+const istYmdFormatter = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+
 function ymd(d: Date) {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
+  return istYmdFormatter.format(d);
 }
 
 /**

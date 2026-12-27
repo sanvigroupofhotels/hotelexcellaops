@@ -120,12 +120,13 @@ export async function listCashAuditActivities(propertyId?: string | null): Promi
   return (data ?? []) as unknown as CashAuditActivity[];
 }
 
+const istYmdFormatter = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
+
 /** Check (client-side) whether a tx date is covered by the active audit close. */
 export function isTxLocked(occurredAt: string, activeClose: CashAuditClose | null): boolean {
   if (!activeClose) return false;
-  // compare YMD in IST
   const d = new Date(occurredAt);
-  const ist = new Date(d.getTime() + (330 - d.getTimezoneOffset()) * 60000);
-  const ymd = ist.toISOString().slice(0, 10);
+  if (Number.isNaN(d.getTime())) return false;
+  const ymd = istYmdFormatter.format(d);
   return ymd <= activeClose.closed_through_date;
 }
