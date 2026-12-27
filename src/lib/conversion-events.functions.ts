@@ -18,6 +18,35 @@ const pmsConversionInputSchema = z.object({
   refund_reference: z.string().trim().min(1).max(120).optional(),
 });
 
+export async function assertBookingConversionEnqueueAuthorized(
+  callerSupabase: any,
+  userId: string,
+  bookingId: string,
+): Promise<boolean> {
+  if (!callerSupabase || !userId || !bookingId) {
+    return false;
+  }
+  const [{ data: visibleBooking, error: visErr }, { data: perms, error: permErr }] =
+    await Promise.all([
+      callerSupabase.from("bookings").select("id").eq("id", bookingId).maybeSingle(),
+      callerSupabase.rpc("my_permissions"),
+    ]);
+
+  if (visErr) throw visErr;
+  if (permErr) throw permErr;
+  if (!visibleBooking?.id) return false;
+
+  const permSet = new Set(Array.isArray(perms) ? perms.map((p: unknown) => String(p)) : []);
+  const allowedPerms = ["bookings.edit", "bookings.create", "bookings.checkin", "payments.record", "payments.create"];
+  if (allowedPerms.some((p) => permSet.has(p))) {
+    return true;
+  }
+
+  const { data: isAdmin, error: adminErr } = await callerSupabase.rpc("is_admin");
+  if (adminErr) throw adminErr;
+  return Boolean(isAdmin);
+}
+
 /**
  * Authenticated PMS conversion hook (best-effort, non-blocking to caller).
  * Resolves explicit/windowed lead attribution on `purchase` and verified
@@ -26,8 +55,17 @@ const pmsConversionInputSchema = z.object({
 export const enqueuePmsBookingConversion = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input) => pmsConversionInputSchema.parse(input))
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     try {
+      const authorized = await assertBookingConversionEnqueueAuthorized(
+        context.supabase,
+        context.userId,
+        data.booking_id,
+      );
+      if (!authorized) {
+        return { ok: false, reason: "forbidden" };
+      }
+
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
       const { data: booking, error: bErr } = await supabaseAdmin
         .from("bookings")

@@ -639,12 +639,16 @@ export async function resolveBookingAttributionWithLead(input: {
     if (phoneVariants.length > 0) {
       const refTime = booking.created_at ? new Date(booking.created_at) : now;
       const windowStartIso = new Date(refTime.getTime() - windowDays * 86_400_000).toISOString();
-      const { data: phoneLead } = await supabaseAdmin
+      let phoneLeadQuery = supabaseAdmin
         .from("leads")
         .select("id, attribution, last_activity_at")
         .in("phone", phoneVariants)
         .in("status", ["Interested", "Abandoned", "Converted"])
-        .gte("last_activity_at", windowStartIso)
+        .gte("last_activity_at", windowStartIso);
+      if (booking.property_id) {
+        phoneLeadQuery = phoneLeadQuery.eq("property_id", booking.property_id);
+      }
+      const { data: phoneLead } = await phoneLeadQuery
         .order("last_activity_at", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -691,7 +695,7 @@ export async function reconcileMissingPurchaseConversions(input: {
     )
     .is("deleted_at", null)
     .gt("amount", 0)
-    .in("status", ["Advance Paid", "Full Paid", "Checked-In", "Checked-Out", "Stay Completed"])
+    .in("status", ["Confirmed", "Advance Paid", "Full Paid", "Checked-In", "Checked-Out", "Stay Completed"])
     .gte("created_at", sinceIso)
     .order("created_at", { ascending: false })
     .limit(limit);
