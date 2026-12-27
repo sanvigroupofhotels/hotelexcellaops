@@ -1,11 +1,12 @@
-# HEOS — Complete Migration Inventory (`main`: `0000`–`0101`) & Unmerged PR Proposals (`0102`–`0103`)
+# HEOS — Complete Migration Inventory & Reconciliation (`main`: `0000`–`0103`)
 
-> **Audit Date:** 2026-12-27 | **Audited `main` Baseline:** `4cf70bed` (`0000`–`0101`, `102` Drizzle files) | **Prepared in Open PRs (Not on `main`):** `0102` (PR `#320`), `0103` (PR `#321`) | **DEV Target:** `ggfkhtmwiozknbfugdtj` | **Production:** `zkvstlhjrzvdsllasvsx` (untouched)
-> **Scope:** Strictly read-only audit. Zero migrations executed, zero `drizzle-kit migrate` runs, zero manual tracking inserts. Prepared migrations in unmerged PRs (`0102`, `0103`) are listed separately from the audited `main` inventory and are **not applied**.
+> **Audit Date:** 2026-12-27 | **Audited `main` Baseline:** `18dfc2b5` (post-`#320`–`#324` merge `612df77f`; `0000`–`0103`, `104` Drizzle files) | **Merged Unapplied Migrations:** `0102` (PR `#320`), `0103` (PR `#321`) | **DEV Target:** `ggfkhtmwiozknbfugdtj` | **Production:** `zkvstlhjrzvdsllasvsx` (untouched)
+> **Scope:** Strictly read-only audit. Zero migrations executed, zero `drizzle-kit migrate` runs, zero manual tracking inserts. Migrations `0102` and `0103` are merged into `main` but remain **not applied** on DEV or Production.
 
 ## 1. Stream Inventory & Parity Summary
-- **`drizzle/migrations/`**: `102` SQL files (`0000`–`0101`) with 1:1 tag parity in `drizzle/migrations/meta/_journal.json` (`idx` `0`–`101`, strictly increasing `when` timestamps, zero gaps or duplicate prefixes).
-- **`supabase/migrations/`**: `143` SQL files (`126` Lovable-era UUID files + `17` descriptive timestamped files `20261124153000`–`20261227080000`).
+- **`drizzle/migrations/`**: `104` SQL files (`0000`–`0103`) with 1:1 tag parity in `drizzle/migrations/meta/_journal.json` (`idx` `0`–`103`, strictly increasing `when` timestamps, zero gaps or duplicate prefixes).
+- **`supabase/migrations/`**: `145` SQL files (`126` Lovable-era UUID files + `19` descriptive timestamped files `20261124153000`–`20261227110000`).
+- **Drizzle Snapshot Gap (`0102_snapshot.json` / `0103_snapshot.json`):** `drizzle/schema.ts` is intentionally left blank (`// auto-generated and intentionally left blank, do not edit`), and snapshots `0095`–`0101` are empty v7 schema-less stubs (`tables: {}`). Because valid schema-derived snapshots cannot be generated from `drizzle/schema.ts` or the existing chain, `0102_snapshot.json` and `0103_snapshot.json` are intentionally omitted rather than fabricated; valid snapshot generation / schema introspection remains a separate explicit task.
 - **Drizzle Duplicate-Content Pairs (identical SHA-256):**
   - `0027_multi_property_branding_cash_whatsapp.sql` == `0028_enable_multi_property_branding_cash_whatsapp.sql`
   - `0044_multi_kitchen_food_ordering.sql` == `0046_multi_kitchen_food_ordering.sql`
@@ -15,7 +16,7 @@
 - **Drizzle ↔ Supabase Parity Discrepancies:**
   - Missing from `supabase/migrations/` (`0080`–`0101`): `0080_disable_stay_sweep_and_guard_room_splits.sql`, `0081_create_voice_ai_foundation.sql`, `0082_optimize_voice_ai_foundation.sql`, `0084_restrict_voice_booking_verification_rpc_execute.sql`, plus no-ops `0089`, `0091`, `0099`.
   - Missing from `drizzle/migrations/`: `20261221193000_enforce_zero_value_booking_guard.sql` (`enforce_zero_value_booking_guard()`).
-  - Minor comment/whitespace drift: `0087` vs `20261223110000` (2 lines), `0101` vs `20261227080000` (mirror header/comments). Exact SHA-256 parity holds for `0029`, `0083`, `0085`, `0086`, `0088`, `0090`, `0092`–`0098`, `0100`.
+  - Minor comment/whitespace drift: `0087` vs `20261223110000` (2 lines), `0101` vs `20261227080000` (mirror header/comments). Exact SHA-256 parity holds for `0029`, `0083`, `0085`, `0086`, `0088`, `0090`, `0092`–`0098`, `0100`, `0102`, `0103`.
 
 ## 2. Historical & Core Ranges (`0000`–`0091`)
 
@@ -54,8 +55,12 @@
 | `0099` (`99`) | *(None)* | No-op placeholder (`SELECT 1;`) | N/A | No-op source placeholder | Drizzle: Absent / Supabase: N/A | Mark reconciled only after tracking inspection |
 | `0100` (`100`) | `20261227070000` | Enable RLS + `AS RESTRICTIVE` property policies on `cash_audit_activities`, `lead_activities` | `relrowsecurity = true` on both tables, **but `pg_policies` confirms `"Restrict cash_audit_activities to accessible properties"` and `"Restrict lead_activities to accessible properties"` are ABSENT** | **Partial schema effect (RLS enabled: verified; Required restrictive policies: absent; Full migration execution: unknown; Migration tracking: absent)** | Drizzle: Absent / Supabase: Absent | **Inspect & apply missing `0100` policies on DEV** (with owner approval; do not assume clean replay) |
 | `0101` (`101`) | `20261227080000` | `master_data` `block_reason` Super Admin RLS; `rename_room_category` RPC | **Not applied:** `PGRST202: Could not find function public.rename_room_category` | **Not applied (Schema effect absent)** | Drizzle: Absent / Supabase: Absent | **Pending DEV application** (with owner approval) |
-| `0102` (`102`) | `20261227100000` | `AS RESTRICTIVE` `has_property_access` RLS on `booking_tokens`, `guest_documents`, and 7 `storage.objects` buckets (`DEF-SEC-002`/`003`) | Prepared in **PR #320** (`5d1c088e`); **not applied** | **Prepared in Git (Not applied)** | Drizzle: Absent / Supabase: Absent | **Pending PR #320 review & separate migration approval** |
-| `0103` (`103`) | `20261227110000` | `portal_lookup_rate_limits` table & `consume_portal_lookup_attempt` shared DB RPC (`DEF-SEC-005`) | Prepared in **PR #321**; **not applied** | **Prepared in Git (Not applied)** | Drizzle: Absent / Supabase: Absent | **Pending PR #321 review & separate migration approval** |
+| `0102` (`102`) | `20261227100000` | `AS RESTRICTIVE` `has_property_access` RLS on `booking_tokens`, `guest_documents`, and 7 `storage.objects` buckets (`DEF-SEC-002`/`003`) | Merged into `main` via **PR #320** (`36757e6b`); **not applied** on DEV | **Merged into `main` (Not applied)** | Drizzle: Absent / Supabase: Absent | **Pending separate DEV application approval** (verify/create 5 missing storage buckets first) |
+| `0103` (`103`) | `20261227110000` | `portal_lookup_rate_limits` table & `consume_portal_lookup_attempt` shared DB RPC (`DEF-SEC-005`) | Merged into `main` via **PR #321** (`40daaeeb`); **not applied** on DEV | **Merged into `main` (Not applied)** | Drizzle: Absent / Supabase: Absent | **Pending separate DEV application approval** |
+
+### DEV Baseline & Storage Bucket Pre-Application Findings (`ggfkhtmwiozknbfugdtj`)
+- **Property Baseline:** `public.properties` count on DEV is `0` (missing the default `hotel-excella` row).
+- **Storage Buckets (`0102` scope):** Only `guest-documents` and `payment-screenshots` currently exist on DEV out of the 7 operational buckets covered by `0102`; 5 buckets are missing (`cash-tx-attachments`, `staff-documents`, `inventory-photos`, `laundry-slips`, `hk-issue-photos`), and a legacy `laundry-photos` bucket exists.
 
 ## 4. Safe Future Reconciliation Plan
 1. **Do not run `drizzle-kit migrate` or `supabase db push` or seed any tracking table on DEV** until **both** `drizzle.__drizzle_migrations` and `supabase_migrations.schema_migrations` are inspected directly via SQL Editor on DEV.
