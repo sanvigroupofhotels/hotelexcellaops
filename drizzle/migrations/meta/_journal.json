@@ -708,6 +708,13 @@
       "when": 1798320000000,
       "tag": "0100_harden_activity_tables_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1798330000000,
+      "tag": "0101_rename_room_category_rpc",
+      "breakpoints": true
     }
   ]
 }

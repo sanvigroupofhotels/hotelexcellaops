@@ -1,14 +1,29 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toLocalYMD, localYMDOffset } from "@/lib/utils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { X, AlertTriangle, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { blockRoom, updateBlock, unblockRoom, type BlockRow } from "@/lib/blocks-api";
+import { useMasterData } from "@/hooks/use-master-data";
 
 const inputCls =
   "w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gold/40 focus:border-gold/50";
 
-const REASONS = ["Maintenance", "AC Repair", "Plumbing", "Deep Cleaning", "Owner Use", "Other"];
+export const DEFAULT_BLOCK_REASONS = ["Maintenance", "AC Repair", "Plumbing", "Deep Cleaning", "Owner Use"];
+
+/**
+ * Resolves display labels from active master_data block_reason rows (never internal keys),
+ * falling back to defaults when a property has no configured block reasons yet.
+ */
+export function resolveBlockReasonOptions(
+  rows: ReadonlyArray<{ label: string; active: boolean }>,
+): string[] {
+  const activeLabels = Array.from(
+    new Set(rows.filter((r) => r.active).map((r) => r.label.trim()).filter(Boolean)),
+  );
+  const base = activeLabels.length > 0 ? activeLabels : DEFAULT_BLOCK_REASONS;
+  return base.some((l) => l.toLowerCase() === "other") ? base : [...base, "Other"];
+}
 
 export function BlockRoomDialog({
   roomId, roomNumber, defaultStart, defaultEnd, existing, onClose,
@@ -23,10 +38,29 @@ export function BlockRoomDialog({
   const qc = useQueryClient();
   const today = toLocalYMD();
   const tom = localYMDOffset(1);
+  const { rows: blockReasonRows } = useMasterData("block_reason");
+  const reasons = useMemo(() => resolveBlockReasonOptions(blockReasonRows), [blockReasonRows]);
+
   const [start, setStart] = useState(existing?.start_date ?? defaultStart ?? today);
   const [end, setEnd] = useState(existing?.end_date ?? defaultEnd ?? tom);
-  const [reason, setReason] = useState(existing?.reason ?? REASONS[0]);
-  const [customReason, setCustomReason] = useState(existing && !REASONS.includes(existing.reason ?? "") ? existing.reason ?? "" : "");
+  const [reason, setReason] = useState(() => {
+    const initial = (existing?.reason ?? "").trim();
+    if (!initial) return reasons[0];
+    return reasons.includes(initial) ? initial : "Other";
+  });
+  const [customReason, setCustomReason] = useState(() => {
+    const initial = (existing?.reason ?? "").trim();
+    return initial && !reasons.includes(initial) ? initial : "";
+  });
+
+  useEffect(() => {
+    if (!existing?.reason) return;
+    const trimmed = existing.reason.trim();
+    if (reasons.includes(trimmed)) {
+      setReason(trimmed);
+      setCustomReason("");
+    }
+  }, [existing?.reason, reasons]);
 
   const save = useMutation({
     mutationFn: async () => {
@@ -82,7 +116,7 @@ export function BlockRoomDialog({
         <label className="block">
           <span className="block text-[10px] uppercase tracking-wider text-muted-foreground mb-1">Reason</span>
           <select className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)}>
-            {REASONS.map((r) => <option key={r}>{r}</option>)}
+            {reasons.map((r) => <option key={r}>{r}</option>)}
           </select>
         </label>
 
