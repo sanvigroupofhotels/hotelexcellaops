@@ -363,6 +363,8 @@ export function pairStaySlotsToRooms(
             occupant_name: base.occupant_name ?? null,
             adults: base.adults ?? null,
             children: base.children ?? null,
+            extra_bed: base.extra_bed ?? null,
+            extra_adults: base.extra_adults ?? null,
             zero_night: true,
           },
         });
@@ -412,6 +414,8 @@ export function pairStaySlotsToRooms(
         occupant_name: base.occupant_name ?? null,
         adults: base.adults ?? null,
         children: base.children ?? null,
+        extra_bed: base.extra_bed ?? null,
+        extra_adults: base.extra_adults ?? null,
       },
     });
     cursors[slotIndex] = range.b;
@@ -436,6 +440,8 @@ export function pairStaySlotsToRooms(
         occupant_name: s.occupant_name ?? null,
         adults: s.adults ?? null,
         children: s.children ?? null,
+        extra_bed: s.extra_bed ?? null,
+        extra_adults: s.extra_adults ?? null,
       });
     }
   }
