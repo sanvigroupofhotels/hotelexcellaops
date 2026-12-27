@@ -10,6 +10,7 @@
  * This is the ONLY caller-facing way to advance Business Date.
  */
 import { supabase } from "@/integrations/supabase/client";
+import { listCashTx } from "@/lib/cash-api";
 import { computeEodCashBookSummary } from "@/lib/cash-report";
 import { hasAdministratorAccess, isSuperAdminCaller } from "@/lib/access-policy";
 import { getPendingForAudit } from "@/lib/night-audit-api";
@@ -293,25 +294,19 @@ export async function snapshotEodTotals(businessDate: string, propertyId?: strin
         .gte("occurred_at", dayStart)
         .lte("occurred_at", dayEnd);
 
-  let cashTxQ = supabase
-    .from("cash_transactions" as any)
-    .select("id,property_id,kind,amount,occurred_at,active")
-    .eq("active", true);
-
   if (propertyId) {
     staysQ = staysQ.eq("property_id", propertyId);
     roomsQ = roomsQ.eq("property_id", propertyId);
     itemsQ = itemsQ.eq("property_id", propertyId);
-    cashTxQ = cashTxQ.eq("property_id", propertyId);
   }
 
-  const [{ data: stays }, { data: rooms }, { data: items }, { data: assignments }, { data: payments }, { data: cashTx }] = await Promise.all([
+  const [{ data: stays }, { data: rooms }, { data: items }, { data: assignments }, { data: payments }, cashTx] = await Promise.all([
     staysQ,
     roomsQ,
     itemsQ,
     assignmentsQ,
     paymentsQ,
-    cashTxQ,
+    listCashTx({ propertyId }),
   ]);
 
   const activeRooms = (rooms ?? []).filter((r: any) => r.active !== false).length;
@@ -352,7 +347,7 @@ export async function snapshotEodTotals(businessDate: string, propertyId?: strin
   const totalCollected = cashCollected + cardCollected + onlineCollected;
   const totalRooms = activeRooms || 0;
   const roomsSold = occupied.size;
-  const cashBook = computeEodCashBookSummary((cashTx ?? []) as any[], businessDate, propertyId);
+  const cashBook = computeEodCashBookSummary(cashTx, businessDate, propertyId);
 
   return {
     business_date: businessDate,
