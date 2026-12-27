@@ -55,18 +55,6 @@ const GROUPS: GroupDef[] = [
     ],
   },
   {
-    label: "Rooms",
-    categories: [
-      { kind: "lookup", key: "room_category", label: "Room Categories", placeholder: "e.g. Suite" },
-      { kind: "lookup", key: "room_status", label: "Room Statuses", placeholder: "e.g. Available" },
-      { kind: "lookup", key: "block_reason", label: "Block Reasons", placeholder: "e.g. Maintenance" },
-    ],
-    deepLinks: [
-      { label: "Manage Rooms & Inventory", to: "/rooms" },
-      { label: "Rates & Inventory Calendar", to: "/rates" },
-    ],
-  },
-  {
     label: "Finance",
     categories: [
       // Wired to Add Payment modal (`useMasterData("payment_method")`) —

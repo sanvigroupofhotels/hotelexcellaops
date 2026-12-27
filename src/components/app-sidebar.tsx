@@ -46,7 +46,7 @@ const nav: NavItem[] = [
   { to: "/customers", label: "Customers", icon: Users, permission: "customers.view" },
   { to: "/staff-management", label: "Staff Management", icon: UserCog, anyOf: ["staff.master", "staff.attendance", "staff.salary", "staff.kiosk"] },
   { to: "/my-hr", label: "My HR", icon: UserCheck, permission: "staff.self_service" },
-  { to: "/master-data", label: "Master Data", icon: Database, anyOf: ["master.rooms", "master.rates", "master.others"] },
+  { to: "/master-data", label: "Master Data", icon: Database, anyOf: ["master.others"] },
 ];
 
 export const roomsRatesChildren = [

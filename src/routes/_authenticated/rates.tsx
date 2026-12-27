@@ -3,13 +3,18 @@ import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Topbar } from "@/components/topbar";
 import { AdminOnly } from "@/components/admin-only";
-import { listRoomRates, upsertRoomRate, deleteRoomRate, listRateOverrides, upsertRateOverride, deleteRateOverride, bulkApplyOverrides } from "@/lib/rates-api";
+import { listRoomRates, upsertRoomRate, listRateOverrides, upsertRateOverride, deleteRateOverride, bulkApplyOverrides } from "@/lib/rates-api";
 import { listRooms } from "@/lib/rooms-api";
 import { resolveConcretePropertyId, useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { resolveRate, isWeekend } from "@/lib/rates";
-import { BedDouble, ChevronLeft, ChevronRight, Loader2, Settings2, Calendar as CalendarIcon, X, Trash2, Plus } from "lucide-react";
+import {
+  AddCategoryRateDialog,
+  DeleteCategoryDialog,
+  RenameCategoryDialog,
+} from "@/components/rooms/room-category-dialogs";
+import { BedDouble, ChevronLeft, ChevronRight, Loader2, Pencil, Settings2, Calendar as CalendarIcon, X, Trash2, Plus } from "lucide-react";
 import { cn, toLocalYMD } from "@/lib/utils";
 import { toast } from "sonner";
 
@@ -56,16 +61,18 @@ function RatesPage() {
           </div>
         </div>
       )}
-      <RatesContent propertyId={propertyId} />
+      <RatesContent propertyId={propertyId} isGroupView={activePropertyId === "all"} />
     </AdminOnly>
   );
 }
 
-function RatesContent({ propertyId }: { propertyId: string }) {
+function RatesContent({ propertyId, isGroupView }: { propertyId: string; isGroupView: boolean }) {
   const qc = useQueryClient();
   const activeRoomTypes = usePropertyRoomTypes(propertyId);
   const [cursor, setCursor] = useState(() => { const d = new Date(); d.setDate(1); return d; });
   const [defaultsFor, setDefaultsFor] = useState<string | null>(null);
+  const [renameCat, setRenameCat] = useState<string | null>(null);
+  const [deleteCat, setDeleteCat] = useState<string | null>(null);
   const [addCatOpen, setAddCatOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
   const [editCell, setEditCell] = useState<{ room_type: string; date: string } | null>(null);
@@ -166,9 +173,29 @@ function RatesContent({ propertyId }: { propertyId: string }) {
                         {cfg?.weekday_rate != null && ` · Wk ₹${cfg.weekday_rate}`}
                         {cfg?.weekend_rate != null && ` · We ₹${cfg.weekend_rate}`}
                       </div>
-                      <button onClick={() => setDefaultsFor(rt.name)} className="mt-1 inline-flex items-center gap-1 text-[10px] text-gold hover:underline">
-                        <Settings2 className="h-3 w-3" /> Set Defaults
-                      </button>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <button onClick={() => setDefaultsFor(rt.name)} className="inline-flex items-center gap-1 text-[10px] text-gold hover:underline">
+                          <Settings2 className="h-3 w-3" /> Set Defaults
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isGroupView}
+                          onClick={() => setRenameCat(rt.name)}
+                          className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground hover:text-foreground disabled:opacity-40"
+                          title={isGroupView ? "Select a single property to rename" : `Rename ${rt.name}`}
+                        >
+                          <Pencil className="h-3 w-3" /> Rename
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isGroupView}
+                          onClick={() => setDeleteCat(rt.name)}
+                          className="inline-flex items-center gap-0.5 text-[10px] text-destructive hover:underline disabled:opacity-40"
+                          title={isGroupView ? "Select a single property to delete" : `Delete ${rt.name}`}
+                        >
+                          <Trash2 className="h-3 w-3" /> Delete
+                        </button>
+                      </div>
                     </td>
                     {days.map((d, i) => {
                       const dk = dateKey(d);
@@ -206,11 +233,27 @@ function RatesContent({ propertyId }: { propertyId: string }) {
       {addCatOpen && (
         <AddCategoryRateDialog
           propertyId={propertyId}
-          onClose={() => {
-            setAddCatOpen(false);
-            qc.invalidateQueries({ queryKey: ["room-rates", propertyId] });
-            qc.invalidateQueries({ queryKey: ["room-rates"] });
-          }}
+          onClose={() => setAddCatOpen(false)}
+        />
+      )}
+      {renameCat && (
+        <RenameCategoryDialog
+          propertyId={propertyId}
+          oldName={renameCat}
+          roomsCount={propertyRooms.filter((r) => r.room_type.trim().toLowerCase() === renameCat.trim().toLowerCase()).length}
+          futureOverridesCount={
+            overrides.filter((o) => o.room_type.trim().toLowerCase() === renameCat.trim().toLowerCase() && o.date >= toLocalYMD()).length
+          }
+          onClose={() => setRenameCat(null)}
+        />
+      )}
+      {deleteCat && (
+        <DeleteCategoryDialog
+          propertyId={propertyId}
+          categoryName={deleteCat}
+          roomsUsingCount={propertyRooms.filter((r) => r.room_type === deleteCat).length}
+          hasRateRow={Boolean(rateByRoom[deleteCat])}
+          onClose={() => setDeleteCat(null)}
         />
       )}
       {defaultsFor && (
@@ -219,7 +262,6 @@ function RatesContent({ propertyId }: { propertyId: string }) {
           roomTypes={activeRoomTypes}
           room_type={defaultsFor}
           existing={rateByRoom[defaultsFor]}
-          roomsUsingCount={propertyRooms.filter((r) => r.room_type === defaultsFor).length}
           onClose={() => {
             setDefaultsFor(null);
             qc.invalidateQueries({ queryKey: ["room-rates", propertyId] });
@@ -234,99 +276,17 @@ function RatesContent({ propertyId }: { propertyId: string }) {
   );
 }
 
-function AddCategoryRateDialog({ propertyId, onClose }: { propertyId: string; onClose: () => void }) {
-  const [name, setName] = useState("");
-  const [def, setDef] = useState("");
-  const [wk, setWk] = useState("");
-  const [we, setWe] = useState("");
-  const save = useMutation({
-    mutationFn: () => {
-      const cleanName = name.trim();
-      const baseRate = Number(def);
-      if (!cleanName) throw new Error("Category name is required");
-      if (!Number.isFinite(baseRate) || baseRate <= 0) throw new Error("Enter a valid default base rate greater than ₹0");
-      return upsertRoomRate({
-        room_type: cleanName,
-        default_rate: Math.round(baseRate),
-        weekday_rate: wk.trim() === "" ? null : Math.round(Number(wk) || 0),
-        weekend_rate: we.trim() === "" ? null : Math.round(Number(we) || 0),
-      }, propertyId);
-    },
-    onSuccess: () => {
-      toast.success("Category rate added");
-      onClose();
-    },
-    onError: (e: any) => toast.error(e?.message ?? "Could not save category rate"),
-  });
-
-  return (
-    <Dialog onClose={onClose} title="Add Room Category / Rate">
-      <Field label="Category Name">
-        <input
-          className={inputCls}
-          autoFocus
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          placeholder="e.g. Executive Suite, Deluxe Triple"
-        />
-      </Field>
-      <Field label="Default Base Rate (₹/night)">
-        <input
-          className={inputCls}
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          value={def}
-          onChange={(e) => setDef(e.target.value)}
-          placeholder="e.g. 3200"
-        />
-      </Field>
-      <Field label="Weekday Rate (₹, optional)">
-        <input
-          className={inputCls}
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          value={wk}
-          placeholder="Falls back to default"
-          onChange={(e) => setWk(e.target.value)}
-        />
-      </Field>
-      <Field label="Weekend Rate (₹, optional)">
-        <input
-          className={inputCls}
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          value={we}
-          placeholder="Falls back to default"
-          onChange={(e) => setWe(e.target.value)}
-        />
-      </Field>
-      <button
-        onClick={() => save.mutate()}
-        disabled={save.isPending || !name.trim() || !def.trim()}
-        className="w-full gold-gradient text-charcoal rounded-md px-3 py-2 text-xs font-medium disabled:opacity-60"
-      >
-        {save.isPending ? "Saving…" : "Save Category Rate"}
-      </button>
-    </Dialog>
-  );
-}
-
 function DefaultsDialog({
   propertyId,
   roomTypes,
   room_type,
   existing,
-  roomsUsingCount,
   onClose,
 }: {
   propertyId: string;
   roomTypes: { name: string; rate: number }[];
   room_type: string;
   existing: any;
-  roomsUsingCount: number;
   onClose: () => void;
 }) {
   const fallback = roomTypes.find((r) => r.name === room_type)?.rate ?? 0;
@@ -344,11 +304,6 @@ function DefaultsDialog({
     onSuccess: () => { toast.success("Defaults saved"); onClose(); },
     onError: (e: any) => toast.error(e.message),
   });
-  const del = useMutation({
-    mutationFn: () => deleteRoomRate(room_type, propertyId),
-    onSuccess: () => { toast.success(`Category "${room_type}" deleted`); onClose(); },
-    onError: (e: any) => toast.error(e?.message ?? "Could not delete category"),
-  });
   return (
     <Dialog onClose={onClose} title={`Defaults · ${room_type}`}>
       <Field label="Default Rate (₹/night)">
@@ -360,31 +315,9 @@ function DefaultsDialog({
       <Field label="Weekend Rate (Fri/Sat, optional)">
         <input className={inputCls} type="text" inputMode="numeric" pattern="[0-9]*" value={we} placeholder="Falls back to default" onChange={(e) => setWe(e.target.value)} />
       </Field>
-      {roomsUsingCount > 0 && (
-        <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-300">
-          {roomsUsingCount} physical room{roomsUsingCount === 1 ? "" : "s"} in{" "}
-          <Link to="/rooms" className="underline font-medium">Room Master</Link> still use "{room_type}". Reassign them there first to delete this category.
-        </div>
-      )}
-      <div className="flex flex-col sm:flex-row gap-2">
-        {existing && (
-          <button
-            type="button"
-            disabled={del.isPending || save.isPending || roomsUsingCount > 0}
-            onClick={() => {
-              if (confirm(`Delete rate category "${room_type}" and its date overrides for this property?`)) {
-                del.mutate();
-              }
-            }}
-            className="sm:w-auto rounded-md border border-destructive/40 text-destructive bg-destructive/10 px-3 py-2 text-xs font-medium disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-          >
-            <Trash2 className="h-3.5 w-3.5" /> {del.isPending ? "Deleting…" : "Delete Category"}
-          </button>
-        )}
-        <button onClick={() => save.mutate()} disabled={save.isPending || del.isPending} className="flex-1 gold-gradient text-charcoal rounded-md px-3 py-2 text-xs font-medium disabled:opacity-60">
-          {save.isPending ? "Saving…" : "Save Defaults"}
-        </button>
-      </div>
+      <button onClick={() => save.mutate()} disabled={save.isPending} className="w-full gold-gradient text-charcoal rounded-md px-3 py-2 text-xs font-medium disabled:opacity-60">
+        {save.isPending ? "Saving…" : "Save Defaults"}
+      </button>
     </Dialog>
   );
 }
