@@ -87,6 +87,46 @@ export async function deleteRoomRate(
   if (rateErr) throw rateErr;
 }
 
+export interface RenameRoomCategoryResult {
+  rooms: number;
+  active_booking_items: number;
+  room_rates: number;
+  rate_overrides: number;
+  integrations_updated: number;
+  fabhotels_rules_updated: number;
+}
+
+export async function renameRoomCategory(
+  oldName: string,
+  newName: string,
+  propertyId?: string,
+  client: any = supabase,
+): Promise<RenameRoomCategoryResult> {
+  const pid = requireConcreteRateProperty(propertyId);
+  const oldTrim = oldName.trim();
+  const newTrim = newName.trim();
+  if (!oldTrim || !newTrim) {
+    throw new Error("Both current and new category names are required.");
+  }
+  if (oldTrim === newTrim) {
+    throw new Error("New category name must be different from the current name.");
+  }
+  const { data, error } = await client.rpc("rename_room_category", {
+    p_property_id: pid,
+    p_old_name: oldTrim,
+    p_new_name: newTrim,
+  });
+  if (error) throw error;
+  return {
+    rooms: Number(data?.rooms ?? 0),
+    active_booking_items: Number(data?.active_booking_items ?? 0),
+    room_rates: Number(data?.room_rates ?? 0),
+    rate_overrides: Number(data?.rate_overrides ?? 0),
+    integrations_updated: Number(data?.integrations_updated ?? 0),
+    fabhotels_rules_updated: Number(data?.fabhotels_rules_updated ?? 0),
+  };
+}
+
 export async function listRateOverrides(opts?: { from?: string; to?: string; room_type?: string; room_types?: string[]; propertyId?: string }): Promise<RateOverrideRow[]> {
   let q = supabase.from("rate_overrides" as any).select("*");
   if (opts?.propertyId && opts.propertyId !== "all") q = q.eq("property_id", opts.propertyId);

@@ -7,13 +7,21 @@ import { listRooms, createRoom, updateRoom, deleteRoom, type RoomRow } from "@/l
 import { resolveConcretePropertyId, useActivePropertyId, useProperty } from "@/context/property-context";
 import { usePropertyRoomTypes } from "@/hooks/use-property-room-types";
 import { getGuestPortalUrl, getPropertyDisplayName } from "@/lib/property-domain";
-import { Loader2, Plus, Trash2, Pencil, Save, X, QrCode, Copy, RefreshCw, Printer } from "lucide-react";
+import { Loader2, Plus, Trash2, Pencil, Save, X, QrCode, Copy, RefreshCw, Printer, Tag, Shield } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { parseRoomGuideNotes, type RoomGuideNotes } from "@/lib/guest-service-desk";
 import { RoomQrPlacardsModal } from "@/components/service-desk/room-qr-placard";
 import { getBrandingSettings } from "@/lib/app-settings-api";
+import { listRoomRates, listRateOverrides } from "@/lib/rates-api";
+import { listMasterData, createMasterData, updateMasterData, deleteMasterData } from "@/lib/master-data-api";
+import { useUserRole } from "@/hooks/use-role";
+import {
+  AddCategoryRateDialog,
+  DeleteCategoryDialog,
+  RenameCategoryDialog,
+} from "@/components/rooms/room-category-dialogs";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
+import { cn, toLocalYMD } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/rooms")({
   component: () => <AdminOnly><RoomsPage /></AdminOnly>,
@@ -43,7 +51,10 @@ export function buildRoomTypeCounts(
 function RoomsPage() {
   const qc = useQueryClient();
   const rawPropertyId = useActivePropertyId();
+  const isGroupView = rawPropertyId === "all";
   const { properties, activeProperty } = useProperty();
+  const { role } = useUserRole();
+  const isSuperAdmin = role === "admin";
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>("");
   const propertyId = rawPropertyId === "all" ? selectedPropertyId : rawPropertyId;
   const effectiveProp = properties.find((p) => p.id === propertyId) ?? activeProperty;
@@ -54,10 +65,24 @@ function RoomsPage() {
     queryFn: () => listRooms(false, propertyId),
     enabled: Boolean(propertyId),
   });
+  const { data: roomRates = [] } = useQuery({
+    queryKey: ["room-rates", propertyId || "none"],
+    queryFn: () => listRoomRates(propertyId),
+    enabled: Boolean(propertyId),
+  });
+  const todayYmd = toLocalYMD();
+  const { data: futureOverrides = [] } = useQuery({
+    queryKey: ["rate-overrides", propertyId || "none", "future", todayYmd],
+    queryFn: () => listRateOverrides({ from: todayYmd, propertyId }),
+    enabled: Boolean(propertyId),
+  });
   const [editing, setEditing] = useState<RoomRow | null>(null);
   const [guideRoom, setGuideRoom] = useState<RoomRow | null>(null);
   const [placardsOpen, setPlacardsOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [addCatOpen, setAddCatOpen] = useState(false);
+  const [renameCat, setRenameCat] = useState<string | null>(null);
+  const [deleteCat, setDeleteCat] = useState<string | null>(null);
   const { data: branding } = useQuery({
     queryKey: ["branding-settings", propertyId],
     queryFn: () => getBrandingSettings(propertyId),
@@ -98,6 +123,17 @@ function RoomsPage() {
     ]),
   ).filter(Boolean);
   const countsByType = buildRoomTypeCounts(rooms, propertyRoomTypes);
+  const rateByCategory = new Map<string, number>();
+  for (const rr of roomRates) {
+    rateByCategory.set(rr.room_type.trim().toLowerCase(), Number(rr.default_rate) || 0);
+  }
+  const categoryList = Array.from(
+    new Set([
+      ...roomRates.map((rr) => rr.room_type.trim()),
+      ...rooms.map((r) => r.room_type.trim()),
+    ]),
+  ).filter(Boolean);
+  const canMutateCategories = !isGroupView && Boolean(propertyId);
 
   return (
     <>
@@ -131,6 +167,86 @@ function RoomsPage() {
           {countsByType.map((c) => (
             <Stat key={c.label} label={c.label} value={c.count} />
           ))}
+        </div>
+
+        {/* Room Categories Management */}
+        <div className="luxe-card rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-display text-base sm:text-lg flex items-center gap-2">
+                <Tag className="h-4 w-4 text-gold" /> Room Categories
+              </h3>
+              <p className="text-xs text-muted-foreground">
+                Add, rename, or remove sellable room categories for {propertyName}.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={!canMutateCategories}
+              onClick={() => setAddCatOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-3 py-1.5 text-xs font-medium text-charcoal disabled:opacity-50"
+            >
+              <Plus className="h-3.5 w-3.5" /> Add Category
+            </button>
+          </div>
+          {isGroupView && (
+            <div className="text-xs text-amber-400">
+              Group View active — select a specific hotel in the top switcher to add, rename, or delete categories.
+            </div>
+          )}
+          {!propertyId ? (
+            <div className="text-xs text-muted-foreground">Select a property to view categories.</div>
+          ) : categoryList.length === 0 ? (
+            <div className="text-xs text-muted-foreground">No room categories yet.</div>
+          ) : (
+            <div className="divide-y divide-border rounded-md border border-border">
+              {categoryList.map((cat) => {
+                const roomCount = rooms.filter((r) => r.room_type === cat).length;
+                const savedRate = rateByCategory.get(cat.toLowerCase());
+                return (
+                  <div key={cat} className="px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-medium">{cat}</span>
+                        {savedRate == null ? (
+                          <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-400">
+                            No rate set
+                          </span>
+                        ) : (
+                          <span className="text-xs text-muted-foreground tabular-nums">
+                            Default ₹{savedRate.toLocaleString("en-IN")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        {roomCount} physical room{roomCount === 1 ? "" : "s"}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        disabled={!canMutateCategories}
+                        onClick={() => setRenameCat(cat)}
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2.5 py-1 text-xs hover:border-gold/50 disabled:opacity-50"
+                        title={`Rename ${cat}`}
+                      >
+                        <Pencil className="h-3 w-3" /> Rename
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canMutateCategories}
+                        onClick={() => setDeleteCat(cat)}
+                        className="inline-flex items-center gap-1 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1 text-xs text-destructive hover:bg-destructive/20 disabled:opacity-50"
+                        title={`Delete ${cat}`}
+                      >
+                        <Trash2 className="h-3 w-3" /> Delete
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:justify-end gap-2">
@@ -197,7 +313,38 @@ function RoomsPage() {
             </div>
           ))
         )}
+
+        {/* Block Reasons Management (Super Admin writes only; Owner read-only) */}
+        <BlockReasonsCard
+          propertyId={propertyId}
+          propertyName={propertyName}
+          isGroupView={isGroupView}
+          isSuperAdmin={isSuperAdmin}
+        />
       </div>
+      {addCatOpen && propertyId && (
+        <AddCategoryRateDialog propertyId={propertyId} onClose={() => setAddCatOpen(false)} />
+      )}
+      {renameCat && propertyId && (
+        <RenameCategoryDialog
+          propertyId={propertyId}
+          oldName={renameCat}
+          roomsCount={rooms.filter((r) => r.room_type.trim().toLowerCase() === renameCat.trim().toLowerCase()).length}
+          futureOverridesCount={
+            futureOverrides.filter((o) => o.room_type.trim().toLowerCase() === renameCat.trim().toLowerCase()).length
+          }
+          onClose={() => setRenameCat(null)}
+        />
+      )}
+      {deleteCat && propertyId && (
+        <DeleteCategoryDialog
+          propertyId={propertyId}
+          categoryName={deleteCat}
+          roomsUsingCount={rooms.filter((r) => r.room_type === deleteCat).length}
+          hasRateRow={rateByCategory.has(deleteCat.toLowerCase())}
+          onClose={() => setDeleteCat(null)}
+        />
+      )}
       {guideRoom && (
         <RoomQrGuideDialog
           room={guideRoom}
@@ -444,5 +591,173 @@ function RoomQrGuideDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function BlockReasonsCard({
+  propertyId,
+  propertyName,
+  isGroupView,
+  isSuperAdmin,
+}: {
+  propertyId: string;
+  propertyName: string;
+  isGroupView: boolean;
+  isSuperAdmin: boolean;
+}) {
+  const qc = useQueryClient();
+  const [newLabel, setNewLabel] = useState("");
+  const { data: rows = [], isLoading } = useQuery({
+    queryKey: ["master-data", "block_reason", propertyId || "none"],
+    queryFn: () => listMasterData("block_reason", propertyId),
+    enabled: Boolean(propertyId),
+  });
+
+  const canEdit = isSuperAdmin && !isGroupView && Boolean(propertyId);
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["master-data", "block_reason"] });
+  };
+
+  const createMut = useMutation({
+    mutationFn: () => {
+      const label = newLabel.trim();
+      const value = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || label;
+      return createMasterData({
+        property_id: propertyId,
+        category: "block_reason",
+        value,
+        label,
+        sort_order: (rows.at(-1)?.sort_order ?? 0) + 10,
+      });
+    },
+    onSuccess: () => {
+      setNewLabel("");
+      invalidate();
+      toast.success("Block reason added");
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not add block reason"),
+  });
+
+  const updateMut = useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: { label?: string; active?: boolean } }) =>
+      updateMasterData(id, patch),
+    onSuccess: () => invalidate(),
+    onError: (e: any) => toast.error(e?.message ?? "Could not update block reason"),
+  });
+
+  const delMut = useMutation({
+    mutationFn: (id: string) => deleteMasterData(id),
+    onSuccess: () => {
+      invalidate();
+      toast.success("Block reason deleted");
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Could not delete block reason"),
+  });
+
+  return (
+    <div className="luxe-card rounded-xl p-4 sm:p-5 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="font-display text-base sm:text-lg flex items-center gap-2">
+            <Shield className="h-4 w-4 text-gold" /> Block Reasons
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            Reasons shown in the House View Block Room dropdown for {propertyName}.
+          </p>
+        </div>
+        {!isSuperAdmin && (
+          <span className="rounded-full border border-border bg-secondary/40 px-2.5 py-0.5 text-[10px] uppercase tracking-wider text-muted-foreground">
+            Super Admin only to edit
+          </span>
+        )}
+      </div>
+
+      {isGroupView && (
+        <div className="text-xs text-amber-400">
+          Group View active — select a specific hotel in the top switcher to manage block reasons.
+        </div>
+      )}
+
+      {isSuperAdmin && (
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            className={inputCls}
+            disabled={!canEdit}
+            placeholder="e.g. Pest Control, Electrical Work"
+            value={newLabel}
+            onChange={(e) => setNewLabel(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && newLabel.trim() && canEdit) createMut.mutate();
+            }}
+          />
+          <button
+            type="button"
+            disabled={!canEdit || !newLabel.trim() || createMut.isPending}
+            onClick={() => createMut.mutate()}
+            className="shrink-0 inline-flex items-center justify-center gap-1.5 rounded-md gold-gradient px-4 py-2 text-xs font-medium text-charcoal disabled:opacity-50"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Reason
+          </button>
+        </div>
+      )}
+
+      {!propertyId ? (
+        <div className="text-xs text-muted-foreground">Select a property to view block reasons.</div>
+      ) : isLoading ? (
+        <div className="py-4 flex justify-center">
+          <Loader2 className="h-4 w-4 animate-spin text-gold" />
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="text-xs text-muted-foreground">
+          No custom block reasons configured for {propertyName}. House View uses the default presets (Maintenance, AC Repair, Plumbing, Deep Cleaning, Owner Use).
+        </div>
+      ) : (
+        <div className="divide-y divide-border rounded-md border border-border">
+          {rows.map((r) => (
+            <div key={r.id} className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+              {canEdit ? (
+                <input
+                  className="w-full sm:w-auto sm:flex-1 min-w-0 bg-input/60 border border-border rounded-md px-2 py-1 text-sm"
+                  defaultValue={r.label}
+                  onBlur={(e) => {
+                    const v = e.target.value.trim();
+                    if (v && v !== r.label) updateMut.mutate({ id: r.id, patch: { label: v } });
+                  }}
+                />
+              ) : (
+                <span className={cn("text-sm", !r.active && "line-through text-muted-foreground")}>{r.label}</span>
+              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {canEdit ? (
+                  <>
+                    <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-gold"
+                        checked={r.active}
+                        onChange={(e) => updateMut.mutate({ id: r.id, patch: { active: e.target.checked } })}
+                      />
+                      Active
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (confirm(`Delete block reason "${r.label}"?`)) delMut.mutate(r.id);
+                      }}
+                      className="p-1.5 rounded hover:bg-destructive/10 text-muted-foreground hover:text-destructive"
+                      title={`Delete ${r.label}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                ) : (
+                  <span className="text-[11px] text-muted-foreground">{r.active ? "Active" : "Inactive"}</span>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

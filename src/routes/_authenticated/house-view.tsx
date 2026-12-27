@@ -1540,6 +1540,7 @@ function HouseView() {
         const room = rooms.find((r: any) => r.id === editBlock.room_id);
         return (
           <BlockRoomDialog roomId={editBlock.room_id} roomNumber={room?.room_number ?? ""}
+            propertyId={room?.property_id ?? activePropertyId}
             existing={editBlock} onClose={() => setEditBlock(null)} />
         );
       })()}
