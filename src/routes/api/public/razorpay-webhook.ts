@@ -56,6 +56,29 @@ function err(status: number, msg: string) {
   return new Response(msg, { status, headers: CORS_HEADERS });
 }
 
+export async function handleOrderPaidEvent(opts: {
+  supabaseAdmin: any;
+  razorpayOrderId: string;
+  reconcileOrderImpl?: typeof import("@/lib/razorpay-reconcile.server").reconcileRazorpayOrder;
+}) {
+  const { supabaseAdmin, razorpayOrderId } = opts;
+  const reconcileFn =
+    opts.reconcileOrderImpl ??
+    (await import("@/lib/razorpay-reconcile.server")).reconcileRazorpayOrder;
+
+  const rec = await reconcileFn({ supabaseAdmin, orderId: razorpayOrderId });
+  if (rec.status === "error") {
+    throw new Error(rec.message || "Could not reconcile Razorpay order");
+  }
+  if (rec.status === "recorded" || rec.status === "already_recorded") {
+    await supabaseAdmin
+      .from("razorpay_orders")
+      .update({ status: "paid", captured_at: new Date().toISOString() } as any)
+      .eq("order_id", razorpayOrderId);
+  }
+  return rec;
+}
+
 export const Route = createFileRoute("/api/public/razorpay-webhook")({
   server: {
     handlers: {
@@ -224,10 +247,10 @@ export const Route = createFileRoute("/api/public/razorpay-webhook")({
             }
           } else if (event === "order.paid") {
             if (razorpay_order_id) {
-              await supabaseAdmin
-                .from("razorpay_orders")
-                .update({ status: "paid", captured_at: new Date().toISOString() } as any)
-                .eq("order_id", razorpay_order_id);
+              await handleOrderPaidEvent({
+                supabaseAdmin,
+                razorpayOrderId: razorpay_order_id,
+              });
             }
           }
 
