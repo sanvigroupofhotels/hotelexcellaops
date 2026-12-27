@@ -1,7 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode, useEffect, useRef, useState } from "react";
 import { openWhatsAppPitch } from "@/components/whatsapp-pitch";
 import { ArrowDown, History, BotMessageSquare, Loader2, Mic, MicOff, Paperclip, Pencil, Plus, RotateCcw, Send, Square, Volume2, VolumeX, X } from "lucide-react";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
@@ -1160,8 +1160,8 @@ export function CopilotDrawer() {
     }
   };
 
-  const isVoiceAiConsole =
-    typeof window !== "undefined" && window.location.pathname.startsWith("/operations/voice-ai");
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const isVoiceAiConsole = pathname.startsWith("/operations/voice-ai");
 
   return (
     <>
