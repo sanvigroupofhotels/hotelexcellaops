@@ -46,6 +46,7 @@ function makeLookupMockDb(bookings: any[]) {
             state.val = val;
             return builder;
           },
+          or: () => builder,
           order: () => builder,
           limit: () => ({
             maybeSingle: async () => {

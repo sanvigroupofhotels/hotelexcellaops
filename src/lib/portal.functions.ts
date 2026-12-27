@@ -215,10 +215,69 @@ export function summarizePortalRefunds(
   return { status, totalRefunded, pendingRefundAmount, entries };
 }
 
+const PORTAL_LOOKUP_WINDOW_MS = 15 * 60 * 1000;
+const PORTAL_LOOKUP_MAX_ATTEMPTS = 10;
+const portalLookupAttempts = new Map<string, number[]>();
+
+export function resetPortalLookupRateLimitForTests(): void {
+  portalLookupAttempts.clear();
+}
+
+export function assertPortalLookupRateLimit(
+  clientKey: string,
+  nowMs: number = Date.now(),
+  maxAttempts: number = PORTAL_LOOKUP_MAX_ATTEMPTS,
+): void {
+  const key = (clientKey || "anonymous").trim().toLowerCase() || "anonymous";
+  const cutoff = nowMs - PORTAL_LOOKUP_WINDOW_MS;
+  const recent = (portalLookupAttempts.get(key) ?? []).filter((ts) => ts > cutoff);
+  if (recent.length >= maxAttempts) {
+    portalLookupAttempts.set(key, recent);
+    throw new Error("Too many lookup attempts. Please wait a few minutes and try again.");
+  }
+  recent.push(nowMs);
+  portalLookupAttempts.set(key, recent);
+  if (portalLookupAttempts.size > 5000) {
+    for (const [k, list] of portalLookupAttempts) {
+      if (list.every((ts) => ts <= cutoff)) portalLookupAttempts.delete(k);
+    }
+  }
+}
+
+export async function consumeSharedPortalLookupRateLimit(
+  supabaseAdmin: any,
+  clientKey: string,
+  nowMs: number = Date.now(),
+): Promise<void> {
+  const key = (clientKey || "anonymous").trim().toLowerCase() || "anonymous";
+  if (typeof supabaseAdmin?.rpc === "function") {
+    const { data, error } = await supabaseAdmin.rpc("consume_portal_lookup_attempt", {
+      p_client_key: key,
+      p_window_minutes: 15,
+      p_max_attempts: PORTAL_LOOKUP_MAX_ATTEMPTS,
+    });
+    if (!error) {
+      if (data && data.allowed === false) {
+        throw new Error("Too many lookup attempts. Please wait a few minutes and try again.");
+      }
+      return;
+    }
+    // Only fall back to isolate-local limiter if migration 0103 RPC is not yet deployed (PGRST202).
+    if (error.code !== "PGRST202") {
+      throw error;
+    }
+  }
+  assertPortalLookupRateLimit(key, nowMs);
+}
+
 export async function executeLookupPortalToken(
   supabaseAdmin: any,
   data: { reference?: string; phone?: string; query?: string },
+  opts?: { clientKey?: string; nowMs?: number },
 ) {
+  if (opts?.clientKey !== undefined) {
+    await consumeSharedPortalLookupRateLimit(supabaseAdmin, opts.clientKey, opts.nowMs);
+  }
   const raw = (data.query || data.reference || data.phone || "").trim();
   const NOT_FOUND = "We could not find a booking matching those details.";
   if (!raw) throw new Error("Please enter your booking reference or mobile number.");
@@ -231,7 +290,7 @@ export async function executeLookupPortalToken(
       .eq("token", tokenFromUrl)
       .maybeSingle();
     if (!tok || (tok as any).revoked_at || ((tok as any).expires_at && new Date((tok as any).expires_at).getTime() < Date.now())) {
-      throw new Error("This portal link is invalid or expired.");
+      throw new Error(NOT_FOUND);
     }
     return { token: (tok as any).token, matches: [] };
   }
@@ -242,11 +301,14 @@ export async function executeLookupPortalToken(
   if (looksLikePhone) {
     const last10 = phoneDigits.slice(-10);
     if (last10.length < 10) throw new Error(NOT_FOUND);
+    const phoneVariants = [last10, `+91${last10}`, `91${last10}`, `0${last10}`];
+    const phoneOrFilter = [...phoneVariants.map((v) => `phone.eq.${v}`), `phone.ilike.%${last10}`].join(",");
     const { data: rows, error } = await supabaseAdmin
       .from("bookings")
       .select("id, booking_reference, guest_name, phone, check_in, check_out, room_details, guests, amount, status, created_at")
       .in("status", [...PORTAL_LOOKUP_ALLOWED_STATUSES])
       .is("deleted_at", null)
+      .or(phoneOrFilter)
       .order("check_in", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(30);
@@ -298,8 +360,13 @@ export const lookupPortalToken = createServerFn({ method: "POST" })
     }).parse(input),
   )
   .handler(async ({ data }) => {
+    const { getRequestHeader } = await import("@tanstack/react-start/server");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    return executeLookupPortalToken(supabaseAdmin, data);
+    const clientIp =
+      getRequestHeader("cf-connecting-ip") ||
+      getRequestHeader("x-forwarded-for")?.split(",")[0]?.trim() ||
+      "anonymous";
+    return executeLookupPortalToken(supabaseAdmin, data, { clientKey: clientIp });
   });
 
 // ---------------------------------------------------------------------------
