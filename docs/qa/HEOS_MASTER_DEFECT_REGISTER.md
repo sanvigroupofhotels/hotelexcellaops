@@ -57,7 +57,7 @@
   - **MOD-09 (`DEF-MOD09-003`):** **Closed** (PR #303 `a18837c7` + `79fcad3c` DEV mobile verification).
   - **MOD-10:** **SIGNED OFF** (preserved). **MOD-11:** **CLOSED** (preserved).
 - **Separate Operational Gates (Unchanged / Read-Only Investigated):**
-  - **DEV Drizzle Migration History Reconciliation (`0092`–`0099` / `_journal.json` `idx: 92`–`101`):**
+  - **DEV Drizzle Migration History Reconciliation (`0092`–`0101` / `_journal.json` `idx: 92`–`101`):**
     - *Distinction:* **Source migration exists** ≠ **Schema objects exist** ≠ **Migration execution is evidenced** ≠ **Migration tracking is evidenced**.
     - *Authoritative future mechanism:* Dual migration streams exist (`drizzle/migrations/` with `drizzle-kit` `_journal.json` up to `idx: 101`, and timestamped `supabase/migrations/`). Migrations `0092`–`0097` were applied directly via Supabase SQL Editor on DEV (`ggfkhtmwiozknbfugdtj`); consequently `drizzle.__drizzle_migrations` and `public.__drizzle_migrations` are `NULL` on DEV (no Drizzle tracking table exists). Do **not** run `drizzle-kit migrate` against DEV until a full catalog diff (`0000`–`0101`) reconciles and seeds tracking safely.
 
