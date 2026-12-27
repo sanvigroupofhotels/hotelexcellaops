@@ -1,6 +1,7 @@
 # HEOS — Master Defect Register
 
-> **Current Post-Merge Acceptance Baseline (`main`):** `79fcad3c3ad9b48323f119f36bb4627787e4ba98` (**PR #308**; includes PRs `#303`, `#304`, `#307`, `#308`)
+> **Latest Consolidated Closure Baseline (`main`):** `5ae78baf` (includes PR `#315`) | **Open PRs:** `#314` (MOD-08 EOD), `#316` (Conversion scoping), `#317` (Email/OCR authz)
+> **Previous Post-Merge Acceptance Baseline (`main`):** `79fcad3c3ad9b48323f119f36bb4627787e4ba98` (**PR #308**; includes PRs `#303`, `#304`, `#307`, `#308`)
 > **Historical Reconciliation Baseline (Sections 1–2):** `d74be9aaf38ed5fc0c34cb6592508abc6b418723` (`PR #238`)
 > **Rule:** Previously fixed bugs remain listed as mandatory regression checks; Codex review findings in Section 2 were reconciled against `d74be9aa`, and post-merge MOD-04–MOD-09 acceptance in Section 4 was executed by Antigravity on `79fcad3c` against DEV `ggfkhtmwiozknbfugdtj`. Production (`zkvstlhjrzvdsllasvsx`) was never tested or modified.
 
@@ -77,3 +78,26 @@
   - **Remote DEV hosting workflow:** `wrangler.jsonc` + `@cloudflare/vite-plugin` exist, but no GitHub Actions remote DEV deploy workflow or `wrangler deploy` script exists (`.github/workflows/dev-browser-uat.yml` runs `bun run dev` locally in Ubuntu).
   - **Conversion/outbox, Voice AI Production readiness, tenant audit/SAN backlog, Production cutover:** Remain separate gates; Production (`zkvstlhjrzvdsllasvsx`) untouched.
 - **DEV Baseline & Cleanup:** `cleanupVerified: true` (`properties: 0`, `profiles: 0`, `rooms: 0`, `bookings: 0`, `menu_items: 0`, `kitchens: 0`, `booking_tokens: 0`, `complaints: 0`, `guest_documents: 0`, `authUsers: 0`; pre-existing `customers: 3`, `booking_payment_activities: 8` preserved).
+
+
+---
+
+## 5. Consolidated Closure, Security & Readiness Update (`2026-12-27`, `main` `5ae78baf`)
+
+- **Local Verification on `main` (`5ae78baf`):** `tsc --noEmit` **PASS**; full unit suite (`vitest.all.mjs`, excluding Windows-incompatible `@lovable.dev/mcp-js` Vite plugin): `233/235` files (`1322/1329` tests **PASS**, `7` DB integration tests legitimately skipped without `RUN_VOICE_AI_DB_TESTS=1` / `RUN_OTA_DB_TESTS=1`).
+- **DEV Baseline (`ggfkhtmwiozknbfugdtj`):** `customers = 3`, `booking_payment_activities = 8`, `properties = 0`, `night_audit_sessions = 0`, `cash_transactions = 0`. Production (`zkvstlhjrzvdsllasvsx`) untouched.
+- **Open Implementation PRs (Awaiting Merge Approval):**
+  - **PR #314** (`feat/mod08-eod-cashbook-balances`, `c7f2f6bf`, CI `52079487138` **PASS**): CashBook EOD opening/closing balances, `listCashTx()` pagination (>1,000 rows), fail-closed error abort, EOD/History UI, 5 unit tests. MOD-08 remains **PARTIAL** until PR #314 is merged and a real closed-session EOD snapshot is verified on DEV.
+  - **PR #316** (`fix/conversion-scoping-and-ota-filter`, `cacf7a08`): Enforces caller RLS + booking/payment permission in `enqueuePmsBookingConversion`, scopes `resolveBookingAttributionWithLead` phone fallback by `property_id`, and includes `Confirmed` bookings in `reconcileMissingPurchaseConversions` (`47/47` conversion tests + `tsc` **PASS**).
+  - **PR #317** (`fix/email-and-ocr-property-scoping`, `11b9c387`): Enforces `can_access_frontdesk_data()` + booking RLS visibility in `sendBookingConfirmationEmailFn` / `sendInvoiceEmailFn` (`DEF-SEC-001`) and `can_access_frontdesk_data()` in `extractPaymentDetails` (`DEF-SEC-004`) (`4/4` tests + `tsc` **PASS**).
+- **Newly Identified Security & Tenant-Isolation Findings (`DEF-SEC-001`–`DEF-SEC-007`):**
+  - **DEF-SEC-001 [CRITICAL]:** `sendBookingConfirmationEmailFn` / `sendInvoiceEmailFn` (`src/lib/email.functions.ts`) lacked frontdesk & booking RLS checks -> **Fixed in PR #317 (awaiting merge)**.
+  - **DEF-SEC-002 [HIGH]:** Storage buckets (`guest-documents`, `payment-screenshots`, `cash-tx-attachments`, `staff-documents`, `inventory-photos`, `laundry-slips`, `hk-photos`) lack `has_property_access` restrictive RLS -> **Open (requires migration + approval)**.
+  - **DEF-SEC-003 [HIGH]:** `guest_documents` and `booking_tokens` lack `AS RESTRICTIVE` `has_property_access` policies (`0017` role-only) -> **Open (requires migration + approval)**.
+  - **DEF-SEC-004 [MEDIUM]:** `extractPaymentDetails` (`src/lib/payment-ocr.functions.ts`) lacked frontdesk role check -> **Fixed in PR #317 (awaiting merge)**.
+  - **DEF-SEC-005 [MEDIUM]:** `executeLookupPortalToken` (`src/lib/portal.functions.ts:231-298`) lacks rate limiting and uses `.limit(30)` before JS phone filtering -> **Open**.
+  - **DEF-SEC-006 [MEDIUM]:** `isWebsiteBridgeAuthorized` (`src/lib/food-ordering-server.ts:970-977`) accepts `SUPABASE_PUBLISHABLE_KEY` as a valid bridge `apikey` -> **Open**.
+  - **DEF-SEC-007 [LOW]:** `notifications` policy (`0030:87`) allows `property_id IS NULL` cross-property reads; `KitchenRouteGuard` (`_authenticated.tsx:55`) blocks `/my-hr` and `/kiosk` contradicting `docs/permissions.md` -> **Open**.
+- **Detailed Companion Registers:**
+  - Migration Reconciliation (`0000`–`0101` + live DEV probes showing `0098` & `0101` not yet applied to DEV): [HEOS_MIGRATION_RECONCILIATION_0000_0101.md](./HEOS_MIGRATION_RECONCILIATION_0000_0101.md)
+  - Remote DEV Hosting Readiness & Runbook: [HEOS_REMOTE_DEV_HOSTING_RUNBOOK.md](./HEOS_REMOTE_DEV_HOSTING_RUNBOOK.md)
