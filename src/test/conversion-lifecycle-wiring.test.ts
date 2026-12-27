@@ -289,11 +289,13 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
               return {
                 in: () => ({
                   gte: () => ({
-                    order: () => ({
-                      limit: () => ({
-                        maybeSingle: async () => ({
-                          data: storedLeads.find((l) => capturedVariants.includes(l.phone)) ?? null,
-                          error: null,
+                    eq: () => ({
+                      order: () => ({
+                        limit: () => ({
+                          maybeSingle: async () => ({
+                            data: storedLeads.find((l) => capturedVariants.includes(l.phone)) ?? null,
+                            error: null,
+                          }),
                         }),
                       }),
                     }),
@@ -393,9 +395,11 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
             in: () => ({
               in: () => ({
                 gte: () => ({
-                  order: () => ({
-                    limit: () => ({
-                      maybeSingle: async () => ({ data: oldLead, error: null }),
+                  eq: () => ({
+                    order: () => ({
+                      limit: () => ({
+                        maybeSingle: async () => ({ data: oldLead, error: null }),
+                      }),
                     }),
                   }),
                 }),
@@ -753,7 +757,7 @@ describe("PR 2: Conversion Lifecycle Wiring", () => {
               select: () => ({
                 is: () => ({
                   gt: () => ({
-                    in: () => ({
+                    or: () => ({
                       gte: () => ({
                         order: () => ({
                           limit: async () => ({ data: bookings, error: null }),

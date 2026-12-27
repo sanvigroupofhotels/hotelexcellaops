@@ -79,6 +79,10 @@ function EodReportPage() {
   const onlineCollected = Number(t.online_collected ?? 0);
   const totalCollected = Number(t.total_collected ?? cashCollected + cardCollected + onlineCollected);
   const pendingDues = Number(t.pending_dues ?? 0);
+  const openingBalance = t.opening_balance != null ? Number(t.opening_balance) : null;
+  const cashbookCollections = t.cashbook_collections != null ? Number(t.cashbook_collections) : null;
+  const cashbookExpenses = t.cashbook_expenses != null ? Number(t.cashbook_expenses) : null;
+  const closingBalance = t.closing_balance != null ? Number(t.closing_balance) : null;
 
   const onPrint = () => window.print();
 
@@ -135,6 +139,13 @@ function EodReportPage() {
               <Row k="Total Collected" v={inr(totalCollected)} bold />
             </Section>
           </div>
+
+          <Section title="CashBook Balance">
+            <Row k="Opening Balance" v={openingBalance != null ? inr(openingBalance) : "—"} />
+            <Row k="Collections" v={cashbookCollections != null ? inr(cashbookCollections) : "—"} />
+            <Row k="Expenses" v={cashbookExpenses != null ? inr(cashbookExpenses) : "—"} />
+            <Row k="Closing Balance" v={closingBalance != null ? inr(closingBalance) : "—"} bold />
+          </Section>
 
           {/* Operational notes (optional) */}
           {notes && (
