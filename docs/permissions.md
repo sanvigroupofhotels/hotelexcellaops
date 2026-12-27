@@ -13,7 +13,7 @@ Permission keys live in `public.permissions` and are mapped to roles via
 | `admin`        | Operational admin; full access.                                                              |
 | `fo_staff`     | Front-office / reception staff.                                                              |
 | `housekeeping` | HK staff; minimal sidebar.                                                                   |
-| `kitchen`      | Kitchen / F&B staff; isolated KOT queue & My HR (in-house staff also get Face Kiosk).        |
+| `kitchen`      | Kitchen / F&B staff; isolated KOT & Menu queue (`/kitchen`, `/menu` via `KitchenRouteGuard`; `/my-hr` redirects to `/kitchen`). DB `role_permissions` (`0064`/`0093`) also retain `staff.kiosk` & `staff.self_service` for universal kiosk/HR parity. |
 
 Deprecated (blocked by trigger): `reception`, `staff`.
 

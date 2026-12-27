@@ -6,20 +6,15 @@ import { ALLOWED_KITCHEN_PATHS, isKitchenAllowedPath } from "@/lib/access-policy
 const REPO_ROOT = process.cwd();
 
 describe("DEF-SEC-007 — KitchenRouteGuard & Notifications Property Segregation", () => {
-  it("aligns KitchenRouteGuard with least-privilege kitchen permissions (/kitchen, /menu, /my-hr, /staff-management/kiosk)", () => {
-    expect(ALLOWED_KITCHEN_PATHS).toEqual([
-      "/kitchen",
-      "/menu",
-      "/my-hr",
-      "/staff-management/kiosk",
-    ]);
+  it("restricts KitchenRouteGuard strictly to /kitchen and /menu", () => {
+    expect(ALLOWED_KITCHEN_PATHS).toEqual(["/kitchen", "/menu"]);
 
     expect(isKitchenAllowedPath("/kitchen")).toBe(true);
     expect(isKitchenAllowedPath("/menu")).toBe(true);
-    expect(isKitchenAllowedPath("/my-hr")).toBe(true);
-    expect(isKitchenAllowedPath("/staff-management/kiosk")).toBe(true);
 
-    // Other operational/admin routes remain strictly blocked for kitchen
+    // Other operational/HR/admin routes remain strictly blocked for kitchen
+    expect(isKitchenAllowedPath("/my-hr")).toBe(false);
+    expect(isKitchenAllowedPath("/staff-management/kiosk")).toBe(false);
     expect(isKitchenAllowedPath("/bookings")).toBe(false);
     expect(isKitchenAllowedPath("/staff-management")).toBe(false);
     expect(isKitchenAllowedPath("/settings")).toBe(false);
@@ -28,13 +23,13 @@ describe("DEF-SEC-007 — KitchenRouteGuard & Notifications Property Segregation
     expect(isKitchenAllowedPath("/cashbook")).toBe(false);
   });
 
-  it("gates /my-hr strictly via staff.self_service PermissionGate without a hardcoded kitchen redirect", () => {
+  it("preserves explicit kitchen redirect on /my-hr and uses isKitchenAllowedPath in KitchenRouteGuard", () => {
     const myHrSrc = readFileSync(
       path.join(REPO_ROOT, "src/routes/_authenticated/my-hr.tsx"),
       "utf8",
     );
+    expect(myHrSrc).toContain('if (isKitchen) return <Navigate to="/kitchen" />');
     expect(myHrSrc).toContain('<PermissionGate permission="staff.self_service">');
-    expect(myHrSrc).not.toContain("if (isKitchen)");
 
     const authSrc = readFileSync(
       path.join(REPO_ROOT, "src/routes/_authenticated.tsx"),
