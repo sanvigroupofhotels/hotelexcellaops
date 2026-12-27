@@ -111,11 +111,11 @@ function CustomerDetail() {
         </Link>
 
         <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-6">
-          <div className="space-y-6">
+          <div className="space-y-6 min-w-0">
             <div className="luxe-card rounded-xl p-6">
               <div className="flex items-start justify-between gap-4 flex-wrap">
                 <div className="min-w-0 flex-1">
-                  <h2 className="font-display text-3xl flex items-center gap-2">
+                  <h2 className="font-display text-3xl flex items-center gap-2 break-all sm:break-words min-w-0">
                     {repeat && <Star className="h-5 w-5 fill-gold text-gold" />}
                     {c.guest_name}
                   </h2>

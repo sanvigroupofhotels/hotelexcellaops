@@ -108,8 +108,8 @@ function RatesContent({ propertyId }: { propertyId: string }) {
 
   return (
     <div className="px-4 md:px-8 py-5 md:py-8 max-w-[1600px] space-y-5 md:space-y-6">
-      <div className="luxe-card rounded-xl p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto">
+      <div className="luxe-card rounded-xl p-3 sm:p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="flex items-center justify-between lg:justify-start gap-2 w-full lg:w-auto">
           <div className="flex items-center gap-1.5 min-w-0">
             <button onClick={() => setCursor(new Date(year, month - 1, 1))} className="p-2 rounded-md border border-border hover:border-gold/40 shrink-0" aria-label="Previous month"><ChevronLeft className="h-4 w-4" /></button>
             <div className="font-display text-base sm:text-lg min-w-[130px] sm:w-44 text-center truncate">{monthLabel}</div>
@@ -117,7 +117,7 @@ function RatesContent({ propertyId }: { propertyId: string }) {
           </div>
           <button onClick={() => { const d = new Date(); d.setDate(1); setCursor(d); }} className="px-3 py-1.5 rounded-md border border-border text-xs hover:border-gold/40 shrink-0">Today</button>
         </div>
-        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 w-full sm:w-auto">
+        <div className="grid grid-cols-2 lg:flex lg:flex-wrap lg:items-center gap-2 w-full lg:w-auto">
           <button
             onClick={() => setAddCatOpen(true)}
             className="inline-flex items-center justify-center gap-1.5 rounded-md gold-gradient text-charcoal px-3 py-2 sm:py-1.5 text-xs font-medium hover:opacity-90"
