@@ -29,8 +29,8 @@
 
 ## 4. Deployment & Rollback Runbook (When Approved)
 1. **Configure `wrangler.jsonc`:** Add `env.dev` with `name = "heos-dev"` and non-secret DEV `vars` (`HEOS_DEV_ONLY`, `EXPECTED_SUPABASE_PROJECT_REF`, `SUPABASE_URL`, `SUPABASE_PROJECT_ID`).
-2. **Apply pending DEV migrations:** Apply `0098`, `0100`, `0101` to `ggfkhtmwiozknbfugdtj` and verify Storage buckets.
+2. **Apply pending DEV migrations:** Apply `0098` and `0101` to `ggfkhtmwiozknbfugdtj`; inspect `pg_class.relrowsecurity` and `pg_policies` for `0100` (`cash_audit_activities`, `lead_activities`) on DEV first and apply `0100` only if missing; verify Storage buckets.
 3. **Provision Worker secrets:** Run `wrangler secret put <KEY> --env dev` for DEV `SUPABASE_SERVICE_ROLE_KEY` and needed integration secrets.
-4. **Build & Deploy (Ubuntu):** Run `VITE_*` env export + `vite build --mode development` (or `vite build` with `VITE_HEOS_DEV_ONLY=true`) followed by `npx wrangler deploy --env dev`.
+4. **Build & Deploy (Ubuntu):** Export `VITE_*` env vars, set `CLOUDFLARE_ENV=dev` at build time so `@cloudflare/vite-plugin` targets the `dev` Worker environment (`CLOUDFLARE_ENV=dev vite build --mode development` or `CLOUDFLARE_ENV=dev vite build` with `VITE_HEOS_DEV_ONLY=true`), and deploy via `npx wrangler deploy --env dev`.
 5. **Smoke Verify:** Hit `/login`, `/api/public/voice-inbound` (expect `401`/`405` fail-closed), and confirm `assertSafeSupabaseProjectConfig` allows DEV and rejects Production.
-6. **Rollback:** `npx wrangler rollback --env dev` (instant Worker version revert).
+6. **Rollback:** `npx wrangler rollback --env dev` (initiates a new deployment targeting the prior Worker version; global edge propagation takes time rather than being instantaneous).
