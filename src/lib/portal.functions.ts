@@ -311,7 +311,7 @@ export async function executeLookupPortalToken(
       .or(phoneOrFilter)
       .order("check_in", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(20);
+      .limit(30);
     if (error) throw error;
     const matches = (rows ?? []).filter((b: any) => String(b.phone ?? "").replace(/\D/g, "").slice(-10) === last10);
     if (matches.length === 0) throw new Error(NOT_FOUND);
