@@ -23,17 +23,19 @@ export function resolveBlockReasonOptions(rows: ReadonlyArray<Pick<MasterDataRow
 }
 
 export function BlockRoomDialog({
-  roomId, roomNumber, defaultStart, defaultEnd, existing, onClose,
+  roomId, roomNumber, propertyId, defaultStart, defaultEnd, existing, onClose,
 }: {
   roomId: string;
   roomNumber: string;
+  propertyId?: string | null;
   defaultStart?: string;
   defaultEnd?: string;
   existing?: BlockRow | null;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
-  const { rows: blockReasonRows } = useMasterData("block_reason", [...DEFAULT_BLOCK_REASONS]);
+  const scopedProp = propertyId && propertyId !== "all" ? propertyId : undefined;
+  const { rows: blockReasonRows } = useMasterData("block_reason", [...DEFAULT_BLOCK_REASONS], scopedProp);
   const reasonOptions = useMemo(() => resolveBlockReasonOptions(blockReasonRows), [blockReasonRows]);
   const today = toLocalYMD();
   const tom = localYMDOffset(1);

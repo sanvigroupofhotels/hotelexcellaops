@@ -89,6 +89,7 @@ export async function deleteRoomRate(
 
 export interface RenameRoomCategoryResult {
   rooms: number;
+  active_booking_items: number;
   room_rates: number;
   rate_overrides: number;
   integrations_updated: number;
@@ -118,6 +119,7 @@ export async function renameRoomCategory(
   if (error) throw error;
   return {
     rooms: Number(data?.rooms ?? 0),
+    active_booking_items: Number(data?.active_booking_items ?? 0),
     room_rates: Number(data?.room_rates ?? 0),
     rate_overrides: Number(data?.rate_overrides ?? 0),
     integrations_updated: Number(data?.integrations_updated ?? 0),

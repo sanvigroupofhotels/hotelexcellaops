@@ -1,13 +1,18 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { renameRoomCategory } from "@/lib/rates-api";
 import { DEFAULT_BLOCK_REASONS, resolveBlockReasonOptions } from "@/components/block-room-dialog";
 import { getVisibleGroupItems, roomsRatesChildren } from "@/components/app-sidebar";
+
+const REPO_ROOT = path.resolve(__dirname, "..");
 
 describe("Rooms & Rates Consolidation, Rename RPC & Block Reasons", () => {
   it("1. renameRoomCategory validates concrete propertyId, non-empty names, and invokes rename_room_category RPC", async () => {
     const rpc = vi.fn(async () => ({
       data: {
         rooms: 4,
+        active_booking_items: 2,
         room_rates: 1,
         rate_overrides: 6,
         integrations_updated: 1,
@@ -27,6 +32,7 @@ describe("Rooms & Rates Consolidation, Rename RPC & Block Reasons", () => {
     });
     expect(res).toEqual({
       rooms: 4,
+      active_booking_items: 2,
       room_rates: 1,
       rate_overrides: 6,
       integrations_updated: 1,
@@ -72,5 +78,25 @@ describe("Rooms & Rates Consolidation, Rename RPC & Block Reasons", () => {
       role: "fo_staff",
     });
     expect(staffVisible).toEqual([]);
+  });
+
+  it("4. migration 0101 authorizes owner+admin, updates active booking_items, preserves historical stays, and handles nested FabHotels rules", () => {
+    const sql = fs.readFileSync(
+      path.join(REPO_ROOT, "drizzle/migrations/0101_rooms_rates_consolidation_and_block_reasons_rls.sql"),
+      "utf8",
+    );
+    expect(sql).toContain("ur.role::text IN ('admin', 'owner')");
+    expect(sql).toContain("UPDATE public.booking_items bi");
+    expect(sql).toContain("NOT IN ('Checked-Out', 'Cancelled', 'No-Show', 'Removed')");
+    expect(sql).toContain("v_fab_val->'rules'");
+    expect(sql).toContain("AS RESTRICTIVE");
+    expect(sql).toContain("ur.role::text = 'admin'");
+  });
+
+  it("5. BlockRoomDialog scopes block_reason query to the room's propertyId", () => {
+    const dialogSrc = fs.readFileSync(path.join(REPO_ROOT, "src/components/block-room-dialog.tsx"), "utf8");
+    const hvSrc = fs.readFileSync(path.join(REPO_ROOT, "src/routes/_authenticated/house-view.tsx"), "utf8");
+    expect(dialogSrc).toContain('useMasterData("block_reason", [...DEFAULT_BLOCK_REASONS], scopedProp)');
+    expect(hvSrc).toContain("propertyId={room?.property_id ?? activePropertyId}");
   });
 });

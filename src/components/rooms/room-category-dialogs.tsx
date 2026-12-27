@@ -12,6 +12,9 @@ export function invalidateRoomCategoryCaches(qc: ReturnType<typeof useQueryClien
   qc.invalidateQueries({ queryKey: ["room-rates"] });
   qc.invalidateQueries({ queryKey: ["rate-overrides"] });
   qc.invalidateQueries({ queryKey: ["rooms"] });
+  qc.invalidateQueries({ queryKey: ["bookings"] });
+  qc.invalidateQueries({ queryKey: ["booking-items-all"] });
+  qc.invalidateQueries({ queryKey: ["house-view"] });
   qc.invalidateQueries({ queryKey: ["integrations"] });
   qc.invalidateQueries({ queryKey: ["fabhotels-rates"] });
 }
@@ -166,8 +169,8 @@ export function RenameCategoryDialog({
             <div>
               • Future date overrides affected: <strong className="text-foreground">{futureOverridesCount}</strong>
             </div>
-            <div>• OTA room mappings &amp; FabHotel rate rules for this hotel will update automatically.</div>
-            <div>• Historical bookings and quotes keep their original booked label.</div>
+            <div>• Active/future stays, OTA room mappings &amp; FabHotel rate rules for this hotel will update automatically.</div>
+            <div>• Completed/cancelled historical bookings and quotes keep their original booked label.</div>
           </div>
           <div className="flex gap-2">
             <button

@@ -67,6 +67,7 @@ DECLARE
   v_old text := btrim(COALESCE(p_old_name, ''));
   v_new text := btrim(COALESCE(p_new_name, ''));
   v_rooms_updated integer := 0;
+  v_active_items_updated integer := 0;
   v_overrides_updated integer := 0;
   v_rates_updated integer := 0;
   v_integrations_updated integer := 0;
@@ -78,6 +79,7 @@ DECLARE
   v_map_changed boolean;
   v_fab_key text;
   v_fab_val jsonb;
+  v_fab_arr jsonb;
   v_next_fab jsonb;
   v_elem jsonb;
   v_fab_changed boolean := false;
@@ -86,8 +88,12 @@ BEGIN
     RAISE EXCEPTION 'Unauthorized';
   END IF;
 
-  IF NOT public.is_admin() THEN
-    RAISE EXCEPTION 'Forbidden: Administrator access required';
+  IF NOT EXISTS (
+    SELECT 1 FROM public.user_roles ur
+    WHERE ur.user_id = auth.uid()
+      AND ur.role::text IN ('admin', 'owner')
+  ) THEN
+    RAISE EXCEPTION 'Forbidden: Owner or Super Admin access required';
   END IF;
 
   IF v_property_id = '' OR v_property_id = 'all' THEN
@@ -125,6 +131,17 @@ BEGIN
   WHERE property_id = v_property_id
     AND lower(btrim(room_type)) = lower(v_old);
   GET DIAGNOSTICS v_rooms_updated = ROW_COUNT;
+
+  UPDATE public.booking_items bi
+  SET room_type = v_new
+  FROM public.bookings b
+  WHERE bi.booking_id = b.id
+    AND b.property_id = v_property_id
+    AND b.deleted_at IS NULL
+    AND lower(btrim(COALESCE(bi.room_type, ''))) = lower(v_old)
+    AND COALESCE(bi.item_status, 'Confirmed') NOT IN ('Checked-Out', 'Cancelled', 'No-Show', 'Removed')
+    AND COALESCE(b.status, 'Pending') NOT IN ('Checked-Out', 'Stay Completed', 'Cancelled', 'No-Show');
+  GET DIAGNOSTICS v_active_items_updated = ROW_COUNT;
 
   UPDATE public.rate_overrides
   SET room_type = v_new
@@ -171,9 +188,16 @@ BEGIN
     ELSE 'fabhotels_rates:' || v_property_id
   END;
   SELECT value INTO v_fab_val FROM public.app_settings WHERE key = v_fab_key;
-  IF v_fab_val IS NOT NULL AND jsonb_typeof(v_fab_val) = 'array' THEN
+  v_fab_arr := CASE
+    WHEN v_fab_val IS NOT NULL AND jsonb_typeof(v_fab_val) = 'object' AND jsonb_typeof(v_fab_val->'rules') = 'array'
+      THEN v_fab_val->'rules'
+    WHEN v_fab_val IS NOT NULL AND jsonb_typeof(v_fab_val) = 'array'
+      THEN v_fab_val
+    ELSE NULL
+  END;
+  IF v_fab_arr IS NOT NULL THEN
     v_next_fab := '[]'::jsonb;
-    FOR v_elem IN SELECT elem FROM jsonb_array_elements(v_fab_val) AS elem
+    FOR v_elem IN SELECT elem FROM jsonb_array_elements(v_fab_arr) AS elem
     LOOP
       IF lower(btrim(COALESCE(v_elem->>'room_type', ''))) = lower(v_old)
          AND COALESCE(v_elem->>'room_type', '') <> v_new THEN
@@ -186,7 +210,10 @@ BEGIN
     END LOOP;
     IF v_fab_changed THEN
       UPDATE public.app_settings
-      SET value = v_next_fab,
+      SET value = CASE
+            WHEN jsonb_typeof(v_fab_val) = 'object' THEN jsonb_set(v_fab_val, '{rules}', v_next_fab, true)
+            ELSE v_next_fab
+          END,
           updated_at = now()
       WHERE key = v_fab_key;
     END IF;
@@ -194,6 +221,7 @@ BEGIN
 
   RETURN jsonb_build_object(
     'rooms', v_rooms_updated,
+    'active_booking_items', v_active_items_updated,
     'room_rates', v_rates_updated,
     'rate_overrides', v_overrides_updated,
     'integrations_updated', v_integrations_updated,
