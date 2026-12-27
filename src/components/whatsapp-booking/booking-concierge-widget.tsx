@@ -386,15 +386,15 @@ export function BookingConciergeWidget({
         </div>
       )}
 
-      {/* Floating Launcher Pill */}
+      {/* Compact Floating Launcher Button */}
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={open ? "Minimize AI Concierge" : "Ask AI Concierge"}
-        className="inline-flex items-center gap-2 rounded-full border border-[#CFA459]/60 bg-[#1C1B18] px-4 py-2.5 text-xs font-semibold text-[#FBF9F6] shadow-lg hover:bg-[#1C1B18]/95 transition-transform hover:scale-[1.02]"
+        title={open ? "Close AI Concierge" : "Ask AI Concierge"}
+        className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#CFA459]/60 bg-[#1C1B18] text-[#CFA459] shadow-lg hover:bg-[#1C1B18]/95 transition-transform hover:scale-105"
       >
-        <Sparkles className="h-4 w-4 text-[#CFA459]" />
-        <span>{open ? "Close Concierge" : "Ask AI Concierge"}</span>
+        {open ? <X className="h-5 w-5" /> : <Sparkles className="h-5 w-5" />}
       </button>
     </div>
   );

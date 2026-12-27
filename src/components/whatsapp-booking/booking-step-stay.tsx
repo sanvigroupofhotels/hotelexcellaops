@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState, type RefObject } from "react";
 import { CalendarDays, ChevronDown, Clock, Minus, Plus, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -104,8 +104,20 @@ export function BookingStepStay({
   onChangeExactDeparture: (val: string) => void;
 }) {
   const [timingOpen, setTimingOpen] = useState(Boolean(earlySlot || lateSlot));
+  const checkInRef = useRef<HTMLInputElement>(null);
+  const checkOutRef = useRef<HTMLInputElement>(null);
   const checkInDisplay = formatDisplayDate(checkIn);
   const checkOutDisplay = formatDisplayDate(checkOut);
+
+  function openDatePicker(ref: RefObject<HTMLInputElement | null>) {
+    const el = ref.current;
+    if (!el) return;
+    try {
+      (el as HTMLInputElement & { showPicker?: () => void }).showPicker?.();
+    } catch {
+      // Browsers without showPicker or non-gesture calls fall back to native focus/click
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -123,7 +135,10 @@ export function BookingStepStay({
 
       {/* Stylized Check-in & Check-out Calendar Boxes */}
       <div className="grid grid-cols-2 gap-3">
-        <label className="relative block cursor-pointer rounded-xl border border-[#d8d1c5] bg-[#FBF9F6] px-3.5 py-3 hover:border-[#CFA459] transition-colors min-h-[68px]">
+        <label
+          onClick={() => openDatePicker(checkInRef)}
+          className="relative block cursor-pointer rounded-xl border border-[#d8d1c5] bg-[#FBF9F6] px-3.5 py-3 hover:border-[#CFA459] transition-colors min-h-[68px]"
+        >
           <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-[#7A5814]">
             <CalendarDays className="h-3.5 w-3.5" /> Check-in
           </span>
@@ -132,6 +147,7 @@ export function BookingStepStay({
             <span className="text-xs text-[#1C1B18]/70 truncate">{checkInDisplay.monthYear}</span>
           </span>
           <input
+            ref={checkInRef}
             type="date"
             aria-label="Check-in"
             min={minDate}
@@ -141,7 +157,10 @@ export function BookingStepStay({
           />
         </label>
 
-        <label className="relative block cursor-pointer rounded-xl border border-[#d8d1c5] bg-[#FBF9F6] px-3.5 py-3 hover:border-[#CFA459] transition-colors min-h-[68px]">
+        <label
+          onClick={() => openDatePicker(checkOutRef)}
+          className="relative block cursor-pointer rounded-xl border border-[#d8d1c5] bg-[#FBF9F6] px-3.5 py-3 hover:border-[#CFA459] transition-colors min-h-[68px]"
+        >
           <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-[#7A5814]">
             <CalendarDays className="h-3.5 w-3.5" /> Check-out
           </span>
@@ -150,6 +169,7 @@ export function BookingStepStay({
             <span className="text-xs text-[#1C1B18]/70 truncate">{checkOutDisplay.monthYear}</span>
           </span>
           <input
+            ref={checkOutRef}
             type="date"
             aria-label="Check-out"
             min={checkIn || minDate}
