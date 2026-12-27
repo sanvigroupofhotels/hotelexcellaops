@@ -1,4 +1,7 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { completeRazorpayCapture } from "@/lib/razorpay-completion.server";
 import { reconcileRazorpayOrder } from "@/lib/razorpay-reconcile.server";
 import { reconcileBookingRazorpayForStaff } from "@/lib/razorpay-reconcile.functions";
 import { handleOrderPaidEvent } from "@/routes/api/public/razorpay-webhook";
@@ -260,5 +263,43 @@ describe("Razorpay order reconciliation & order.paid hardening", () => {
       }),
     });
     expect(allowed.status).toBe("recorded");
+  });
+
+  it("never selects nonexistent bookings.ota_provider and surfaces DB errors instead of 'Booking not found'", async () => {
+    const root = process.cwd();
+    for (const rel of [
+      "src/lib/razorpay-completion.server.ts",
+      "src/lib/bookings-api.ts",
+      "src/lib/booking-item-operations-api.ts",
+    ]) {
+      const src = fs.readFileSync(path.join(root, rel), "utf8");
+      const selects = src.match(/\.select\([^)]*\)/g) ?? [];
+      for (const s of selects) {
+        expect(s).not.toContain("ota_provider");
+      }
+    }
+
+    const errDb: any = {
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: null,
+              error: { message: "column bookings.ota_provider does not exist" },
+            }),
+          }),
+        }),
+      }),
+    };
+
+    await expect(
+      completeRazorpayCapture({
+        supabaseAdmin: errDb,
+        bookingId: "bk-1",
+        amountInr: 6000,
+        razorpayOrderId: "order_1",
+        razorpayPaymentId: "pay_1",
+      }),
+    ).rejects.toMatchObject({ message: "column bookings.ota_provider does not exist" });
   });
 });

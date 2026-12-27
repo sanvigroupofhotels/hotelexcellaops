@@ -329,11 +329,12 @@ export async function setBookingStatus(
 ) {
   if (isRestrictedBookingStatus(status)) await assertBookingCancellationAllowed();
   if (status === "Checked-In") {
-    const { data: bk } = await supabase
+    const { data: bk, error: bkErr } = await supabase
       .from("bookings" as any)
-      .select("lead_source, source_channel, ota_provider, booking_reference")
+      .select("lead_source, source_channel, booking_reference")
       .eq("id", id)
       .maybeSingle();
+    if (bkErr) throw bkErr;
     const { isFabHotelsChannelBooking } = await import("@/lib/fabhotels-rates");
     const isFab = isFabHotelsChannelBooking(bk as any);
     if (!opts.allowOverride || isFab) {
