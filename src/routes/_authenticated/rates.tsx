@@ -61,12 +61,13 @@ function RatesPage() {
           </div>
         </div>
       )}
-      <RatesContent propertyId={propertyId} isGroupView={activePropertyId === "all"} />
+      <RatesContent propertyId={propertyId} />
     </AdminOnly>
   );
 }
 
-function RatesContent({ propertyId, isGroupView }: { propertyId: string; isGroupView: boolean }) {
+function RatesContent({ propertyId }: { propertyId: string }) {
+  const isGroupView = useActivePropertyId() === "all";
   const qc = useQueryClient();
   const activeRoomTypes = usePropertyRoomTypes(propertyId);
   const [cursor, setCursor] = useState(() => { const d = new Date(); d.setDate(1); return d; });
