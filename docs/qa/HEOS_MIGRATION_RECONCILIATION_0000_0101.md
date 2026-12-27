@@ -1,7 +1,7 @@
-# HEOS — Complete Migration Inventory & DEV Reconciliation (`0000`–`0101`)
+# HEOS — Complete Migration Inventory (`main`: `0000`–`0101`) & Unmerged PR Proposals (`0102`–`0103`)
 
-> **Audit Date:** 2026-12-27 | **Baseline Commit:** `5ae78baf` (`main`) | **DEV Target:** `ggfkhtmwiozknbfugdtj` | **Production:** `zkvstlhjrzvdsllasvsx` (untouched)
-> **Scope:** Strictly read-only audit. Zero migrations executed, zero `drizzle-kit migrate` runs, zero manual tracking inserts.
+> **Audit Date:** 2026-12-27 | **Audited `main` Baseline:** `4cf70bed` (`0000`–`0101`, `102` Drizzle files) | **Prepared in Open PRs (Not on `main`):** `0102` (PR `#320`), `0103` (PR `#321`) | **DEV Target:** `ggfkhtmwiozknbfugdtj` | **Production:** `zkvstlhjrzvdsllasvsx` (untouched)
+> **Scope:** Strictly read-only audit. Zero migrations executed, zero `drizzle-kit migrate` runs, zero manual tracking inserts. Prepared migrations in unmerged PRs (`0102`, `0103`) are listed separately from the audited `main` inventory and are **not applied**.
 
 ## 1. Stream Inventory & Parity Summary
 - **`drizzle/migrations/`**: `102` SQL files (`0000`–`0101`) with 1:1 tag parity in `drizzle/migrations/meta/_journal.json` (`idx` `0`–`101`, strictly increasing `when` timestamps, zero gaps or duplicate prefixes).

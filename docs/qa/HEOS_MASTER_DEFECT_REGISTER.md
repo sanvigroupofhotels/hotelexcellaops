@@ -1,6 +1,6 @@
 # HEOS — Master Defect Register
 
-> **Latest Consolidated Closure Baseline (`main`):** `4cf70bed` (includes merged PRs `#314`, `#315`, `#316`, `#317`, `#318`; post-merge CI `52128701727` **PASS**) | **Open Security PRs (Unmerged):** `#320`, `#321`, `#322`, `#323`
+> **Latest Consolidated Closure Baseline (`main`):** `4cf70bed` (includes merged PRs `#314`, `#315`, `#316`, `#317`, `#318`; post-merge CI `52128701727` **PASS**) | **Open PRs (Unmerged):** `#320`, `#321`, `#322`, `#323`, `#324`
 > **Previous Post-Merge Acceptance Baseline (`main`):** `79fcad3c3ad9b48323f119f36bb4627787e4ba98` (**PR #308**; includes PRs `#303`, `#304`, `#307`, `#308`)
 > **Historical Reconciliation Baseline (Sections 1–2):** `d74be9aaf38ed5fc0c34cb6592508abc6b418723` (`PR #238`)
 > **Rule:** Previously fixed bugs remain listed as mandatory regression checks; Codex review findings in Section 2 were reconciled against `d74be9aa`, and post-merge MOD-04–MOD-09 acceptance in Section 4 was executed by Antigravity on `79fcad3c` against DEV `ggfkhtmwiozknbfugdtj`. Production (`zkvstlhjrzvdsllasvsx`) was never tested or modified.
@@ -54,7 +54,7 @@
 - **Automated Regression on `79fcad3c` (Antigravity execution):** `5/5` test files (`12/12` tests: `def-mod09-003-mobile-copilot-overlap`, `mcp-endpoint-http-auth`, `mod04-responsive-overflow`, `mod07-responsive-overflow`, `booking-engine-ui-fixes`) **PASS**; `tsc --noEmit` **PASS**.
 - **Module Dispositions:**
   - **MOD-04 / MOD-05 / MOD-06 / MOD-07:** All supported functional and responsive DEV browser acceptance checks **PASS** on `79fcad3c` (note: MOD-06 distinguishes YouTube Shorts iframe rendering + fallback link from external video playback; MOD-07 `Set Defaults` save/reload + property isolation **PASS**).
-  - **MOD-08 (PARTIAL):** Responsive (`overflow=false`), table headers, Radix `Action`/`Source` filter isolation & restoration, `activity-log.csv` export, `/reporting` dashboard, and read-only `/night-audit` (`Outstanding Dues: ₹2,500` matching synthetic `₹2,500` stay) **PASS**; EOD opening/closing balance calculation on `/night-audit/eod-report` remains **PARTIAL** (requires closed `night_audit_runs` snapshot, not mutating-executed in read-only DEV mode).
+  - **MOD-08 (`4cf70bed` PASS — supersedes `79fcad3c` PARTIAL below):** Responsive (`overflow=false`), table headers, Radix `Action`/`Source` filter isolation & restoration, `activity-log.csv` export, `/reporting` dashboard, read-only `/night-audit`, AND EOD CashBook opening/closing balances + browser reload (`PR #314` + Section 5) all **PASS**.
   - **MOD-09 (`DEF-MOD09-003`):** **Closed** (PR #303 `a18837c7` + `79fcad3c` DEV mobile verification).
   - **MOD-10:** **SIGNED OFF** (preserved). **MOD-11:** **CLOSED** (preserved).
 - **Separate Operational Gates (Unchanged / Read-Only Investigated):**
