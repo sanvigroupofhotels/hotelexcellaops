@@ -38,9 +38,9 @@
 > 3. **Tracking record verified** — migration recorded in `drizzle.__drizzle_migrations` or `supabase_migrations.schema_migrations`.
 > 4. **Execution history unknown** — object/table exists or behavioral test passed, but no explicit per-file SQL execution record or tracking row is verified, or RLS/policy state was not directly queried via `pg_class`/`pg_policies`.
 >
-> **Tracking Systems Status on DEV (`ggfkhtmwiozknbfugdtj`):**
-> - **Drizzle tracking (`drizzle.__drizzle_migrations`):** Reported `NULL` (absent) in `HEOS_MASTER_DEFECT_REGISTER.md` §4 (not exposed via PostgREST).
-> - **Supabase tracking (`supabase_migrations.schema_migrations`):** **Not yet checked** (not exposed via PostgREST; requires direct SQL Editor inspection).
+> **Tracking Systems Status on DEV (`ggfkhtmwiozknbfugdtj` — Read-Only SQL Inspection `2026-12-27`):**
+> - **Drizzle tracking (`drizzle.__drizzle_migrations`):** **`NULL` (table does not exist)** (`to_regclass('drizzle.__drizzle_migrations') = NULL`).
+> - **Supabase tracking (`supabase_migrations.schema_migrations`):** **`NULL` (table does not exist)** (`to_regclass('supabase_migrations.schema_migrations') = NULL`; `42P01`).
 
 | Drizzle (`idx`) | Supabase Mirror | Objects Introduced / Modified | Live DEV Schema & Execution Evidence (`2026-12-27`) | Classification | Tracking Status (Drizzle / Supabase) | Recommended Disposition |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -52,8 +52,9 @@
 | `0097` (`97`) | `20261226130000` | `can_write_app_setting(key)` + `app_settings` write policy | `can_write_app_setting` RPC probe `OK` + MOD-11 `42501` deny-override probe (`HEOS_MASTER_DEFECT_REGISTER.md` §3 `DEF-MOD11-002`) + aggregate SQL Editor note (§4); no per-file SQL execution-log ID committed | **Schema effect verified / Execution history unknown** | Drizzle: Absent / Supabase: Unchecked | Inspect both tracking tables before reconciliation |
 | `0098` (`98`) | `20261226140000` | Add `property_id` + `AS RESTRICTIVE` RLS on `followups`, `vendors`, `master_data`, `hk_issue_types`, `linen_types`, `complaint_categories` | **Not applied:** `42703: column ...property_id does not exist` on all 6 tables | **Not applied (Schema effect absent)** | Drizzle: Absent / Supabase: Unchecked | **Pending DEV application** (with owner approval) |
 | `0099` (`99`) | *(None)* | No-op placeholder (`SELECT 1;`) | N/A | No-op source placeholder | Drizzle: Absent / Supabase: N/A | Mark reconciled only after tracking inspection |
-| `0100` (`100`) | `20261227070000` | Enable RLS + `AS RESTRICTIVE` property policies on `cash_audit_activities`, `lead_activities` | Base tables exist (`count=0`); `pg_class.relrowsecurity` & `pg_policies` were **not directly queried** via SQL Editor | **Execution history unknown** (RLS/policy state unverified) | Drizzle: Absent / Supabase: Unchecked | **Inspect `pg_class`/`pg_policies` on DEV**, then apply if missing (with owner approval) |
-| `0101` (`101`) | `20261227080000` | `master_data` `block_reason` Super Admin RLS; `rename_room_category` RPC | **Not applied:** `PGRST202: Could not find function public.rename_room_category` | **Not applied (Schema effect absent)** | Drizzle: Absent / Supabase: Unchecked | **Pending DEV application** (with owner approval) |
+| `0100` (`100`) | `20261227070000` | Enable RLS + `AS RESTRICTIVE` property policies on `cash_audit_activities`, `lead_activities` | `relrowsecurity = true` on both tables, **but `pg_policies` confirms `"Restrict cash_audit_activities to accessible properties"` and `"Restrict lead_activities to accessible properties"` are ABSENT** | **Not applied (Policy effect absent)** | Drizzle: Absent / Supabase: Absent | **Pending DEV application** (with owner approval) |
+| `0101` (`101`) | `20261227080000` | `master_data` `block_reason` Super Admin RLS; `rename_room_category` RPC | **Not applied:** `PGRST202: Could not find function public.rename_room_category` | **Not applied (Schema effect absent)** | Drizzle: Absent / Supabase: Absent | **Pending DEV application** (with owner approval) |
+| `0102` (`102`) | `20261227100000` | `AS RESTRICTIVE` `has_property_access` RLS on `booking_tokens`, `guest_documents`, and 7 `storage.objects` buckets (`DEF-SEC-002`/`003`) | Prepared in **PR #320** (`5d1c088e`); **not applied** | **Prepared in Git (Not applied)** | Drizzle: Absent / Supabase: Absent | **Pending PR #320 review & separate migration approval** |
 
 ## 4. Safe Future Reconciliation Plan
 1. **Do not run `drizzle-kit migrate` or `supabase db push` or seed any tracking table on DEV** until **both** `drizzle.__drizzle_migrations` and `supabase_migrations.schema_migrations` are inspected directly via SQL Editor on DEV.
