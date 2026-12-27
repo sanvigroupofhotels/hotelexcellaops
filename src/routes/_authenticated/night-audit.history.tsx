@@ -75,6 +75,8 @@ function AuditHistory() {
                     <th className="text-right py-2 px-2">Rooms Sold</th>
                     <th className="text-right py-2 px-2">Room Revenue</th>
                     <th className="text-right py-2 px-2">Collections</th>
+                    <th className="text-right py-2 px-2">Opening</th>
+                    <th className="text-right py-2 px-2">Closing</th>
                     <th className="text-right py-2 px-2">Dues</th>
                     <th className="text-left py-2 px-2">Notes</th>
                     <th className="text-left py-2 px-2">Status</th>
@@ -88,6 +90,8 @@ function AuditHistory() {
                     const roomsSold = Number(t.rooms_sold ?? 0);
                     const roomRev = Number(t.revenue_room ?? t.revenue_total ?? 0);
                     const collected = Number(t.total_collected ?? 0);
+                    const openingBal = t.opening_balance != null ? Number(t.opening_balance) : null;
+                    const closingBal = t.closing_balance != null ? Number(t.closing_balance) : null;
                     const dues = Number(t.pending_dues ?? 0);
                     const note = (t.notes as string | undefined) ?? "";
                     return (
@@ -108,6 +112,8 @@ function AuditHistory() {
                         <td className="py-2 px-2 text-right tabular-nums">{roomsSold}</td>
                         <td className="py-2 px-2 text-right tabular-nums">{inr(roomRev)}</td>
                         <td className="py-2 px-2 text-right tabular-nums">{inr(collected)}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{openingBal != null ? inr(openingBal) : "—"}</td>
+                        <td className="py-2 px-2 text-right tabular-nums font-medium">{closingBal != null ? inr(closingBal) : "—"}</td>
                         <td className="py-2 px-2 text-right tabular-nums">{dues > 0 ? <span className="text-rose-500">{inr(dues)}</span> : inr(0)}</td>
                         <td className="py-2 px-2 max-w-[240px]">
                           {note ? (

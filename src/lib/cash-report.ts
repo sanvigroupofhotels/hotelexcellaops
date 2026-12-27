@@ -71,6 +71,53 @@ export function computeOpeningBalance(tx: CashTxRow[], day: Date): number {
   return opening;
 }
 
+export interface EodCashBookSummary {
+  opening_balance: number;
+  cashbook_collections: number;
+  cashbook_expenses: number;
+  closing_balance: number;
+}
+
+function toIstYmd(occurredAt: string): string {
+  return new Date(occurredAt).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+/**
+ * Compute CashBook opening/collections/expenses/closing for an audited Night Audit business date.
+ * - Opening = sum(prior active collections) - sum(prior active expenses) strictly before businessDate.
+ * - Collections / Expenses = active transactions on businessDate (future transactions ignored).
+ * - Closing = Opening + Collections - Expenses.
+ */
+export function computeEodCashBookSummary(
+  tx: Pick<CashTxRow, "kind" | "amount" | "occurred_at" | "active" | "property_id">[],
+  businessDate: string,
+  propertyId?: string,
+): EodCashBookSummary {
+  let opening_balance = 0;
+  let cashbook_collections = 0;
+  let cashbook_expenses = 0;
+
+  for (const t of tx) {
+    if (!t.active) continue;
+    if (propertyId && t.property_id && t.property_id !== propertyId) continue;
+    const txDay = toIstYmd(t.occurred_at);
+    const amt = Number(t.amount ?? 0);
+    if (txDay < businessDate) {
+      opening_balance += t.kind === "collection" ? amt : -amt;
+    } else if (txDay === businessDate) {
+      if (t.kind === "collection") cashbook_collections += amt;
+      else cashbook_expenses += amt;
+    }
+  }
+
+  return {
+    opening_balance,
+    cashbook_collections,
+    cashbook_expenses,
+    closing_balance: opening_balance + cashbook_collections - cashbook_expenses,
+  };
+}
+
 // ─────────────────────────────────────────────────────────────────────
 // Printable / PDF Cash Report (browser print → Save as PDF)
 // ─────────────────────────────────────────────────────────────────────
