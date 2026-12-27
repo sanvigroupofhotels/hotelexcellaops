@@ -244,13 +244,39 @@ export function assertPortalLookupRateLimit(
   }
 }
 
+export async function consumeSharedPortalLookupRateLimit(
+  supabaseAdmin: any,
+  clientKey: string,
+  nowMs: number = Date.now(),
+): Promise<void> {
+  const key = (clientKey || "anonymous").trim().toLowerCase() || "anonymous";
+  if (typeof supabaseAdmin?.rpc === "function") {
+    const { data, error } = await supabaseAdmin.rpc("consume_portal_lookup_attempt", {
+      p_client_key: key,
+      p_window_minutes: 15,
+      p_max_attempts: PORTAL_LOOKUP_MAX_ATTEMPTS,
+    });
+    if (!error) {
+      if (data && data.allowed === false) {
+        throw new Error("Too many lookup attempts. Please wait a few minutes and try again.");
+      }
+      return;
+    }
+    // Only fall back to isolate-local limiter if migration 0103 RPC is not yet deployed (PGRST202).
+    if (error.code !== "PGRST202") {
+      throw error;
+    }
+  }
+  assertPortalLookupRateLimit(key, nowMs);
+}
+
 export async function executeLookupPortalToken(
   supabaseAdmin: any,
   data: { reference?: string; phone?: string; query?: string },
   opts?: { clientKey?: string; nowMs?: number },
 ) {
   if (opts?.clientKey !== undefined) {
-    assertPortalLookupRateLimit(opts.clientKey, opts.nowMs);
+    await consumeSharedPortalLookupRateLimit(supabaseAdmin, opts.clientKey, opts.nowMs);
   }
   const raw = (data.query || data.reference || data.phone || "").trim();
   const NOT_FOUND = "We could not find a booking matching those details.";
