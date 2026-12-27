@@ -68,6 +68,23 @@ export interface PendingDueGroup {
   items: PendingDueRow[];
 }
 
+export interface ExtraMattressRow {
+  key: string;
+  bookingId: string;
+  bookingReference: string;
+  guestName: string;
+  roomNumber: string;
+  roomType: string;
+  adults: number;
+  children: number;
+  extraBed: number;
+  extraAdults: number;
+  stayState: "in_house" | "arriving";
+  kind: "confirmed" | "possible";
+  estimatedMattresses: number;
+  reasonLabel: string;
+}
+
 export interface HouseViewInsights {
   targetDate: string;
   totalRooms: number;
@@ -108,6 +125,13 @@ export interface HouseViewInsights {
     continuingInHouse: PendingDueGroup;
     checkInsDueToday: PendingDueGroup;
   };
+  extraMattressesToday: {
+    totalPossibleRooms: number;
+    confirmedRooms: number;
+    possibleRooms: number;
+    totalEstimatedMattresses: number;
+    items: ExtraMattressRow[];
+  };
 }
 
 const EXCLUDED = new Set(["Cancelled", "No-Show", "Draft"]);
@@ -124,7 +148,7 @@ function isCheckedOut(status: string): boolean {
 export function computeHouseViewInsights(params: {
   targetDate: string;
   bookings: InsightsBookingLike[];
-  itemsByBooking: Map<string, (StayItemLike & { adults?: number | null; children?: number | null; breakfast_included?: boolean | null; item_status?: string | null })[]>;
+  itemsByBooking: Map<string, (StayItemLike & { adults?: number | null; children?: number | null; extra_bed?: number | null; extra_adults?: number | null; breakfast_included?: boolean | null; item_status?: string | null })[]>;
   assignmentsByBooking: Map<string, StayAssignmentLike[]>;
   rooms: InsightsRoomLike[];
   blocks: InsightsBlockLike[];
@@ -174,6 +198,16 @@ export function computeHouseViewInsights(params: {
   const continuingDueItems: PendingDueRow[] = [];
   const checkInsDueItems: PendingDueRow[] = [];
   const seenDueBookings = new Set<string>();
+  const extraMattressItems: ExtraMattressRow[] = [];
+
+  const formatGuestReasonLabel = (adults: number, children: number, extraBed: number, extraAdults: number): string => {
+    const parts: string[] = [];
+    if (adults > 0) parts.push(`${adults} ${adults === 1 ? "Adult" : "Adults"}`);
+    if (children > 0) parts.push(`${children} ${children === 1 ? "Child" : "Children"}`);
+    if (extraBed > 0) parts.push(`Extra Bed × ${extraBed}`);
+    else if (extraAdults > 0) parts.push(`Extra Adult × ${extraAdults}`);
+    return parts.join(" · ") || "Extra mattress";
+  };
 
   for (const b of bookings) {
     const bookingStatus = String(b.status ?? "");
@@ -217,6 +251,42 @@ export function computeHouseViewInsights(params: {
       const roomNo = roomObj?.room_number ? String(roomObj.room_number) : "Unassigned";
 
       if (coversToday) {
+        if (slot.check_out !== targetDate && (isCheckedIn(slotStatus) || RESERVED.has(slotStatus))) {
+          const slotAdults = hasItemGuestCounts ? (Number(slot.adults ?? 0) || 0) : 0;
+          const slotChildren = hasItemGuestCounts ? (Number(slot.children ?? 0) || 0) : 0;
+          const slotExtraBed = Number(slot.extra_bed ?? 0) || 0;
+          const slotExtraAdults = Number(slot.extra_adults ?? 0) || 0;
+          const triggered =
+            (hasItemGuestCounts && (slotAdults > 2 || slotAdults + slotChildren > 2)) ||
+            slotExtraBed > 0 ||
+            slotExtraAdults > 0;
+          if (triggered) {
+            const stayState: "in_house" | "arriving" = isCheckedIn(slotStatus) ? "in_house" : "arriving";
+            const kind: "confirmed" | "possible" = slotExtraBed > 0 || slotExtraAdults > 0 ? "confirmed" : "possible";
+            const estimatedMattresses = Math.max(
+              1,
+              slotExtraBed,
+              slotExtraAdults,
+              Math.max(0, slotAdults - 2) + (slotAdults + slotChildren > 2 && slotChildren > 0 ? 1 : 0),
+            );
+            extraMattressItems.push({
+              key: String(slot.key ?? `${b.id}:${roomNo}`),
+              bookingId: b.id,
+              bookingReference: String(b.booking_reference ?? ""),
+              guestName: String(slot.occupant_name || b.guest_name || "Guest"),
+              roomNumber: isCheckedIn(slotStatus) ? roomNo : (roomId ? roomNo : "Unassigned"),
+              roomType: String(slot.room_type ?? roomObj?.room_type ?? ""),
+              adults: slotAdults,
+              children: slotChildren,
+              extraBed: slotExtraBed,
+              extraAdults: slotExtraAdults,
+              stayState,
+              kind,
+              estimatedMattresses,
+              reasonLabel: formatGuestReasonLabel(slotAdults, slotChildren, slotExtraBed, slotExtraAdults),
+            });
+          }
+        }
         if (isCheckedIn(slotStatus)) {
           bookingHasCheckedInToday = true;
           if (roomId) {
@@ -311,6 +381,39 @@ export function computeHouseViewInsights(params: {
         expectedAdults += Number(b.adults ?? 0) || 0;
         expectedChildren += Number(b.children ?? 0) || 0;
       }
+
+      if (
+        (bookingHasCheckedInToday || bookingHasExpectedToday) &&
+        String(b.check_out ?? "").slice(0, 10) !== targetDate &&
+        !extraMattressItems.some((m) => m.bookingId === b.id)
+      ) {
+        const legAdults = Number(b.adults ?? 0) || 0;
+        const legChildren = Number(b.children ?? 0) || 0;
+        if (legAdults > 2 || legAdults + legChildren > 2) {
+          const stayState: "in_house" | "arriving" = bookingHasCheckedInToday ? "in_house" : "arriving";
+          const firstRoom = Array.from(bookingRoomsToday)[0] ?? "Unassigned";
+          const estimatedMattresses = Math.max(
+            1,
+            Math.max(0, legAdults - 2) + (legAdults + legChildren > 2 && legChildren > 0 ? 1 : 0),
+          );
+          extraMattressItems.push({
+            key: `${b.id}:legacy-mattress`,
+            bookingId: b.id,
+            bookingReference: String(b.booking_reference ?? ""),
+            guestName: String(b.guest_name ?? "Guest"),
+            roomNumber: bookingHasCheckedInToday ? firstRoom : (firstRoom !== "Unassigned" ? firstRoom : "Unassigned"),
+            roomType: String(slots[0]?.room_type ?? ""),
+            adults: legAdults,
+            children: legChildren,
+            extraBed: 0,
+            extraAdults: 0,
+            stayState,
+            kind: "possible",
+            estimatedMattresses,
+            reasonLabel: formatGuestReasonLabel(legAdults, legChildren, 0, 0),
+          });
+        }
+      }
     }
 
     if (balanceDue > 0 && !seenDueBookings.has(b.id)) {
@@ -384,6 +487,17 @@ export function computeHouseViewInsights(params: {
   const continuingTotal = Math.round(continuingDueItems.reduce((s, r) => s + r.balanceDue, 0));
   const checkInsTotal = Math.round(checkInsDueItems.reduce((s, r) => s + r.balanceDue, 0));
 
+  extraMattressItems.sort((a, b) => {
+    if (a.stayState !== b.stayState) return a.stayState === "in_house" ? -1 : 1;
+    if (a.kind !== b.kind) return a.kind === "confirmed" ? -1 : 1;
+    const rnCmp = a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true });
+    if (rnCmp !== 0) return rnCmp;
+    return a.guestName.localeCompare(b.guestName);
+  });
+  const confirmedRooms = extraMattressItems.filter((i) => i.kind === "confirmed").length;
+  const possibleRooms = extraMattressItems.filter((i) => i.kind === "possible").length;
+  const totalEstimatedMattresses = extraMattressItems.reduce((s, i) => s + i.estimatedMattresses, 0);
+
   return {
     targetDate,
     totalRooms,
@@ -435,6 +549,13 @@ export function computeHouseViewInsights(params: {
         count: checkInsDueItems.length,
         items: checkInsDueItems,
       },
+    },
+    extraMattressesToday: {
+      totalPossibleRooms: extraMattressItems.length,
+      confirmedRooms,
+      possibleRooms,
+      totalEstimatedMattresses,
+      items: extraMattressItems,
     },
   };
 }

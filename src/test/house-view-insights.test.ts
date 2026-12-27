@@ -301,4 +301,90 @@ describe("computeHouseViewInsights", () => {
     expect(nextDay.pendingDues.continuingInHouse.items.map((i) => i.bookingReference)).toEqual(["HEXB-CI1"]);
     expect(nextDay.pendingDues.totalDueToday).toBe(2000);
   });
+
+  it("computes Extra Mattresses Possibly Needed Today with per-slot distribution, confirmed vs possible, and exclusions", () => {
+    const rooms = [
+      { id: "r1", room_number: "101", room_type: "Oak", active: true },
+      { id: "r2", room_number: "102", room_type: "Oak", active: true },
+      { id: "r3", room_number: "103", room_type: "Oak", active: true },
+      { id: "r4", room_number: "104", room_type: "Oak", active: true },
+      { id: "r5", room_number: "105", room_type: "Oak", active: true },
+      { id: "r6", room_number: "106", room_type: "Oak", active: true },
+    ];
+
+    const bookings = [
+      // 1. 3 Adults in 1 room (Checked-In) -> possible, 1
+      { id: "b1", booking_reference: "HEXB-3A", guest_name: "Three Adults", status: "Checked-In", check_in: "2026-12-24", check_out: "2026-12-26" },
+      // 2. 2 Adults + 1 Child in 1 room (Confirmed, unassigned arrival) -> possible, 1, Unassigned
+      { id: "b2", booking_reference: "HEXB-2A1C", guest_name: "Family Arrival", status: "Confirmed", check_in: "2026-12-25", check_out: "2026-12-27" },
+      // 3. 1 Adult + 1 Child in 1 room -> excluded
+      { id: "b3", booking_reference: "HEXB-1A1C", guest_name: "Parent Child", status: "Checked-In", check_in: "2026-12-24", check_out: "2026-12-26" },
+      // 4. 4 Adults across 2 rooms (2 per room) -> excluded
+      { id: "b4", booking_reference: "HEXB-4A2R", guest_name: "Two Rooms", status: "Checked-In", check_in: "2026-12-24", check_out: "2026-12-26" },
+      // 5. Explicit extra_bed = 1 across 2-room item -> distributed to 1 room only (confirmed)
+      { id: "b5", booking_reference: "HEXB-EB", guest_name: "Extra Bed Multi", status: "Checked-In", check_in: "2026-12-24", check_out: "2026-12-26" },
+      // 6. Legacy booking with no item guest counts (3 adults) -> included once
+      { id: "b6", booking_reference: "HEXB-LEG", guest_name: "Legacy Three", status: "Checked-In", check_in: "2026-12-24", check_out: "2026-12-26", adults: 3, children: 0 },
+      // 7. Departure today -> excluded
+      { id: "b7", booking_reference: "HEXB-DEP", guest_name: "Departing", status: "Checked-In", check_in: "2026-12-23", check_out: "2026-12-25" },
+      // 8. Cancelled -> excluded
+      { id: "b8", booking_reference: "HEXB-CAN", guest_name: "Cancelled", status: "Cancelled", check_in: "2026-12-25", check_out: "2026-12-26" },
+      // 9. Same-day day-use stay (check_in === check_out === targetDate) -> excluded
+      { id: "b9", booking_reference: "HEXB-DAY", guest_name: "Day Use", status: "Checked-In", check_in: "2026-12-25", check_out: "2026-12-25" },
+    ];
+
+    const itemsByBooking = new Map<string, any[]>([
+      ["b1", [{ id: "i1", booking_id: "b1", position: 0, room_type: "Oak", rooms: 1, adults: 3, children: 0 }]],
+      ["b2", [{ id: "i2", booking_id: "b2", position: 0, room_type: "Oak", rooms: 1, adults: 2, children: 1 }]],
+      ["b3", [{ id: "i3", booking_id: "b3", position: 0, room_type: "Oak", rooms: 1, adults: 1, children: 1 }]],
+      ["b4", [{ id: "i4", booking_id: "b4", position: 0, room_type: "Oak", rooms: 2, adults: 4, children: 0 }]],
+      ["b5", [{ id: "i5", booking_id: "b5", position: 0, room_type: "Oak", rooms: 2, adults: 4, children: 0, extra_bed: 1 }]],
+      ["b6", []],
+      ["b7", [{ id: "i7", booking_id: "b7", position: 0, room_type: "Oak", rooms: 1, adults: 3, children: 0 }]],
+      ["b8", [{ id: "i8", booking_id: "b8", position: 0, room_type: "Oak", rooms: 1, adults: 4, children: 0 }]],
+      ["b9", [{ id: "i9", booking_id: "b9", position: 0, room_type: "Oak", rooms: 1, adults: 3, children: 0 }]],
+    ]);
+
+    const assignmentsByBooking = new Map<string, any[]>([
+      ["b1", [{ booking_id: "b1", room_id: "r1", item_id: "i1", start_date: "2026-12-24", end_date: "2026-12-26" }]],
+      ["b3", [{ booking_id: "b3", room_id: "r2", item_id: "i3", start_date: "2026-12-24", end_date: "2026-12-26" }]],
+      ["b4", [
+        { booking_id: "b4", room_id: "r3", item_id: "i4", start_date: "2026-12-24", end_date: "2026-12-26" },
+        { booking_id: "b4", room_id: "r4", item_id: "i4", start_date: "2026-12-24", end_date: "2026-12-26" },
+      ]],
+      ["b5", [
+        { booking_id: "b5", room_id: "r5", item_id: "i5", start_date: "2026-12-24", end_date: "2026-12-26" },
+        { booking_id: "b5", room_id: "r6", item_id: "i5", start_date: "2026-12-24", end_date: "2026-12-26" },
+      ]],
+      ["b6", [{ booking_id: "b6", room_id: "r2", start_date: "2026-12-24", end_date: "2026-12-26" }]],
+    ]);
+
+    const res = computeHouseViewInsights({
+      targetDate: "2026-12-25",
+      bookings: bookings as any,
+      itemsByBooking,
+      assignmentsByBooking,
+      rooms: rooms as any,
+      blocks: [],
+      chargesByBooking: new Map(),
+      breakfastByBooking: new Map(),
+      businessDate: "2026-12-25",
+    });
+
+    expect(res.extraMattressesToday.totalPossibleRooms).toBe(4);
+    expect(res.extraMattressesToday.confirmedRooms).toBe(1);
+    expect(res.extraMattressesToday.possibleRooms).toBe(3);
+    expect(res.extraMattressesToday.totalEstimatedMattresses).toBe(4);
+
+    const byRef = new Map(res.extraMattressesToday.items.map((i) => [i.bookingReference, i]));
+    expect(byRef.get("HEXB-EB")).toMatchObject({ kind: "confirmed", stayState: "in_house", roomNumber: "105", estimatedMattresses: 1 });
+    expect(byRef.get("HEXB-3A")).toMatchObject({ kind: "possible", stayState: "in_house", roomNumber: "101", reasonLabel: "3 Adults" });
+    expect(byRef.get("HEXB-LEG")).toMatchObject({ kind: "possible", stayState: "in_house", roomNumber: "102", reasonLabel: "3 Adults" });
+    expect(byRef.get("HEXB-2A1C")).toMatchObject({ kind: "possible", stayState: "arriving", roomNumber: "Unassigned", reasonLabel: "2 Adults · 1 Child" });
+    expect(byRef.has("HEXB-1A1C")).toBe(false);
+    expect(byRef.has("HEXB-4A2R")).toBe(false);
+    expect(byRef.has("HEXB-DEP")).toBe(false);
+    expect(byRef.has("HEXB-CAN")).toBe(false);
+    expect(byRef.has("HEXB-DAY")).toBe(false);
+  });
 });
