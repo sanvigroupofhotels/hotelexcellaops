@@ -51,6 +51,33 @@ function pickByLabels(text: string, labels: string[]): string | null {
   return re ? pick(text, re) : null;
 }
 
+const GUEST_COUNT_OR_NUMERIC_ROOM_RE =
+  /^(?:(?:adults?|children|child|guests?|pax)\s*[:\-]?\s*\d+.*|\d+\s*(?:adults?|children|child|guests?|pax)\b.*|\d+)$/i;
+
+export function isInvalidRoomDetailValue(val: string): boolean {
+  const clean = val.trim();
+  return !clean || GUEST_COUNT_OR_NUMERIC_ROOM_RE.test(clean);
+}
+
+/**
+ * Checks each label in priority order (rather than one combined alternation regex)
+ * so an earlier low-priority label like `Room: Adults: 2` never beats a later
+ * specific label like `Room Type: Oak Room`, and optionally validates captures.
+ */
+function pickByLabelPriority(
+  text: string,
+  labels: string[],
+  validate?: (val: string) => boolean,
+): string | null {
+  for (const label of labels) {
+    const matches = pickAllByLabels(text, [label]);
+    for (const candidate of matches) {
+      if (!validate || validate(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
 function pickAllByLabels(text: string, labels: string[]): string[] {
   if (!labels.length) return [];
   const alt = labels.map((l) => escapeRe(l).replace(/\s+/g, "\\s*[-\\s]*")).join("|");
@@ -280,7 +307,8 @@ export function parseGeneric(
   const discount = lastMoney("discount");
   const tax = lastMoney("tax");
   const specialReq = pickByLabels(text, lbl("special_requests"));
-  const roomDetails = pickByLabels(text, lbl("room_details")) ?? "";
+  const roomDetails =
+    pickByLabelPriority(text, lbl("room_details"), (v) => !isInvalidRoomDetailValue(v)) ?? "";
 
   const errors: string[] = [];
   if (!bookingId) errors.push("missing booking id");

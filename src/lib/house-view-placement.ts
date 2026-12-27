@@ -476,7 +476,28 @@ export function placeHouseViewChips(input: PlacementInput): PlacementResult {
   for (const track of virtualTracks) {
     const { b, assignedRoomIds, roomType, slots, trackStart, trackEnd } = track;
     const matching = rooms.filter((r) => (roomType ? stayRoomTypesMatch(r.room_type, roomType) : true));
-    const candidates = matching.length > 0 ? matching : rooms;
+    if (roomType && matching.length === 0) {
+      const fullSpanSlot = {
+        ...slots[0],
+        check_in: trackStart,
+        check_out: trackEnd,
+      } as StaySlot;
+      const tbaReason =
+        roomType.trim().toLowerCase() === "unassigned"
+          ? "Room category Unassigned — assign room manually"
+          : `Unrecognized room type "${roomType}" — assign room manually`;
+      pendingArrivals.push({
+        key: fullSpanSlot.key,
+        booking: b,
+        room_type: fullSpanSlot.room_type ?? null,
+        check_in: fullSpanSlot.check_in,
+        check_out: fullSpanSlot.check_out,
+        turnoverRooms: [],
+        tbaReason,
+      });
+      continue;
+    }
+    const candidates = matching;
     const hasIncomingLate = (rid: string, arrivalDate: string) => (outMap.get(`${rid}|${arrivalDate}`) ?? 0) > 0;
 
     // First try to place the entire continuous multi-day track on a single room.

@@ -63,6 +63,14 @@ export function normalizeOtaRoomCategory(s: string): string {
     .trim();
 }
 
+const GUEST_COUNT_OR_NUMERIC_ROOM_RE =
+  /^(?:(?:adults?|children|child|guests?|pax)\s*[:\-]?\s*\d+.*|\d+\s*(?:adults?|children|child|guests?|pax)\b.*|\d+)$/i;
+
+export function isRejectedOtaRoomLabel(val: string): boolean {
+  const clean = val.trim();
+  return Boolean(clean) && GUEST_COUNT_OR_NUMERIC_ROOM_RE.test(clean);
+}
+
 export function resolveOtaRooms(
   details: string,
   explicit: string | number | null,
@@ -70,7 +78,9 @@ export function resolveOtaRooms(
   guests = 1,
   fallbackMappings: Record<string, string> = DEFAULT_OTA_CATEGORY_MAP,
 ) {
-  const prefix = details.trim().match(/^(\d+)\s*(?:[x×]\s*)?(.+)$/i);
+  const rawDetails = details.trim();
+  const rejectedRaw = isRejectedOtaRoomLabel(rawDetails);
+  const prefix = rejectedRaw ? null : rawDetails.match(/^(\d+)\s*(?:[x×]\s*)?(.+)$/i);
   const hasExplicit = explicit != null && explicit !== "";
   let count: number;
   if (hasExplicit) {
@@ -87,7 +97,10 @@ export function resolveOtaRooms(
     const safeGuests = Number.isFinite(guests) && guests > 0 ? guests : 1;
     count = Math.min(20, Math.max(1, Math.ceil(safeGuests / 2)));
   }
-  const name = (prefix?.[2] ?? details).trim();
+  const name = rejectedRaw ? "" : (prefix?.[2] ?? rawDetails).trim();
+  if (rejectedRaw || isRejectedOtaRoomLabel(name)) {
+    return { rooms: count, room_type: "Unassigned" };
+  }
   const exactNorm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
   const strippedNorm = normalizeOtaRoomCategory(name);
 
