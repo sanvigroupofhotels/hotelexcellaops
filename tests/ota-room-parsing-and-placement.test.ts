@@ -3,7 +3,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { PARSERS, isInvalidRoomDetailValue } from "@/lib/ota-email-parser";
 import { resolveOtaRooms } from "@/lib/ota-import-rules";
-import { placeHouseViewStays } from "@/lib/house-view-placement";
+import { placeHouseViewChips } from "@/lib/house-view-placement";
+import { groupStayAssignments, groupStayItems } from "@/lib/stay-segments";
 
 const root = process.cwd();
 
@@ -117,16 +118,21 @@ describe("OTA room parsing, Unassigned fallback, and House View placement", () =
       },
     ];
 
-    const placed = placeHouseViewStays(bookings, rooms, [], "2026-12-31", {
-      itemsByBooking: new Map([
-        ["b1", [items[0]]],
-        ["b2", [items[1]]],
-      ]),
-      assignmentsByBooking: new Map(),
+    const placed = placeHouseViewChips({
+      bookings: bookings as any,
+      itemsByBooking: groupStayItems(items as any),
+      assignmentsByBooking: groupStayAssignments([]),
+      rooms: rooms as any,
+      blocks: [],
+      rangeStart: "2026-12-30",
+      rangeEndExclusive: "2027-01-03",
+      lateFractionByBooking: new Map(),
+      outgoingLateSeed: new Map(),
+      businessDate: "2026-12-31",
     });
 
-    expect(placed.placedByRoom.get("r1") ?? []).toHaveLength(0);
-    expect(placed.placedByRoom.get("r2") ?? []).toHaveLength(0);
+    expect(placed.chipsByRoom.get("r1") ?? []).toHaveLength(0);
+    expect(placed.chipsByRoom.get("r2") ?? []).toHaveLength(0);
     expect(placed.pendingArrivals).toHaveLength(2);
     expect(placed.pendingArrivals[0]?.tbaReason).toContain('Unrecognized room type "Adults: 2"');
     expect(placed.pendingArrivals[1]?.tbaReason).toContain("Unassigned");
