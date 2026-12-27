@@ -10,6 +10,7 @@
  * This is the ONLY caller-facing way to advance Business Date.
  */
 import { supabase } from "@/integrations/supabase/client";
+import { computeEodCashBookSummary } from "@/lib/cash-report";
 import { hasAdministratorAccess, isSuperAdminCaller } from "@/lib/access-policy";
 import { getPendingForAudit } from "@/lib/night-audit-api";
 import { openOrResumeSession, closeSession, NightAuditPendingError } from "@/lib/night-audit-sessions-api";
@@ -260,7 +261,7 @@ export async function performBulkNightAudit(
 }
 
 /** Lightweight snapshot persisted into night_audit_sessions.totals for the EOD report. */
-async function snapshotEodTotals(businessDate: string, propertyId?: string): Promise<Record<string, any>> {
+export async function snapshotEodTotals(businessDate: string, propertyId?: string): Promise<Record<string, any>> {
   // Stays active on the business date: check_in <= bd < check_out, status not cancelled/no-show
   const dayStart = `${businessDate}T00:00:00`;
   const dayEnd = `${businessDate}T23:59:59`;
@@ -292,18 +293,25 @@ async function snapshotEodTotals(businessDate: string, propertyId?: string): Pro
         .gte("occurred_at", dayStart)
         .lte("occurred_at", dayEnd);
 
+  let cashTxQ = supabase
+    .from("cash_transactions" as any)
+    .select("id,property_id,kind,amount,occurred_at,active")
+    .eq("active", true);
+
   if (propertyId) {
     staysQ = staysQ.eq("property_id", propertyId);
     roomsQ = roomsQ.eq("property_id", propertyId);
     itemsQ = itemsQ.eq("property_id", propertyId);
+    cashTxQ = cashTxQ.eq("property_id", propertyId);
   }
 
-  const [{ data: stays }, { data: rooms }, { data: items }, { data: assignments }, { data: payments }] = await Promise.all([
+  const [{ data: stays }, { data: rooms }, { data: items }, { data: assignments }, { data: payments }, { data: cashTx }] = await Promise.all([
     staysQ,
     roomsQ,
     itemsQ,
     assignmentsQ,
     paymentsQ,
+    cashTxQ,
   ]);
 
   const activeRooms = (rooms ?? []).filter((r: any) => r.active !== false).length;
@@ -344,6 +352,7 @@ async function snapshotEodTotals(businessDate: string, propertyId?: string): Pro
   const totalCollected = cashCollected + cardCollected + onlineCollected;
   const totalRooms = activeRooms || 0;
   const roomsSold = occupied.size;
+  const cashBook = computeEodCashBookSummary((cashTx ?? []) as any[], businessDate, propertyId);
 
   return {
     business_date: businessDate,
@@ -360,5 +369,9 @@ async function snapshotEodTotals(businessDate: string, propertyId?: string): Pro
     pending_dues: pendingDues,
     pending_check_ins: 0,
     pending_check_outs: 0,
+    opening_balance: cashBook.opening_balance,
+    cashbook_collections: cashBook.cashbook_collections,
+    cashbook_expenses: cashBook.cashbook_expenses,
+    closing_balance: cashBook.closing_balance,
   };
 }
