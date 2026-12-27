@@ -251,7 +251,7 @@ export function computeHouseViewInsights(params: {
       const roomNo = roomObj?.room_number ? String(roomObj.room_number) : "Unassigned";
 
       if (coversToday) {
-        if (isCheckedIn(slotStatus) || RESERVED.has(slotStatus)) {
+        if (slot.check_out !== targetDate && (isCheckedIn(slotStatus) || RESERVED.has(slotStatus))) {
           const slotAdults = hasItemGuestCounts ? (Number(slot.adults ?? 0) || 0) : 0;
           const slotChildren = hasItemGuestCounts ? (Number(slot.children ?? 0) || 0) : 0;
           const slotExtraBed = Number(slot.extra_bed ?? 0) || 0;
@@ -382,7 +382,11 @@ export function computeHouseViewInsights(params: {
         expectedChildren += Number(b.children ?? 0) || 0;
       }
 
-      if ((bookingHasCheckedInToday || bookingHasExpectedToday) && !extraMattressItems.some((m) => m.bookingId === b.id)) {
+      if (
+        (bookingHasCheckedInToday || bookingHasExpectedToday) &&
+        String(b.check_out ?? "").slice(0, 10) !== targetDate &&
+        !extraMattressItems.some((m) => m.bookingId === b.id)
+      ) {
         const legAdults = Number(b.adults ?? 0) || 0;
         const legChildren = Number(b.children ?? 0) || 0;
         if (legAdults > 2 || legAdults + legChildren > 2) {

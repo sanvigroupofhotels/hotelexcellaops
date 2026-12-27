@@ -329,6 +329,8 @@ describe("computeHouseViewInsights", () => {
       { id: "b7", booking_reference: "HEXB-DEP", guest_name: "Departing", status: "Checked-In", check_in: "2026-12-23", check_out: "2026-12-25" },
       // 8. Cancelled -> excluded
       { id: "b8", booking_reference: "HEXB-CAN", guest_name: "Cancelled", status: "Cancelled", check_in: "2026-12-25", check_out: "2026-12-26" },
+      // 9. Same-day day-use stay (check_in === check_out === targetDate) -> excluded
+      { id: "b9", booking_reference: "HEXB-DAY", guest_name: "Day Use", status: "Checked-In", check_in: "2026-12-25", check_out: "2026-12-25" },
     ];
 
     const itemsByBooking = new Map<string, any[]>([
@@ -340,6 +342,7 @@ describe("computeHouseViewInsights", () => {
       ["b6", []],
       ["b7", [{ id: "i7", booking_id: "b7", position: 0, room_type: "Oak", rooms: 1, adults: 3, children: 0 }]],
       ["b8", [{ id: "i8", booking_id: "b8", position: 0, room_type: "Oak", rooms: 1, adults: 4, children: 0 }]],
+      ["b9", [{ id: "i9", booking_id: "b9", position: 0, room_type: "Oak", rooms: 1, adults: 3, children: 0 }]],
     ]);
 
     const assignmentsByBooking = new Map<string, any[]>([
@@ -382,5 +385,6 @@ describe("computeHouseViewInsights", () => {
     expect(byRef.has("HEXB-4A2R")).toBe(false);
     expect(byRef.has("HEXB-DEP")).toBe(false);
     expect(byRef.has("HEXB-CAN")).toBe(false);
+    expect(byRef.has("HEXB-DAY")).toBe(false);
   });
 });
