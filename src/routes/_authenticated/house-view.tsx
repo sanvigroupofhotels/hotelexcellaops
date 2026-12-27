@@ -34,6 +34,7 @@ import { useCheckInController } from "@/lib/check-in-flow";
 import { useUserRole } from "@/hooks/use-role";
 import { ChargeFormDialog } from "@/components/in-house-charges-section";
 import { FoodOrderCheckoutBlockerDialog } from "@/components/kitchen/food-order-checkout-blocker-dialog";
+import { OverpaymentRefundDialog, extractOverpaymentAmount } from "@/components/overpayment-refund-dialog";
 import type { ActiveFoodOrderBlockerItem } from "@/lib/checkout-validation";
 import { useChargeCategories } from "@/hooks/use-charge-categories";
 import { MetricCard, Money } from "@/components/money";
@@ -2091,6 +2092,8 @@ export function BookingPopover({
   };
   const [chargeOpen, setChargeOpen] = useState(false);
   const [foodBlocker, setFoodBlocker] = useState<ActiveFoodOrderBlockerItem | null>(null);
+  const [overpayRefundAmount, setOverpayRefundAmount] = useState<number | null>(null);
+  const skipEarlyConfirmRef = useRef(false);
   const [manualCheckinOpen, setManualCheckinOpen] = useState(false);
   const [priceAdjOpen, setPriceAdjOpen] = useState(false);
   const [resolveDiscrepancyOpen, setResolveDiscrepancyOpen] = useState(false);
@@ -2156,8 +2159,12 @@ export function BookingPopover({
   const checkIn = useCheckInController({ onCheckedIn: () => onClose() });
   const checkOutMut = useMutation({
     mutationFn: async () => {
-      const { confirmEarlyCheckout } = await import("@/lib/early-checkout");
-      if (!confirmEarlyCheckout(`${b.guest_name} (${b.booking_reference})`, b.check_out, today)) throw new Error("Early check-out cancelled");
+      if (skipEarlyConfirmRef.current) {
+        skipEarlyConfirmRef.current = false;
+      } else {
+        const { confirmEarlyCheckout } = await import("@/lib/early-checkout");
+        if (!confirmEarlyCheckout(`${b.guest_name} (${b.booking_reference})`, b.check_out, today)) throw new Error("Early check-out cancelled");
+      }
       // Room-by-room departure: a chip bound to a Booking Item checks out ONLY
       // that room through the shared per-room engine. The parent booking is
       // derived — it closes only once every applicable room has departed.
@@ -2179,6 +2186,11 @@ export function BookingPopover({
     onError: (e: any) => {
       if (e?.code === "ACTIVE_FOOD_ORDER_BLOCKER" && e?.foodOrder) {
         setFoodBlocker(e.foodOrder);
+        return;
+      }
+      const overpaid = extractOverpaymentAmount(e);
+      if (overpaid && overpaid > 0) {
+        setOverpayRefundAmount(overpaid);
         return;
       }
       toast.error(e.message);
@@ -2506,6 +2518,18 @@ export function BookingPopover({
         setFoodBlocker(null);
         void refreshRoomState();
         checkOutMut.mutate();
+      }}
+    />
+
+    <OverpaymentRefundDialog
+      open={overpayRefundAmount != null && overpayRefundAmount > 0}
+      amount={overpayRefundAmount ?? 0}
+      bookingId={b.id}
+      customerId={b.customer_id}
+      onClose={() => setOverpayRefundAmount(null)}
+      onRefundedAndContinue={() => {
+        skipEarlyConfirmRef.current = true;
+        setTimeout(() => checkOutMut.mutate(), 250);
       }}
     />
 
