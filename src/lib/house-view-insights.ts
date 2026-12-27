@@ -559,3 +559,44 @@ export function computeHouseViewInsights(params: {
     },
   };
 }
+
+const HONORIFIC_RE = /^(?:mr|mrs|ms|miss|dr|shri|sri|smt|prof)\.?\s+/i;
+
+export function extractGuestFirstName(fullName?: string | null): string {
+  const cleaned = String(fullName ?? "")
+    .trim()
+    .replace(HONORIFIC_RE, "")
+    .trim();
+  const first = cleaned.split(/\s+/)[0] ?? "";
+  return first || "Guest";
+}
+
+export function buildExtraMattressesWhatsAppMessage(params: {
+  dateLabel: string;
+  propertyName?: string | null;
+  items: ReadonlyArray<Pick<ExtraMattressRow, "roomNumber" | "guestName" | "estimatedMattresses" | "kind">>;
+  totalEstimatedMattresses?: number;
+}): string {
+  const headerProp = params.propertyName?.trim() ? ` (${params.propertyName.trim()})` : "";
+  const header = `*Extra Mattresses Needed · ${params.dateLabel}*${headerProp}`;
+  if (params.items.length === 0) {
+    return `${header}\nNone needed today.`;
+  }
+  const lines = params.items.map((item) => {
+    const roomLabel =
+      item.roomNumber && item.roomNumber !== "Unassigned"
+        ? `Room ${item.roomNumber}`
+        : "Unassigned";
+    const firstName = extractGuestFirstName(item.guestName);
+    const count = item.estimatedMattresses;
+    const unit = count === 1 ? "mattress" : "mattresses";
+    const tag = item.kind === "confirmed" ? "Confirmed" : "Possible";
+    return `• ${roomLabel} — ${firstName}: ${count} ${unit} (${tag})`;
+  });
+  const total =
+    params.totalEstimatedMattresses ??
+    params.items.reduce((sum, item) => sum + item.estimatedMattresses, 0);
+  const totalUnit = total === 1 ? "mattress" : "mattresses";
+  const roomUnit = params.items.length === 1 ? "room" : "rooms";
+  return `${header}\n${lines.join("\n")}\nTotal: ${total} ${totalUnit} across ${params.items.length} ${roomUnit}`;
+}

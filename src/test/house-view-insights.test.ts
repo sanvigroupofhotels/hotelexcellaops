@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeHouseViewInsights } from "@/lib/house-view-insights";
+import { computeHouseViewInsights, buildExtraMattressesWhatsAppMessage } from "@/lib/house-view-insights";
 
 function makeRooms(count: number) {
   return Array.from({ length: count }, (_, i) => ({
@@ -386,5 +386,22 @@ describe("computeHouseViewInsights", () => {
     expect(byRef.has("HEXB-DEP")).toBe(false);
     expect(byRef.has("HEXB-CAN")).toBe(false);
     expect(byRef.has("HEXB-DAY")).toBe(false);
+  });
+
+  it("formats a clean WhatsApp message for Extra Mattresses Needed with room number, first name, and count", () => {
+    const msg = buildExtraMattressesWhatsAppMessage({
+      dateLabel: "27 Dec 2026",
+      propertyName: "Hotel Excella",
+      items: [
+        { roomNumber: "101", guestName: "Mr Raviraj Sahu", estimatedMattresses: 1, kind: "confirmed" },
+        { roomNumber: "Unassigned", guestName: "Manisha Ramagalla", estimatedMattresses: 2, kind: "possible" },
+      ],
+      totalEstimatedMattresses: 3,
+    });
+
+    expect(msg).toContain("*Extra Mattresses Needed · 27 Dec 2026* (Hotel Excella)");
+    expect(msg).toContain("• Room 101 — Raviraj: 1 mattress (Confirmed)");
+    expect(msg).toContain("• Unassigned — Manisha: 2 mattresses (Possible)");
+    expect(msg).toContain("Total: 3 mattresses across 2 rooms");
   });
 });
