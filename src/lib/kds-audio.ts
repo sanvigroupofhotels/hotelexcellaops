@@ -4,6 +4,13 @@ export const KDS_SOUND_PREF_KEY = "heos-kds-sound-enabled";
 
 let sharedAudioCtx: AudioContext | null = null;
 let listenersBound = false;
+let activeNodes: Array<{ stop: () => void }> = [];
+let lastChimeStartedAt = 0;
+
+export const KDS_CHIME_BASE_NOTES = [523, 659] as const;
+const ALERT_BURST_NOTES = [...KDS_CHIME_BASE_NOTES, 784, 1046.5] as const;
+const DEFAULT_ALERT_BURSTS = 6;
+const CHIME_DEDUPE_WINDOW_MS = 1500;
 
 function getOrCreateAudioContext(): AudioContext | null {
   if (typeof window === "undefined") return null;
@@ -58,32 +65,89 @@ export function setKdsSoundEnabled(enabled: boolean): void {
   }
 }
 
+export function stopKdsChime(): void {
+  const nodes = activeNodes;
+  activeNodes = [];
+  for (const node of nodes) {
+    try {
+      node.stop();
+    } catch {
+      // Ignore already-stopped oscillators
+    }
+  }
+}
+
 /**
- * Synthesizes a 2-tone KDS chime (523Hz C5 -> 659Hz E5) using Web Audio API only.
+ * Synthesizes a loud, attention-grabbing multi-burst food-order alert chime
+ * (built on 523Hz C5 -> 659Hz E5 -> 784Hz G5 -> 1046.5Hz C6) using Web Audio API only.
  * No external .mp3 or static audio assets required.
  */
-export function playKdsChime(): boolean {
+export function playKdsChime(options?: { force?: boolean; bursts?: number }): boolean {
   const ctx = getOrCreateAudioContext();
   if (!ctx) return false;
+  const nowMs = Date.now();
+  if (!options?.force && nowMs - lastChimeStartedAt < CHIME_DEDUPE_WINDOW_MS) {
+    return false;
+  }
+  lastChimeStartedAt = nowMs;
+
   try {
     if (ctx.state === "suspended") {
       void ctx.resume().catch(() => {});
     }
-    const notes = [523, 659] as const;
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.value = freq;
-      const start = ctx.currentTime + idx * 0.16;
-      gain.gain.setValueAtTime(0.001, start);
-      gain.gain.exponentialRampToValueAtTime(0.22, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(start);
-      osc.stop(start + 0.3);
-    });
+    stopKdsChime();
+
+    const bursts = Math.max(1, Math.min(10, options?.bursts ?? DEFAULT_ALERT_BURSTS));
+    const destination: AudioNode =
+      typeof ctx.createDynamicsCompressor === "function"
+        ? (() => {
+            const comp = ctx.createDynamicsCompressor();
+            comp.threshold.value = -14;
+            comp.knee.value = 12;
+            comp.ratio.value = 6;
+            comp.connect(ctx.destination);
+            return comp;
+          })()
+        : ctx.destination;
+
+    const burstSpacingSec = 0.72;
+    const noteSpacingSec = 0.11;
+
+    for (let burst = 0; burst < bursts; burst++) {
+      const burstStart = ctx.currentTime + burst * burstSpacingSec;
+      ALERT_BURST_NOTES.forEach((freq, idx) => {
+        const start = burstStart + idx * noteSpacingSec;
+        const duration = idx === ALERT_BURST_NOTES.length - 1 ? 0.32 : 0.18;
+
+        // Primary bright harmonic oscillator for cut-through in noisy kitchen/reception areas
+        const leadOsc = ctx.createOscillator();
+        const leadGain = ctx.createGain();
+        leadOsc.type = "sawtooth";
+        leadOsc.frequency.value = freq;
+        leadGain.gain.setValueAtTime(0.001, start);
+        leadGain.gain.exponentialRampToValueAtTime(0.45, start + 0.015);
+        leadGain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+        leadOsc.connect(leadGain);
+        leadGain.connect(destination);
+        leadOsc.start(start);
+        leadOsc.stop(start + duration + 0.02);
+
+        // Warm triangle body layer
+        const bodyOsc = ctx.createOscillator();
+        const bodyGain = ctx.createGain();
+        bodyOsc.type = "triangle";
+        bodyOsc.frequency.value = freq;
+        bodyGain.gain.setValueAtTime(0.001, start);
+        bodyGain.gain.exponentialRampToValueAtTime(0.55, start + 0.015);
+        bodyGain.gain.exponentialRampToValueAtTime(0.001, start + duration);
+        bodyOsc.connect(bodyGain);
+        bodyGain.connect(destination);
+        bodyOsc.start(start);
+        bodyOsc.stop(start + duration + 0.02);
+
+        activeNodes.push(leadOsc, bodyOsc);
+      });
+    }
     return true;
   } catch {
     return false;
@@ -106,7 +170,9 @@ export function useKdsAudio() {
     setKdsSoundEnabled(next);
     resumeKdsAudioContext();
     if (next) {
-      playKdsChime();
+      playKdsChime({ force: true, bursts: 2 });
+    } else {
+      stopKdsChime();
     }
   }, []);
 
@@ -120,5 +186,6 @@ export function useKdsAudio() {
     soundRef,
     toggleSound,
     triggerChimeIfEnabled,
+    stopChime: stopKdsChime,
   };
 }
