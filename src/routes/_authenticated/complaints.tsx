@@ -102,8 +102,8 @@ function ComplaintsPage() {
     <>
       <Topbar title="Issues" subtitle={`${activeList.length} active`} />
       <div className="px-4 md:px-8 py-6 md:py-8 space-y-5">
-        <div className="flex flex-col md:flex-row gap-2">
-          <div className="flex items-center gap-2 flex-1 px-3 py-2.5 rounded-md bg-card border border-border">
+        <div className="flex flex-col md:flex-row md:flex-wrap gap-2">
+          <div className="flex items-center gap-2 flex-1 min-w-[200px] px-3 py-2.5 rounded-md bg-card border border-border">
             <Search className="h-4 w-4 text-muted-foreground" />
             <input
               value={filters.search}
