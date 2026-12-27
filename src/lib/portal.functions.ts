@@ -1062,6 +1062,49 @@ export const confirmRazorpayPayment = createServerFn({ method: "POST" })
     return { ok: true, alreadyRecorded: res.alreadyRecorded };
   });
 
+/**
+ * Self-healing Guest Portal reconciliation: checks recent `created`
+ * razorpay_orders for this token's booking only and records any payment
+ * already captured upstream in Razorpay. Never throws on API failure/timeout.
+ */
+export const reconcilePortalRazorpayOrders = createServerFn({ method: "POST" })
+  .inputValidator((input) =>
+    z.object({ token: z.string().min(8).max(128) }).parse(input),
+  )
+  .handler(async ({ data }) => {
+    try {
+      const { supabaseAdmin, booking } = await resolvePortalRef(data.token);
+      const cutoffIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+      const { data: openOrders, error } = await supabaseAdmin
+        .from("razorpay_orders")
+        .select("order_id")
+        .eq("booking_id", (booking as any).id)
+        .eq("status", "created")
+        .gte("created_at", cutoffIso)
+        .order("created_at", { ascending: false })
+        .limit(3);
+
+      if (error || !openOrders?.length) {
+        return { ok: true, reconciled: false };
+      }
+
+      const { reconcileRazorpayOrder } = await import("@/lib/razorpay-reconcile.server");
+      let reconciled = false;
+      for (const row of openOrders as Array<{ order_id: string }>) {
+        const res = await reconcileRazorpayOrder({
+          supabaseAdmin,
+          orderId: row.order_id,
+        });
+        if (res.status === "recorded" || res.status === "already_recorded") {
+          reconciled = true;
+        }
+      }
+      return { ok: true, reconciled };
+    } catch {
+      return { ok: false, reconciled: false };
+    }
+  });
+
 
 
 // ===========================================================================

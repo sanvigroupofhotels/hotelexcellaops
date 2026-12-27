@@ -4,7 +4,7 @@
  */
 import { createFileRoute } from "@tanstack/react-router";
 import { getPublicFoodMenuUrl } from "@/lib/property-domain";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
@@ -22,6 +22,7 @@ import {
   recordPayAtHotelIntent,
   updateGuestPortalDetails,
   confirmRazorpayPayment,
+  reconcilePortalRazorpayOrders,
   listPortalDocuments,
   listPortalComplaints,
   cancelPortalBooking,
@@ -147,6 +148,8 @@ function GuestPortal() {
   const createOrder = useServerFn(createRazorpayOrder);
   const recordIntent = useServerFn(recordPayAtHotelIntent);
   const confirmPayment = useServerFn(confirmRazorpayPayment);
+  const reconcileOrders = useServerFn(reconcilePortalRazorpayOrders);
+  const reconciledBookingRef = useRef<string | null>(null);
   const fetchDocs = useServerFn(listPortalDocuments);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<null | "paid" | "pay_at_hotel">(null);
@@ -172,6 +175,18 @@ function GuestPortal() {
 
   // ---- Profile completion & dynamic branding (compute BEFORE any early return to keep hooks order stable) ----
   const b: any = q.data ?? {};
+  useEffect(() => {
+    if (!b?.id || !(b.balanceDue > 0) || b.status === "Cancelled") return;
+    if (reconciledBookingRef.current === b.id) return;
+    reconciledBookingRef.current = b.id;
+    reconcileOrders({ data: { token } })
+      .then((res) => {
+        if (res?.reconciled) {
+          q.refetch();
+        }
+      })
+      .catch(() => {});
+  }, [b?.id, b?.balanceDue, b?.status, token]);
   const bookingPropertyId: string = b.propertyId || b.property?.id || DEFAULT_PROPERTY_ID;
   const propertyName: string = b.property?.name?.trim() || getPropertyDisplayName(bookingPropertyId);
   const propertyAddress: string = b.property?.address?.trim() || "";
@@ -306,7 +321,22 @@ function GuestPortal() {
             setBusy(false);
           }
         },
-        modal: { ondismiss: () => setBusy(false), confirm_close: true, escape: false },
+        modal: {
+          ondismiss: () => {
+            setBusy(false);
+            reconcileOrders({ data: { token } })
+              .then((res) => {
+                if (res?.reconciled) {
+                  setDone("paid");
+                  toast.success("Payment confirmed. Thank you!");
+                  q.refetch();
+                }
+              })
+              .catch(() => {});
+          },
+          confirm_close: true,
+          escape: false,
+        },
       });
       rzp.on("payment.failed", (resp: any) => {
         console.warn("Razorpay payment.failed", resp?.error);

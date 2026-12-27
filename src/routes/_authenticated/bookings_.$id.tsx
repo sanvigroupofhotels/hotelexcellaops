@@ -8,6 +8,8 @@ import { reactivateCancelledBooking } from "@/lib/booking-status";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { checkBookingRazorpayOrders } from "@/lib/razorpay-reconcile.functions";
 import { Topbar } from "@/components/topbar";
 import {
   getBooking,
@@ -3043,6 +3045,41 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
     queryKey: ["booking-payment-activities", bookingId],
     queryFn: () => listBookingPaymentActivities(bookingId),
   });
+  const { data: razorpayOrders = [] } = useQuery({
+    queryKey: ["booking-razorpay-orders", bookingId],
+    queryFn: async () => {
+      const { data } = await supabase
+        .from("razorpay_orders" as any)
+        .select("order_id, status, amount_paise, created_at")
+        .eq("booking_id", bookingId)
+        .order("created_at", { ascending: false })
+        .limit(5);
+      return (data ?? []) as Array<{ order_id: string; status: string; amount_paise: number; created_at: string }>;
+    },
+  });
+  const hasOpenRazorpayOrder = razorpayOrders.some((o) => o.status !== "paid");
+  const checkRazorpayFn = useServerFn(checkBookingRazorpayOrders);
+  const checkRazorpayMut = useMutation({
+    mutationFn: () => checkRazorpayFn({ data: { bookingId } }),
+    onSuccess: async (res) => {
+      if (res.status === "recorded") {
+        const { refreshAfterBookingMutation } = await import("@/lib/booking-pricing-sync");
+        await refreshAfterBookingMutation(qc, bookingId);
+        qc.invalidateQueries({ queryKey: ["booking-payment-activities", bookingId] });
+        qc.invalidateQueries({ queryKey: ["booking-razorpay-orders", bookingId] });
+        qc.invalidateQueries({ queryKey: ["cash"] });
+        toast.success(`Payment ₹${Math.round(res.amountInr ?? 0).toLocaleString("en-IN")} recorded`);
+      } else if (res.status === "already_recorded") {
+        qc.invalidateQueries({ queryKey: ["booking-razorpay-orders", bookingId] });
+        toast.info("Already recorded");
+      } else if (res.status === "not_captured") {
+        toast.info("No captured payment found in Razorpay");
+      } else {
+        toast.error(res.message || "Could not check Razorpay");
+      }
+    },
+    onError: (e: any) => toast.error(e.message || "Could not check Razorpay"),
+  });
 
 
   const del = useMutation({
@@ -3067,7 +3104,17 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
     <div className="luxe-card rounded-xl p-5">
       <div className="flex items-center justify-between gap-2 mb-3">
         <h4 className="font-display text-lg flex items-center gap-2"><Wallet className="h-4 w-4 text-gold" /> Payments</h4>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {hasOpenRazorpayOrder && !isDeleted && (
+            <button
+              type="button"
+              onClick={() => checkRazorpayMut.mutate()}
+              disabled={checkRazorpayMut.isPending}
+              className="rounded-md border border-gold/40 bg-gold-soft/30 text-gold px-2.5 py-1.5 text-[11px] font-medium hover:bg-gold-soft/50 disabled:opacity-50"
+            >
+              {checkRazorpayMut.isPending ? "Checking…" : "Check Razorpay"}
+            </button>
+          )}
           {onRequestRefund && advance > 0 && (
             <button
               onClick={() => onRequestRefund(0)}
