@@ -42,7 +42,7 @@ import {
 // 'skipped'. Actual SMTP/Resend wiring can be enabled later — table is the
 // source of truth for what would be sent.
 // ---------------------------------------------------------------------------
-async function dispatchCrmEmail(opts: {
+export async function dispatchCrmEmail(opts: {
   leadId: string | null;
   propertyId?: string | null;
   event: "lead_created" | "lead_abandoned" | "lead_converted" | "lead_lost" | "lead_reopened";
@@ -52,9 +52,27 @@ async function dispatchCrmEmail(opts: {
 }) {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
+  let resolvedPropertyId = (opts.propertyId ?? "").trim();
+  if (!resolvedPropertyId && opts.leadId) {
+    const { data: leadRow } = await supabaseAdmin
+      .from("leads")
+      .select("property_id")
+      .eq("id", opts.leadId)
+      .maybeSingle();
+    resolvedPropertyId = String((leadRow as any)?.property_id ?? "").trim();
+  }
+  if (!resolvedPropertyId) {
+    console.error("[dispatchCrmEmail] Refusing to enqueue CRM email without resolved property_id", {
+      leadId: opts.leadId,
+      event: opts.event,
+      hasExplicitPropertyId: Boolean(opts.propertyId),
+    });
+    throw new Error("Unable to resolve property_id for CRM outbound email.");
+  }
+
   // Read CRM settings for recipients + per-event toggles
   const { scopedSettingKey } = await import("@/lib/property-domain");
-  const crmKey = scopedSettingKey("crm", opts.propertyId || DEFAULT_PROPERTY_ID);
+  const crmKey = scopedSettingKey("crm", resolvedPropertyId);
   const { data: row } = await supabaseAdmin
     .from("app_settings").select("value").eq("key", crmKey).maybeSingle();
   const cfg = (row?.value as any) ?? {};
@@ -76,13 +94,14 @@ async function dispatchCrmEmail(opts: {
 
   await supabaseAdmin.from("crm_outbound_emails").insert({
     lead_id: opts.leadId,
+    property_id: resolvedPropertyId,
     event: opts.event,
     recipients,
     subject: opts.subject,
     body_text: opts.bodyText,
     body_html: opts.bodyHtml ?? null,
     status: enabled ? "queued" : "skipped",
-  });
+  } as any);
 
   // Note: actual outbound delivery (Resend / SMTP) is wired separately.
   // Records remain status='queued' until the delivery worker is connected.
@@ -283,6 +302,7 @@ export async function upsertPublicLeadServer(data: PublicLeadInput) {
         await Promise.all([
           dispatchCrmEmail({
             leadId: existing.id,
+            propertyId: (lead as any)?.property_id ?? propertyId,
             event: "lead_reopened",
             subject: `Lead reopened — ${data.guest_name} (${phone})`,
             bodyText: `Previously Lost lead is interested again.\n\n${leadHumanSummary(lead)}`,
@@ -325,6 +345,7 @@ export async function upsertPublicLeadServer(data: PublicLeadInput) {
     await Promise.all([
       dispatchCrmEmail({
         leadId: created.id,
+        propertyId: (created as any)?.property_id ?? propertyId,
         event: "lead_created",
         subject: `New lead — ${data.guest_name} (${phone})`,
         bodyText: `A new guest started a booking inquiry.\n\n${leadHumanSummary(created)}`,
@@ -538,6 +559,7 @@ export const markLeadLost = createServerFn({ method: "POST" })
     if (lead) {
       await dispatchCrmEmail({
         leadId: data.id,
+        propertyId: (lead as any)?.property_id ?? null,
         event: "lead_lost",
         subject: `Lead marked Lost — ${lead.guest_name}`,
         bodyText: `Reason: ${data.reason}\n\n${leadHumanSummary(lead)}`,

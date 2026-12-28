@@ -743,6 +743,13 @@
       "when": 1798500000001,
       "tag": "0105_apply_pending_database_updates",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1798600000000,
+      "tag": "0106_harden_night_audit_runs_and_crm_outbound_rls",
+      "breakpoints": true
     }
   ]
 }
