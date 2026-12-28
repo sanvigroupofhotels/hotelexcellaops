@@ -9,6 +9,7 @@ import {
 } from "@/lib/review-assistant-core";
 import { startupRevealAllowed } from "@/lib/startup-reveal";
 import { resolveFeedbackRouting } from "@/components/portal/guest-stay-feedback";
+import { checkOutThankYouMessage } from "@/lib/booking-messages";
 
 const REPO_ROOT = process.cwd();
 
@@ -91,5 +92,23 @@ describe("NFC/QR Review Assistant & Policy-Safe Feedback Flow", () => {
     );
     expect(serverSrc).toContain("roomNumber");
     expect(serverSrc).toContain("ai.gateway.lovable.dev/v1/chat/completions");
+  });
+
+  it("links checkOutThankYouMessage directly to property-scoped /review with optional room", () => {
+    const excellaMsg = checkOutThankYouMessage({
+      guest_name: "Asha",
+      property_id: "hotel-excella",
+      booking_reference: "HEXB-101",
+      room_number: "105",
+    } as any);
+    expect(excellaMsg).toContain("https://guest.hotelexcella.in/review?property=hotel-excella&room=105");
+
+    const sunriseMsg = checkOutThankYouMessage({
+      guest_name: "Vikram",
+      property_id: "hotel-the-sunrise-inn",
+      booking_reference: "TSIB-202",
+    } as any);
+    expect(sunriseMsg).toContain("https://guest.hotelexcella.in/review?property=hotel-the-sunrise-inn");
+    expect(sunriseMsg).toContain("Hotel The Sunrise Inn");
   });
 });
