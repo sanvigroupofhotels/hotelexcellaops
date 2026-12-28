@@ -619,6 +619,32 @@ export const createBookingEngineOrder = createServerFn({ method: "POST" })
     };
   });
 
+export function assertBookingEnginePaymentBinding(params: {
+  booking: any;
+  payment: { order_id?: string | null; status?: string | null; notes?: Record<string, unknown> | null };
+  razorpayOrderId: string;
+  razorpayPaymentId: string;
+}) {
+  const { booking, payment, razorpayOrderId, razorpayPaymentId } = params;
+  if (!booking || booking.deleted_at) throw new Error("Booking not found");
+  if (payment.order_id !== razorpayOrderId) {
+    throw new Error("Order/payment mismatch");
+  }
+  if (payment.status !== "captured" && payment.status !== "authorized") {
+    throw new Error(`Payment not captured (status: ${payment.status ?? "unknown"})`);
+  }
+  if (!booking.gateway_order_id || booking.gateway_order_id !== razorpayOrderId) {
+    throw new Error("Order/booking mismatch");
+  }
+  const notesBookingId = payment.notes?.booking_id;
+  if (notesBookingId && String(notesBookingId) !== booking.id) {
+    throw new Error("Order/booking mismatch");
+  }
+  if (booking.status !== "Draft" && booking.gateway_payment_id !== razorpayPaymentId) {
+    throw new Error("This booking is no longer in draft state");
+  }
+}
+
 // ----------------------------------------------------------------------------
 // confirmBookingEnginePayment — verify Razorpay signature, mark booking paid
 // ----------------------------------------------------------------------------
@@ -653,14 +679,24 @@ export const confirmBookingEnginePayment = createServerFn({ method: "POST" })
       headers: { Authorization: "Basic " + btoa(`${keyId}:${keySecret}`) },
     });
     if (!payRes.ok) throw new Error("Could not verify payment");
-    const pay = await payRes.json() as { amount: number; status: string };
+    const pay = await payRes.json() as {
+      amount: number;
+      status: string;
+      order_id?: string;
+      notes?: Record<string, unknown>;
+    };
     const amountInr = Number(pay.amount) / 100;
 
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id,user_id,customer_id,booking_reference,amount,status,source_channel,property_id")
+      .select("id,user_id,customer_id,booking_reference,amount,status,source_channel,property_id,gateway_order_id,gateway_payment_id,deleted_at")
       .eq("id", data.booking_id).maybeSingle();
-    if (!b) throw new Error("Booking not found");
+    assertBookingEnginePaymentBinding({
+      booking: b,
+      payment: pay,
+      razorpayOrderId: data.razorpay_order_id,
+      razorpayPaymentId: data.razorpay_payment_id,
+    });
 
     // Production hardening: payment crediting has exactly ONE implementation.
     // The booking engine, the guest portal and the Razorpay webhook all call
