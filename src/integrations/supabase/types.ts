@@ -1682,6 +1682,7 @@ export type Database = {
           event: string
           id: string
           lead_id: string | null
+          property_id: string
           recipients: NonNullable<Json>
           sent_at: string | null
           status: string
@@ -1696,6 +1697,7 @@ export type Database = {
           event: string
           id?: string
           lead_id?: string | null
+          property_id: string
           recipients?: NonNullable<Json>
           sent_at?: string | null
           status?: string
@@ -1709,6 +1711,7 @@ export type Database = {
           event?: string
           id?: string
           lead_id?: string | null
+          property_id?: string
           recipients?: NonNullable<Json>
           sent_at?: string | null
           status?: string
@@ -1720,6 +1723,13 @@ export type Database = {
             columns: ["lead_id"]
             isOneToOne: false
             referencedRelation: "leads"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "crm_outbound_emails_property_id_fkey"
+            columns: ["property_id"]
+            isOneToOne: false
+            referencedRelation: "properties"
             referencedColumns: ["id"]
           },
         ]
@@ -7506,6 +7516,10 @@ export type Database = {
       }
       sync_inventory_for_charge: {
         Args: { p_charge_id: string }
+        Returns: undefined
+      }
+      update_draft_stay_atomic: {
+        Args: { p_booking: Json; p_booking_id: string; p_items?: Json }
         Returns: undefined
       }
       user_effective_permissions: {

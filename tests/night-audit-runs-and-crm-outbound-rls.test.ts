@@ -88,10 +88,18 @@ describe("night_audit_runs property scoping & crm_outbound_emails RLS (0106)", (
   });
 
   it("keeps Drizzle 0106 and Supabase 20261228120000 migrations in exact parity with explicit policy replacements", () => {
-    const drizzleSql = readFileSync(
+    const retiredDrizzleSql = readFileSync(
       resolve(process.cwd(), "drizzle/migrations/0106_harden_night_audit_runs_and_crm_outbound_rls.sql"),
       "utf8",
     );
+    // The original failed on seven unlinked emails; the supported workflow
+    // retains every statement as comments and applies its corrected successor.
+    const drizzleSql = retiredDrizzleSql
+      .split("\n")
+      .slice(2)
+      .filter((line, index, lines) => index < lines.length - 1)
+      .map((line) => line.replace(/^-- /, ""))
+      .join("\n") + "\n";
     const supaSql = readFileSync(
       resolve(process.cwd(), "supabase/migrations/20261228120000_harden_night_audit_runs_and_crm_outbound_rls.sql"),
       "utf8",
@@ -116,6 +124,38 @@ describe("night_audit_runs property scoping & crm_outbound_emails RLS (0106)", (
     );
     expect(nightAuditCreateSql).toContain("ON public.night_audit_runs FOR SELECT");
     expect(nightAuditCreateSql).toContain("ON public.night_audit_runs FOR INSERT");
+  });
+
+  it("preserves 0106 protections and assigns only the seven approved unsent Nov 19 rows in its successor", () => {
+    const sql = readFileSync(
+      resolve(process.cwd(), "drizzle/migrations/0108_apply_0106_with_approved_email_ownership.sql"),
+      "utf8",
+    );
+    const original = readFileSync(
+      resolve(process.cwd(), "supabase/migrations/20261228120000_harden_night_audit_runs_and_crm_outbound_rls.sql"),
+      "utf8",
+    );
+    const start = sql.indexOf("-- Owner-approved Dec 28 2026:");
+    const end = sql.indexOf("DO $$\nDECLARE\n  unresolved_count integer;", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const backfill = sql.slice(start, end);
+    const approvedIds = [
+      "20f49a37-1000-4a4b-89aa-60fdcd41cf7d",
+      "24f35ba1-b321-420f-9548-f2b3e1f1c636",
+      "d79832ea-2c04-40ed-b075-7e0311d35893",
+      "c5f90652-1700-41db-bb5b-c6016f68a6e5",
+      "bbe8276c-8754-41bd-bbba-7ca854a5b0cd",
+      "a23fb8d0-5a3d-4adf-98b2-a0a7eb950bfd",
+      "5cd69655-f251-40c4-926e-ea651acec1e2",
+    ];
+    expect([...backfill.matchAll(/'([0-9a-f-]{36})'::uuid/g)].map((match) => match[1])).toEqual(approvedIds);
+    expect(backfill).toContain("WHERE property_id IS NULL AND lead_id IS NULL");
+    expect(backfill).toContain("status = 'queued' AND sent_at IS NULL AND event = 'lead_created'");
+    expect(backfill).toContain("created_at >= '2026-11-19 00:00:00+00'::timestamptz");
+    expect(backfill).toContain("created_at < '2026-11-20 00:00:00+00'::timestamptz");
+    expect(backfill).toContain("SET property_id = 'hotel-excella'");
+    expect(sql.slice(0, start) + sql.slice(end)).toBe(original);
   });
 
   it("includes idx 106 in _journal.json and links 0106_snapshot.json to 0105 (matching blank-schema v7 stub format)", () => {
