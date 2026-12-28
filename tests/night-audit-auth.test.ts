@@ -27,14 +27,14 @@ describe("Night Audit endpoint dual-auth transition (DEF-RISK-001)", () => {
     await expect(isNightAuditAuthorized(req)).resolves.toBe(true);
   });
 
-  it("retains transitional apikey === SUPABASE_PUBLISHABLE_KEY until external pg_cron cutover", async () => {
+  it("rejects legacy apikey-only requests after pg_cron Bearer cutover", async () => {
     process.env.LOVABLE_CRON_SECRET = "cron-secret-123";
     process.env.SUPABASE_PUBLISHABLE_KEY = "pub-key-123";
     const req = new Request("https://example.test/api/public/night-audit-run", {
       method: "POST",
       headers: { apikey: "pub-key-123" },
     });
-    await expect(isNightAuditAuthorized(req)).resolves.toBe(true);
+    await expect(isNightAuditAuthorized(req)).resolves.toBe(false);
   });
 
   it("rejects missing, invalid Bearer, or wrong apikey credentials", async () => {
@@ -126,5 +126,13 @@ describe("Night Audit endpoint dual-auth transition (DEF-RISK-001)", () => {
       }),
     });
     expect(runRes.status).toBe(401);
+
+    const runApikeyRes = await runHandler({
+      request: new Request("https://example.test/api/public/night-audit-run", {
+        method: "POST",
+        headers: { apikey: "pub-key-123" },
+      }),
+    });
+    expect(runApikeyRes.status).toBe(401);
   });
 });

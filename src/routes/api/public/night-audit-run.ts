@@ -2,9 +2,8 @@
 //
 //   POST /api/public/night-audit-run
 //   header: Authorization: Bearer <LOVABLE_CRON_SECRET>
-//   (transitional fallback: apikey: <SUPABASE_PUBLISHABLE_KEY> until pg_cron cutover)
 //
-// Scheduled by pg_cron at 02:45 UTC == 08:15 IST daily. It drives the SAME
+// Scheduled by pg_cron at 30 0 * * * UTC == 06:00 IST daily. It drives the SAME
 // shared engine Reception uses (`night-audit-sessions-api.closeSession`) via
 // the injectable DB handle — there is no second audit implementation.
 //
@@ -29,7 +28,7 @@ export const Route = createFileRoute("/api/public/night-audit-run")({
 
         try {
           const result = await withDb(supabaseAdmin as any, () =>
-            runScheduledNightAuditForAllProperties({ actorName: "Automatic Night Audit (08:15 IST)" }),
+            runScheduledNightAuditForAllProperties({ actorName: "Automatic Night Audit (06:00 IST)" }),
           );
           console.log("[night-audit-run]", JSON.stringify(result));
           return new Response(JSON.stringify(result), {
