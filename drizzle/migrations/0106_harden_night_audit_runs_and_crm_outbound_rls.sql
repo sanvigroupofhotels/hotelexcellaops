@@ -22,7 +22,7 @@ CREATE POLICY "Restrict night_audit_runs to assigned property"
   USING (public.has_property_access(property_id))
   WITH CHECK (public.has_property_access(property_id));
 
--- 2. crm_outbound_emails: add property_id, backfill from leads, and enforce restrictive property RLS
+-- 2. crm_outbound_emails: add property_id, backfill from leads, fail safely on unresolved rows, and enforce restrictive RLS
 ALTER TABLE public.crm_outbound_emails
   ADD COLUMN IF NOT EXISTS property_id text REFERENCES public.properties(id) ON DELETE RESTRICT;
 
@@ -33,12 +33,21 @@ WHERE e.lead_id = l.id
   AND e.property_id IS NULL
   AND l.property_id IS NOT NULL;
 
-UPDATE public.crm_outbound_emails
-SET property_id = 'hotel-excella'
-WHERE property_id IS NULL;
+DO $$
+DECLARE
+  unresolved_count integer;
+BEGIN
+  SELECT count(*) INTO unresolved_count
+  FROM public.crm_outbound_emails
+  WHERE property_id IS NULL;
+  IF unresolved_count > 0 THEN
+    RAISE EXCEPTION
+      'Cannot enforce NOT NULL on crm_outbound_emails.property_id: % row(s) have no resolvable lead property_id',
+      unresolved_count;
+  END IF;
+END $$;
 
 ALTER TABLE public.crm_outbound_emails
-  ALTER COLUMN property_id SET DEFAULT 'hotel-excella',
   ALTER COLUMN property_id SET NOT NULL;
 
 CREATE INDEX IF NOT EXISTS crm_outbound_emails_property_idx

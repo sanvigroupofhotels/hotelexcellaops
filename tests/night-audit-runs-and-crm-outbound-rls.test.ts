@@ -98,6 +98,9 @@ describe("night_audit_runs property scoping & crm_outbound_emails RLS (0106)", (
     );
     expect(supaSql).toBe(drizzleSql);
     expect(drizzleSql).toContain("UNIQUE (property_id, previous_business_date)");
+    expect(drizzleSql).toContain("RAISE EXCEPTION");
+    expect(drizzleSql).not.toContain("SET property_id = 'hotel-excella'");
+    expect(drizzleSql).not.toContain("SET DEFAULT 'hotel-excella'");
     expect(drizzleSql).toContain('DROP POLICY IF EXISTS "crm_emails_select"');
     expect(drizzleSql).toContain('DROP POLICY IF EXISTS "crm_emails_modify"');
     expect(drizzleSql).not.toContain("FOR pol IN");
@@ -106,6 +109,13 @@ describe("night_audit_runs property scoping & crm_outbound_emails RLS (0106)", (
     expect(drizzleSql).toContain("public.has_property_access(property_id)");
     expect(drizzleSql).toContain("crm_emails_insert_admin");
     expect(drizzleSql).toContain("crm_emails_update_admin");
+
+    const nightAuditCreateSql = readFileSync(
+      resolve(process.cwd(), "supabase/migrations/20260618001340_1f2b7a10-1256-4a01-bcf6-56392f51c4f7.sql"),
+      "utf8",
+    );
+    expect(nightAuditCreateSql).toContain("ON public.night_audit_runs FOR SELECT");
+    expect(nightAuditCreateSql).toContain("ON public.night_audit_runs FOR INSERT");
   });
 
   it("includes idx 106 in _journal.json and links 0106_snapshot.json to 0105 (matching blank-schema v7 stub format)", () => {
@@ -161,7 +171,28 @@ describe("night_audit_runs property scoping & crm_outbound_emails RLS (0106)", (
     expect(crmInserts[0].event).toBe("lead_reopened");
     expect(crmInserts[0].property_id).toBe(SUNRISE_INN_PROPERTY_ID);
 
-    // 3. Static verification of recordRun() & markLeadLost()
+    // 3. Fail-safe: dispatchCrmEmail refuses to fall back to DEFAULT_PROPERTY_ID when leadId cannot resolve
+    crmInserts.length = 0;
+    mockExistingLead = null;
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { dispatchCrmEmail } = await import("@/lib/leads.functions");
+    await expect(
+      dispatchCrmEmail({
+        leadId: "missing-lead-uuid",
+        event: "lead_lost",
+        subject: "Lead marked Lost — Secret Guest",
+        bodyText: "PII body",
+      }),
+    ).rejects.toThrow(/Unable to resolve property_id/);
+    expect(crmInserts).toHaveLength(0);
+    expect(errSpy).toHaveBeenCalledWith(
+      "[dispatchCrmEmail] Refusing to enqueue CRM email without resolved property_id",
+      expect.objectContaining({ leadId: "missing-lead-uuid", event: "lead_lost" }),
+    );
+    expect(JSON.stringify(errSpy.mock.calls)).not.toContain("Secret Guest");
+    errSpy.mockRestore();
+
+    // 4. Static verification of recordRun() & markLeadLost()
     const schedSrc = readFileSync(resolve(process.cwd(), "src/lib/night-audit-scheduler.ts"), "utf8");
     const recordRunBlock = schedSrc.slice(schedSrc.indexOf("async function recordRun"));
     expect(recordRunBlock).toContain("property_id: input.propertyId");

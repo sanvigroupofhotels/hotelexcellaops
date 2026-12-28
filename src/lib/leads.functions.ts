@@ -42,7 +42,7 @@ import {
 // 'skipped'. Actual SMTP/Resend wiring can be enabled later — table is the
 // source of truth for what would be sent.
 // ---------------------------------------------------------------------------
-async function dispatchCrmEmail(opts: {
+export async function dispatchCrmEmail(opts: {
   leadId: string | null;
   propertyId?: string | null;
   event: "lead_created" | "lead_abandoned" | "lead_converted" | "lead_lost" | "lead_reopened";
@@ -62,7 +62,12 @@ async function dispatchCrmEmail(opts: {
     resolvedPropertyId = String((leadRow as any)?.property_id ?? "").trim();
   }
   if (!resolvedPropertyId) {
-    resolvedPropertyId = DEFAULT_PROPERTY_ID;
+    console.error("[dispatchCrmEmail] Refusing to enqueue CRM email without resolved property_id", {
+      leadId: opts.leadId,
+      event: opts.event,
+      hasExplicitPropertyId: Boolean(opts.propertyId),
+    });
+    throw new Error("Unable to resolve property_id for CRM outbound email.");
   }
 
   // Read CRM settings for recipients + per-event toggles
