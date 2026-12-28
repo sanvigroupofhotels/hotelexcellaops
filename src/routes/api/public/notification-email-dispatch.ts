@@ -233,6 +233,11 @@ export async function handleNotificationEmailDispatch(
       return Response.json({ ok: true, skipped: "super_admin_only", sent: 0 });
     }
 
+    const notifPropertyId = String(notif.property_id || notif.metadata?.property_id || "").trim();
+    if (!notifPropertyId || notifPropertyId === "all") {
+      return Response.json({ ok: true, skipped: "missing_property_id", sent: 0 });
+    }
+
     if (!shouldSendNotificationEmail(notif)) {
       return Response.json({
         ok: true,
@@ -240,11 +245,6 @@ export async function handleNotificationEmailDispatch(
         type: notif.type ?? null,
         sent: 0,
       });
-    }
-
-    const notifPropertyId = String(notif.property_id || notif.metadata?.property_id || "").trim();
-    if (!notifPropertyId || notifPropertyId === "all") {
-      return Response.json({ ok: true, skipped: "missing_property_id", sent: 0 });
     }
 
     const recipientsKey = scopedSettingKey("notification_email_recipients", notifPropertyId);
