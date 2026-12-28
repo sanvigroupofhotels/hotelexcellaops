@@ -1,0 +1,95 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  buildFallbackReviewDraft,
+  buildPropertyReviewTagUrl,
+  DEFAULT_EXCELLA_GOOGLE_REVIEW_URL,
+  resolvePropertyGoogleReviewUrl,
+} from "@/lib/review-assistant-core";
+import { startupRevealAllowed } from "@/lib/startup-reveal";
+import { resolveFeedbackRouting } from "@/components/portal/guest-stay-feedback";
+
+const REPO_ROOT = process.cwd();
+
+describe("NFC/QR Review Assistant & Policy-Safe Feedback Flow", () => {
+  it("isolates Google Review URLs by canonical property ID without leaking Excella onto Sunrise Inn", () => {
+    expect(resolvePropertyGoogleReviewUrl("hotel-excella", null)).toBe(
+      DEFAULT_EXCELLA_GOOGLE_REVIEW_URL,
+    );
+    expect(resolvePropertyGoogleReviewUrl("hotel-the-sunrise-inn", null)).toBeNull();
+    expect(
+      resolvePropertyGoogleReviewUrl(
+        "hotel-the-sunrise-inn",
+        "https://search.google.com/local/writereview?placeid=SUNRISE123",
+      ),
+    ).toBe("https://search.google.com/local/writereview?placeid=SUNRISE123");
+    expect(
+      resolveFeedbackRouting(5, { propertyId: "hotel-the-sunrise-inn", configuredReviewUrl: null })
+        .googleReviewUrl,
+    ).toBeNull();
+  });
+
+  it("builds property-scoped NFC and QR review URLs", () => {
+    const excellaNfc = buildPropertyReviewTagUrl("hotel-excella", { source: "nfc" });
+    const sunriseQr = buildPropertyReviewTagUrl("hotel-the-sunrise-inn", {
+      source: "qr",
+      room: "204",
+    });
+    expect(excellaNfc).toContain("/review?property=hotel-excella&source=nfc");
+    expect(sunriseQr).toContain("/review?property=hotel-the-sunrise-inn&source=qr&room=204");
+  });
+
+  it("generates deterministic fallback drafts in English, Hindi, and Telugu", () => {
+    const en = buildFallbackReviewDraft({
+      propertyName: "Hotel The Sunrise Inn",
+      stars: 5,
+      highlights: ["clean_rooms", "courteous_staff"],
+      language: "en",
+      staffShoutout: "Ramesh",
+      variationSeed: 0,
+    });
+    const hi = buildFallbackReviewDraft({
+      propertyName: "Hotel The Sunrise Inn",
+      stars: 5,
+      highlights: ["clean_rooms"],
+      language: "hi",
+      variationSeed: 1,
+    });
+    const te = buildFallbackReviewDraft({
+      propertyName: "Hotel The Sunrise Inn",
+      stars: 4,
+      highlights: ["great_food"],
+      language: "te",
+      variationSeed: 2,
+    });
+
+    expect(en).toContain("Hotel The Sunrise Inn");
+    expect(en).toContain("Ramesh");
+    expect(en).toContain("spotless");
+    expect(hi).toContain("कमरे बहुत साफ");
+    expect(te).toContain("భోజనం మరియు అల్పాహారం");
+  });
+
+  it("excludes /review from the startup reveal splash", () => {
+    expect(startupRevealAllowed("/review")).toBe(false);
+    expect(startupRevealAllowed("/review?property=hotel-the-sunrise-inn")).toBe(false);
+  });
+
+  it("preserves policy-safe direct Google link on 1-3★ and optional room number on /review", () => {
+    const writerSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "src/components/portal/assisted-review-writer.tsx"),
+      "utf8",
+    );
+    expect(writerSrc).toContain("Or post directly on Google");
+    expect(writerSrc).toContain("Room No. (optional");
+    expect(writerSrc).toContain("showRoomNumberInput");
+
+    const serverSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "src/lib/review-assistant.functions.ts"),
+      "utf8",
+    );
+    expect(serverSrc).toContain("roomNumber");
+    expect(serverSrc).toContain("ai.gateway.lovable.dev/v1/chat/completions");
+  });
+});

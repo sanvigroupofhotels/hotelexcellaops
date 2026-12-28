@@ -12,6 +12,7 @@ import { getPushDispatchConfig, configurePushDispatch, sendTestPush, setNotifica
 import { getFoodKitchenWaGroupUrl, setFoodKitchenWaGroupUrl } from "@/lib/app-settings-api";
 import { useUserRole } from "@/hooks/use-role";
 import { useActivePropertyId } from "@/context/property-context";
+import { ReviewTagQrCard } from "@/components/review-tag-qr-card";
 
 export const Route = createFileRoute("/_authenticated/settings/general")({
   component: GeneralPage,
@@ -34,6 +35,7 @@ function GeneralPage() {
       <PushDispatchAdminCard />
       <NotificationRecipientsCard />
       <FoodKitchenWaGroupCard />
+      <ReviewTagQrCard />
     </div>
   );
 }
