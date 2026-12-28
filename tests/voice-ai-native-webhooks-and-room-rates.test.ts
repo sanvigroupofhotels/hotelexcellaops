@@ -6,10 +6,13 @@ import {
 } from "@/routes/api/public/voice-inbound";
 import {
   buildRealtimeToolDefinitions,
+  connectOpenAiRealtimeSideband,
+  defaultSidebandWebSocketFactory,
   handleVoiceInboundWebhook,
   normalizeNativeVoicePayload,
   type SidebandSocketLike,
 } from "@/lib/voice-inbound-server";
+import { runWithExecutionContext } from "@/lib/cf-execution-context";
 import { voiceToolGetRoomRates } from "@/lib/voice-ai-tools";
 
 describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
@@ -348,6 +351,13 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
                 },
               }),
             }),
+            update: (patch: any) => ({
+              eq: async (_k: string, id: string) => {
+                const target = calls.find((c) => c.id === id);
+                if (target) Object.assign(target, patch);
+                return { error: null };
+              },
+            }),
           };
         }
 
@@ -433,7 +443,13 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
         throw timeoutErr;
       }) as any,
     });
-    expect(timeoutRes).toEqual({ ok: false, status: 502, error: "openai_accept_timeout" });
+    expect(timeoutRes).toEqual({
+      ok: false,
+      accepted: false,
+      stage: "accept_failed",
+      status: 502,
+      error: "openai_accept_timeout",
+    });
 
     // 5. Property isolation: cross-property active_config_id is rejected
     configPropertyId = "hotel-other";
@@ -761,5 +777,310 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     expect(outputJson.propertyId).toBe("hotel-sunrise");
     expect(outputJson.roomRates[0]).toMatchObject({ roomType: "Suite", defaultRate: 4500 });
     expect(sentFrames[1]).toEqual({ type: "response.create" });
+  });
+
+  it("tests Cloudflare fetch-upgrade WebSocket adapter, AsyncLocalStorage waitUntil, partial-accept recovery, and reconnect", async () => {
+    // 1. defaultSidebandWebSocketFactory fails safely on non-101 and missing response.webSocket
+    await expect(
+      defaultSidebandWebSocketFactory(
+        "wss://api.openai.com/v1/realtime?call_id=rtc_1",
+        { Authorization: "Bearer sk-1" },
+        (async () => new Response("Unauthorized", { status: 401 })) as any,
+      ),
+    ).rejects.toThrow("sideband_websocket_upgrade_failed_401");
+
+    await expect(
+      defaultSidebandWebSocketFactory(
+        "wss://api.openai.com/v1/realtime?call_id=rtc_1",
+        { Authorization: "Bearer sk-1" },
+        (async () => ({ status: 101 }) as any) as any,
+      ),
+    ).rejects.toThrow("sideband_websocket_auth_unsupported_in_runtime");
+
+    // 2. Partial acceptance failure -> retry skips /accept, recovers sideband via CF 101 + waitUntil
+    const { createHmac } = await import("node:crypto");
+    const rawSec = Buffer.from("openai-recover-secret", "utf8").toString("base64");
+    const ts = String(Math.floor(Date.now() / 1000));
+    const msgId = "msg_recover_1";
+    const body = JSON.stringify({
+      id: "evt_recover_1",
+      type: "realtime.call.incoming",
+      data: {
+        call_id: "rtc_recover_1",
+        sip_headers: [
+          { name: "To", value: "<sip:+918912345678@sip.openai.com>" },
+          { name: "From", value: "<sip:+919876543210@pstn.example>" },
+        ],
+      },
+    });
+    const sig = createHmac("sha256", Buffer.from(rawSec, "base64"))
+      .update(`${msgId}.${ts}.${body}`, "utf8")
+      .digest("base64");
+
+    const events: any[] = [];
+    const calls: any[] = [];
+    const db = {
+      from: (table: string) => {
+        if (table === "voice_webhook_events") {
+          return {
+            insert: (row: any) => ({
+              select: () => ({
+                single: async () => {
+                  const dup = events.find(
+                    (e) =>
+                      e.provider_key === row.provider_key &&
+                      e.provider_event_id === row.provider_event_id,
+                  );
+                  if (dup) return { data: null, error: { code: "23505", message: "duplicate key" } };
+                  const created = { id: `evt-${events.length + 1}`, processed_at: null, processing_error: null, ...row };
+                  events.push(created);
+                  return { data: created, error: null };
+                },
+              }),
+            }),
+            select: () => {
+              const f: Record<string, any> = {};
+              const q: any = {
+                eq: (k: string, v: any) => {
+                  f[k] = v;
+                  return q;
+                },
+                maybeSingle: async () => ({
+                  data:
+                    events.find(
+                      (e) =>
+                        e.provider_key === f.provider_key &&
+                        e.provider_event_id === f.provider_event_id,
+                    ) ?? null,
+                  error: null,
+                }),
+              };
+              return q;
+            },
+            update: (patch: any) => ({
+              eq: async (_k: string, id: string) => {
+                const t = events.find((e) => e.id === id);
+                if (t) Object.assign(t, patch);
+                return { error: null };
+              },
+            }),
+          };
+        }
+        if (table === "voice_calls") {
+          return {
+            select: () => {
+              const f: Record<string, any> = {};
+              const q: any = {
+                eq: (k: string, v: any) => {
+                  f[k] = v;
+                  return q;
+                },
+                maybeSingle: async () => ({
+                  data:
+                    calls.find(
+                      (c) =>
+                        c.provider_key === f.provider_key &&
+                        c.provider_call_id === f.provider_call_id &&
+                        c.property_id === f.property_id,
+                    ) ?? null,
+                  error: null,
+                }),
+              };
+              return q;
+            },
+            insert: (row: any) => ({
+              select: () => ({
+                single: async () => {
+                  const created = { id: `call-${calls.length + 1}`, ...row };
+                  calls.push(created);
+                  return { data: created, error: null };
+                },
+              }),
+            }),
+            update: (patch: any) => ({
+              eq: async (_k: string, id: string) => {
+                const c = calls.find((x) => x.id === id);
+                if (c) Object.assign(c, patch);
+                return { error: null };
+              },
+            }),
+          };
+        }
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => {
+                if (table === "voice_phone_numbers") {
+                  return {
+                    data: {
+                      id: "num-1",
+                      property_id: "hotel-sunrise",
+                      agent_id: "agent-1",
+                      did_e164: "+918912345678",
+                      provider_key: "openai_sip",
+                      active: true,
+                    },
+                    error: null,
+                  };
+                }
+                if (table === "voice_agents") {
+                  return {
+                    data: {
+                      id: "agent-1",
+                      property_id: "hotel-sunrise",
+                      name: "Sunrise",
+                      enabled: true,
+                      active_config_id: "cfg-1",
+                    },
+                    error: null,
+                  };
+                }
+                if (table === "properties") {
+                  return { data: { id: "hotel-sunrise", name: "Sunrise Inn", active: true }, error: null };
+                }
+                if (table === "voice_agent_configs") {
+                  return {
+                    data: {
+                      id: "cfg-1",
+                      property_id: "hotel-sunrise",
+                      voice: "alloy",
+                      greeting: "Hello",
+                      languages: ["en"],
+                      fallback_language: "en",
+                      max_call_seconds: 300,
+                      enabled_tools: ["get_room_rates"],
+                    },
+                    error: null,
+                  };
+                }
+                return { data: null, error: null };
+              },
+            }),
+          }),
+        };
+      },
+    };
+
+    let acceptFetchCount = 0;
+    let upgradeAttempt = 0;
+    let acceptedCfSocket = false;
+    const cfListeners: Record<string, Array<(ev: any) => void>> = {};
+    const cfSocket = {
+      accept: () => {
+        acceptedCfSocket = true;
+      },
+      send: () => {},
+      close: () => {
+        for (const cb of cfListeners.close ?? []) cb({});
+      },
+      addEventListener: (t: string, cb: (ev: any) => void) => {
+        (cfListeners[t] ||= []).push(cb);
+      },
+    };
+
+    const fetchFn = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/accept")) {
+        acceptFetchCount++;
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      // Sideband WebSocket upgrade request
+      expect((init?.headers as Record<string, string>)?.Upgrade).toBe("websocket");
+      expect((init?.headers as Record<string, string>)?.Authorization).toBe("Bearer sk-rec-test");
+      upgradeAttempt++;
+      if (upgradeAttempt === 1) {
+        return new Response("bad gateway", { status: 502 });
+      }
+      return { status: 101, webSocket: cfSocket } as any;
+    });
+
+    const waitUntilPromises: Promise<unknown>[] = [];
+    const makePostReq = () =>
+      new Request("https://ops.hotelexcella.in/api/public/voice-inbound", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "webhook-id": msgId,
+          "webhook-timestamp": ts,
+          "webhook-signature": `v1,${sig}`,
+        },
+        body,
+      });
+
+    // Attempt 1: /accept succeeds, sideband upgrade returns 502 -> sideband_failed
+    const res1 = await runWithExecutionContext(
+      { waitUntil: (p) => waitUntilPromises.push(p) },
+      () =>
+        handleVoiceInboundPost(makePostReq(), {
+          env: { openaiSecrets: `whsec_${rawSec}`, openaiApiKey: "sk-rec-test" },
+          fetchFn: fetchFn as any,
+          db,
+        }),
+    );
+    expect(res1.status).toBe(502);
+    expect(await res1.json()).toMatchObject({
+      ok: false,
+      action: "retry_sideband",
+      call_status: "sideband_failed",
+    });
+    expect(acceptFetchCount).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].status).toBe("sideband_failed");
+    expect(events[0].processed_at).toBeNull();
+
+    // Attempt 2: Retry skips /accept, succeeds CF 101 upgrade, calls cfSocket.accept(), registers waitUntil
+    const res2 = await runWithExecutionContext(
+      { waitUntil: (p) => waitUntilPromises.push(p) },
+      () =>
+        handleVoiceInboundPost(makePostReq(), {
+          env: { openaiSecrets: `whsec_${rawSec}`, openaiApiKey: "sk-rec-test" },
+          fetchFn: fetchFn as any,
+          db,
+        }),
+    );
+    expect(res2.status).toBe(200);
+    expect(acceptFetchCount).toBe(1); // MUST NOT repeat /accept
+    expect(acceptedCfSocket).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].status).toBe("in_progress");
+    expect(events[0].processed_at).toBeTruthy();
+    expect(waitUntilPromises).toHaveLength(1);
+
+    for (const cb of cfListeners.message ?? []) {
+      cb({ data: JSON.stringify({ type: "session.closed" }) });
+    }
+    await Promise.all(waitUntilPromises);
+
+    // 3. Bounded reconnect on unexpected mid-call socket close
+    let sockCount = 0;
+    const sockListeners: Array<Record<string, Array<(ev: any) => void>>> = [];
+    const sideband = await connectOpenAiRealtimeSideband({
+      callId: "rtc_reconn_1",
+      callSessionId: "call-1",
+      apiKey: "sk-test",
+      maxReconnects: 1,
+      reconnectDelayMs: 1,
+      webSocketFactory: () => {
+        const idx = sockCount++;
+        const l: Record<string, Array<(ev: any) => void>> = {};
+        sockListeners.push(l);
+        return {
+          send: () => {},
+          close: () => {
+            for (const cb of l.close ?? []) cb({});
+          },
+          addEventListener: (t: string, cb: (ev: any) => void) => {
+            (l[t] ||= []).push(cb);
+          },
+        };
+      },
+    });
+    // Unexpected close on socket 0 triggers reconnect to socket 1
+    for (const cb of sockListeners[0].close ?? []) cb({});
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sockCount).toBe(2);
+    for (const cb of sockListeners[1].message ?? []) {
+      cb({ data: JSON.stringify({ type: "session.closed" }) });
+    }
+    await sideband.done;
   });
 });

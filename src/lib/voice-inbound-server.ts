@@ -238,29 +238,34 @@ export type SidebandWebSocketFactory = (
   headers: Record<string, string>,
 ) => Promise<SidebandSocketLike> | SidebandSocketLike;
 
-async function defaultSidebandWebSocketFactory(
+export async function defaultSidebandWebSocketFactory(
   url: string,
   headers: Record<string, string>,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<SidebandSocketLike> {
-  // Cloudflare Workers supports WebSocket upgrade via fetch(); Node/undici supports new WebSocket(url, { headers }).
-  try {
-    const httpsUrl = url.replace(/^wss:/i, "https:").replace(/^ws:/i, "http:");
-    const upgradeRes = await fetch(httpsUrl, {
-      headers: { ...headers, Upgrade: "websocket" },
-    });
-    const cfWs = (upgradeRes as any)?.webSocket;
-    if (cfWs) {
-      if (typeof cfWs.accept === "function") cfWs.accept();
-      return cfWs as SidebandSocketLike;
-    }
-  } catch {
-    // Fall through to standard WebSocket constructor.
+  // Cloudflare Workers documented outbound authenticated WebSocket client API:
+  // fetch(httpsUrl, { headers: { Upgrade: "websocket", Authorization: "Bearer ..." } }) -> 101 + response.webSocket.accept()
+  const httpsUrl = url.replace(/^wss:/i, "https:").replace(/^ws:/i, "http:");
+  const upgradeRes = await fetchImpl(httpsUrl, {
+    method: "GET",
+    headers: {
+      ...headers,
+      Upgrade: "websocket",
+    },
+  });
+  if (upgradeRes.status !== 101) {
+    throw new Error(`sideband_websocket_upgrade_failed_${upgradeRes.status}`);
   }
-  const WsCtor = globalThis.WebSocket as any;
-  if (!WsCtor) {
-    throw new Error("WebSocket runtime unavailable for OpenAI Realtime sideband");
+  const cfWs = (upgradeRes as any)?.webSocket as
+    | (SidebandSocketLike & { accept?: () => void })
+    | undefined;
+  if (!cfWs) {
+    throw new Error("sideband_websocket_auth_unsupported_in_runtime");
   }
-  return new WsCtor(url, { headers }) as SidebandSocketLike;
+  if (typeof cfWs.accept === "function") {
+    cfWs.accept();
+  }
+  return cfWs;
 }
 
 function parseToolArgs(raw: unknown): Record<string, unknown> {
@@ -283,8 +288,11 @@ export async function connectOpenAiRealtimeSideband(opts: {
   callSessionId: string;
   apiKey?: string;
   db?: any;
+  fetchFn?: typeof fetch;
   webSocketFactory?: SidebandWebSocketFactory;
   maxCallSeconds?: number | null;
+  maxReconnects?: number;
+  reconnectDelayMs?: number;
 }): Promise<{ socket: SidebandSocketLike; done: Promise<void>; close: () => void }> {
   const apiKey = (opts.apiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
   if (!apiKey) {
@@ -293,8 +301,11 @@ export async function connectOpenAiRealtimeSideband(opts: {
 
   const url = `wss://api.openai.com/v1/realtime?call_id=${encodeURIComponent(opts.callId)}`;
   const headers = { Authorization: `Bearer ${apiKey}` };
-  const factory = opts.webSocketFactory ?? defaultSidebandWebSocketFactory;
-  const socket = await factory(url, headers);
+  const factory: SidebandWebSocketFactory =
+    opts.webSocketFactory ??
+    ((u, h) => defaultSidebandWebSocketFactory(u, h, opts.fetchFn ?? fetch));
+
+  let activeSocket = await factory(url, headers);
 
   const handledFnCalls = new Set<string>();
   let pendingTasks: Promise<void> = Promise.resolve();
@@ -303,10 +314,16 @@ export async function connectOpenAiRealtimeSideband(opts: {
     resolveDone = resolve;
   });
 
+  let intentionallyClosed = false;
+  let reconnectAttempts = 0;
+  const maxReconnects = Math.max(0, opts.maxReconnects ?? 2);
+  const reconnectDelayMs = Math.max(0, opts.reconnectDelayMs ?? 250);
+
   const maxMs = Math.max(10_000, Math.min(3_600_000, Number(opts.maxCallSeconds ?? 600) * 1000));
   let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    intentionallyClosed = true;
     try {
-      socket.close(1000, "max_call_seconds_reached");
+      activeSocket.close(1000, "max_call_seconds_reached");
     } catch {
       // ignore
     }
@@ -331,8 +348,9 @@ export async function connectOpenAiRealtimeSideband(opts: {
     if (!msg || typeof msg !== "object") return;
 
     if (msg.type === "session.closed" || msg.type === "call.ended") {
+      intentionallyClosed = true;
       try {
-        socket.close(1000, "call_ended");
+        activeSocket.close(1000, "call_ended");
       } catch {
         // ignore
       }
@@ -368,7 +386,7 @@ export async function connectOpenAiRealtimeSideband(opts: {
         outputStr = JSON.stringify({ error: String(err?.message || "tool_execution_failed") });
       }
       try {
-        socket.send(
+        activeSocket.send(
           JSON.stringify({
             type: "conversation.item.create",
             item: {
@@ -378,33 +396,59 @@ export async function connectOpenAiRealtimeSideband(opts: {
             },
           }),
         );
-        socket.send(JSON.stringify({ type: "response.create" }));
+        activeSocket.send(JSON.stringify({ type: "response.create" }));
       } catch {
         // Socket may already be closed if caller hung up mid-tool.
       }
     });
   };
 
-  const handleClose = () => {
-    void pendingTasks.finally(cleanup);
+  let reconnecting = false;
+  const attachSocketListeners = (sock: SidebandSocketLike) => {
+    const handleCloseOrError = () => {
+      if (reconnecting) return;
+      if (!intentionallyClosed && reconnectAttempts < maxReconnects) {
+        reconnecting = true;
+        reconnectAttempts++;
+        void (async () => {
+          try {
+            if (reconnectDelayMs > 0) {
+              await new Promise((r) => setTimeout(r, reconnectDelayMs));
+            }
+            const nextSock = await factory(url, headers);
+            activeSocket = nextSock;
+            reconnecting = false;
+            attachSocketListeners(nextSock);
+          } catch {
+            reconnecting = false;
+            void pendingTasks.finally(cleanup);
+          }
+        })();
+        return;
+      }
+      void pendingTasks.finally(cleanup);
+    };
+
+    if (typeof sock.addEventListener === "function") {
+      sock.addEventListener("message", handleMessage);
+      sock.addEventListener("close", handleCloseOrError);
+      sock.addEventListener("error", handleCloseOrError);
+    } else {
+      sock.onmessage = handleMessage;
+      sock.onclose = handleCloseOrError;
+      sock.onerror = handleCloseOrError;
+    }
   };
 
-  if (typeof socket.addEventListener === "function") {
-    socket.addEventListener("message", handleMessage);
-    socket.addEventListener("close", handleClose);
-    socket.addEventListener("error", handleClose);
-  } else {
-    socket.onmessage = handleMessage;
-    socket.onclose = handleClose;
-    socket.onerror = handleClose;
-  }
+  attachSocketListeners(activeSocket);
 
   return {
-    socket,
+    socket: activeSocket,
     done,
     close: () => {
+      intentionallyClosed = true;
       try {
-        socket.close(1000, "closed_by_server");
+        activeSocket.close(1000, "closed_by_server");
       } catch {
         // ignore
       }
@@ -437,6 +481,16 @@ export function buildVoiceSessionInstructions(cfg: Omit<VoiceSessionConfig, "ins
   return parts.join(" ");
 }
 
+export type VoiceBeforeAcceptResult =
+  | { ok: true; stage?: "in_progress" }
+  | {
+      ok: false;
+      status?: number;
+      error: string;
+      stage?: "accept_failed" | "sideband_failed";
+      accepted?: boolean;
+    };
+
 export interface VoiceWebhookOptions {
   isSimulation?: boolean;
   /** Verified provider identity from route-level authentication (e.g. "exotel" | "openai_sip"). */
@@ -444,9 +498,12 @@ export interface VoiceWebhookOptions {
   /** Optional provider acceptance hook invoked before marking voice_webhook_events processed_at. */
   onBeforeAccept?: (accepted: {
     call_id: string;
+    call_status: string;
+    already_accepted: boolean;
     property_id: string;
     session_config: VoiceSessionConfig;
-  }) => Promise<{ ok: true } | { ok: false; status?: number; error: string }>;
+    markAccepted: () => Promise<void>;
+  }) => Promise<VoiceBeforeAcceptResult>;
 }
 
 function extractSipHeaderPhone(headers: any, targetName: string): string | undefined {
@@ -899,22 +956,51 @@ export async function handleVoiceInboundWebhook(
     instructions: buildVoiceSessionInstructions(sessionBase),
   };
 
-  if (options?.onBeforeAccept) {
-    let acceptRes: { ok: true } | { ok: false; status?: number; error: string };
+  if (options?.onBeforeAccept && String(createdCall.status ?? "").toLowerCase() !== "in_progress") {
+    const callStatus = String(createdCall.status ?? "initiated").toLowerCase();
+    const alreadyAccepted = callStatus === "accepted" || callStatus === "sideband_failed";
+    let acceptRes: VoiceBeforeAcceptResult;
     try {
       acceptRes = await options.onBeforeAccept({
         call_id: createdCall.id,
+        call_status: callStatus,
+        already_accepted: alreadyAccepted,
         property_id: resolved.route.propertyId,
         session_config: sessionConfig,
+        markAccepted: async () => {
+          await client
+            .from("voice_calls")
+            .update({
+              status: "accepted",
+              answered_at: new Date().toISOString(),
+              error_code: null,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", createdCall.id);
+        },
       });
     } catch (err: any) {
       acceptRes = {
         ok: false,
         status: 502,
+        stage: alreadyAccepted ? "sideband_failed" : "accept_failed",
+        accepted: alreadyAccepted,
         error: String(err?.message || "openai_accept_error").slice(0, 160),
       };
     }
     if (!acceptRes.ok) {
+      const nextCallStatus =
+        acceptRes.stage === "sideband_failed" || acceptRes.accepted
+          ? "sideband_failed"
+          : callStatus;
+      await client
+        .from("voice_calls")
+        .update({
+          status: nextCallStatus,
+          error_code: acceptRes.error.slice(0, 120),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", createdCall.id);
       await client
         .from("voice_webhook_events")
         .update({
@@ -926,13 +1012,23 @@ export async function handleVoiceInboundWebhook(
         status: acceptRes.status ?? 502,
         body: {
           ok: false,
-          action: "hangup",
+          action: nextCallStatus === "sideband_failed" ? "retry_sideband" : "hangup",
           error: acceptRes.error,
           call_id: createdCall.id,
+          call_status: nextCallStatus,
           property_id: resolved.route.propertyId,
         },
       };
     }
+
+    await client
+      .from("voice_calls")
+      .update({
+        status: "in_progress",
+        error_code: null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", createdCall.id);
   }
 
   await client

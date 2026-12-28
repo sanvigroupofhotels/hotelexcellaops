@@ -1,11 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { WEBSITE_BRIDGE_CORS_HEADERS } from "@/lib/food-ordering-server";
+import { getExecutionWaitUntil } from "@/lib/cf-execution-context";
 import {
   buildRealtimeToolDefinitions,
   connectOpenAiRealtimeSideband,
   handleVoiceInboundWebhook,
   normalizeNativeVoicePayload,
   type SidebandWebSocketFactory,
+  type VoiceBeforeAcceptResult,
 } from "@/lib/voice-inbound-server";
 import {
   timingSafeEqualString,
@@ -99,6 +101,8 @@ export function verifyVoiceWebhookRequest(
 export async function acceptOpenAiRealtimeCall(opts: {
   callId: string;
   callSessionId?: string;
+  alreadyAccepted?: boolean;
+  onAccepted?: () => Promise<void>;
   instructions?: string;
   sessionConfig?: {
     voice?: string | null;
@@ -112,10 +116,16 @@ export async function acceptOpenAiRealtimeCall(opts: {
   db?: any;
   webSocketFactory?: SidebandWebSocketFactory;
   waitUntil?: (p: Promise<unknown>) => void;
-}): Promise<{ ok: true; sidebandDone?: Promise<void> } | { ok: false; status: number; error: string }> {
+}): Promise<VoiceBeforeAcceptResult & { sidebandDone?: Promise<void> }> {
   const apiKey = (opts.apiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
   if (!apiKey) {
-    return { ok: false, status: 503, error: "openai_api_key_not_configured" };
+    return {
+      ok: false,
+      accepted: Boolean(opts.alreadyAccepted),
+      stage: opts.alreadyAccepted ? "sideband_failed" : "accept_failed",
+      status: 503,
+      error: "openai_api_key_not_configured",
+    };
   }
   const fetchImpl = opts.fetchFn ?? fetch;
   const instructions =
@@ -125,56 +135,86 @@ export async function acceptOpenAiRealtimeCall(opts: {
     Array.isArray(opts.sessionConfig?.enabled_tools) ? opts.sessionConfig.enabled_tools : [],
   );
 
-  try {
-    const signal =
-      typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
-        ? AbortSignal.timeout(10_000)
-        : undefined;
-    const res = await fetchImpl(
-      `https://api.openai.com/v1/realtime/calls/${encodeURIComponent(opts.callId)}/accept`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${apiKey}`,
-          "Content-Type": "application/json",
-        },
-        ...(signal ? { signal } : {}),
-        body: JSON.stringify({
-          type: "realtime",
-          model: "gpt-realtime",
-          ...(instructions ? { instructions } : {}),
-          ...(voice ? { audio: { output: { voice } } } : {}),
-          ...(tools.length > 0 ? { tools } : {}),
-        }),
-      },
-    );
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      return { ok: false, status: 502, error: `openai_accept_failed_${res.status}:${errText.slice(0, 120)}` };
-    }
+  let accepted = Boolean(opts.alreadyAccepted);
 
-    let sidebandDone: Promise<void> | undefined;
-    if (opts.callSessionId && (opts.webSocketFactory || typeof globalThis.WebSocket !== "undefined")) {
+  if (!accepted) {
+    try {
+      const signal =
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(10_000)
+          : undefined;
+      const res = await fetchImpl(
+        `https://api.openai.com/v1/realtime/calls/${encodeURIComponent(opts.callId)}/accept`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          ...(signal ? { signal } : {}),
+          body: JSON.stringify({
+            type: "realtime",
+            model: "gpt-realtime",
+            ...(instructions ? { instructions } : {}),
+            ...(voice ? { audio: { output: { voice } } } : {}),
+            ...(tools.length > 0 ? { tools } : {}),
+          }),
+        },
+      );
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        return {
+          ok: false,
+          accepted: false,
+          stage: "accept_failed",
+          status: 502,
+          error: `openai_accept_failed_${res.status}:${errText.slice(0, 120)}`,
+        };
+      }
+      accepted = true;
+      await opts.onAccepted?.();
+    } catch (err: any) {
+      const msg =
+        err?.name === "TimeoutError"
+          ? "openai_accept_timeout"
+          : String(err?.message || "openai_accept_network_error");
+      return {
+        ok: false,
+        accepted: false,
+        stage: "accept_failed",
+        status: 502,
+        error: msg.slice(0, 160),
+      };
+    }
+  }
+
+  let sidebandDone: Promise<void> | undefined;
+  if (opts.callSessionId) {
+    try {
       const sideband = await connectOpenAiRealtimeSideband({
         callId: opts.callId,
         callSessionId: opts.callSessionId,
         apiKey,
         db: opts.db,
+        fetchFn: opts.fetchFn,
         webSocketFactory: opts.webSocketFactory,
         maxCallSeconds: opts.sessionConfig?.max_call_seconds,
       });
       sidebandDone = sideband.done;
-      opts.waitUntil?.(sideband.done);
+      const effectiveWaitUntil = opts.waitUntil ?? getExecutionWaitUntil();
+      effectiveWaitUntil?.(sideband.done);
+    } catch (err: any) {
+      return {
+        ok: false,
+        accepted: true,
+        stage: "sideband_failed",
+        status: 502,
+        error: String(err?.message || "sideband_connect_failed").slice(0, 160),
+      };
     }
-
-    return { ok: true, ...(sidebandDone ? { sidebandDone } : {}) };
-  } catch (err: any) {
-    const msg =
-      err?.name === "TimeoutError"
-        ? "openai_accept_timeout"
-        : String(err?.message || "openai_accept_network_error");
-    return { ok: false, status: 502, error: msg.slice(0, 160) };
   }
+
+  return { ok: true, stage: "in_progress", ...(sidebandDone ? { sidebandDone } : {}) };
 }
 
 export async function handleVoiceInboundPost(
@@ -251,6 +291,8 @@ export async function handleVoiceInboundPost(
               return acceptOpenAiRealtimeCall({
                 callId: String(normalizedPayload.provider_call_id),
                 callSessionId: accepted.call_id,
+                alreadyAccepted: accepted.already_accepted,
+                onAccepted: accepted.markAccepted,
                 instructions:
                   accepted.session_config.instructions ??
                   accepted.session_config.greeting ??
@@ -338,6 +380,8 @@ export async function handleVoiceInboundGet(
               return acceptOpenAiRealtimeCall({
                 callId: String(normalizedPayload.provider_call_id),
                 callSessionId: accepted.call_id,
+                alreadyAccepted: accepted.already_accepted,
+                onAccepted: accepted.markAccepted,
                 instructions:
                   accepted.session_config.instructions ??
                   accepted.session_config.greeting ??
