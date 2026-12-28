@@ -12,7 +12,8 @@ import {
   normalizeNativeVoicePayload,
   type SidebandSocketLike,
 } from "@/lib/voice-inbound-server";
-import { runWithExecutionContext } from "@/lib/cf-execution-context";
+import { runWithExecutionContext, runWithWorkerContext } from "@/lib/cf-execution-context";
+import { VoiceSidebandSessionDO } from "@/lib/voice-sideband-do";
 import { voiceToolGetRoomRates } from "@/lib/voice-ai-tools";
 
 describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
@@ -1082,5 +1083,197 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
       cb({ data: JSON.stringify({ type: "session.closed" }) });
     }
     await sideband.done;
+  });
+
+  it("manages VoiceSidebandSessionDO lifecycle beyond 30s, survives DO restart via alarm(), never stores secrets, and cleans up on end", async () => {
+    const store = new Map<string, any>();
+    let scheduledAlarm: number | null = null;
+    let clockMs = 1_700_000_000_000;
+    const doWaitUntils: Promise<unknown>[] = [];
+
+    const makeDoState = () => ({
+      storage: {
+        get: async <T = unknown>(key: string) => store.get(key) as T | undefined,
+        put: async (key: string, val: any) => {
+          store.set(key, JSON.parse(JSON.stringify(val)));
+        },
+        delete: async (key: string) => store.delete(key),
+        deleteAll: async () => {
+          store.clear();
+        },
+        setAlarm: async (t: number | Date) => {
+          scheduledAlarm = typeof t === "number" ? t : t.getTime();
+        },
+        deleteAlarm: async () => {
+          scheduledAlarm = null;
+        },
+      },
+      waitUntil: (p: Promise<unknown>) => {
+        doWaitUntils.push(p);
+      },
+    });
+
+    const doSockets: Array<{
+      sent: any[];
+      listeners: Record<string, Array<(ev: any) => void>>;
+      closed: boolean;
+    }> = [];
+
+    const makeDoFetch = () =>
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        expect((init?.headers as Record<string, string>)?.Authorization).toBe("Bearer sk-do-secret");
+        const entry = {
+          sent: [] as any[],
+          listeners: {} as Record<string, Array<(ev: any) => void>>,
+          closed: false,
+        };
+        doSockets.push(entry);
+        return {
+          status: 101,
+          webSocket: {
+            accept: () => {},
+            send: (d: string) => entry.sent.push(JSON.parse(d)),
+            close: () => {
+              entry.closed = true;
+              for (const cb of entry.listeners.close ?? []) cb({});
+            },
+            addEventListener: (t: string, cb: (ev: any) => void) => {
+              (entry.listeners[t] ||= []).push(cb);
+            },
+          },
+        } as any;
+      });
+
+    const toolDb = {
+      from: (table: string) => ({
+        select: () => {
+          const chain: any = {
+            eq: () => chain,
+            order: () => ({
+              data: [{ room_type: "Executive", default_rate: 5200, weekday_rate: 5000, weekend_rate: 5500 }],
+              error: null,
+            }),
+            maybeSingle: async () => {
+              if (table === "voice_calls") {
+                return {
+                  data: {
+                    id: "call-do-1",
+                    property_id: "hotel-sunrise",
+                    agent_id: "agent-1",
+                    config_id: "cfg-1",
+                    status: "in_progress",
+                    ended_at: null,
+                  },
+                  error: null,
+                };
+              }
+              if (table === "voice_agents") {
+                return { data: { id: "agent-1", property_id: "hotel-sunrise", enabled: true, active_config_id: "cfg-1" }, error: null };
+              }
+              if (table === "voice_agent_configs") {
+                return { data: { id: "cfg-1", property_id: "hotel-sunrise", agent_id: "agent-1", enabled_tools: ["get_room_rates"] }, error: null };
+              }
+              return { data: null, error: null };
+            },
+          };
+          return chain;
+        },
+      }),
+    };
+
+    // 1. Initialize DO with 420s call (>30s waitUntil limit) via runWithWorkerContext
+    const doInstance1 = new VoiceSidebandSessionDO(
+      makeDoState(),
+      { OPENAI_API_KEY: "sk-do-secret" },
+      { db: toolDb, fetchFn: makeDoFetch() as any, nowMs: () => clockMs, maxReconnects: 0 },
+    );
+
+    const doNamespace = {
+      idFromName: (name: string) => name,
+      get: () => ({
+        fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+          doInstance1.fetch(new Request(input, init)),
+      }),
+    };
+
+    const acceptRes = await runWithWorkerContext(
+      {},
+      { VOICE_SIDEBAND_DO: doNamespace, OPENAI_API_KEY: "sk-do-secret" },
+      async () => {
+        const { acceptOpenAiRealtimeCall } = await import("@/routes/api/public/voice-inbound");
+        return acceptOpenAiRealtimeCall({
+          callId: "rtc_do_1",
+          callSessionId: "call-do-1",
+          propertyId: "hotel-sunrise",
+          sessionConfig: { max_call_seconds: 420, enabled_tools: ["get_room_rates"] },
+          fetchFn: (async () => new Response(JSON.stringify({ ok: true }), { status: 200 })) as any,
+        });
+      },
+    );
+    expect(acceptRes).toEqual({ ok: true, stage: "in_progress" });
+    expect(doSockets).toHaveLength(1);
+    // Alarm scheduled 420s in the future (beyond 30s)
+    expect(scheduledAlarm).toBe(clockMs + 420_000);
+    // No API key stored in DO storage
+    const rawStored = JSON.stringify(Array.from(store.entries()));
+    expect(rawStored).not.toContain("sk-do-secret");
+
+    // Duplicate /start is idempotent and does not open a second socket
+    const dupRes = await doInstance1.fetch(
+      new Request("https://voice-sideband.internal/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callId: "rtc_do_1", callSessionId: "call-do-1", propertyId: "hotel-sunrise", maxCallSeconds: 420 }),
+      }),
+    );
+    expect(dupRes.status).toBe(200);
+    expect(await dupRes.json()).toMatchObject({ ok: true, deduplicated: true });
+    expect(doSockets).toHaveLength(1);
+
+    // Cross-property /start is rejected (403)
+    const crossPropRes = await doInstance1.fetch(
+      new Request("https://voice-sideband.internal/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ callId: "rtc_do_1", callSessionId: "call-do-1", propertyId: "hotel-other" }),
+      }),
+    );
+    expect(crossPropRes.status).toBe(403);
+
+    // 2. Simulate DO restart at +120s (>30s): fresh DO instance with same storage recovers via alarm()
+    clockMs += 120_000;
+    const doInstance2 = new VoiceSidebandSessionDO(
+      makeDoState(),
+      { OPENAI_API_KEY: "sk-do-secret" },
+      { db: toolDb, fetchFn: makeDoFetch() as any, nowMs: () => clockMs, maxReconnects: 0 },
+    );
+    await doInstance2.alarm();
+    expect(doSockets).toHaveLength(2);
+
+    // Execute tool on recovered DO socket
+    for (const cb of doSockets[1].listeners.message ?? []) {
+      cb({
+        data: JSON.stringify({
+          type: "response.function_call_arguments.done",
+          call_id: "fn_do_rate_1",
+          name: "get_room_rates",
+          arguments: "{}",
+        }),
+      });
+    }
+    await new Promise((r) => setTimeout(r, 15));
+    expect(doSockets[1].sent).toHaveLength(2);
+    expect(JSON.parse(doSockets[1].sent[0].item.output).roomRates[0]).toMatchObject({
+      roomType: "Executive",
+      defaultRate: 5200,
+    });
+    expect(doSockets[1].sent[1]).toEqual({ type: "response.create" });
+
+    // 3. Reaching maxCallSeconds triggers alarm cleanup
+    clockMs += 310_000;
+    await doInstance2.alarm();
+    expect(doSockets[1].closed).toBe(true);
+    expect(store.size).toBe(0);
+    expect(scheduledAlarm).toBeNull();
   });
 });

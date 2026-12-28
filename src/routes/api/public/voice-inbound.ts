@@ -1,6 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { WEBSITE_BRIDGE_CORS_HEADERS } from "@/lib/food-ordering-server";
-import { getExecutionWaitUntil } from "@/lib/cf-execution-context";
+import {
+  getExecutionWaitUntil,
+  getWorkerEnv,
+  type DurableObjectNamespaceLike,
+} from "@/lib/cf-execution-context";
 import {
   buildRealtimeToolDefinitions,
   connectOpenAiRealtimeSideband,
@@ -101,10 +105,12 @@ export function verifyVoiceWebhookRequest(
 export async function acceptOpenAiRealtimeCall(opts: {
   callId: string;
   callSessionId?: string;
+  propertyId?: string;
   alreadyAccepted?: boolean;
   onAccepted?: () => Promise<void>;
   instructions?: string;
   sessionConfig?: {
+    property_id?: string | null;
     voice?: string | null;
     instructions?: string | null;
     greeting?: string | null;
@@ -116,8 +122,10 @@ export async function acceptOpenAiRealtimeCall(opts: {
   db?: any;
   webSocketFactory?: SidebandWebSocketFactory;
   waitUntil?: (p: Promise<unknown>) => void;
+  durableObjectNamespace?: DurableObjectNamespaceLike;
 }): Promise<VoiceBeforeAcceptResult & { sidebandDone?: Promise<void> }> {
-  const apiKey = (opts.apiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
+  const workerEnv = getWorkerEnv();
+  const apiKey = (opts.apiKey ?? workerEnv?.OPENAI_API_KEY ?? process.env.OPENAI_API_KEY ?? "").trim();
   if (!apiKey) {
     return {
       ok: false,
@@ -190,26 +198,71 @@ export async function acceptOpenAiRealtimeCall(opts: {
 
   let sidebandDone: Promise<void> | undefined;
   if (opts.callSessionId) {
-    try {
-      const sideband = await connectOpenAiRealtimeSideband({
-        callId: opts.callId,
-        callSessionId: opts.callSessionId,
-        apiKey,
-        db: opts.db,
-        fetchFn: opts.fetchFn,
-        webSocketFactory: opts.webSocketFactory,
-        maxCallSeconds: opts.sessionConfig?.max_call_seconds,
-      });
-      sidebandDone = sideband.done;
-      const effectiveWaitUntil = opts.waitUntil ?? getExecutionWaitUntil();
-      effectiveWaitUntil?.(sideband.done);
-    } catch (err: any) {
+    const doNamespace = opts.durableObjectNamespace ?? workerEnv?.VOICE_SIDEBAND_DO;
+    const propertyId = String(opts.propertyId ?? opts.sessionConfig?.property_id ?? "").trim();
+
+    if (doNamespace) {
+      try {
+        const stub = doNamespace.get(doNamespace.idFromName(`call:${opts.callId}`));
+        const doRes = await stub.fetch("https://voice-sideband.internal/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            callId: opts.callId,
+            callSessionId: opts.callSessionId,
+            propertyId,
+            maxCallSeconds: opts.sessionConfig?.max_call_seconds ?? 600,
+          }),
+        });
+        if (!doRes.ok) {
+          const errJson: any = await doRes.json().catch(() => ({}));
+          return {
+            ok: false,
+            accepted: true,
+            stage: "sideband_failed",
+            status: doRes.status >= 400 && doRes.status < 600 ? doRes.status : 502,
+            error: String(errJson?.error || `sideband_do_failed_${doRes.status}`).slice(0, 160),
+          };
+        }
+      } catch (err: any) {
+        return {
+          ok: false,
+          accepted: true,
+          stage: "sideband_failed",
+          status: 502,
+          error: String(err?.message || "sideband_do_unreachable").slice(0, 160),
+        };
+      }
+    } else if (opts.webSocketFactory || opts.waitUntil || getExecutionWaitUntil()) {
+      try {
+        const sideband = await connectOpenAiRealtimeSideband({
+          callId: opts.callId,
+          callSessionId: opts.callSessionId,
+          apiKey,
+          db: opts.db,
+          fetchFn: opts.fetchFn,
+          webSocketFactory: opts.webSocketFactory,
+          maxCallSeconds: opts.sessionConfig?.max_call_seconds,
+        });
+        sidebandDone = sideband.done;
+        const effectiveWaitUntil = opts.waitUntil ?? getExecutionWaitUntil();
+        effectiveWaitUntil?.(sideband.done);
+      } catch (err: any) {
+        return {
+          ok: false,
+          accepted: true,
+          stage: "sideband_failed",
+          status: 502,
+          error: String(err?.message || "sideband_connect_failed").slice(0, 160),
+        };
+      }
+    } else {
       return {
         ok: false,
         accepted: true,
         stage: "sideband_failed",
-        status: 502,
-        error: String(err?.message || "sideband_connect_failed").slice(0, 160),
+        status: 503,
+        error: "voice_sideband_durable_object_not_configured",
       };
     }
   }
@@ -226,6 +279,7 @@ export async function handleVoiceInboundPost(
     db?: any;
     webSocketFactory?: SidebandWebSocketFactory;
     waitUntil?: (p: Promise<unknown>) => void;
+    durableObjectNamespace?: DurableObjectNamespaceLike;
   },
 ): Promise<Response> {
   const contentLength = Number(request.headers.get("content-length") ?? "0");
@@ -291,6 +345,7 @@ export async function handleVoiceInboundPost(
               return acceptOpenAiRealtimeCall({
                 callId: String(normalizedPayload.provider_call_id),
                 callSessionId: accepted.call_id,
+                propertyId: accepted.property_id,
                 alreadyAccepted: accepted.already_accepted,
                 onAccepted: accepted.markAccepted,
                 instructions:
@@ -303,6 +358,7 @@ export async function handleVoiceInboundPost(
                 db: deps?.db,
                 webSocketFactory: deps?.webSocketFactory,
                 waitUntil: deps?.waitUntil,
+                durableObjectNamespace: deps?.durableObjectNamespace,
               });
             }
           : undefined,
@@ -348,6 +404,7 @@ export async function handleVoiceInboundGet(
     db?: any;
     webSocketFactory?: SidebandWebSocketFactory;
     waitUntil?: (p: Promise<unknown>) => void;
+    durableObjectNamespace?: DurableObjectNamespaceLike;
   },
 ): Promise<Response> {
   const url = new URL(request.url);
@@ -380,6 +437,7 @@ export async function handleVoiceInboundGet(
               return acceptOpenAiRealtimeCall({
                 callId: String(normalizedPayload.provider_call_id),
                 callSessionId: accepted.call_id,
+                propertyId: accepted.property_id,
                 alreadyAccepted: accepted.already_accepted,
                 onAccepted: accepted.markAccepted,
                 instructions:
@@ -392,6 +450,7 @@ export async function handleVoiceInboundGet(
                 db: deps?.db,
                 webSocketFactory: deps?.webSocketFactory,
                 waitUntil: deps?.waitUntil,
+                durableObjectNamespace: deps?.durableObjectNamespace,
               });
             }
           : undefined,
