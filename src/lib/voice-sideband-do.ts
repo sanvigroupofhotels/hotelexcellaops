@@ -388,10 +388,18 @@ export class VoiceSidebandSessionDO {
       status: "reconnecting",
       reconnectAttempts: nextAttempts,
     };
-    // Persist incremented reconnectAttempts BEFORE attempting reconnection
+    // 1. Persist incremented reconnectAttempts and retry state BEFORE attempting reconnection
     await this.ctx.storage.put(SESSION_STORAGE_KEY, attemptSession);
+    // 2. Pre-arm bounded retry alarm (or expiry cleanup on final attempt) so a crash during connectAndAttach
+    //    never leaves the session without a future alarm.
+    const preArmedAlarmMs =
+      nextAttempts >= maxAttempts
+        ? session.expiresAtMs
+        : Math.min(session.expiresAtMs, nowMs + this.nextRetryBackoffMs(nextAttempts));
+    await this.ctx.storage.setAlarm(preArmedAlarmMs);
 
     try {
+      // 3. On success, connectAndAttach replaces preArmedAlarmMs with the 15s health alarm.
       await this.connectAndAttach(attemptSession);
     } catch (err: any) {
       const msg = String(err?.message || "sideband_recovery_failed").slice(0, 160);

@@ -1385,5 +1385,119 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     await doFailingRecovery.alarm();
     expect(store.size).toBe(0);
     expect(scheduledAlarm).toBeNull();
+
+    // 6. Crash-safe recovery: DO terminates mid-connect after persisting attempt & pre-arming retry alarm
+    const crashStore = new Map<string, any>();
+    let crashAlarm: number | null = null;
+    let crashClockMs = 1_700_000_000_000;
+    crashStore.set("voice_sideband_session", {
+      callId: "rtc_crash_1",
+      callSessionId: "call-do-1",
+      propertyId: "hotel-sunrise",
+      maxCallSeconds: 300,
+      expiresAtMs: crashClockMs + 300_000,
+      status: "reconnecting",
+      reconnectAttempts: 0,
+      lastError: null,
+      startedAtMs: crashClockMs,
+    });
+    const makeCrashState = () => ({
+      storage: {
+        get: async <T = unknown>(k: string) => crashStore.get(k) as T | undefined,
+        put: async (k: string, v: any) => {
+          crashStore.set(k, JSON.parse(JSON.stringify(v)));
+        },
+        delete: async (k: string) => crashStore.delete(k),
+        deleteAll: async () => {
+          crashStore.clear();
+        },
+        setAlarm: async (t: number | Date) => {
+          crashAlarm = typeof t === "number" ? t : t.getTime();
+        },
+        deleteAlarm: async () => {
+          crashAlarm = null;
+        },
+      },
+    });
+
+    let alarmInsideConnect: number | null = null;
+    let attemptInsideConnect = 0;
+    let releaseHungConnect!: () => void;
+    const hungConnectPromise = new Promise<void>((r) => {
+      releaseHungConnect = r;
+    });
+    const doCrashMidConnect = new VoiceSidebandSessionDO(
+      makeCrashState(),
+      { OPENAI_API_KEY: "sk-do-secret" },
+      {
+        db: toolDb,
+        nowMs: () => crashClockMs,
+        maxReconnects: 0,
+        recoveryIntervalMs: 15_000,
+        baseRetryBackoffMs: 1_000,
+        maxRecoveryAttempts: 4,
+        fetchFn: (async () => {
+          // Capture storage & alarm state BEFORE connect completes (simulating mid-connect DO termination)
+          alarmInsideConnect = crashAlarm;
+          attemptInsideConnect = crashStore.get("voice_sideband_session")?.reconnectAttempts ?? 0;
+          await hungConnectPromise;
+          return new Response("aborted", { status: 500 });
+        }) as any,
+      },
+    );
+
+    const crashedAlarmPromise = doCrashMidConnect.alarm();
+    await new Promise((r) => setTimeout(r, 15));
+    // Verify retry count was persisted AND retry alarm (+1000ms) was pre-armed BEFORE connect returned
+    expect(attemptInsideConnect).toBe(1);
+    expect(alarmInsideConnect).toBe(crashClockMs + 1_000);
+
+    // Fresh DO wakes up at the pre-armed retry alarm, succeeds, and replaces retry alarm with +15s health alarm
+    crashClockMs = alarmInsideConnect!;
+    let recoveredConnectCount = 0;
+    const doRecoveredAfterCrash = new VoiceSidebandSessionDO(
+      makeCrashState(),
+      { OPENAI_API_KEY: "sk-do-secret" },
+      {
+        db: toolDb,
+        nowMs: () => crashClockMs,
+        maxReconnects: 0,
+        recoveryIntervalMs: 15_000,
+        baseRetryBackoffMs: 1_000,
+        maxRecoveryAttempts: 4,
+        fetchFn: (async () => {
+          recoveredConnectCount++;
+          const l: Record<string, Array<(ev: any) => void>> = {};
+          return {
+            status: 101,
+            webSocket: {
+              accept: () => {},
+              send: () => {},
+              close: () => {
+                for (const cb of l.close ?? []) cb({});
+              },
+              addEventListener: (t: string, cb: (ev: any) => void) => {
+                (l[t] ||= []).push(cb);
+              },
+            },
+          } as any;
+        }) as any,
+      },
+    );
+    await doRecoveredAfterCrash.alarm();
+    expect(recoveredConnectCount).toBe(1);
+    expect(crashStore.get("voice_sideband_session")?.status).toBe("connected");
+    expect(crashStore.get("voice_sideband_session")?.reconnectAttempts).toBe(2);
+    // Successful connection replaced the pre-armed retry alarm with the 15s health alarm
+    expect(crashAlarm).toBe(crashClockMs + 15_000);
+
+    // Subsequent alarm while connected only refreshes the 15s health alarm and does NOT open duplicate sockets
+    crashClockMs = crashAlarm!;
+    await doRecoveredAfterCrash.alarm();
+    expect(recoveredConnectCount).toBe(1);
+    expect(crashAlarm).toBe(crashClockMs + 15_000);
+
+    releaseHungConnect();
+    await crashedAlarmPromise;
   });
 });
