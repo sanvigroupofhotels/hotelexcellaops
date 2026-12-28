@@ -1355,6 +1355,25 @@ export async function persistDraftStayUpdate(
   nextBooking: Record<string, unknown>,
   itemUpdates: Array<{ id: string; previous: Record<string, unknown>; next: Record<string, unknown> }>,
 ) {
+  if (typeof supabaseAdmin?.rpc === "function") {
+    const { error: rpcErr } = await supabaseAdmin.rpc("update_draft_stay_atomic", {
+      p_booking_id: bookingId,
+      p_booking: nextBooking,
+      p_items: itemUpdates.map((u) => ({ id: u.id, ...u.next })),
+    });
+    if (!rpcErr) return;
+
+    const code = String((rpcErr as any)?.code ?? "");
+    const msg = String((rpcErr as any)?.message ?? "");
+    const isMissingRpc =
+      code === "PGRST202" ||
+      code === "42883" ||
+      msg.includes("update_draft_stay_atomic");
+    if (!isMissingRpc) {
+      throw rpcErr;
+    }
+  }
+
   const { error } = await supabaseAdmin.from("bookings").update(nextBooking as any).eq("id", bookingId);
   if (error) throw error;
 
@@ -1365,10 +1384,33 @@ export async function persistDraftStayUpdate(
       .update(item.next as any)
       .eq("id", item.id);
     if (itemSyncErr) {
+      const rollbackErrors: string[] = [];
       for (const prev of appliedItems.reverse()) {
-        await supabaseAdmin.from("booking_items" as any).update(prev.previous as any).eq("id", prev.id);
+        const { error: rbItemErr } = await supabaseAdmin
+          .from("booking_items" as any)
+          .update(prev.previous as any)
+          .eq("id", prev.id);
+        if (rbItemErr) {
+          rollbackErrors.push(
+            `booking_items(${prev.id}): ${(rbItemErr as any)?.message ?? String(rbItemErr)}`,
+          );
+        }
       }
-      await supabaseAdmin.from("bookings").update(previousBooking as any).eq("id", bookingId);
+      const { error: rbBookingErr } = await supabaseAdmin
+        .from("bookings")
+        .update(previousBooking as any)
+        .eq("id", bookingId);
+      if (rbBookingErr) {
+        rollbackErrors.push(
+          `bookings(${bookingId}): ${(rbBookingErr as any)?.message ?? String(rbBookingErr)}`,
+        );
+      }
+      if (rollbackErrors.length > 0) {
+        const origMsg = (itemSyncErr as any)?.message ?? String(itemSyncErr);
+        throw new Error(
+          `Draft stay update failed (${origMsg}) and rollback failed (${rollbackErrors.join("; ")})`,
+        );
+      }
       throw itemSyncErr;
     }
     appliedItems.push({ id: item.id, previous: item.previous });

@@ -173,4 +173,60 @@ describe("PR C — P2 Isolation, Validation, Branding & Workflow Fixes", () => {
     expect(itemState["item-1"]).toEqual({ check_in: "2026-05-01", subtotal: 2500 });
     expect(itemState["item-2"]).toEqual({ check_in: "2026-05-01", subtotal: 2500 });
   });
+
+  it("uses update_draft_stay_atomic RPC when available and surfaces rollback failures instead of swallowing them", async () => {
+    const rpcCalls: Array<{ fn: string; args: any }> = [];
+    const rpcDb = {
+      rpc: async (fn: string, args: any) => {
+        rpcCalls.push({ fn, args });
+        return { error: null };
+      },
+    };
+    await persistDraftStayUpdate(
+      rpcDb,
+      "bk-rpc-1",
+      { check_in: "2026-05-01" },
+      { check_in: "2026-05-10", subtotal: 6000 },
+      [{ id: "item-1", previous: { subtotal: 2500 }, next: { subtotal: 6000 } }],
+    );
+    expect(rpcCalls).toHaveLength(1);
+    expect(rpcCalls[0].fn).toBe("update_draft_stay_atomic");
+    expect(rpcCalls[0].args.p_booking_id).toBe("bk-rpc-1");
+    expect(rpcCalls[0].args.p_items).toEqual([{ id: "item-1", subtotal: 6000 }]);
+
+    // When RPC is absent and both child update and rollback fail, surface both errors
+    let item1Count = 0;
+    const brokenRollbackDb = {
+      from: (table: string) => ({
+        update: () => ({
+          eq: async (_col: string, id: string) => {
+            if (table === "bookings") return { error: null };
+            if (table === "booking_items" && id === "item-1") {
+              item1Count++;
+              return item1Count === 1
+                ? { error: null }
+                : { error: new Error("rollback_item1_failed") };
+            }
+            if (table === "booking_items" && id === "item-2") {
+              return { error: new Error("child_item2_failed") };
+            }
+            return { error: null };
+          },
+        }),
+      }),
+    };
+
+    await expect(
+      persistDraftStayUpdate(
+        brokenRollbackDb,
+        "bk-rb-fail",
+        { check_in: "2026-05-01" },
+        { check_in: "2026-05-10" },
+        [
+          { id: "item-1", previous: { subtotal: 2500 }, next: { subtotal: 6000 } },
+          { id: "item-2", previous: { subtotal: 2500 }, next: { subtotal: 6000 } },
+        ],
+      ),
+    ).rejects.toThrow(/child_item2_failed.*rollback_item1_failed/);
+  });
 });

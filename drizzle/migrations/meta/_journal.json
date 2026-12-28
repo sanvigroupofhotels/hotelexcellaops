@@ -750,6 +750,13 @@
       "when": 1798600000000,
       "tag": "0106_harden_night_audit_runs_and_crm_outbound_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "7",
+      "when": 1798700000000,
+      "tag": "0107_update_draft_stay_atomic",
+      "breakpoints": true
     }
   ]
 }
