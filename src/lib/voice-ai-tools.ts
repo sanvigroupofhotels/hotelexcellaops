@@ -213,7 +213,7 @@ export async function voiceToolGetRoomRates(callSessionId: string, db?: any) {
 
   const { data: rates, error } = await client
     .from("room_rates")
-    .select("room_type,default_rate,weekday_rate,weekend_rate,extra_adult_rate,extra_child_rate")
+    .select("room_type,default_rate,weekday_rate,weekend_rate")
     .eq("property_id", session.property_id)
     .order("room_type", { ascending: true });
   if (error) throw error;
@@ -225,8 +225,6 @@ export async function voiceToolGetRoomRates(callSessionId: string, db?: any) {
       defaultRate: Number(r.default_rate ?? 0),
       weekdayRate: Number(r.weekday_rate ?? r.default_rate ?? 0),
       weekendRate: Number(r.weekend_rate ?? r.default_rate ?? 0),
-      extraAdultRate: Number(r.extra_adult_rate ?? 0),
-      extraChildRate: Number(r.extra_child_rate ?? 0),
     })),
   };
 }

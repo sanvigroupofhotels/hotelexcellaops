@@ -23,7 +23,11 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     expect(oai.provider_event_id).toBe("evt_oai_1");
     expect(oai.provider_call_id).toBe("rtc_call_99");
     expect(oai.to_number).toBe("+918912345678");
+    expect(oai.To).toBe("+918912345678");
+    expect(oai.to).toBe("+918912345678");
     expect(oai.from_number).toBe("+919876543210");
+    expect(oai.From).toBe("+919876543210");
+    expect(oai.from).toBe("+919876543210");
 
     const exotel = normalizeNativeVoicePayload(
       {

@@ -59,12 +59,22 @@ export function normalizeNativeVoicePayload(
   // OpenAI SIP realtime.call.incoming webhook
   if (payload.type === "realtime.call.incoming" && payload.data?.call_id) {
     const sipHeaders = payload.data?.sip_headers;
+    const toPhone = payload.to_number || payload.To || payload.to || extractSipHeaderPhone(sipHeaders, "to");
+    const fromPhone = payload.from_number || payload.From || payload.from || extractSipHeaderPhone(sipHeaders, "from");
     payload.provider_key = payload.provider_key || "openai_sip";
     payload.provider_event_id = payload.provider_event_id || payload.id || `oai:${payload.data.call_id}`;
     payload.provider_call_id = payload.provider_call_id || payload.data.call_id;
     payload.event_type = payload.event_type || "call_initiated";
-    payload.to_number = payload.to_number || extractSipHeaderPhone(sipHeaders, "to");
-    payload.from_number = payload.from_number || extractSipHeaderPhone(sipHeaders, "from");
+    if (toPhone) {
+      payload.to_number = toPhone;
+      payload.To = toPhone;
+      payload.to = toPhone;
+    }
+    if (fromPhone) {
+      payload.from_number = fromPhone;
+      payload.From = fromPhone;
+      payload.from = fromPhone;
+    }
     return payload;
   }
 
