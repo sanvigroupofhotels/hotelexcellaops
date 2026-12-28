@@ -543,7 +543,7 @@ export function buildKitchenKotMessage(input: {
   const lines = [
     `Order# : ${input.orderReference}`,
     `Guest : ${input.guestName}`,
-    ...(input.guestPhone?.trim() ? [`WhatsApp : ${input.guestPhone.trim()}`] : []),
+    ...(input.guestPhone?.trim() ? [`Mobile : ${input.guestPhone.trim()}`] : []),
     `Room # : ${input.roomNumber?.trim() || "Walk-in / Table"}`,
     "",
     "Order:",
@@ -566,9 +566,83 @@ export function buildKitchenWhatsAppLink(kitchenPhone: string, message: string):
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
 }
 
+export function buildKitchenGroupWhatsAppUrl(message: string): string {
+  return `https://wa.me/?text=${encodeURIComponent(message)}`;
+}
+
+export function validateKitchenWaGroupUrl(raw: string): {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed) return { valid: true, normalized: "" };
+  if (!/^https:\/\/chat\.whatsapp\.com\/[A-Za-z0-9_-]{6,}(?:\?.*)?$/i.test(trimmed)) {
+    return {
+      valid: false,
+      normalized: trimmed,
+      error: "Enter a valid WhatsApp group invite link starting with https://chat.whatsapp.com/",
+    };
+  }
+  return { valid: true, normalized: trimmed };
+}
+
+export function resolveDiningTimelineStep(
+  orderStatus?: string | null,
+  kotStatuses?: ReadonlyArray<string | null | undefined>,
+): 0 | 1 | 2 | 3 {
+  const ord = String(orderStatus ?? "").toLowerCase();
+  const kots = (kotStatuses ?? []).map((s) => String(s ?? "").toLowerCase()).filter(Boolean);
+  if (ord === "delivered" || (kots.length > 0 && kots.every((s) => s === "delivered"))) {
+    return 3;
+  }
+  if (
+    ord === "preparing" ||
+    ord === "ready" ||
+    kots.some((s) => s === "preparing" || s === "ready" || s === "delivered")
+  ) {
+    return 2;
+  }
+  if (ord === "sent_to_kitchen" || kots.some((s) => s === "sent_to_kitchen")) {
+    return 1;
+  }
+  return 0;
+}
+
+function buildUnifiedFoodOrderWithTotalMessage(input: {
+  orderReference: string;
+  roomNumber?: string | null;
+  guestName: string;
+  phone?: string | null;
+  items?: ReadonlyArray<{ quantity: number; item_name: string; notes?: string | null }>;
+  total: number;
+  notes?: string | null;
+}): string {
+  const lines = [
+    `Order #: ${input.orderReference}`,
+    `Guest: ${input.guestName}`,
+    ...(input.phone?.trim() ? [`Mobile: ${input.phone.trim()}`] : []),
+    `Room: ${input.roomNumber?.trim() || "Walk-In"}`,
+  ];
+  if (input.items && input.items.length > 0) {
+    lines.push(
+      "",
+      "Order:",
+      ...input.items.map(
+        (it) =>
+          `• ${it.item_name} x ${Math.max(1, Number(it.quantity) || 1)}${it.notes?.trim() ? ` (${it.notes.trim()})` : ""}`,
+      ),
+    );
+  }
+  lines.push("", `Total: ₹${Math.round(Number(input.total) || 0)}`);
+  if (input.notes?.trim()) {
+    lines.push("", `Note: ${input.notes.trim()}`);
+  }
+  return lines.join("\n");
+}
+
 /**
- * Full itemized customer-to-reception bill message including 5% Food GST (SAC 996331)
- * and billing status (Room Folio vs Collect on Delivery).
+ * Simplified customer/reception-to-hotel food order message (order #, guest, mobile, room, items, total).
  */
 export function buildGuestToReceptionOrderMessage(input: {
   hotelName: string;
@@ -581,6 +655,7 @@ export function buildGuestToReceptionOrderMessage(input: {
     item_name: string;
     guest_unit_price?: number;
     guest_line_total: number;
+    notes?: string | null;
   }>;
   subtotal: number;
   taxRate: number;
@@ -589,82 +664,52 @@ export function buildGuestToReceptionOrderMessage(input: {
   folioPosted?: boolean;
   notes?: string | null;
 }): string {
-  const pct = Math.round(input.taxRate * 100);
-  const statusLine = input.folioPosted
-    ? "✅ Billed to Room Folio"
-    : "⚠️ Collect on Delivery (Unbilled)";
-  return [
-    `*${input.hotelName} · In-Room Food Order*`,
-    `Order Ref: #${input.orderReference}`,
-    `Room: ${input.roomNumber?.trim() || "Walk-In"}`,
-    `Guest: ${input.guestName} (${input.phone})`,
-    "",
-    ...input.items.map((it) => {
-      const qty = Math.max(1, Number(it.quantity) || 1);
-      const lineTotal = Math.round(Number(it.guest_line_total) || 0);
-      const unit = Math.round(
-        Number(it.guest_unit_price ?? lineTotal / qty) || 0,
-      );
-      return `• ${qty}× ${it.item_name} @ ₹${unit} = ₹${lineTotal}`;
-    }),
-    "",
-    `Subtotal: ₹${Math.round(input.subtotal)}`,
-    `Food GST (${pct}%, SAC ${FOOD_SAC_CODE}): ₹${Math.round(input.taxes)}`,
-    `*Grand Total: ₹${Math.round(input.total)}*`,
-    `Status: ${statusLine}`,
-    input.notes?.trim() ? `Notes: ${input.notes.trim()}` : null,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  void input.hotelName;
+  void input.subtotal;
+  void input.taxRate;
+  void input.taxes;
+  void input.folioPosted;
+  return buildUnifiedFoodOrderWithTotalMessage(input);
 }
 
-/** One-tap internal Excella WhatsApp Staff Group summary alert. */
+/** One-tap internal Excella WhatsApp Staff Group message (with Total, no GST/subtotal clutter). */
 export function buildStaffGroupOrderSummaryMessage(input: {
   roomNumber?: string | null;
   guestName: string;
+  phone?: string | null;
+  items?: ReadonlyArray<{ quantity: number; item_name: string; notes?: string | null }>;
   total: number;
   folioPosted?: boolean;
   orderReference: string;
+  notes?: string | null;
 }): string {
-  const roomLabel = input.roomNumber?.trim() || "Walk-In";
-  const statusLabel = input.folioPosted ? "Billed to Room Folio" : "Collect on Delivery";
-  return `🛎️ Food Order Alert · Room ${roomLabel} · ${input.guestName} · ₹${Math.round(input.total)} · ${statusLabel} · ${input.orderReference}`;
+  void input.folioPosted;
+  return buildUnifiedFoodOrderWithTotalMessage(input);
 }
 
 export function buildStaffGroupWhatsAppUrl(message: string): string {
   return `https://wa.me/?text=${encodeURIComponent(message)}`;
 }
 
-/** Format customer-facing WhatsApp confirmation sent when guest taps Order Now. */
+/** Format customer-facing WhatsApp confirmation sent when guest submits an order. */
 export function buildGuestFoodWhatsAppMessage(input: {
   hotelName: string;
   orderReference: string;
   roomNumber?: string | null;
   guestName: string;
   phone: string;
-  items: ReadonlyArray<{ quantity: number; item_name: string; guest_line_total: number }>;
+  items: ReadonlyArray<{ quantity: number; item_name: string; guest_line_total: number; notes?: string | null }>;
   subtotal: number;
   taxRate: number;
   taxes: number;
   total: number;
   notes?: string | null;
 }): string {
-  const pct = Math.round(input.taxRate * 100);
-  return [
-    `Hi ${input.hotelName}, here is my room food order:`,
-    `Order Ref: #${input.orderReference}`,
-    `Room: ${input.roomNumber?.trim() || "Reception / Dining"}`,
-    `Guest: ${input.guestName} (${input.phone})`,
-    "",
-    ...input.items.map((it) => `• ${it.quantity} × ${it.item_name} — ₹${Math.round(it.guest_line_total)}`),
-    "",
-    `Subtotal: ₹${Math.round(input.subtotal)}`,
-    `Food GST (${pct}%, SAC ${FOOD_SAC_CODE}): ₹${Math.round(input.taxes)}`,
-    `*Total: ₹${Math.round(input.total)}*`,
-    input.notes?.trim() ? `Notes: ${input.notes.trim()}` : null,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  void input.hotelName;
+  void input.subtotal;
+  void input.taxRate;
+  void input.taxes;
+  return buildUnifiedFoodOrderWithTotalMessage(input);
 }
 
 /** Build printable Room QR URL using property's live foodmenu subdomain. */

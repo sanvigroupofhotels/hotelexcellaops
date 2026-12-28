@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildGuestFoodWhatsAppMessage,
+  buildKitchenGroupWhatsAppUrl,
+  buildKitchenKotMessage,
+  buildStaffGroupOrderSummaryMessage,
+  resolveDiningTimelineStep,
+  validateKitchenWaGroupUrl,
+} from "@/lib/food-ordering-core";
+import { fetchPublicFoodOrderStatusServer } from "@/lib/food-ordering-server";
+
+describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () => {
+  it("maps live order and KOT statuses to the 4-step DiningOrderTracking timeline", () => {
+    expect(resolveDiningTimelineStep("received", ["new"])).toBe(0);
+    expect(resolveDiningTimelineStep("sent_to_kitchen", ["sent_to_kitchen"])).toBe(1);
+    expect(resolveDiningTimelineStep("preparing", ["preparing"])).toBe(2);
+    expect(resolveDiningTimelineStep("ready", ["ready"])).toBe(2);
+    expect(resolveDiningTimelineStep("delivered", ["delivered"])).toBe(3);
+  });
+
+  it("builds pre-filled WhatsApp group picker URL and validates Kitchen group invite URLs", () => {
+    const kotMsg = buildKitchenKotMessage({
+      hotelName: "Hotel Excella",
+      kitchenName: "Main Kitchen",
+      kitchenType: "in_house",
+      kotReference: "KOT-1",
+      orderReference: "FO-HEX-501",
+      roomNumber: "202",
+      guestName: "Raviraj",
+      guestPhone: "9876543210",
+      items: [{ quantity: 2, item_name: "Paneer Butter Masala", vendor_line_total: 320 }],
+      vendorTotal: 320,
+    });
+    expect(kotMsg).not.toContain("₹");
+    expect(kotMsg).not.toContain("320");
+    expect(buildKitchenGroupWhatsAppUrl(kotMsg).startsWith("https://wa.me/?text=")).toBe(true);
+
+    expect(validateKitchenWaGroupUrl("")).toEqual({ valid: true, normalized: "" });
+    expect(validateKitchenWaGroupUrl("https://chat.whatsapp.com/AbCdEf123456")).toEqual({
+      valid: true,
+      normalized: "https://chat.whatsapp.com/AbCdEf123456",
+    });
+    expect(validateKitchenWaGroupUrl("https://evil.example.com/group").valid).toBe(false);
+  });
+
+  it("keeps Guest, Excella Team, and Kitchen WhatsApp templates aligned and minimal", () => {
+    const guestMsg = buildGuestFoodWhatsAppMessage({
+      hotelName: "Hotel Excella",
+      orderReference: "FO-HEX-700",
+      roomNumber: "101",
+      guestName: "Anil",
+      phone: "9876543210",
+      items: [{ quantity: 1, item_name: "Jeera Rice", guest_line_total: 180 }],
+      subtotal: 180,
+      taxRate: 0.05,
+      taxes: 9,
+      total: 189,
+    });
+    expect(guestMsg).toContain("Order #: FO-HEX-700");
+    expect(guestMsg).toContain("Total: ₹189");
+    expect(guestMsg).not.toContain("Subtotal:");
+
+    const teamMsg = buildStaffGroupOrderSummaryMessage({
+      orderReference: "FO-HEX-700",
+      roomNumber: "101",
+      guestName: "Anil",
+      phone: "9876543210",
+      items: [{ quantity: 1, item_name: "Jeera Rice" }],
+      total: 189,
+    });
+    expect(teamMsg).toBe(guestMsg);
+  });
+
+  it("fetchPublicFoodOrderStatusServer enforces property_id + phone/id match and omits vendor/kitchen secrets", async () => {
+    const orders = [
+      {
+        id: "11111111-1111-4111-8111-111111111111",
+        order_reference: "FO-HEX-888",
+        property_id: "hotel-excella",
+        status: "preparing",
+        created_at: "2026-12-28T06:00:00Z",
+        subtotal: 400,
+        taxes: 20,
+        total: 420,
+        tax_rate: 0.05,
+        room_number: "104",
+        guest_name: "Meera",
+        phone: "+919876543210",
+        notes: "No onion",
+        folio_charge_id: null,
+      },
+    ];
+    const mockDb: any = {
+      from: (table: string) => {
+        const filters: Array<(r: any) => boolean> = [];
+        const chain: any = {
+          select: () => chain,
+          eq: (c: string, v: any) => {
+            filters.push((r) => r[c] === v);
+            return chain;
+          },
+          ilike: (c: string, v: string) => {
+            filters.push((r) => String(r[c] ?? "").toLowerCase() === v.toLowerCase());
+            return chain;
+          },
+          limit: () => chain,
+          maybeSingle: async () => {
+            const rowsByTable: Record<string, any[]> = {
+              food_orders: orders,
+              properties: [{ id: "hotel-excella", name: "Hotel Excella", phone: "919999999999" }],
+              app_settings: [],
+            };
+            const match = (rowsByTable[table] ?? []).find((r) => filters.every((f) => f(r))) ?? null;
+            return { data: match, error: null };
+          },
+          then: (resolve: any) => {
+            const rowsByTable: Record<string, any[]> = {
+              food_order_kots: [{ status: "preparing", sent_to_kitchen_at: "2026-12-28T06:01:00Z", preparing_started_at: "2026-12-28T06:02:00Z", ready_at: null, delivered_at: null }],
+              food_order_items: [{ item_name: "Dal Tadka", quantity: 2, guest_line_total: 400, notes: null }],
+            };
+            return resolve({ data: rowsByTable[table] ?? [], error: null });
+          },
+        };
+        return chain;
+      },
+    };
+
+    // Wrong property rejected
+    await expect(
+      fetchPublicFoodOrderStatusServer(
+        { property_id: "hotel-the-sunrise-inn", order_reference: "FO-HEX-888", phone: "9876543210" },
+        mockDb,
+      ),
+    ).rejects.toThrow(/not found/i);
+
+    // Wrong phone rejected
+    await expect(
+      fetchPublicFoodOrderStatusServer(
+        { property_id: "hotel-excella", order_reference: "FO-HEX-888", phone: "9999999999" },
+        mockDb,
+      ),
+    ).rejects.toThrow(/did not match/i);
+
+    // Valid lookup returns safe fields only
+    const res = await fetchPublicFoodOrderStatusServer(
+      { property_id: "hotel-excella", order_reference: "FO-HEX-888", phone: "9876543210" },
+      mockDb,
+    );
+    expect(res.status).toBe("preparing");
+    expect(res.kot_statuses).toEqual(["preparing"]);
+    expect(res.items).toEqual([{ item_name: "Dal Tadka", quantity: 2, guest_line_total: 400, notes: null }]);
+    expect((res as any).vendor_total).toBeUndefined();
+    expect((res as any).whatsapp_phone).toBeUndefined();
+  });
+});

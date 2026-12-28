@@ -1888,3 +1888,184 @@ export async function getVendorPayoutLedgerServer(
     pendingPayoutAmount,
   };
 }
+
+export interface PublicFoodOrderStatusResult {
+  id: string;
+  order_reference: string;
+  created_at: string;
+  status: string;
+  kot_statuses: string[];
+  timestamps: {
+    placed_at: string;
+    sent_to_kitchen_at: string | null;
+    preparing_started_at: string | null;
+    ready_at: string | null;
+    delivered_at: string | null;
+  };
+  items: Array<{
+    item_name: string;
+    quantity: number;
+    guest_line_total: number;
+    notes: string | null;
+  }>;
+  subtotal: number;
+  taxes: number;
+  total: number;
+  room_number: string | null;
+  folio_charge_id: string | null;
+  cancelled: boolean;
+  guestWhatsappUrl: string | null;
+}
+
+export const publicFoodOrderStatusSchema = z.object({
+  property_id: z.string().trim().min(1).default(DEFAULT_PROPERTY_ID),
+  order_reference: z.string().trim().min(2).max(64),
+  order_id: z.string().uuid().optional(),
+  phone: z.string().trim().optional(),
+});
+
+/**
+ * Narrow, property-scoped public order status lookup for `/order-food`.
+ * Requires `property_id` AND either (`order_id` + `order_reference`) or
+ * (`order_reference` + matching normalized 10-digit guest phone).
+ * Never exposes vendor costs, margins, or kitchen phone numbers.
+ */
+export async function fetchPublicFoodOrderStatusServer(
+  input: z.infer<typeof publicFoodOrderStatusSchema>,
+  db?: any,
+): Promise<PublicFoodOrderStatusResult> {
+  const propertyId = input.property_id || DEFAULT_PROPERTY_ID;
+  const cleanRef = input.order_reference.trim().replace(/^#/, "").toUpperCase();
+  const phoneDigits = String(input.phone ?? "").replace(/\D/g, "").slice(-10);
+
+  if (!input.order_id && phoneDigits.length < 10) {
+    throw new Error("Enter your Order # and 10-digit mobile number to check status.");
+  }
+
+  const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+
+  let q = client
+    .from("food_orders")
+    .select(
+      "id,order_reference,property_id,status,created_at,subtotal,taxes,total,tax_rate,room_number,guest_name,phone,notes,folio_charge_id",
+    )
+    .eq("property_id", propertyId)
+    .ilike("order_reference", cleanRef)
+    .limit(1);
+
+  if (input.order_id) {
+    q = q.eq("id", input.order_id);
+  }
+
+  const { data: ord, error: ordErr } = await q.maybeSingle();
+  if (ordErr) throw new Error(ordErr.message);
+  if (!ord) {
+    throw new Error("Order not found for this hotel.");
+  }
+
+  if (!input.order_id) {
+    const orderPhoneDigits = String(ord.phone ?? "").replace(/\D/g, "").slice(-10);
+    if (!orderPhoneDigits || orderPhoneDigits !== phoneDigits) {
+      throw new Error("Order number and mobile number did not match.");
+    }
+  }
+
+  const isSecondary = propertyId !== DEFAULT_PROPERTY_ID;
+  const brandKey = scopedSettingKey("branding", propertyId);
+
+  const [{ data: kotRows }, { data: itemRows }, { data: propRow }, { data: brandSetting }] =
+    await Promise.all([
+      client
+        .from("food_order_kots")
+        .select("status,sent_to_kitchen_at,preparing_started_at,ready_at,delivered_at")
+        .eq("food_order_id", ord.id),
+      client
+        .from("food_order_items")
+        .select("item_name,quantity,guest_line_total,notes")
+        .eq("food_order_id", ord.id),
+      client.from("properties").select("*").eq("id", propertyId).maybeSingle(),
+      client
+        .from("app_settings")
+        .select("value")
+        .eq("key", isSecondary ? brandKey : "branding")
+        .maybeSingle(),
+    ]);
+
+  const kots = (kotRows ?? []) as Array<{
+    status?: string | null;
+    sent_to_kitchen_at?: string | null;
+    preparing_started_at?: string | null;
+    ready_at?: string | null;
+    delivered_at?: string | null;
+  }>;
+  const items = (itemRows ?? []) as Array<{
+    item_name: string;
+    quantity: number;
+    guest_line_total: number;
+    notes?: string | null;
+  }>;
+
+  const brandRaw = (brandSetting as any)?.value ?? {};
+  const resolvedBranding = mergePropertyBranding(
+    resolvePropertyBranding(propertyId, brandRaw),
+    (propRow ?? null) as PropertyBrandingRecord | null,
+    propertyId,
+    brandRaw,
+  );
+  const receptionWa = phoneToWaDigits(
+    resolvedBranding.whatsapp_phone ||
+      resolvedBranding.phone ||
+      (isSecondary ? "" : DEFAULT_RECEPTION_PHONE),
+  );
+  const waText = buildGuestFoodWhatsAppMessage({
+    hotelName: resolvedBranding.name || getPropertyDisplayName(propertyId),
+    orderReference: ord.order_reference,
+    roomNumber: ord.room_number,
+    guestName: ord.guest_name,
+    phone: ord.phone,
+    items: items.map((it) => ({
+      quantity: Number(it.quantity) || 1,
+      item_name: it.item_name,
+      guest_line_total: Number(it.guest_line_total) || 0,
+      notes: it.notes ?? null,
+    })),
+    subtotal: Number(ord.subtotal) || 0,
+    taxRate: Number(ord.tax_rate) || 0.05,
+    taxes: Number(ord.taxes) || 0,
+    total: Number(ord.total) || 0,
+    notes: ord.notes,
+  });
+
+  const firstTs = (vals: Array<string | null | undefined>) =>
+    vals.filter((v): v is string => Boolean(v)).sort()[0] ?? null;
+
+  return {
+    id: String(ord.id),
+    order_reference: String(ord.order_reference),
+    created_at: String(ord.created_at),
+    status: String(ord.status),
+    kot_statuses: kots.map((k) => String(k.status ?? "new")),
+    timestamps: {
+      placed_at: String(ord.created_at),
+      sent_to_kitchen_at: firstTs(kots.map((k) => k.sent_to_kitchen_at)),
+      preparing_started_at: firstTs(kots.map((k) => k.preparing_started_at)),
+      ready_at: firstTs(kots.map((k) => k.ready_at)),
+      delivered_at: firstTs(kots.map((k) => k.delivered_at)),
+    },
+    items: items.map((it) => ({
+      item_name: String(it.item_name),
+      quantity: Number(it.quantity) || 1,
+      guest_line_total: Number(it.guest_line_total) || 0,
+      notes: it.notes ?? null,
+    })),
+    subtotal: Number(ord.subtotal) || 0,
+    taxes: Number(ord.taxes) || 0,
+    total: Number(ord.total) || 0,
+    room_number: ord.room_number ?? null,
+    folio_charge_id: ord.folio_charge_id ?? null,
+    cancelled: String(ord.status) === "cancelled",
+    guestWhatsappUrl: receptionWa
+      ? `https://wa.me/${receptionWa}?text=${encodeURIComponent(waText)}`
+      : null,
+  };
+}

@@ -323,16 +323,21 @@ describe("Comprehensive Food Ordering Suite — Reception, Copilot, Templates & 
     const grp = buildStaffGroupOrderSummaryMessage({
       roomNumber: "204",
       guestName: "Anil Kumar",
+      phone: "+919876543210",
+      items: [{ quantity: 2, item_name: "Chicken Biryani" }],
       total: 588,
       folioPosted: true,
       orderReference: "FO-HEX-102",
     });
-    expect(grp).toBe(
-      "🛎️ Food Order Alert · Room 204 · Anil Kumar · ₹588 · Billed to Room Folio · FO-HEX-102",
-    );
+    expect(grp).toContain("Order #: FO-HEX-102");
+    expect(grp).toContain("Guest: Anil Kumar");
+    expect(grp).toContain("Mobile: +919876543210");
+    expect(grp).toContain("Room: 204");
+    expect(grp).toContain("• Chicken Biryani x 2");
+    expect(grp).toContain("Total: ₹588");
   });
 
-  it("4. buildGuestToReceptionOrderMessage includes 5% Food GST (SAC 996331), itemized lines, and billing status", () => {
+  it("4. buildGuestToReceptionOrderMessage uses simplified format without GST/SAC/subtotal boilerplate", () => {
     const msg = buildGuestToReceptionOrderMessage({
       hotelName: "Hotel Excella",
       orderReference: "FO-HEX-204",
@@ -349,10 +354,13 @@ describe("Comprehensive Food Ordering Suite — Reception, Copilot, Templates & 
       folioPosted: true,
     });
 
-    expect(msg).toContain("2× Chicken Biryani @ ₹220 = ₹440");
-    expect(msg).toContain(`Food GST (5%, SAC ${FOOD_SAC_CODE}): ₹22`);
-    expect(msg).toContain("*Grand Total: ₹462*");
-    expect(msg).toContain("✅ Billed to Room Folio");
+    expect(msg).toContain("Order #: FO-HEX-204");
+    expect(msg).toContain("Guest: Anil Kumar");
+    expect(msg).toContain("Mobile: +919876543210");
+    expect(msg).toContain("• Chicken Biryani x 2");
+    expect(msg).toContain("Total: ₹462");
+    expect(msg).not.toContain(`SAC ${FOOD_SAC_CODE}`);
+    expect(msg).not.toContain("Subtotal:");
 
     const walkinMsg = buildGuestToReceptionOrderMessage({
       hotelName: "Hotel Excella",
@@ -368,7 +376,7 @@ describe("Comprehensive Food Ordering Suite — Reception, Copilot, Templates & 
       folioPosted: false,
     });
     expect(walkinMsg).toContain("Room: Walk-In");
-    expect(walkinMsg).toContain("⚠️ Collect on Delivery (Unbilled)");
+    expect(walkinMsg).toContain("Total: ₹42");
   });
 
   it("5. margin recalculation rounds cleanly up to the next ₹5 from landed vendor cost", () => {

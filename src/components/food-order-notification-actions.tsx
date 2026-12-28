@@ -15,9 +15,11 @@ import {
 import {
   buildGuestOrderStatusWhatsAppLink,
   buildGuestOrderStatusWhatsAppMessage,
+  buildKitchenGroupWhatsAppUrl,
   buildKitchenKotMessage,
   buildKitchenKotWhatsAppLink,
 } from "@/lib/food-ordering-core";
+import { getFoodKitchenWaGroupUrl } from "@/lib/app-settings-api";
 import {
   detachFoodOrderFolio,
   getFoodOrderWithKots,
@@ -61,6 +63,14 @@ export function FoodOrderNotificationActions({
     enabled: !!orderId && !isKitchen,
     staleTime: 20_000,
   });
+  const effectivePropId = orderQ.data?.property_id || propertyId || "hotel-excella";
+  const kitchenGroupQ = useQuery({
+    queryKey: ["food-kitchen-wa-group", effectivePropId],
+    queryFn: () => getFoodKitchenWaGroupUrl(effectivePropId),
+    enabled: !isKitchen && Boolean(effectivePropId && effectivePropId !== "all"),
+    staleTime: 60_000,
+  });
+  const kitchenWaGroupUrl = kitchenGroupQ.data ?? "";
 
   const activeBookingsQ = useQuery({
     queryKey: ["food-order-active-bookings", orderQ.data?.property_id ?? propertyId],
@@ -134,32 +144,35 @@ export function FoodOrderNotificationActions({
         qc.invalidateQueries({ queryKey: ["food-orders"] }),
         qc.invalidateQueries({ queryKey: ["kitchen-kots"] }),
       ]);
-      if (kitchenPhone) {
-        const msg = buildKitchenKotMessage({
-          hotelName,
-          kitchenName,
-          kitchenType,
-          kotReference: kot.kot_reference,
-          orderReference: order.order_reference,
-          roomNumber: order.room_number,
-          guestName: order.guest_name,
-          orderTime: new Date(order.created_at).toLocaleTimeString("en-IN", {
-            hour: "2-digit",
-            minute: "2-digit",
-          }),
-          notes: order.notes,
-          items: kot.items.map((it) => ({
-            quantity: it.quantity,
-            item_name: it.item_name,
-            vendor_line_total: it.vendor_line_total,
-            notes: it.notes,
-          })),
-          vendorTotal: kot.vendor_total,
-        });
-        window.open(buildKitchenKotWhatsAppLink(kitchenPhone, msg), "_blank", "noopener,noreferrer");
-        toast.success(`Dispatched KOT ${kot.kot_reference} to ${kitchenName}`);
+      const msg = buildKitchenKotMessage({
+        hotelName,
+        kitchenName,
+        kitchenType,
+        kotReference: kot.kot_reference,
+        orderReference: order.order_reference,
+        roomNumber: order.room_number,
+        guestName: order.guest_name,
+        guestPhone: order.phone,
+        orderTime: new Date(order.created_at).toLocaleTimeString("en-IN", {
+          hour: "2-digit",
+          minute: "2-digit",
+        }),
+        notes: order.notes,
+        items: kot.items.map((it) => ({
+          quantity: it.quantity,
+          item_name: it.item_name,
+          vendor_line_total: it.vendor_line_total,
+          notes: it.notes,
+        })),
+        vendorTotal: kot.vendor_total,
+      });
+      if (kitchenWaGroupUrl) {
+        await navigator.clipboard?.writeText(msg).catch(() => {});
+        window.open(kitchenWaGroupUrl, "_blank", "noopener,noreferrer");
+        toast.success(`Copied KOT ${kot.kot_reference} — paste & send in Kitchen Group`);
       } else {
-        toast.success(`Marked KOT ${kot.kot_reference} sent (${kitchenName} has no WhatsApp number configured)`);
+        window.open(buildKitchenGroupWhatsAppUrl(msg), "_blank", "noopener,noreferrer");
+        toast.success(`Dispatched KOT ${kot.kot_reference} — select Kitchen Group in WhatsApp`);
       }
     } catch (err: any) {
       toast.error(err?.message || "Could not dispatch KOT");

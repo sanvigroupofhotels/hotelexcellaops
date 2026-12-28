@@ -114,13 +114,15 @@ describe("Phase 2.1 — Digital Zero-Price KOT & Staff Group Summary (Thermal Pu
     const grp = buildStaffGroupOrderSummaryMessage({
       roomNumber: "204",
       guestName: "Anil Sharma",
+      phone: "9876543210",
+      items: [{ quantity: 2, item_name: "Chicken Biryani" }],
       total: 567,
       folioPosted: true,
       orderReference: "FO-HEX-1001",
     });
-    expect(grp).toContain("Room 204");
-    expect(grp).toContain("₹567");
-    expect(grp).toContain("Billed to Room Folio");
+    expect(grp).toContain("Room: 204");
+    expect(grp).toContain("Total: ₹567");
+    expect(grp).toContain("• Chicken Biryani x 2");
   });
 });
 

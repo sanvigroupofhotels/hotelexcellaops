@@ -16,8 +16,10 @@ import {
   createCanonicalFoodOrderServer,
   createPublicFoodOrderSchema,
   fetchPublicFoodMenuServer,
+  fetchPublicFoodOrderStatusServer,
   generateKotGuestWhatsAppLinkServer,
   getVendorPayoutLedgerServer,
+  publicFoodOrderStatusSchema,
   rejectKotOutOfStockServer,
   settleVendorWithExpenseServer,
 } from "@/lib/food-ordering-server";
@@ -28,6 +30,12 @@ export const getPublicFoodMenuFn = createServerFn({ method: "GET" })
   )
   .handler(async ({ data }) => {
     return fetchPublicFoodMenuServer(data.property_id);
+  });
+
+export const getPublicFoodOrderStatusFn = createServerFn({ method: "POST" })
+  .inputValidator((input) => publicFoodOrderStatusSchema.parse(input))
+  .handler(async ({ data }) => {
+    return fetchPublicFoodOrderStatusServer(data);
   });
 
 export const createPublicFoodOrderFn = createServerFn({ method: "POST" })

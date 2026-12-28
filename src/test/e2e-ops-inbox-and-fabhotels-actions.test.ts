@@ -85,7 +85,7 @@ describe("Operational Release: FabHotels Actions, Dining KOT Gate & WhatsApp Inb
 
   it("wires Reception KOT Gate, 4-step stepper, WhatsApp dispatch, and folio auto-post on Delivered", () => {
     const kotSrc = readRepoFile("src/routes/_authenticated/operations.food-orders.tsx");
-    expect(kotSrc).toContain("Dispatch KOT to Kitchen");
+    expect(kotSrc).toContain("Send to Kitchen (WhatsApp)");
     expect(kotSrc).toContain("Out for Delivery");
     expect(kotSrc).toContain("postFoodOrderToFolio");
     expect(kotSrc).toContain("unacknowledgedCount");

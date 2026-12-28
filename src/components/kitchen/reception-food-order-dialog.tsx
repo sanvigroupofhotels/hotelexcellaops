@@ -486,12 +486,18 @@ export function ReceptionFoodOrderDialog({
               <button
                 type="button"
                 onClick={() => {
+                  const allOrderItems = Object.values(createdResult.itemsByKot)
+                    .flat()
+                    .map((it) => ({ quantity: it.quantity, item_name: it.item_name, notes: it.notes }));
                   const grpMsg = buildStaffGroupOrderSummaryMessage({
                     roomNumber: createdResult.order.room_number,
                     guestName: createdResult.order.guest_name,
+                    phone: createdResult.order.phone,
+                    items: allOrderItems,
                     total: createdResult.order.total,
                     folioPosted: Boolean(createdResult.order.folio_charge_id),
                     orderReference: createdResult.order.order_reference,
+                    notes: createdResult.order.notes,
                   });
                   window.open(buildStaffGroupWhatsAppUrl(grpMsg), "_blank", "noopener,noreferrer");
                 }}
