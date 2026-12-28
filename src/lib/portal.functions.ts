@@ -1218,7 +1218,7 @@ export async function resolvePortalRef(input: string): Promise<{
     }
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id, user_id, customer_id, check_in, advance_paid, status, booking_reference, guest_name")
+      .select("id, user_id, customer_id, property_id, check_in, advance_paid, status, booking_reference, guest_name")
       .eq("id", (tok as any).booking_id)
       .maybeSingle();
     if (!b) throw new Error("Booking not found");
@@ -1229,7 +1229,7 @@ export async function resolvePortalRef(input: string): Promise<{
   const ref = raw.toUpperCase();
   const { data: b } = await supabaseAdmin
     .from("bookings")
-    .select("id, user_id, customer_id, check_in, advance_paid, status, booking_reference, guest_name")
+    .select("id, user_id, customer_id, property_id, check_in, advance_paid, status, booking_reference, guest_name")
     .eq("booking_reference", ref)
     .maybeSingle();
   if (!b) throw new Error("This booking link is invalid or expired.");
