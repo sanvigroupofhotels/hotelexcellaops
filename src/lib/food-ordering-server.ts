@@ -1999,17 +1999,30 @@ export interface PublicFoodOrderStatusResult {
   guestWhatsappUrl: string | null;
 }
 
-export const publicFoodOrderStatusSchema = z.object({
-  property_id: z.string().trim().min(1).default(DEFAULT_PROPERTY_ID),
-  order_reference: z.string().trim().min(2).max(64),
-  order_id: z.string().uuid().optional(),
-  phone: z.string().trim().optional(),
-});
+export const publicFoodOrderStatusSchema = z
+  .object({
+    property_id: z.string().trim().min(1).default(DEFAULT_PROPERTY_ID),
+    query: z.string().trim().min(1).max(80).optional(),
+    order_reference: z.string().trim().min(1).max(64).optional(),
+    order_id: z.string().uuid().optional(),
+    phone: z.string().trim().optional(),
+  })
+  .refine(
+    (d) =>
+      Boolean(
+        d.order_id ||
+          d.query?.trim() ||
+          d.order_reference?.trim() ||
+          d.phone?.replace(/\D/g, ""),
+      ),
+    { message: "Enter an Order ID, mobile number, room number, or booking reference." },
+  );
 
 /**
  * Narrow, property-scoped public order status lookup for `/order-food`.
- * Requires `property_id` AND either (`order_id` + `order_reference`) or
- * (`order_reference` + matching normalized 10-digit guest phone).
+ * Supports unified `query` search across Order ID, 10-digit mobile number,
+ * room number, or booking reference (returning the latest matching order),
+ * as well as legacy `(order_id + order_reference)` and `(order_reference + phone)`.
  * Never exposes vendor costs, margins, or kitchen phone numbers.
  */
 export async function fetchPublicFoodOrderStatusServer(
@@ -2017,39 +2030,94 @@ export async function fetchPublicFoodOrderStatusServer(
   db?: any,
 ): Promise<PublicFoodOrderStatusResult> {
   const propertyId = input.property_id || DEFAULT_PROPERTY_ID;
-  const cleanRef = input.order_reference.trim().replace(/^#/, "").toUpperCase();
-  const phoneDigits = String(input.phone ?? "").replace(/\D/g, "").slice(-10);
-
-  if (!input.order_id && phoneDigits.length < 10) {
-    throw new Error("Enter your Order # and 10-digit mobile number to check status.");
-  }
+  const rawQuery = (input.query ?? "").trim();
+  const cleanRef = (rawQuery || input.order_reference || "").trim().replace(/^#/, "").toUpperCase();
+  const phoneDigits = String(rawQuery || input.phone || "").replace(/\D/g, "").slice(-10);
+  const roomCandidate = (rawQuery || "").replace(/^(?:room|rm)\s*#?\s*/i, "").trim();
 
   const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
 
-  let q = client
-    .from("food_orders")
-    .select(
-      "id,order_reference,property_id,status,created_at,subtotal,taxes,total,tax_rate,room_number,guest_name,phone,notes,folio_charge_id",
-    )
-    .eq("property_id", propertyId)
-    .ilike("order_reference", cleanRef)
-    .limit(1);
+  const ORDER_SELECT =
+    "id,order_reference,property_id,booking_id,status,created_at,subtotal,taxes,total,tax_rate,room_number,guest_name,phone,notes,folio_charge_id";
 
-  if (input.order_id) {
-    q = q.eq("id", input.order_id);
+  let ord: any = null;
+
+  if (input.order_id || (!rawQuery && input.order_reference)) {
+    const refToFind = (input.order_reference ?? "").trim().replace(/^#/, "").toUpperCase();
+    let q = client
+      .from("food_orders")
+      .select(ORDER_SELECT)
+      .eq("property_id", propertyId)
+      .ilike("order_reference", refToFind)
+      .limit(1);
+
+    if (input.order_id) {
+      q = q.eq("id", input.order_id);
+    }
+
+    const { data, error: ordErr } = await q.maybeSingle();
+    if (ordErr) throw new Error(ordErr.message);
+    ord = data;
+
+    if (ord && !input.order_id && input.phone) {
+      const legacyPhone = String(input.phone).replace(/\D/g, "").slice(-10);
+      const orderPhoneDigits = String(ord.phone ?? "").replace(/\D/g, "").slice(-10);
+      if (legacyPhone.length >= 10 && orderPhoneDigits !== legacyPhone) {
+        throw new Error("Order number and mobile number did not match.");
+      }
+    }
+  } else {
+    // Unified search: pull recent property-scoped orders and match Order ID, phone, room #, or booking ref.
+    let listQ = client
+      .from("food_orders")
+      .select(ORDER_SELECT)
+      .eq("property_id", propertyId);
+    if (typeof listQ.order === "function") {
+      listQ = listQ.order("created_at", { ascending: false });
+    }
+    if (typeof listQ.limit === "function") {
+      listQ = listQ.limit(150);
+    }
+
+    const { data: recentOrders, error: listErr } = await listQ;
+    if (listErr) throw new Error(listErr.message);
+
+    const rows = ((recentOrders ?? []) as any[]).sort(
+      (a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime(),
+    );
+
+    const matchesRow = (r: any) => {
+      const rowRef = String(r.order_reference ?? "").trim().toUpperCase();
+      const rowPhone = String(r.phone ?? "").replace(/\D/g, "").slice(-10);
+      const rowRoom = String(r.room_number ?? "").trim().toUpperCase();
+      if (cleanRef && (rowRef === cleanRef || rowRef.includes(cleanRef))) return true;
+      if (phoneDigits.length >= 10 && rowPhone === phoneDigits) return true;
+      if (roomCandidate && rowRoom && rowRoom === roomCandidate.toUpperCase()) return true;
+      return false;
+    };
+
+    const matched = rows.filter(matchesRow);
+    ord = matched.find((r) => r.status !== "cancelled") ?? matched[0] ?? null;
+
+    // Also allow searching by Booking Reference (e.g. HEXB-1234 / TSIB-1234)
+    if (!ord && cleanRef.length >= 3) {
+      let bkQ = client
+        .from("bookings")
+        .select("id")
+        .eq("property_id", propertyId)
+        .ilike("booking_reference", `%${cleanRef}%`);
+      if (typeof bkQ.limit === "function") bkQ = bkQ.limit(5);
+      const { data: bkRows } = await bkQ;
+      const bkIds = new Set(((bkRows ?? []) as any[]).map((b) => b.id).filter(Boolean));
+      if (bkIds.size > 0) {
+        const bkMatched = rows.filter((r) => r.booking_id && bkIds.has(r.booking_id));
+        ord = bkMatched.find((r) => r.status !== "cancelled") ?? bkMatched[0] ?? null;
+      }
+    }
   }
 
-  const { data: ord, error: ordErr } = await q.maybeSingle();
-  if (ordErr) throw new Error(ordErr.message);
   if (!ord) {
     throw new Error("Order not found for this hotel.");
-  }
-
-  if (!input.order_id) {
-    const orderPhoneDigits = String(ord.phone ?? "").replace(/\D/g, "").slice(-10);
-    if (!orderPhoneDigits || orderPhoneDigits !== phoneDigits) {
-      throw new Error("Order number and mobile number did not match.");
-    }
   }
 
   const isSecondary = propertyId !== DEFAULT_PROPERTY_ID;
