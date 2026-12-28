@@ -33,6 +33,7 @@ const EMAIL_ALWAYS_ALLOWED_TYPES = new Set([
   "food_order_ready",
   "food_order_cancelled",
   "complaint_created",
+  "service_request_created",
   "safety_escalation",
   "test",
 ]);

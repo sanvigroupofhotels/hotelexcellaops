@@ -317,6 +317,13 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
     ).toBe(true);
     expect(
       shouldSendNotificationEmail({
+        type: "service_request_created",
+        title: "Room Service Request",
+        metadata: {},
+      }),
+    ).toBe(true);
+    expect(
+      shouldSendNotificationEmail({
         type: "safety_escalation",
         title: "Urgent Safety Escalation",
         metadata: {},
