@@ -131,6 +131,14 @@ export async function syncBookingStatusFromItems(bookingId: string): Promise<str
     else if (next === "Checked-In") await hk.onBookingCheckedIn(bookingId);
   } catch { /* non-blocking */ }
 
+  if (next === "Checked-Out") {
+    void import("@/lib/post-stay-followups.functions")
+      .then(({ createPostStayFollowupDraftFn }) =>
+        createPostStayFollowupDraftFn({ data: { bookingId } }),
+      )
+      .catch(() => { /* non-blocking */ });
+  }
+
   return next;
 }
 
