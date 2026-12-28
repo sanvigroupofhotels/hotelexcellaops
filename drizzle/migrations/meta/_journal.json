@@ -736,6 +736,13 @@
       "when": 1798500000000,
       "tag": "0104_post_stay_followups",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1798500000001,
+      "tag": "0105_apply_pending_database_updates",
+      "breakpoints": true
     }
   ]
 }

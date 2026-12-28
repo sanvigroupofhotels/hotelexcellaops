@@ -1,5 +1,10 @@
 # Roadmap
 
+## Current request — Apply all pending database changes
+- [x] Applied existing migrations 0100–0104 in order through the normal migration workflow; 0105 is a no-op completion marker.
+- [x] Verified live property-restrictive policies, new tables with RLS, function grants and follow-up booking retention rules; no booking/payment edits or message dispatch.
+- [ ] Complete regression checks and reconcile migration snapshot history through the supported repair tool.
+
 ## Current request — Unified OTA email sync live cutover
 - [x] Verified merged PR 159 and regression results: 898 passed, one database test skipped; platform build OK.
 - [x] Consolidated both monitored senders into OTA Email Sync with updates enabled and a 14-day lookback; preserved historical integration runs and re-linked existing Hotelzify booking/external references without changing monetary or stay fields.

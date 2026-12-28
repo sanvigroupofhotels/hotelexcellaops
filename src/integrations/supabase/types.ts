@@ -4586,6 +4586,86 @@ export type Database = {
         }
         Relationships: []
       }
+      portal_lookup_rate_limits: {
+        Row: {
+          attempts: number
+          client_key: string
+          window_started_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          attempts?: number
+          client_key: string
+          window_started_at?: string
+        }
+        Update: {
+          attempts?: number
+          client_key?: string
+          window_started_at?: string
+        }
+        Relationships: []
+      }
+      post_stay_followups: {
+        Row: {
+          approved_at: string | null
+          approved_by: string | null
+          booking_id: string | null
+          booking_reference: string
+          created_at: string
+          customer_id: string
+          id: string
+          message_text: string
+          property_id: string
+          sent_at: string | null
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          approved_at?: string | null
+          approved_by?: string | null
+          booking_id?: string | null
+          booking_reference: string
+          created_at?: string
+          customer_id: string
+          id?: string
+          message_text: string
+          property_id: string
+          sent_at?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          approved_at?: string | null
+          approved_by?: string | null
+          booking_id?: string | null
+          booking_reference?: string
+          created_at?: string
+          customer_id?: string
+          id?: string
+          message_text?: string
+          property_id?: string
+          sent_at?: string | null
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "post_stay_followups_booking_id_fkey"
+            columns: ["booking_id"]
+            isOneToOne: false
+            referencedRelation: "bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "post_stay_followups_customer_id_fkey"
+            columns: ["customer_id"]
+            isOneToOne: false
+            referencedRelation: "customers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       profiles: {
         Row: {
           assigned_kitchen_id: string | null
@@ -7158,6 +7238,14 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      consume_portal_lookup_attempt: {
+        Args: {
+          p_client_key: string
+          p_max_attempts?: number
+          p_window_minutes?: number
+        }
+        Returns: Json
+      }
       consume_voice_booking_verification_attempt: {
         Args: {
           p_call_id: string
@@ -7367,6 +7455,10 @@ export type Database = {
       refresh_unassigned_ota_items: {
         Args: { p_booking_id: string; p_items: Json }
         Returns: boolean
+      }
+      rename_room_category: {
+        Args: { p_new_name: string; p_old_name: string; p_property_id: string }
+        Returns: Json
       }
       resolve_username_to_email: {
         Args: { _username: string }
