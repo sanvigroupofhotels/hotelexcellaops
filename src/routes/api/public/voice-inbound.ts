@@ -92,6 +92,11 @@ export function verifyVoiceWebhookRequest(
 export async function acceptOpenAiRealtimeCall(opts: {
   callId: string;
   instructions?: string;
+  sessionConfig?: {
+    voice?: string | null;
+    instructions?: string | null;
+    greeting?: string | null;
+  };
   apiKey?: string;
   fetchFn?: typeof fetch;
 }): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
@@ -100,26 +105,44 @@ export async function acceptOpenAiRealtimeCall(opts: {
     return { ok: false, status: 503, error: "openai_api_key_not_configured" };
   }
   const fetchImpl = opts.fetchFn ?? fetch;
-  const res = await fetchImpl(
-    `https://api.openai.com/v1/realtime/calls/${encodeURIComponent(opts.callId)}/accept`,
-    {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
+  const instructions =
+    opts.instructions ?? opts.sessionConfig?.instructions ?? opts.sessionConfig?.greeting ?? undefined;
+  const voice = opts.sessionConfig?.voice ? String(opts.sessionConfig.voice).trim() : undefined;
+
+  try {
+    const signal =
+      typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+        ? AbortSignal.timeout(10_000)
+        : undefined;
+    const res = await fetchImpl(
+      `https://api.openai.com/v1/realtime/calls/${encodeURIComponent(opts.callId)}/accept`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        ...(signal ? { signal } : {}),
+        body: JSON.stringify({
+          type: "realtime",
+          model: "gpt-realtime",
+          ...(instructions ? { instructions } : {}),
+          ...(voice ? { audio: { output: { voice } } } : {}),
+        }),
       },
-      body: JSON.stringify({
-        type: "realtime",
-        model: "gpt-realtime",
-        ...(opts.instructions ? { instructions: opts.instructions } : {}),
-      }),
-    },
-  );
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    return { ok: false, status: 502, error: `openai_accept_failed_${res.status}:${errText.slice(0, 120)}` };
+    );
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      return { ok: false, status: 502, error: `openai_accept_failed_${res.status}:${errText.slice(0, 120)}` };
+    }
+    return { ok: true };
+  } catch (err: any) {
+    const msg =
+      err?.name === "TimeoutError"
+        ? "openai_accept_timeout"
+        : String(err?.message || "openai_accept_network_error");
+    return { ok: false, status: 502, error: msg.slice(0, 160) };
   }
-  return { ok: true };
 }
 
 export async function handleVoiceInboundPost(
@@ -170,10 +193,30 @@ export async function handleVoiceInboundPost(
       auth.providerKey === "exotel" || auth.providerKey === "openai_sip"
         ? normalizeNativeVoicePayload(payload ?? {}, auth.providerKey)
         : (payload ?? {});
+    let acceptedViaHook = false;
     const res = await handler(normalizedPayload, undefined, {
       authenticatedProvider: auth.providerKey,
+      onBeforeAccept:
+        auth.providerKey === "openai_sip" &&
+        (normalizedPayload as any)?.type === "realtime.call.incoming" &&
+        normalizedPayload?.provider_call_id
+          ? async (accepted) => {
+              acceptedViaHook = true;
+              return acceptOpenAiRealtimeCall({
+                callId: String(normalizedPayload.provider_call_id),
+                instructions:
+                  accepted.session_config.instructions ??
+                  accepted.session_config.greeting ??
+                  undefined,
+                sessionConfig: accepted.session_config,
+                apiKey: deps?.env?.openaiApiKey,
+                fetchFn: deps?.fetchFn,
+              });
+            }
+          : undefined,
     });
     if (
+      !acceptedViaHook &&
       auth.providerKey === "openai_sip" &&
       (normalizedPayload as any)?.type === "realtime.call.incoming" &&
       res.status === 200 &&
@@ -182,7 +225,11 @@ export async function handleVoiceInboundPost(
     ) {
       const acceptRes = await acceptOpenAiRealtimeCall({
         callId: String(normalizedPayload.provider_call_id),
-        instructions: (res.body as any)?.greeting ?? undefined,
+        instructions:
+          (res.body as any)?.session_config?.instructions ??
+          (res.body as any)?.greeting ??
+          undefined,
+        sessionConfig: (res.body as any)?.session_config,
         apiKey: deps?.env?.openaiApiKey,
         fetchFn: deps?.fetchFn,
       });
@@ -222,10 +269,30 @@ export async function handleVoiceInboundGet(
       auth.providerKey === "exotel" || auth.providerKey === "openai_sip"
         ? normalizeNativeVoicePayload(payload, auth.providerKey)
         : payload;
+    let acceptedViaHook = false;
     const res = await handler(normalizedPayload, undefined, {
       authenticatedProvider: auth.providerKey,
+      onBeforeAccept:
+        auth.providerKey === "openai_sip" &&
+        (normalizedPayload as any)?.type === "realtime.call.incoming" &&
+        normalizedPayload?.provider_call_id
+          ? async (accepted) => {
+              acceptedViaHook = true;
+              return acceptOpenAiRealtimeCall({
+                callId: String(normalizedPayload.provider_call_id),
+                instructions:
+                  accepted.session_config.instructions ??
+                  accepted.session_config.greeting ??
+                  undefined,
+                sessionConfig: accepted.session_config,
+                apiKey: deps?.env?.openaiApiKey,
+                fetchFn: deps?.fetchFn,
+              });
+            }
+          : undefined,
     });
     if (
+      !acceptedViaHook &&
       auth.providerKey === "openai_sip" &&
       (normalizedPayload as any)?.type === "realtime.call.incoming" &&
       res.status === 200 &&
@@ -234,7 +301,11 @@ export async function handleVoiceInboundGet(
     ) {
       const acceptRes = await acceptOpenAiRealtimeCall({
         callId: String(normalizedPayload.provider_call_id),
-        instructions: (res.body as any)?.greeting ?? undefined,
+        instructions:
+          (res.body as any)?.session_config?.instructions ??
+          (res.body as any)?.greeting ??
+          undefined,
+        sessionConfig: (res.body as any)?.session_config,
         apiKey: deps?.env?.openaiApiKey,
         fetchFn: deps?.fetchFn,
       });

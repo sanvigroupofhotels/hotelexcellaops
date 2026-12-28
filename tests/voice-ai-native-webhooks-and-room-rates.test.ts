@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { handleVoiceInboundGet, handleVoiceInboundPost } from "@/routes/api/public/voice-inbound";
-import { normalizeNativeVoicePayload } from "@/lib/voice-inbound-server";
+import {
+  acceptOpenAiRealtimeCall,
+  handleVoiceInboundGet,
+  handleVoiceInboundPost,
+} from "@/routes/api/public/voice-inbound";
+import { handleVoiceInboundWebhook, normalizeNativeVoicePayload } from "@/lib/voice-inbound-server";
 import { voiceToolGetRoomRates } from "@/lib/voice-ai-tools";
 
 describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
@@ -176,5 +180,272 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     const res = await voiceToolGetRoomRates("call-1", db);
     expect(res.propertyId).toBe("hotel-excella");
     expect(res.roomRates[0]).toMatchObject({ roomType: "Deluxe Room", defaultRate: 3000 });
+  });
+
+  it("loads active-property voice_agent_configs session, isolates properties, and retries OpenAI accept safely without duplicate voice_calls", async () => {
+    const events: any[] = [];
+    const calls: any[] = [];
+    let activePropertyId = "hotel-sunrise";
+    let configPropertyId = "hotel-sunrise";
+
+    const makeStatefulDb = () => ({
+      from: (table: string) => {
+        if (table === "voice_webhook_events") {
+          return {
+            insert: (row: any) => ({
+              select: () => ({
+                single: async () => {
+                  const dup = events.find(
+                    (e) =>
+                      e.provider_key === row.provider_key &&
+                      e.provider_event_id === row.provider_event_id,
+                  );
+                  if (dup) {
+                    return { data: null, error: { code: "23505", message: "duplicate key" } };
+                  }
+                  const created = { id: `evt-${events.length + 1}`, processed_at: null, processing_error: null, ...row };
+                  events.push(created);
+                  return { data: created, error: null };
+                },
+              }),
+            }),
+            select: () => {
+              const filters: Record<string, any> = {};
+              const q: any = {
+                eq: (k: string, v: any) => {
+                  filters[k] = v;
+                  return q;
+                },
+                maybeSingle: async () => ({
+                  data:
+                    events.find(
+                      (e) =>
+                        e.provider_key === filters.provider_key &&
+                        e.provider_event_id === filters.provider_event_id,
+                    ) ?? null,
+                  error: null,
+                }),
+              };
+              return q;
+            },
+            update: (patch: any) => ({
+              eq: async (_k: string, id: string) => {
+                const target = events.find((e) => e.id === id);
+                if (target) Object.assign(target, patch);
+                return { error: null };
+              },
+            }),
+          };
+        }
+
+        if (table === "voice_phone_numbers") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: "num-1",
+                    property_id: activePropertyId,
+                    agent_id: "agent-sun",
+                    did_e164: "+918912345678",
+                    provider_key: "openai_sip",
+                    active: true,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+
+        if (table === "voice_agents") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: "agent-sun",
+                    property_id: activePropertyId,
+                    name: "Sunrise Concierge",
+                    enabled: true,
+                    active_config_id: "cfg-sun",
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+
+        if (table === "properties") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: { id: activePropertyId, name: "Sunrise Ocean Retreat", active: true },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+
+        if (table === "voice_agent_configs") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: "cfg-sun",
+                    property_id: configPropertyId,
+                    voice: "verse",
+                    greeting: "Namaste from Sunrise Ocean Retreat!",
+                    languages: ["en", "hi"],
+                    fallback_language: "en",
+                    max_call_seconds: 420,
+                    enabled_tools: ["get_room_rates", "check_availability"],
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+
+        if (table === "voice_calls") {
+          return {
+            select: () => {
+              const filters: Record<string, any> = {};
+              const q: any = {
+                eq: (k: string, v: any) => {
+                  filters[k] = v;
+                  return q;
+                },
+                maybeSingle: async () => ({
+                  data:
+                    calls.find(
+                      (c) =>
+                        c.provider_key === filters.provider_key &&
+                        c.provider_call_id === filters.provider_call_id &&
+                        c.property_id === filters.property_id,
+                    ) ?? null,
+                  error: null,
+                }),
+              };
+              return q;
+            },
+            insert: (row: any) => ({
+              select: () => ({
+                single: async () => {
+                  const created = { id: `call-${calls.length + 1}`, ...row };
+                  calls.push(created);
+                  return { data: created, error: null };
+                },
+              }),
+            }),
+          };
+        }
+
+        return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) };
+      },
+    });
+
+    const db = makeStatefulDb();
+    const payload = normalizeNativeVoicePayload(
+      {
+        id: "evt_retry_1",
+        type: "realtime.call.incoming",
+        data: {
+          call_id: "rtc_retry_1",
+          sip_headers: [
+            { name: "To", value: "<sip:+918912345678@sip.openai.com>" },
+            { name: "From", value: "<sip:+919876543210@pstn.example>" },
+          ],
+        },
+      },
+      "openai_sip",
+    );
+
+    // 1. First attempt fails (OpenAI 503 / non-2xx): event must NOT be marked processed_at
+    const failFetch = vi.fn(async () => new Response("upstream error", { status: 503 }));
+    const res1 = await handleVoiceInboundWebhook(payload, db, {
+      authenticatedProvider: "openai_sip",
+      onBeforeAccept: async (accepted) =>
+        acceptOpenAiRealtimeCall({
+          callId: payload.provider_call_id!,
+          sessionConfig: accepted.session_config,
+          apiKey: "sk-test",
+          fetchFn: failFetch as any,
+        }),
+    });
+    expect(res1.status).toBe(502);
+    expect(events[0].processed_at).toBeNull();
+    expect(events[0].processing_error).toContain("openai_accept_failed_503");
+    expect(calls).toHaveLength(1);
+
+    // 2. Duplicate delivery retries OpenAI accept without duplicating voice_calls, passes full session config, and marks processed_at
+    const okFetch = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const res2 = await handleVoiceInboundWebhook(payload, db, {
+      authenticatedProvider: "openai_sip",
+      onBeforeAccept: async (accepted) =>
+        acceptOpenAiRealtimeCall({
+          callId: payload.provider_call_id!,
+          sessionConfig: accepted.session_config,
+          apiKey: "sk-test",
+          fetchFn: okFetch as any,
+        }),
+    });
+    expect(res2.status).toBe(200);
+    expect((res2.body as any).action).toBe("accept");
+    expect(calls).toHaveLength(1);
+    expect(events[0].processed_at).toBeTruthy();
+    expect(events[0].processing_error).toBeNull();
+
+    const acceptBody = JSON.parse((okFetch.mock.calls[0] as any[])[1].body);
+    expect(acceptBody.audio?.output?.voice).toBe("verse");
+    expect(acceptBody.instructions).toContain("Sunrise Concierge");
+    expect(acceptBody.instructions).toContain("Sunrise Ocean Retreat");
+    expect(acceptBody.instructions).toContain("Namaste from Sunrise Ocean Retreat!");
+    expect(acceptBody.instructions).toContain("en, hi");
+    expect(acceptBody.instructions).toContain("420 seconds");
+    expect(acceptBody.instructions).toContain("get_room_rates, check_availability");
+
+    // 3. Third delivery after processed_at is set deduplicates cleanly
+    const res3 = await handleVoiceInboundWebhook(payload, db, {
+      authenticatedProvider: "openai_sip",
+    });
+    expect(res3.status).toBe(200);
+    expect((res3.body as any).deduplicated).toBe(true);
+    expect(okFetch).toHaveBeenCalledTimes(1);
+
+    // 4. Timeout & network errors in acceptOpenAiRealtimeCall return 502 cleanly
+    const timeoutErr = Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    const timeoutRes = await acceptOpenAiRealtimeCall({
+      callId: "rtc_t",
+      apiKey: "sk-test",
+      fetchFn: (async () => {
+        throw timeoutErr;
+      }) as any,
+    });
+    expect(timeoutRes).toEqual({ ok: false, status: 502, error: "openai_accept_timeout" });
+
+    // 5. Property isolation: cross-property active_config_id is rejected
+    configPropertyId = "hotel-other";
+    const isoPayload = normalizeNativeVoicePayload(
+      {
+        id: "evt_iso_1",
+        type: "realtime.call.incoming",
+        data: {
+          call_id: "rtc_iso_1",
+          sip_headers: [{ name: "To", value: "<sip:+918912345678@sip.openai.com>" }],
+        },
+      },
+      "openai_sip",
+    );
+    const isoRes = await handleVoiceInboundWebhook(isoPayload, db, {
+      authenticatedProvider: "openai_sip",
+    });
+    expect((isoRes.body as any).action).toBe("hangup");
+    expect((isoRes.body as any).code).toBe("scope_mismatch");
   });
 });

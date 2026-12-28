@@ -34,10 +34,55 @@ function sanitizeWebhookPayload(rawPayload: VoiceInboundPayload) {
   };
 }
 
+export interface VoiceSessionConfig {
+  property_id: string;
+  property_name: string | null;
+  agent_id: string;
+  agent_name: string | null;
+  config_id: string;
+  greeting: string | null;
+  voice: string | null;
+  languages: string[];
+  fallback_language: string | null;
+  max_call_seconds: number | null;
+  enabled_tools: string[];
+  instructions: string;
+}
+
+export function buildVoiceSessionInstructions(cfg: Omit<VoiceSessionConfig, "instructions">): string {
+  const parts: string[] = [];
+  if (cfg.agent_name || cfg.property_name) {
+    parts.push(
+      `You are ${cfg.agent_name || "the front-desk voice assistant"} for ${cfg.property_name || "the hotel"} (property ${cfg.property_id}).`,
+    );
+  }
+  if (cfg.greeting) {
+    parts.push(`Opening greeting: ${cfg.greeting}`);
+  }
+  if (cfg.languages.length > 0 || cfg.fallback_language) {
+    parts.push(
+      `Supported languages: ${cfg.languages.join(", ") || "en"}. Fallback language: ${cfg.fallback_language || "en"}.`,
+    );
+  }
+  if (cfg.max_call_seconds) {
+    parts.push(`Maximum call duration: ${cfg.max_call_seconds} seconds.`);
+  }
+  if (cfg.enabled_tools.length > 0) {
+    parts.push(`Enabled tools: ${cfg.enabled_tools.join(", ")}.`);
+  }
+  return parts.join(" ");
+}
+
 export interface VoiceWebhookOptions {
   isSimulation?: boolean;
   /** Verified provider identity from route-level authentication (e.g. "exotel" | "openai_sip"). */
   authenticatedProvider?: string;
+  /** Optional provider acceptance hook invoked before marking voice_webhook_events processed_at. */
+  onBeforeAccept?: (accepted: {
+    call_id: string;
+    property_id: string;
+    session_config: VoiceSessionConfig;
+  }) => Promise<{ ok: true } | { ok: false; status?: number; error: string }>;
 }
 
 function extractSipHeaderPhone(headers: any, targetName: string): string | undefined {
@@ -144,6 +189,7 @@ export async function handleVoiceInboundWebhook(
   }
 
   // 1. Atomic Event Deduplication via voice_webhook_events UNIQUE(provider_key, provider_event_id)
+  let webhookEventId: string;
   const { data: insertedEvent, error: evtErr } = await client
     .from("voice_webhook_events")
     .insert({
@@ -164,23 +210,29 @@ export async function handleVoiceInboundWebhook(
     if (isDuplicate) {
       const { data: existingEvent } = await client
         .from("voice_webhook_events")
-        .select("id,property_id")
+        .select("id,property_id,processed_at,processing_error")
         .eq("provider_key", effectiveProviderKey)
         .eq("provider_event_id", providerEventId)
         .maybeSingle();
-      return {
-        status: 200,
-        body: {
-          ok: true,
-          deduplicated: true,
-          event_id: existingEvent?.id ?? null,
-          property_id: existingEvent?.property_id ?? null,
-        },
-      };
+      if (existingEvent?.processed_at || !existingEvent?.id || !existingEvent?.processing_error) {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            deduplicated: true,
+            event_id: existingEvent?.id ?? null,
+            property_id: existingEvent?.property_id ?? null,
+          },
+        };
+      }
+      // Retry-safe: prior attempt recorded processing_error with processed_at still null; resume.
+      webhookEventId = existingEvent.id;
+    } else {
+      throw evtErr;
     }
-    throw evtErr;
+  } else {
+    webhookEventId = insertedEvent.id;
   }
-  const webhookEventId = insertedEvent.id;
 
   // 2. Inbound DID & Provider Binding Resolution (fail-closed BEFORE any lifecycle transition)
   const rawTo = String(rawPayload.To ?? rawPayload.Called ?? rawPayload.to ?? "");
@@ -332,7 +384,7 @@ export async function handleVoiceInboundWebhook(
   const { data: config } = agent?.active_config_id
     ? await client
         .from("voice_agent_configs")
-        .select("id,property_id")
+        .select("id,property_id,languages,fallback_language,voice,greeting,max_call_seconds,enabled_tools")
         .eq("id", agent.active_config_id)
         .maybeSingle()
     : { data: null };
@@ -355,29 +407,100 @@ export async function handleVoiceInboundWebhook(
   }
 
   const callerMasked = maskVoicePhone(rawFrom);
-  const { data: createdCall, error: callErr } = await client
+  const { data: existingInboundCall } = await client
     .from("voice_calls")
-    .insert({
-      property_id: resolved.route.propertyId,
-      agent_id: resolved.route.agentId,
-      config_id: resolved.route.configId,
-      number_id: resolved.route.numberId,
-      provider_key: effectiveProviderKey,
-      provider_call_id: providerCallId,
-      direction: "inbound",
-      status: "initiated",
-      caller_masked: callerMasked,
-      started_at: new Date().toISOString(),
-    })
     .select("id,property_id,agent_id,config_id,status,caller_masked")
-    .single();
-  if (callErr) throw callErr;
+    .eq("provider_key", effectiveProviderKey)
+    .eq("provider_call_id", providerCallId)
+    .eq("property_id", resolved.route.propertyId)
+    .maybeSingle();
+
+  let createdCall = existingInboundCall;
+  if (!createdCall) {
+    const { data: insertedCall, error: callErr } = await client
+      .from("voice_calls")
+      .insert({
+        property_id: resolved.route.propertyId,
+        agent_id: resolved.route.agentId,
+        config_id: resolved.route.configId,
+        number_id: resolved.route.numberId,
+        provider_key: effectiveProviderKey,
+        provider_call_id: providerCallId,
+        direction: "inbound",
+        status: "initiated",
+        caller_masked: callerMasked,
+        started_at: new Date().toISOString(),
+      })
+      .select("id,property_id,agent_id,config_id,status,caller_masked")
+      .single();
+    if (callErr) throw callErr;
+    createdCall = insertedCall;
+  }
+
+  const sessionBase: Omit<VoiceSessionConfig, "instructions"> = {
+    property_id: resolved.route.propertyId,
+    property_name: property?.name ?? null,
+    agent_id: resolved.route.agentId,
+    agent_name: agent?.name ?? null,
+    config_id: resolved.route.configId,
+    greeting: typeof (config as any)?.greeting === "string" ? (config as any).greeting : null,
+    voice: typeof (config as any)?.voice === "string" ? (config as any).voice : null,
+    languages: Array.isArray((config as any)?.languages) ? (config as any).languages.map(String) : [],
+    fallback_language:
+      typeof (config as any)?.fallback_language === "string" ? (config as any).fallback_language : null,
+    max_call_seconds:
+      typeof (config as any)?.max_call_seconds === "number" ? (config as any).max_call_seconds : null,
+    enabled_tools: Array.isArray((config as any)?.enabled_tools)
+      ? (config as any).enabled_tools.map(String)
+      : [],
+  };
+  const sessionConfig: VoiceSessionConfig = {
+    ...sessionBase,
+    instructions: buildVoiceSessionInstructions(sessionBase),
+  };
+
+  if (options?.onBeforeAccept) {
+    let acceptRes: { ok: true } | { ok: false; status?: number; error: string };
+    try {
+      acceptRes = await options.onBeforeAccept({
+        call_id: createdCall.id,
+        property_id: resolved.route.propertyId,
+        session_config: sessionConfig,
+      });
+    } catch (err: any) {
+      acceptRes = {
+        ok: false,
+        status: 502,
+        error: String(err?.message || "openai_accept_error").slice(0, 160),
+      };
+    }
+    if (!acceptRes.ok) {
+      await client
+        .from("voice_webhook_events")
+        .update({
+          property_id: resolved.route.propertyId,
+          processing_error: acceptRes.error,
+        })
+        .eq("id", webhookEventId);
+      return {
+        status: acceptRes.status ?? 502,
+        body: {
+          ok: false,
+          action: "hangup",
+          error: acceptRes.error,
+          call_id: createdCall.id,
+          property_id: resolved.route.propertyId,
+        },
+      };
+    }
+  }
 
   await client
     .from("voice_webhook_events")
     .update({
       property_id: resolved.route.propertyId,
       processed_at: new Date().toISOString(),
+      processing_error: null,
     })
     .eq("id", webhookEventId);
 
@@ -391,6 +514,8 @@ export async function handleVoiceInboundWebhook(
       agent_id: resolved.route.agentId,
       config_id: resolved.route.configId,
       did: resolved.route.did,
+      greeting: sessionConfig.greeting,
+      session_config: sessionConfig,
     },
   };
 }
