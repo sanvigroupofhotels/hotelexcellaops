@@ -263,15 +263,15 @@ export function AssistedReviewWriter({
           <Button
             type="button"
             onClick={() => void handleCopyAndOpenGoogle()}
-            className="w-full min-h-12 h-auto py-2.5 px-3 sm:px-4 whitespace-normal text-center gold-gradient text-charcoal font-semibold text-sm sm:text-base shadow-sm"
+            className="w-full min-h-12 h-auto py-2.5 px-3 sm:px-4 gap-1.5 sm:gap-2 text-[13px] sm:text-base min-w-0 text-center whitespace-normal leading-tight gold-gradient text-charcoal font-semibold shadow-sm"
           >
             {copied ? (
-              <CheckCircle2 className="h-4 w-4 mr-2 shrink-0" />
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
             ) : (
-              <Copy className="h-4 w-4 mr-2 shrink-0" />
+              <Copy className="h-4 w-4 shrink-0" />
             )}
-            Copy Draft &amp; Open Google Reviews
-            <ExternalLink className="h-4 w-4 ml-2 shrink-0" />
+            <span>Copy Draft &amp; Open Google Reviews</span>
+            <ExternalLink className="h-4 w-4 shrink-0" />
           </Button>
         ) : (
           <div className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/20 px-3.5 py-3 text-sm text-muted-foreground">
