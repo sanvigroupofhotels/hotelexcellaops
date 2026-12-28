@@ -40,6 +40,7 @@ const EMAIL_ALWAYS_ALLOWED_TYPES = new Set([
 
 const EXTERNAL_BOOKING_SOURCES = new Set([
   "booking engine",
+  "whatsapp",
   "whatsapp booking",
   "website",
   "ota",
