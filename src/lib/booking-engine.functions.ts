@@ -317,7 +317,7 @@ export const createDraftBooking = createServerFn({ method: "POST" })
       await Promise.all([
         supabaseAdmin.from("rooms").select("id,room_type").eq("active", true).eq("property_id", propertyId).in("room_type", typeCandidates),
         supabaseAdmin.from("room_rates").select("*").eq("property_id", propertyId).in("room_type", typeCandidates),
-        supabaseAdmin.from("rate_overrides").select("room_type,date,rate").in("room_type", typeCandidates).gte("date", data.check_in).lt("date", data.check_out),
+        supabaseAdmin.from("rate_overrides").select("room_type,date,rate").eq("property_id", propertyId).in("room_type", typeCandidates).gte("date", data.check_in).lt("date", data.check_out),
         supabaseAdmin
           .from("bookings")
           .select("id,room_id,room_details,check_in,check_out,status,draft_expires_at")
@@ -1065,7 +1065,7 @@ export const updateDraftStay = createServerFn({ method: "POST" })
       await Promise.all([
         supabaseAdmin.from("rooms").select("id,room_type").eq("active", true).eq("property_id", propertyId).in("room_type", typeCandidates),
         supabaseAdmin.from("room_rates").select("*").eq("property_id", propertyId).in("room_type", typeCandidates),
-        supabaseAdmin.from("rate_overrides").select("room_type,date,rate").in("room_type", typeCandidates).gte("date", data.check_in).lt("date", data.check_out),
+        supabaseAdmin.from("rate_overrides").select("room_type,date,rate").eq("property_id", propertyId).in("room_type", typeCandidates).gte("date", data.check_in).lt("date", data.check_out),
         supabaseAdmin
           .from("bookings")
           .select("id,room_id,room_details,check_in,check_out,status,draft_expires_at")
