@@ -301,6 +301,7 @@ function NotificationRecipientsCard() {
       {isAllView ? (
         <p className="text-xs text-amber-400">Select a specific property in the top bar to view or edit its notification email recipients.</p>
       ) : (
+      <>
       <div className="space-y-2">
         <Field label="Recipients">
           <textarea
