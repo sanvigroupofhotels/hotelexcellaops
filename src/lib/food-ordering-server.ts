@@ -24,6 +24,7 @@ import {
   DEFAULT_FOOD_GST_PERCENT,
   DEFAULT_FOOD_GST_RATE,
   FOOD_SAC_CODE,
+  getFoodOrderingWindowStatus,
   recalculateKotAndOrderTotals,
   resolveMenuImageUrl,
   splitOrderByKitchen,
@@ -595,8 +596,14 @@ async function emitKitchenScopedKotNotifications(
 
 export async function createCanonicalFoodOrderServer(
   rawData: CreatePublicFoodOrderInput,
-  opts?: { dbClient?: any; todayYmd?: string },
+  opts?: { dbClient?: any; todayYmd?: string; enforceOrderingHours?: boolean; now?: Date },
 ) {
+  if (opts?.enforceOrderingHours) {
+    const windowStatus = getFoodOrderingWindowStatus(opts.now);
+    if (!windowStatus.isOpen) {
+      throw new Error(windowStatus.closedMessage);
+    }
+  }
   const data = createPublicFoodOrderSchema.parse(rawData);
   const propertyId = data.property_id || DEFAULT_PROPERTY_ID;
   const isSecondary = propertyId !== DEFAULT_PROPERTY_ID;

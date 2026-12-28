@@ -41,7 +41,7 @@ export const getPublicFoodOrderStatusFn = createServerFn({ method: "POST" })
 export const createPublicFoodOrderFn = createServerFn({ method: "POST" })
   .inputValidator((input) => createPublicFoodOrderSchema.parse(input))
   .handler(async ({ data }) => {
-    return createCanonicalFoodOrderServer(data);
+    return createCanonicalFoodOrderServer(data, { enforceOrderingHours: true });
   });
 
 /**

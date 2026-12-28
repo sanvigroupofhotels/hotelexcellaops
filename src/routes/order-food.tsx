@@ -2,13 +2,14 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { ClipboardList, Loader2, RotateCcw } from "lucide-react";
+import { ClipboardList, Clock, Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { setBrowserTabBranding } from "@/lib/dynamic-favicon";
 import { DEFAULT_PROPERTY_ID, getPropertyDomainConfig, getPublicFoodMenuUrl } from "@/lib/property-domain";
 import {
   computeGuestFoodTotals,
   DEFAULT_FOOD_GST_PERCENT,
+  getFoodOrderingWindowStatus,
   getGuestCancelRemainingSeconds,
   matchesDietFilter,
   resolveDiningTimelineStep,
@@ -152,6 +153,13 @@ function PublicOrderFoodPage() {
   const [statusLookupOpen, setStatusLookupOpen] = useState(false);
   const [lookupQuery, setLookupQuery] = useState(search.mobile?.trim() || "");
   const [lookupBusy, setLookupBusy] = useState(false);
+  const [clockTickMs, setClockTickMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const id = window.setInterval(() => setClockTickMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+  const orderingWindow = useMemo(() => getFoodOrderingWindowStatus(new Date(clockTickMs)), [clockTickMs]);
 
   const persistPlacedOrder = (ord: PlacedFoodOrder | null) => {
     if (typeof window === "undefined") return;
@@ -470,6 +478,10 @@ function PublicOrderFoodPage() {
   }
 
   function addItem(item: PublicMenuItem, qty = 1, itemNote?: string) {
+    if (!orderingWindow.isOpen) {
+      toast.error(orderingWindow.closedMessage);
+      return;
+    }
     setCart((prev) => {
       const existing = prev[item.id];
       return {
@@ -499,6 +511,10 @@ function PublicOrderFoodPage() {
 
   async function handleSubmitOrder(e: React.FormEvent) {
     e.preventDefault();
+    if (!orderingWindow.isOpen) {
+      toast.error(orderingWindow.closedMessage);
+      return;
+    }
     if (submitLockRef.current || submitting) return;
     if (cartLines.length === 0) {
       toast.error("Please add at least one item to your cart.");
@@ -695,6 +711,23 @@ function PublicOrderFoodPage() {
           />
 
           <main className="mx-auto max-w-6xl px-4 md:px-6 py-6">
+            {!orderingWindow.isOpen && (
+              <div
+                role="status"
+                className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-400/70 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-950"
+              >
+                <Clock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">
+                    Kitchen Closed ({orderingWindow.cutoffLabel} – {orderingWindow.reopenLabel} IST)
+                  </p>
+                  <p className="text-amber-900/80 mt-0.5">
+                    We are not accepting new food orders right now. Ordering reopens at {orderingWindow.reopenLabel}. You can still browse the menu or check a previous order&apos;s status above.
+                  </p>
+                </div>
+              </div>
+            )}
+
             {reconcileNotice && (
               <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
                 {reconcileNotice}

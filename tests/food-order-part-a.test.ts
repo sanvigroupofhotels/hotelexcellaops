@@ -1,13 +1,19 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildGuestFoodWhatsAppMessage,
   buildKitchenGroupWhatsAppUrl,
   buildKitchenKotMessage,
   buildStaffGroupOrderSummaryMessage,
+  getFoodOrderingWindowStatus,
   resolveDiningTimelineStep,
   validateKitchenWaGroupUrl,
 } from "@/lib/food-ordering-core";
-import { fetchPublicFoodOrderStatusServer } from "@/lib/food-ordering-server";
+import {
+  createCanonicalFoodOrderServer,
+  fetchPublicFoodOrderStatusServer,
+} from "@/lib/food-ordering-server";
 import { kitchenWaGroupSettingKey, listKitchenWaGroupUrls } from "@/lib/app-settings-api";
 
 describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () => {
@@ -243,5 +249,38 @@ describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () 
     expect(map[k1]).toBe("https://chat.whatsapp.com/MainKitchen123");
     expect(map[k2]).toBeUndefined();
     expect(map[k3]).toBeUndefined();
+  });
+
+  it("blocks public food orders from 10:25 PM IST until 7:00 AM IST", async () => {
+    // 22:24 IST = 16:54 UTC -> open
+    expect(getFoodOrderingWindowStatus(new Date("2026-12-28T16:54:00Z")).isOpen).toBe(true);
+    // 22:25 IST = 16:55 UTC -> closed
+    const closedAtCutoff = getFoodOrderingWindowStatus(new Date("2026-12-28T16:55:00Z"));
+    expect(closedAtCutoff.isOpen).toBe(false);
+    expect(closedAtCutoff.closedMessage).toContain("10:25 PM");
+    // 23:45 IST = 18:15 UTC -> closed
+    expect(getFoodOrderingWindowStatus(new Date("2026-12-28T18:15:00Z")).isOpen).toBe(false);
+    // 06:59 IST = 01:29 UTC -> closed
+    expect(getFoodOrderingWindowStatus(new Date("2026-12-29T01:29:00Z")).isOpen).toBe(false);
+    // 07:00 IST = 01:30 UTC -> open
+    expect(getFoodOrderingWindowStatus(new Date("2026-12-29T01:30:00Z")).isOpen).toBe(true);
+
+    await expect(
+      createCanonicalFoodOrderServer(
+        {
+          property_id: "hotel-excella",
+          guest_name: "Late Guest",
+          phone: "9876543210",
+          items: [{ menu_item_id: "11111111-1111-4111-8111-111111111111", quantity: 1 }],
+        } as any,
+        { enforceOrderingHours: true, now: new Date("2026-12-28T16:55:00Z") },
+      ),
+    ).rejects.toThrow(/10:25 PM/i);
+
+    const root = process.cwd();
+    const fnSrc = fs.readFileSync(path.join(root, "src/lib/food-ordering.functions.ts"), "utf8");
+    expect(fnSrc).toContain("enforceOrderingHours: true");
+    const apiSrc = fs.readFileSync(path.join(root, "src/routes/api/public/food-orders.ts"), "utf8");
+    expect(apiSrc).toContain("enforceOrderingHours: true");
   });
 });
