@@ -5,9 +5,11 @@ import { assertPaymentOcrAuthorized } from "@/lib/payment-ocr.functions";
 function makeCaller({
   canAccess,
   visibleBookingId,
+  orphanAllowed = true,
 }: {
   canAccess: boolean;
   visibleBookingId: string | null;
+  orphanAllowed?: boolean;
 }) {
   return {
     rpc: async (fn: string) => {
@@ -26,6 +28,17 @@ function makeCaller({
           }),
         }),
       };
+    },
+    storage: {
+      from: (bucket: string) => {
+        if (bucket !== "payment-screenshots") throw new Error(`Unexpected bucket ${bucket}`);
+        return {
+          createSignedUrl: async (objectPath: string) =>
+            orphanAllowed
+              ? { data: { signedUrl: `https://example.test/${objectPath}` }, error: null }
+              : { data: null, error: { message: "new row violates row-level security policy" } },
+        };
+      },
     },
   };
 }
@@ -54,8 +67,19 @@ describe("Booking email & Payment OCR authorization guards", () => {
     await expect(assertPaymentOcrAuthorized(okCaller)).resolves.toBeUndefined();
     await expect(
       assertPaymentOcrAuthorized(okCaller, "11111111-1111-4111-8111-111111111111/receipt.jpg"),
-    ).resolves.toBeUndefined();
-    await expect(assertPaymentOcrAuthorized(okCaller, "_orphan/receipt.jpg")).resolves.toBeUndefined();
+    ).resolves.toBe("11111111-1111-4111-8111-111111111111/receipt.jpg");
+    await expect(assertPaymentOcrAuthorized(okCaller, "///_orphan/receipt.jpg")).resolves.toBe(
+      "_orphan/receipt.jpg",
+    );
+
+    const orphanDeniedCaller = makeCaller({
+      canAccess: true,
+      visibleBookingId: null,
+      orphanAllowed: false,
+    });
+    await expect(assertPaymentOcrAuthorized(orphanDeniedCaller, "_orphan/other-user.jpg")).rejects.toThrow(
+      /Forbidden/,
+    );
 
     const crossPropertyCaller = makeCaller({ canAccess: true, visibleBookingId: null });
     await expect(

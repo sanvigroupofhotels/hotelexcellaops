@@ -22,7 +22,7 @@ const UUID_SEGMENT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-
 export async function assertPaymentOcrAuthorized(
   callerSupabase: any,
   imagePath?: string,
-): Promise<void> {
+): Promise<string | undefined> {
   if (!callerSupabase) {
     throw new Error("Unauthorized");
   }
@@ -48,10 +48,20 @@ export async function assertPaymentOcrAuthorized(
       if (!visibleBooking?.id) {
         throw new Error("Forbidden: not authorized to access this booking's payment screenshot.");
       }
-    } else if (prefix !== "_orphan") {
+    } else if (prefix === "_orphan") {
+      // Enforce caller-scoped Storage RLS (migration 0102: owner = auth.uid() OR is_admin() OR linked booking).
+      const { data: signed, error: signErr } = await callerSupabase.storage
+        .from("payment-screenshots")
+        .createSignedUrl(normalized, 60);
+      if (signErr || !signed?.signedUrl) {
+        throw new Error("Forbidden: not authorized to access this orphan payment screenshot.");
+      }
+    } else {
       throw new Error("Forbidden: invalid payment screenshot path scope.");
     }
+    return normalized;
   }
+  return undefined;
 }
 
 export const extractPaymentDetails = createServerFn({ method: "POST" })
@@ -65,16 +75,14 @@ export const extractPaymentDetails = createServerFn({ method: "POST" })
     return data;
   })
   .handler(async ({ data, context }) => {
-    await assertPaymentOcrAuthorized(context.supabase, data.imagePath);
+    const normalizedPath = await assertPaymentOcrAuthorized(context.supabase, data.imagePath);
     const gatewayKey = process.env.LOVABLE_API_KEY;
     if (!gatewayKey) throw new Error("LOVABLE_API_KEY not configured");
 
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-
     let dataUrl: string;
-    if (data.imagePath) {
-      // Pull bytes from the private bucket (server-side; service role can read).
-      const dl = await supabaseAdmin.storage.from("payment-screenshots").download(data.imagePath);
+    if (normalizedPath) {
+      // Download via caller-scoped client so Storage RLS (including _orphan owner check) is enforced.
+      const dl = await context.supabase.storage.from("payment-screenshots").download(normalizedPath);
       if (dl.error || !dl.data) {
         throw new Error(`Could not read screenshot: ${dl.error?.message ?? "not found"}`);
       }
@@ -140,8 +148,8 @@ Rules:
 
     const extracted = normalizePaymentOcrResponse(text);
     if (!extracted.is_valid_payment) {
-      if (data.imagePath) {
-        await supabaseAdmin.storage.from("payment-screenshots").remove([data.imagePath]).catch(() => {});
+      if (normalizedPath) {
+        await context.supabase.storage.from("payment-screenshots").remove([normalizedPath]).catch(() => {});
       }
       assertValidPaymentOcrResult(extracted);
     }
@@ -149,6 +157,6 @@ Rules:
     return {
       extracted,
       raw_text: text,
-      image_path: data.imagePath ?? null,
+      image_path: normalizedPath ?? null,
     };
   });
