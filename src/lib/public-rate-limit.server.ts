@@ -13,8 +13,21 @@ export class PublicRateLimitError extends Error {
 }
 
 const isolateRateLimitBuckets = new Map<string, { windowStartMs: number; count: number }>();
+const MAX_ISOLATE_BUCKETS = 2000;
 
 function assertIsolateRateLimit(key: string, maxAttempts: number, windowMs: number, nowMs: number) {
+  if (isolateRateLimitBuckets.size >= 500) {
+    for (const [k, b] of isolateRateLimitBuckets) {
+      if (nowMs - b.windowStartMs >= windowMs) {
+        isolateRateLimitBuckets.delete(k);
+      }
+    }
+    while (isolateRateLimitBuckets.size >= MAX_ISOLATE_BUCKETS) {
+      const oldestKey = isolateRateLimitBuckets.keys().next().value;
+      if (!oldestKey) break;
+      isolateRateLimitBuckets.delete(oldestKey);
+    }
+  }
   const existing = isolateRateLimitBuckets.get(key);
   if (!existing || nowMs - existing.windowStartMs >= windowMs) {
     isolateRateLimitBuckets.set(key, { windowStartMs: nowMs, count: 1 });

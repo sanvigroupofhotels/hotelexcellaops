@@ -1202,28 +1202,10 @@ export async function resolvePortalRef(input: string): Promise<{
   supabaseAdmin: any; booking: any; token: string;
 }> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const { consumeSharedPublicRateLimit } = await import("@/lib/public-rate-limit.server");
-  let clientIp = "local";
-  try {
-    const { getRequestHeader } = await import("@tanstack/react-start/server");
-    clientIp =
-      getRequestHeader("cf-connecting-ip") ||
-      getRequestHeader("x-forwarded-for")?.split(",")[0]?.trim() ||
-      "anonymous";
-  } catch {
-    clientIp = "local";
-  }
-  await consumeSharedPublicRateLimit(supabaseAdmin, {
-    namespace: "portal-ref",
-    clientKey: clientIp,
-    maxAttempts: 60,
-    windowMinutes: 15,
-  });
-
   const raw = String(input || "").trim();
   if (!raw) throw new Error("Missing portal reference");
 
-  // Path 1: token lookup.
+  // Path 1: token lookup (does not consume brute-force budget when a valid active token is presented).
   const { data: tok } = await supabaseAdmin
     .from("booking_tokens")
     .select("booking_id, revoked_at, expires_at, token")
@@ -1243,6 +1225,25 @@ export async function resolvePortalRef(input: string): Promise<{
     if (!b) throw new Error("Booking not found");
     return { supabaseAdmin, booking: b as any, token: (tok as any).token };
   }
+
+  // Rate-limit unauthenticated Path 2 (booking_reference) and invalid/unknown token guesses.
+  const { consumeSharedPublicRateLimit } = await import("@/lib/public-rate-limit.server");
+  let clientIp = "local";
+  try {
+    const { getRequestHeader } = await import("@tanstack/react-start/server");
+    clientIp =
+      getRequestHeader("cf-connecting-ip") ||
+      getRequestHeader("x-forwarded-for")?.split(",")[0]?.trim() ||
+      "anonymous";
+  } catch {
+    clientIp = "local";
+  }
+  await consumeSharedPublicRateLimit(supabaseAdmin, {
+    namespace: "portal-ref",
+    clientKey: clientIp,
+    maxAttempts: 60,
+    windowMinutes: 15,
+  });
 
   // Path 2: booking_reference lookup. References are stored uppercase.
   const ref = raw.toUpperCase();
