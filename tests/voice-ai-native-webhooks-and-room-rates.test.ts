@@ -409,6 +409,7 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     expect(acceptBody.instructions).toContain("en, hi");
     expect(acceptBody.instructions).toContain("420 seconds");
     expect(acceptBody.instructions).toContain("get_room_rates, check_availability");
+    expect(acceptBody.tools.map((t: any) => t.name)).toEqual(["get_room_rates", "check_availability"]);
 
     // 3. Third delivery after processed_at is set deduplicates cleanly
     const res3 = await handleVoiceInboundWebhook(payload, db, {
@@ -447,5 +448,80 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     });
     expect((isoRes.body as any).action).toBe("hangup");
     expect((isoRes.body as any).code).toBe("scope_mismatch");
+  });
+
+  it("infers Exotel provider from CallSid on form-urlencoded POST before auth and executes get_room_rates on live tool_call", async () => {
+    const postForm = new URLSearchParams({
+      CallSid: "exotel-form-post-1",
+      CallTo: "+918912345678",
+      CallFrom: "+919876543210",
+    }).toString();
+
+    const handleWebhook = vi.fn(async (p: any) => ({
+      status: 200,
+      body: { ok: true, action: "accept", provider_key: p.provider_key },
+    }));
+
+    const postRes = await handleVoiceInboundPost(
+      new Request("https://ops.hotelexcella.in/api/public/voice-inbound?auth_token=exo-tok-1", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "cf-connecting-ip": "203.0.113.42",
+        },
+        body: postForm,
+      }),
+      {
+        handleWebhook,
+        env: { exotelAllowedIps: "203.0.113.42", exotelCallbackTokens: "exo-tok-1" },
+      },
+    );
+    expect(postRes.status).toBe(200);
+    expect(await postRes.json()).toMatchObject({ ok: true, action: "accept", provider_key: "exotel" });
+
+    // Live tool_call execution for get_room_rates
+    const toolDb = {
+      from: (table: string) => ({
+        insert: () => ({ select: () => ({ single: async () => ({ data: { id: "evt-tool-1" }, error: null }) }) }),
+        update: () => ({ eq: async () => ({ error: null }) }),
+        select: () => {
+          const chain: any = {
+            eq: () => chain,
+            order: () => ({ data: [{ room_type: "Deluxe Room", weekday_rate: 2800, weekend_rate: 3200, default_rate: 3000 }], error: null }),
+            maybeSingle: async () => {
+              if (table === "voice_calls") {
+                return {
+                  data: { id: "call-live-1", property_id: "hotel-excella", agent_id: "agent-1", config_id: "cfg-1", status: "initiated", ended_at: null },
+                  error: null,
+                };
+              }
+              if (table === "voice_agents") {
+                return { data: { id: "agent-1", property_id: "hotel-excella", enabled: true, active_config_id: "cfg-1" }, error: null };
+              }
+              if (table === "voice_agent_configs") {
+                return { data: { id: "cfg-1", property_id: "hotel-excella", agent_id: "agent-1", enabled_tools: ["get_room_rates"] }, error: null };
+              }
+              return { data: null, error: null };
+            },
+          };
+          return chain;
+        },
+      }),
+    };
+
+    const toolRes = await handleVoiceInboundWebhook(
+      {
+        provider_key: "openai_sip",
+        provider_event_id: "evt_tool_rate_1",
+        provider_call_id: "rtc_live_1",
+        event_type: "tool_call",
+        tool_name: "get_room_rates",
+      },
+      toolDb,
+      { authenticatedProvider: "openai_sip" },
+    );
+    expect(toolRes.status).toBe(200);
+    expect((toolRes.body as any).action).toBe("tool_result");
+    expect((toolRes.body as any).result.roomRates[0]).toMatchObject({ roomType: "Deluxe Room", defaultRate: 3000 });
   });
 });

@@ -17,6 +17,8 @@ export interface VoiceInboundPayload {
   duration_seconds?: number | string;
   resolution?: string;
   simulation?: boolean;
+  tool_name?: string;
+  tool_args?: Record<string, unknown>;
 }
 
 function sanitizeWebhookPayload(rawPayload: VoiceInboundPayload) {
@@ -47,6 +49,163 @@ export interface VoiceSessionConfig {
   max_call_seconds: number | null;
   enabled_tools: string[];
   instructions: string;
+}
+
+export interface RealtimeToolDefinition {
+  type: "function";
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+const REALTIME_TOOL_SCHEMAS: Record<string, Omit<RealtimeToolDefinition, "type" | "name">> = {
+  get_property_info: {
+    description: "Get hotel property details, address, check-in/check-out times, and policies for this call's property.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+  },
+  get_room_types: {
+    description: "List available room categories and occupancy details for this hotel property.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+  },
+  get_room_rates: {
+    description: "Fetch weekday, weekend, and default nightly room rates for this hotel property.",
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+  },
+  check_availability: {
+    description: "Check room availability and estimated rates for a stay window.",
+    parameters: {
+      type: "object",
+      properties: {
+        checkIn: { type: "string", description: "Check-in date (YYYY-MM-DD)" },
+        checkOut: { type: "string", description: "Check-out date (YYYY-MM-DD)" },
+        guests: { type: "number", description: "Number of guests" },
+      },
+      required: ["checkIn", "checkOut"],
+      additionalProperties: false,
+    },
+  },
+  get_transfer_target: {
+    description: "Look up the warm-transfer phone number for a hotel department (reception, reservations, support).",
+    parameters: {
+      type: "object",
+      properties: {
+        department: { type: "string", description: "Department name" },
+      },
+      additionalProperties: false,
+    },
+  },
+  search_booking: {
+    description: "Search a guest booking by reference code or phone number scoped to this property.",
+    parameters: {
+      type: "object",
+      properties: {
+        reference: { type: "string" },
+        phone: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+  },
+  create_guest_service_request: {
+    description: "Create an in-stay guest service, housekeeping, or maintenance request for a checked-in guest.",
+    parameters: {
+      type: "object",
+      properties: {
+        bookingId: { type: "string" },
+        category: { type: "string" },
+        description: { type: "string" },
+      },
+      required: ["category", "description"],
+      additionalProperties: false,
+    },
+  },
+};
+
+export function buildRealtimeToolDefinitions(enabledTools: string[]): RealtimeToolDefinition[] {
+  const defs: RealtimeToolDefinition[] = [];
+  const seen = new Set<string>();
+  for (const rawName of enabledTools) {
+    const name = String(rawName ?? "").trim();
+    if (!name || seen.has(name)) continue;
+    const schema = REALTIME_TOOL_SCHEMAS[name];
+    if (!schema) continue;
+    seen.add(name);
+    defs.push({ type: "function", name, ...schema });
+  }
+  return defs;
+}
+
+export async function executeLiveVoiceTool(
+  callSessionId: string,
+  toolName: string,
+  toolArgs: Record<string, unknown> = {},
+  db?: any,
+) {
+  const {
+    voiceToolGetPropertyInfo,
+    voiceToolGetRoomTypes,
+    voiceToolGetRoomRates,
+    voiceToolCheckAvailabilityAndRates,
+    voiceToolGetTransferTarget,
+    voiceToolSearchGuestBooking,
+    voiceToolCreateGuestServiceRequest,
+  } = await import("@/lib/voice-ai-tools");
+
+  if (toolName === "get_property_info") {
+    return voiceToolGetPropertyInfo(callSessionId, db);
+  }
+  if (toolName === "get_room_types") {
+    return voiceToolGetRoomTypes(callSessionId, db);
+  }
+  if (toolName === "get_room_rates") {
+    return voiceToolGetRoomRates(callSessionId, db);
+  }
+  if (toolName === "check_availability") {
+    return voiceToolCheckAvailabilityAndRates(
+      callSessionId,
+      {
+        checkIn: String(toolArgs.checkIn ?? ""),
+        checkOut: String(toolArgs.checkOut ?? ""),
+        adults: toolArgs.guests != null ? Number(toolArgs.guests) : 2,
+      },
+      db,
+    );
+  }
+  if (toolName === "get_transfer_target") {
+    return voiceToolGetTransferTarget(
+      callSessionId,
+      { department: toolArgs.department ? String(toolArgs.department) : undefined },
+      db,
+    );
+  }
+  if (toolName === "search_booking") {
+    return voiceToolSearchGuestBooking(
+      callSessionId,
+      {
+        bookingRef: toolArgs.bookingRef ? String(toolArgs.bookingRef) : undefined,
+        guestPhone: toolArgs.guestPhone ? String(toolArgs.guestPhone) : undefined,
+        checkInDate: toolArgs.checkInDate ? String(toolArgs.checkInDate) : undefined,
+      },
+      db,
+    );
+  }
+  if (toolName === "create_guest_service_request") {
+    return voiceToolCreateGuestServiceRequest(
+      callSessionId,
+      {
+        roomNumber: String(toolArgs.roomNumber ?? ""),
+        guestPhone: toolArgs.guestPhone ? String(toolArgs.guestPhone) : undefined,
+        bookingRef: toolArgs.bookingRef ? String(toolArgs.bookingRef) : undefined,
+        itemKey: String(toolArgs.itemKey ?? ""),
+        quantity: toolArgs.quantity != null ? Number(toolArgs.quantity) : 1,
+        notes: toolArgs.notes ? String(toolArgs.notes) : undefined,
+        priority:
+          toolArgs.priority === "urgent" || toolArgs.priority === "high" ? toolArgs.priority : "normal",
+        idempotencyKey: toolArgs.idempotencyKey ? String(toolArgs.idempotencyKey) : undefined,
+      },
+      db,
+    );
+  }
+  throw new Error(`Unsupported Voice AI tool: ${toolName}`);
 }
 
 export function buildVoiceSessionInstructions(cfg: Omit<VoiceSessionConfig, "instructions">): string {
@@ -232,6 +391,82 @@ export async function handleVoiceInboundWebhook(
     }
   } else {
     webhookEventId = insertedEvent.id;
+  }
+
+  // 1b. Live Realtime Tool Call Execution (e.g. get_room_rates during an active call)
+  if (eventType === "tool_call") {
+    const toolName = String((rawPayload as any).tool_name ?? (rawPayload as any).name ?? "").trim();
+    let toolArgs: Record<string, unknown> = {};
+    const rawArgs = (rawPayload as any).tool_args ?? (rawPayload as any).arguments;
+    if (rawArgs && typeof rawArgs === "object") {
+      toolArgs = rawArgs as Record<string, unknown>;
+    } else if (typeof rawArgs === "string" && rawArgs.trim()) {
+      try {
+        toolArgs = JSON.parse(rawArgs);
+      } catch {
+        toolArgs = {};
+      }
+    }
+
+    const { data: activeCall, error: activeCallErr } = await client
+      .from("voice_calls")
+      .select("id,property_id,status,ended_at")
+      .eq("provider_key", effectiveProviderKey)
+      .eq("provider_call_id", providerCallId)
+      .maybeSingle();
+    if (activeCallErr) throw activeCallErr;
+
+    if (!activeCall || activeCall.ended_at || String(activeCall.status ?? "").toLowerCase() === "completed") {
+      await client
+        .from("voice_webhook_events")
+        .update({
+          property_id: activeCall?.property_id ?? null,
+          processing_error: "call_not_active",
+          processed_at: new Date().toISOString(),
+        })
+        .eq("id", webhookEventId);
+      return {
+        status: 403,
+        body: { ok: false, action: "reject", code: "call_not_active" },
+      };
+    }
+
+    try {
+      const result = await executeLiveVoiceTool(activeCall.id, toolName, toolArgs, client);
+      await client
+        .from("voice_webhook_events")
+        .update({
+          property_id: activeCall.property_id,
+          processed_at: new Date().toISOString(),
+          processing_error: null,
+        })
+        .eq("id", webhookEventId);
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          action: "tool_result",
+          call_id: activeCall.id,
+          property_id: activeCall.property_id,
+          tool_name: toolName,
+          result,
+        },
+      };
+    } catch (err: any) {
+      const errMsg = String(err?.message || "tool_execution_failed").slice(0, 160);
+      await client
+        .from("voice_webhook_events")
+        .update({
+          property_id: activeCall.property_id,
+          processing_error: errMsg,
+          processed_at: new Date().toISOString(),
+        })
+        .eq("id", webhookEventId);
+      return {
+        status: 403,
+        body: { ok: false, action: "reject", code: "tool_execution_failed", error: errMsg },
+      };
+    }
   }
 
   // 2. Inbound DID & Provider Binding Resolution (fail-closed BEFORE any lifecycle transition)

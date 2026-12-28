@@ -1,6 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { WEBSITE_BRIDGE_CORS_HEADERS } from "@/lib/food-ordering-server";
-import { handleVoiceInboundWebhook, normalizeNativeVoicePayload } from "@/lib/voice-inbound-server";
+import {
+  buildRealtimeToolDefinitions,
+  handleVoiceInboundWebhook,
+  normalizeNativeVoicePayload,
+} from "@/lib/voice-inbound-server";
 import {
   timingSafeEqualString,
   verifyExotelCallback,
@@ -38,6 +42,7 @@ export async function verifyPublicVoiceWebhook(
     request.headers.has("x-voice-callback-token");
 
   const declaredProvider = String(payload?.provider_key ?? "").trim().toLowerCase();
+  const hasExotelPayload = Boolean(payload?.CallSid || payload?.CallTo || payload?.CallFrom);
 
   if (hasStandardWebhookHeaders || declaredProvider === "openai_sip" || declaredProvider === "openai") {
     return verifyOpenAiStandardWebhook(request, rawBody, {
@@ -45,7 +50,7 @@ export async function verifyPublicVoiceWebhook(
     });
   }
 
-  if (hasExotelHeaders || declaredProvider === "exotel") {
+  if (hasExotelHeaders || declaredProvider === "exotel" || (!declaredProvider && hasExotelPayload)) {
     return verifyExotelCallback(request, rawBody, {
       hmacSecretsRaw: env.exotelHmacSecrets,
       callbackTokensRaw: env.exotelCallbackTokens,
@@ -96,6 +101,7 @@ export async function acceptOpenAiRealtimeCall(opts: {
     voice?: string | null;
     instructions?: string | null;
     greeting?: string | null;
+    enabled_tools?: string[] | null;
   };
   apiKey?: string;
   fetchFn?: typeof fetch;
@@ -108,6 +114,9 @@ export async function acceptOpenAiRealtimeCall(opts: {
   const instructions =
     opts.instructions ?? opts.sessionConfig?.instructions ?? opts.sessionConfig?.greeting ?? undefined;
   const voice = opts.sessionConfig?.voice ? String(opts.sessionConfig.voice).trim() : undefined;
+  const tools = buildRealtimeToolDefinitions(
+    Array.isArray(opts.sessionConfig?.enabled_tools) ? opts.sessionConfig.enabled_tools : [],
+  );
 
   try {
     const signal =
@@ -128,6 +137,7 @@ export async function acceptOpenAiRealtimeCall(opts: {
           model: "gpt-realtime",
           ...(instructions ? { instructions } : {}),
           ...(voice ? { audio: { output: { voice } } } : {}),
+          ...(tools.length > 0 ? { tools } : {}),
         }),
       },
     );
@@ -180,6 +190,17 @@ export async function handleVoiceInboundPost(
     } catch {
       return json({ ok: false, error: "Invalid JSON body" }, 400);
     }
+  }
+
+  if (
+    !payload.provider_key &&
+    (payload.CallSid ||
+      payload.CallTo ||
+      payload.CallFrom ||
+      request.headers.has("x-exotel-signature") ||
+      request.headers.has("x-voice-callback-token"))
+  ) {
+    payload.provider_key = "exotel";
   }
 
   const auth = await verifyPublicVoiceWebhook(request, rawBody, payload, deps?.env);
