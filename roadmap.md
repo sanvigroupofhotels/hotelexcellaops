@@ -2,8 +2,9 @@
 
 ## Current request — Apply 0106 and 0107
 - [x] Verified seven unlinked Nov 19 rows are queued and unsent; owner approved preserving them under Hotel Excella.
-- [ ] Apply all 0106 protections with the exact seven-row backfill and apply 0107 atomic draft update through the migration workflow.
-- [ ] Verify live grants, hotel isolation, retained rows, migration history and regression checks; repair missing snapshot using the supported tool.
+- [x] Applied 0107 and all 0106 protections via corrected 0108 with the exact seven-row backfill; the blocked original 0106 remains commented, with no protections omitted.
+- [x] Verified 193 retained emails, seven queued/unsent Excella rows, zero missing hotel ownership or linked-lead hotel mismatches, restrictive RLS, composite Night Audit uniqueness and service-only atomic RPC grants. Eleven focused tests passed; independent review found no critical/high defects and platform build passed. No booking/payment edits or message dispatch; live draft mutation was not exercised.
+- [x] Supported metadata-only repair restored the missing 0107 snapshot and linked 0108 without rerunning database changes; all 109 entries are recorded.
 
 ## Current request — Apply all pending database changes
 - [x] Applied existing migrations 0100–0104 in order through the normal migration workflow; 0105 is a no-op completion marker.
