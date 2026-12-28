@@ -405,6 +405,13 @@ export async function setBookingStatus(
     } catch {
       /* hook already logs its own failures; never block the status change */
     }
+    void import("@/lib/post-stay-followups.functions")
+      .then(({ createPostStayFollowupDraftFn }) =>
+        createPostStayFollowupDraftFn({ data: { bookingId: id } }),
+      )
+      .catch(() => {
+        /* non-blocking — never fail checkout if draft creation fails */
+      });
 
   } else if (status === "Checked-In" && previousStatus !== "Checked-In") {
     try {

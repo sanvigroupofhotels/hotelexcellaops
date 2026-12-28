@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { CustomerDocumentsCard } from "@/components/customer-documents-card";
 import { CustomerPhonesPanel } from "@/components/customer-phones-panel";
+import { CustomerPostStayFollowups } from "@/components/customer-post-stay-followups";
 import { cn, toLocalYMD } from "@/lib/utils";
 import { toast } from "sonner";
 import { phoneToWaDigits } from "@/lib/phone";
@@ -255,6 +256,11 @@ function CustomerDetail() {
 
             <CustomerDocumentsCard customerId={c.id} />
             <CustomerPhonesPanel customerId={c.id} />
+            <CustomerPostStayFollowups
+              customerId={c.id}
+              phone={c.phone}
+              activePropertyId={activePropertyId}
+            />
 
             {/* P10 — Stacked order: Internal Notes ↓ Tag ↓ Lead Source */}
             <div className="luxe-card rounded-xl p-5">
