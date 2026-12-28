@@ -14,6 +14,8 @@ export class PublicRateLimitError extends Error {
 
 const isolateRateLimitBuckets = new Map<string, { windowStartMs: number; count: number }>();
 const MAX_ISOLATE_BUCKETS = 2000;
+let lastSharedPruneAtMs = 0;
+const SHARED_PRUNE_INTERVAL_MS = 5 * 60_000;
 
 function assertIsolateRateLimit(key: string, maxAttempts: number, windowMs: number, nowMs: number) {
   if (isolateRateLimitBuckets.size >= 500) {
@@ -68,6 +70,19 @@ export async function consumeSharedPublicRateLimit(
       p_max_attempts: opts.maxAttempts,
     });
     if (!error) {
+      const nowMs = opts.nowMs ?? Date.now();
+      if (nowMs - lastSharedPruneAtMs >= SHARED_PRUNE_INTERVAL_MS && typeof supabaseAdmin?.from === "function") {
+        lastSharedPruneAtMs = nowMs;
+        try {
+          const tableQuery = supabaseAdmin.from("portal_lookup_rate_limits");
+          if (typeof tableQuery?.delete === "function") {
+            const staleBefore = new Date(nowMs - Math.max(windowMinutes, 60) * 60_000).toISOString();
+            await tableQuery.delete().lt("window_started_at", staleBefore);
+          }
+        } catch {
+          /* best-effort cleanup of expired rate-limit rows */
+        }
+      }
       if (data && data.allowed === false) {
         throw new PublicRateLimitError();
       }
