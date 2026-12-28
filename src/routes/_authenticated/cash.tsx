@@ -119,7 +119,7 @@ function exportCashCSV(tx: CashTxRow[], range: RangeKey) {
   downloadCSV(`cash-${range}-${toLocalYMD()}.csv`, rows);
   toast.success("Exported");
 }
-import { buildDailyCashReport, computeOpeningBalance, printCashReport } from "@/lib/cash-report";
+import { buildDailyCashReport, computeOpeningBalance, getIstTodayYmd, printCashReport } from "@/lib/cash-report";
 import { Printer } from "lucide-react";
 import { PhoneField } from "@/components/phone-field";
 
@@ -226,9 +226,9 @@ function CashPage() {
                   className="luxe-card rounded-xl p-5 flex flex-col items-center text-center gap-2">
                   <button onClick={async () => {
                       try {
-                        const today = new Date(); today.setHours(0,0,0,0);
-                        const opening = computeOpeningBalance(tx, today);
-                        const report = buildDailyCashReport(tx, today, opening);
+                        const todayYmd = getIstTodayYmd();
+                        const opening = computeOpeningBalance(tx, todayYmd);
+                        const report = buildDailyCashReport(tx, todayYmd, opening);
                         await navigator.clipboard.writeText(report);
                         toast.success("Today's report copied to clipboard.");
                       } catch (e: any) {
