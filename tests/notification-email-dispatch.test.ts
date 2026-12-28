@@ -417,4 +417,44 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
     expect(gmailSendFn).not.toHaveBeenCalled();
     expect(fetchFn).not.toHaveBeenCalled();
   });
+
+  it('sends an email for WhatsApp form bookings (type: "booking_created", metadata: { source: "WhatsApp" })', async () => {
+    const waNotif = {
+      id: "22222222-2222-4222-8222-222222222221",
+      property_id: "hotel-excella",
+      type: "booking_created",
+      priority: "normal",
+      title: "New WhatsApp Booking (HEXB-WA1)",
+      body: "Guest booked Deluxe Room via WhatsApp form",
+      entity_type: "booking",
+      entity_id: "bk-wa-1",
+      entity_reference: "HEXB-WA1",
+      audience_role: "operations",
+      metadata: { source: "WhatsApp" },
+    };
+    expect(shouldSendNotificationEmail(waNotif)).toBe(true);
+
+    const dbWa = makeMockDb({
+      notification: waNotif,
+      settings: {
+        notification_email_recipients: ["ops@excella.test"],
+      },
+    });
+    const gmailSendFn = vi.fn(async () => ({ id: "gm-wa-1", threadId: "t-wa-1" }));
+    const fetchFn = vi.fn();
+    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: waNotif.id }), {
+      supabaseAdmin: dbWa,
+      env: {
+        PUSH_DISPATCH_SECRET: SECRET,
+        LOVABLE_API_KEY: "lovable-key",
+        GOOGLE_MAIL_API_KEY: "gmail-key",
+      },
+      gmailSendFn,
+      fetchFn: fetchFn as any,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, sent: 1, provider: "gmail", id: "gm-wa-1" });
+    expect(gmailSendFn).toHaveBeenCalledTimes(1);
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
 });
