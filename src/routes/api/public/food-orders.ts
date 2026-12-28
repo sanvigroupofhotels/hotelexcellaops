@@ -46,10 +46,13 @@ export const Route = createFileRoute("/api/public/food-orders")({
           return json({ ok: false, error: "Invalid JSON body" }, 400);
         }
         try {
-          const result = await createCanonicalFoodOrderServer({
-            ...body,
-            source: body?.source || "website",
-          });
+          const result = await createCanonicalFoodOrderServer(
+            {
+              ...body,
+              source: body?.source || "website",
+            },
+            { enforceOrderingHours: true },
+          );
           return json(
             {
               ok: true,

@@ -14,6 +14,43 @@ export type VendorPayoutMode = "Cash" | "UPI" | "Bank Transfer";
 export const FOOD_SAC_CODE = "996331";
 export const DEFAULT_FOOD_GST_PERCENT = 5;
 export const DEFAULT_FOOD_GST_RATE = 0.05;
+export const FOOD_ORDER_CUTOFF_MINUTES = 22 * 60 + 25; // 10:25 PM IST
+export const FOOD_ORDER_REOPEN_MINUTES = 7 * 60; // 7:00 AM IST
+export const FOOD_ORDER_TIMEZONE = "Asia/Kolkata";
+
+export function getIstMinutesOfDay(date: Date = new Date()): number {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: FOOD_ORDER_TIMEZONE,
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(date);
+  const hourRaw = Number(parts.find((p) => p.type === "hour")?.value ?? 0);
+  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+  const hour = Number.isFinite(hourRaw) ? hourRaw % 24 : 0;
+  return hour * 60 + (Number.isFinite(minute) ? minute : 0);
+}
+
+export function getFoodOrderingWindowStatus(date: Date = new Date()): {
+  isOpen: boolean;
+  istMinutes: number;
+  cutoffLabel: string;
+  reopenLabel: string;
+  closedMessage: string;
+} {
+  const istMinutes = getIstMinutesOfDay(date);
+  const isOpen =
+    istMinutes >= FOOD_ORDER_REOPEN_MINUTES && istMinutes < FOOD_ORDER_CUTOFF_MINUTES;
+  const cutoffLabel = "10:25 PM";
+  const reopenLabel = "7:00 AM";
+  return {
+    isOpen,
+    istMinutes,
+    cutoffLabel,
+    reopenLabel,
+    closedMessage: `Kitchen ordering is closed from ${cutoffLabel} to ${reopenLabel} IST. Ordering reopens at ${reopenLabel}.`,
+  };
+}
 export const GITHUB_MENU_IMAGE_BASE =
   "https://raw.githubusercontent.com/sanvigroupofhotels/hotel-excella-orderfood/HEAD/images/";
 
