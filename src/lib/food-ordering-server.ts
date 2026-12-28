@@ -898,16 +898,62 @@ export async function createCanonicalFoodOrderServer(
   };
 }
 
+function isAdminOrOwnerRole(callerRoles: ReadonlyArray<string>): boolean {
+  return callerRoles.some((r) => r === "admin" || r === "owner");
+}
+
+function assertFoodOrderingPropertyAndKitchenAccess(opts: {
+  callerRoles: ReadonlyArray<string>;
+  assignedPropertyId?: string | null;
+  assignedKitchenId?: string | null;
+  targetPropertyId: string;
+  targetKitchenId?: string | null;
+  actionLabel: string;
+}) {
+  const isAdminOrOwner = isAdminOrOwnerRole(opts.callerRoles);
+  const isFrontdesk = canAccessFrontdeskData(opts.callerRoles);
+  const isKitchen = opts.callerRoles.includes("kitchen");
+  if (!isFrontdesk && !isKitchen) {
+    throw new Error(`Forbidden: Only Kitchen or Operations staff can ${opts.actionLabel}.`);
+  }
+  if (isAdminOrOwner) return;
+
+  if (isKitchen && !isFrontdesk) {
+    if (!opts.assignedKitchenId || (opts.targetKitchenId && opts.assignedKitchenId !== opts.targetKitchenId)) {
+      throw new Error(`Forbidden: You can only ${opts.actionLabel} for your assigned kitchen.`);
+    }
+    if (opts.assignedPropertyId && opts.assignedPropertyId !== opts.targetPropertyId) {
+      throw new Error(`Forbidden: Cross-property access denied.`);
+    }
+    return;
+  }
+
+  if (!opts.assignedPropertyId || opts.assignedPropertyId !== opts.targetPropertyId) {
+    throw new Error(`Forbidden: Cross-property access denied.`);
+  }
+}
+
 /**
  * Generates a guest WhatsApp status update URL server-side without returning raw guest mobile numbers.
  * Enforces privacy: third-party kitchen accounts cannot retrieve or dispatch guest WhatsApp links.
  */
-export async function generateKotGuestWhatsAppLinkServer(opts: {
-  kotId: string;
-  stage: "preparing" | "ready" | "delivered";
-  callerRoles: string[];
-}) {
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+export async function generateKotGuestWhatsAppLinkServer(
+  opts: {
+    kotId: string;
+    stage: "preparing" | "ready" | "delivered";
+    callerRoles: string[];
+    assignedPropertyId?: string | null;
+    assignedKitchenId?: string | null;
+  },
+  db?: any,
+) {
+  const isFrontdesk = canAccessFrontdeskData(opts.callerRoles);
+  const isKitchen = opts.callerRoles.includes("kitchen");
+  if (!isFrontdesk && !isKitchen) {
+    throw new Error("Forbidden: Only Kitchen or Operations staff can notify guests.");
+  }
+
+  const supabaseAdmin = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
   const { data: kotRow, error: kotErr } = await supabaseAdmin
     .from("food_order_kots" as any)
     .select("*")
@@ -915,6 +961,15 @@ export async function generateKotGuestWhatsAppLinkServer(opts: {
     .single();
   if (kotErr || !kotRow) throw new Error("KOT ticket not found.");
   const kot = kotRow as unknown as FoodOrderKotRow;
+
+  assertFoodOrderingPropertyAndKitchenAccess({
+    callerRoles: opts.callerRoles,
+    assignedPropertyId: opts.assignedPropertyId,
+    assignedKitchenId: opts.assignedKitchenId,
+    targetPropertyId: kot.property_id,
+    targetKitchenId: kot.kitchen_id,
+    actionLabel: "notify guests for KOT tickets",
+  });
 
   const [{ data: kitchenRow }, { data: orderRow }, { data: kotItems }, { data: propRow }] =
     await Promise.all([
@@ -925,7 +980,6 @@ export async function generateKotGuestWhatsAppLinkServer(opts: {
     ]);
 
   const kitchenType = (kitchenRow as any)?.kitchen_type ?? "in_house";
-  const isFrontdesk = canAccessFrontdeskData(opts.callerRoles);
   if (!isFrontdesk && kitchenType !== "in_house") {
     throw new Error("Guest contact details are restricted for third-party kitchens. Front Office dispatches guest updates.");
   }
@@ -1182,6 +1236,8 @@ export async function cancelFoodOrderServer(
     orderReference?: string | null;
     reason?: string | null;
     isStaffOrAdmin: boolean;
+    callerRoles?: ReadonlyArray<string>;
+    assignedPropertyId?: string | null;
     actorName?: string | null;
     nowMs?: number;
   },
@@ -1199,7 +1255,14 @@ export async function cancelFoodOrderServer(
   if (oErr || !orderRow) throw new Error("Food order not found.");
   const order = orderRow as FoodOrderRow;
 
-  if (!input.isStaffOrAdmin) {
+  if (input.isStaffOrAdmin) {
+    const roles = input.callerRoles ?? [];
+    if (!isAdminOrOwnerRole(roles)) {
+      if (!input.assignedPropertyId || input.assignedPropertyId !== order.property_id) {
+        throw new Error("Forbidden: Cross-property access denied.");
+      }
+    }
+  } else {
     const refMatches =
       Boolean(input.orderReference?.trim()) &&
       input.orderReference!.trim().toUpperCase() === order.order_reference.trim().toUpperCase();
@@ -1340,6 +1403,7 @@ export async function adjustKotItemsServer(
     updates: ReadonlyArray<{ item_id: string; quantity: number }>;
     callerRoles: ReadonlyArray<string>;
     assignedKitchenId?: string | null;
+    assignedPropertyId?: string | null;
     actorName?: string | null;
   },
   db?: any,
@@ -1364,14 +1428,14 @@ export async function adjustKotItemsServer(
   if (kotErr || !kotRow) throw new Error("KOT ticket not found.");
   const kot = kotRow as FoodOrderKotRow;
 
-  if (
-    input.callerRoles.includes("kitchen") &&
-    !canAccessFrontdeskData(input.callerRoles) &&
-    input.assignedKitchenId &&
-    input.assignedKitchenId !== kot.kitchen_id
-  ) {
-    throw new Error("Forbidden: You can only adjust items for your assigned kitchen.");
-  }
+  assertFoodOrderingPropertyAndKitchenAccess({
+    callerRoles: input.callerRoles,
+    assignedPropertyId: input.assignedPropertyId,
+    assignedKitchenId: input.assignedKitchenId,
+    targetPropertyId: kot.property_id,
+    targetKitchenId: kot.kitchen_id,
+    actionLabel: "adjust KOT items",
+  });
 
   if (kot.status === "delivered" || kot.status === "cancelled") {
     throw new Error(`Cannot adjust items once ticket is ${kot.status}.`);
@@ -1537,6 +1601,7 @@ export async function rejectKotOutOfStockServer(
     reason: string;
     callerRoles: ReadonlyArray<string>;
     assignedKitchenId?: string | null;
+    assignedPropertyId?: string | null;
     actorName?: string | null;
   },
   db?: any,
@@ -1566,14 +1631,14 @@ export async function rejectKotOutOfStockServer(
   if (kotErr || !kotRow) throw new Error("KOT ticket not found.");
   const kot = kotRow as FoodOrderKotRow;
 
-  if (
-    input.callerRoles.includes("kitchen") &&
-    !canAccessFrontdeskData(input.callerRoles) &&
-    input.assignedKitchenId &&
-    input.assignedKitchenId !== kot.kitchen_id
-  ) {
-    throw new Error("Forbidden: You can only reject tickets for your assigned kitchen.");
-  }
+  assertFoodOrderingPropertyAndKitchenAccess({
+    callerRoles: input.callerRoles,
+    assignedPropertyId: input.assignedPropertyId,
+    assignedKitchenId: input.assignedKitchenId,
+    targetPropertyId: kot.property_id,
+    targetKitchenId: kot.kitchen_id,
+    actionLabel: "reject KOT tickets",
+  });
   if (kot.status === "delivered" || kot.status === "cancelled") {
     throw new Error(`Cannot reject ticket once it is ${kot.status}.`);
   }
@@ -1820,22 +1885,39 @@ export async function getVendorPayoutLedgerServer(
   },
   db?: any,
 ): Promise<VendorPayoutLedgerResult> {
+  const isAdminOrOwner = isAdminOrOwnerRole(input.callerRoles);
   const isFrontdesk = canAccessFrontdeskData(input.callerRoles);
   const isKitchenRole = input.callerRoles.includes("kitchen");
   if (!isFrontdesk && !isKitchenRole) {
     throw new Error("Forbidden: Only Kitchen or Operations staff can view kitchen payouts.");
   }
 
+  if (!isAdminOrOwner) {
+    if (isFrontdesk && !input.assignedPropertyId) {
+      throw new Error("Forbidden: Staff account has no assigned property.");
+    }
+    if (!isFrontdesk && isKitchenRole && !input.assignedKitchenId) {
+      throw new Error("Forbidden: Kitchen account has no assigned kitchen.");
+    }
+    if (
+      input.propertyId &&
+      input.propertyId !== "all" &&
+      input.assignedPropertyId &&
+      input.propertyId !== input.assignedPropertyId
+    ) {
+      throw new Error("Forbidden: Cross-property access denied.");
+    }
+  }
+
   const effectiveKitchenId =
-    isKitchenRole && !isFrontdesk && input.assignedKitchenId
-      ? input.assignedKitchenId
+    isKitchenRole && !isFrontdesk
+      ? input.assignedKitchenId!
       : input.kitchenId || null;
-  const effectivePropertyId =
-    !isFrontdesk && input.assignedPropertyId
-      ? input.assignedPropertyId
-      : input.propertyId && input.propertyId !== "all"
-        ? input.propertyId
-        : null;
+  const effectivePropertyId = !isAdminOrOwner
+    ? input.assignedPropertyId ?? (input.propertyId && input.propertyId !== "all" ? input.propertyId : null)
+    : input.propertyId && input.propertyId !== "all"
+      ? input.propertyId
+      : null;
 
   const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
 

@@ -527,6 +527,27 @@ export const createDraftBooking = createServerFn({ method: "POST" })
   });
 
 
+export function assertBookingEngineOrderAmountPolicy(params: {
+  intent: "full" | "part";
+  amount: number;
+  balance: number;
+  allowFullPayment: boolean;
+  allowPartPayment: boolean;
+  defaultPartPercent: number;
+}) {
+  const { intent, amount, balance, allowFullPayment, allowPartPayment, defaultPartPercent } = params;
+  if (intent === "full") {
+    if (!allowFullPayment) throw new Error("Full payment is not enabled.");
+    if (amount < balance) throw new Error("Full payment must cover the full balance due.");
+    return;
+  }
+  if (!allowPartPayment) throw new Error("Part payment is not enabled.");
+  const minPart = Math.min(balance, Math.max(1, Math.round((balance * defaultPartPercent) / 100)));
+  if (amount < minPart) {
+    throw new Error(`Minimum part payment is ₹${minPart}.`);
+  }
+}
+
 // ----------------------------------------------------------------------------
 // createBookingEngineOrder — Razorpay order for a draft booking
 // ----------------------------------------------------------------------------
@@ -547,7 +568,7 @@ export const createBookingEngineOrder = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id,booking_reference,guest_name,phone,amount,advance_paid,status,draft_expires_at,source_channel,attribution")
+      .select("id,property_id,booking_reference,guest_name,phone,amount,advance_paid,status,draft_expires_at,source_channel,attribution")
       .eq("id", data.booking_id).maybeSingle();
     if (!b) throw new Error("Booking not found");
     if ((b as any).source_channel !== SOURCE) throw new Error("Invalid booking source");
@@ -562,6 +583,34 @@ export const createBookingEngineOrder = createServerFn({ method: "POST" })
     // Razorpay INR minimum order value is ₹1 (100 paise). Guard before the
     // orders API rejects with BAD_REQUEST_ERROR so guests see a clear message.
     if (amount * 100 < 100) throw new Error("Minimum payable amount is ₹1. Please enter a higher amount.");
+
+    const orderPropId = String((b as any).property_id || DEFAULT_PROPERTY_ID);
+    const paymentSettingKey = scopedSettingKey("payment_settings", orderPropId);
+    const paymentKeys =
+      orderPropId === DEFAULT_PROPERTY_ID ? [paymentSettingKey, "payment_settings"] : [paymentSettingKey];
+    const { data: paySettingRows, error: paySettingErr } = await supabaseAdmin
+      .from("app_settings")
+      .select("key,value")
+      .in("key", paymentKeys);
+    if (paySettingErr) {
+      console.error("booking-engine payment_settings load failed:", paySettingErr);
+      throw new Error("Could not load payment settings. Please try again.");
+    }
+    const paySettingsMap: Record<string, any> = {};
+    for (const row of (paySettingRows ?? []) as any[]) paySettingsMap[row.key] = row.value ?? {};
+    const paymentCfg = (paySettingsMap[paymentSettingKey] ?? paySettingsMap["payment_settings"] ?? {}) as {
+      allow_full_payment?: boolean;
+      allow_part_payment?: boolean;
+      default_part_percent?: number;
+    };
+    assertBookingEngineOrderAmountPolicy({
+      intent: data.intent,
+      amount,
+      balance,
+      allowFullPayment: paymentCfg.allow_full_payment !== false,
+      allowPartPayment: paymentCfg.allow_part_payment !== false,
+      defaultPartPercent: Number(paymentCfg.default_part_percent ?? 25),
+    });
 
     const res = await fetch("https://api.razorpay.com/v1/orders", {
       method: "POST",

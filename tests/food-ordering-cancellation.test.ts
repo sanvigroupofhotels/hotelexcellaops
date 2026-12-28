@@ -291,6 +291,7 @@ describe("Kitchen Completion — 2-Min Guest Cancellation & Staff Rollback", () 
       {
         orderId: "ord-4",
         isStaffOrAdmin: true,
+        callerRoles: ["admin"],
         reason: "Guest requested via reception",
         actorName: "Front Desk",
         nowMs: createdMs + 1800_000, // 30 mins later
@@ -403,6 +404,7 @@ describe("Kitchen Completion — Role-Scoped Kitchen Adjustments & Sunrise Menu 
           { item_id: "oi-2", quantity: 0 },
         ],
         callerRoles: ["kitchen"],
+        assignedKitchenId: "k-1",
         actorName: "Chef Kumar",
       },
       db,
