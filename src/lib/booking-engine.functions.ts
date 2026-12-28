@@ -588,10 +588,14 @@ export const createBookingEngineOrder = createServerFn({ method: "POST" })
     const paymentSettingKey = scopedSettingKey("payment_settings", orderPropId);
     const paymentKeys =
       orderPropId === DEFAULT_PROPERTY_ID ? [paymentSettingKey, "payment_settings"] : [paymentSettingKey];
-    const { data: paySettingRows } = await supabaseAdmin
+    const { data: paySettingRows, error: paySettingErr } = await supabaseAdmin
       .from("app_settings")
       .select("key,value")
       .in("key", paymentKeys);
+    if (paySettingErr) {
+      console.error("booking-engine payment_settings load failed:", paySettingErr);
+      throw new Error("Could not load payment settings. Please try again.");
+    }
     const paySettingsMap: Record<string, any> = {};
     for (const row of (paySettingRows ?? []) as any[]) paySettingsMap[row.key] = row.value ?? {};
     const paymentCfg = (paySettingsMap[paymentSettingKey] ?? paySettingsMap["payment_settings"] ?? {}) as {

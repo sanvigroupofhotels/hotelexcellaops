@@ -1893,11 +1893,11 @@ export async function getVendorPayoutLedgerServer(
   }
 
   if (!isAdminOrOwner) {
-    if (isKitchenRole && !isFrontdesk && !input.assignedKitchenId) {
-      throw new Error("Forbidden: Kitchen account has no assigned kitchen.");
-    }
-    if (!isKitchenRole && !input.assignedPropertyId) {
+    if (isFrontdesk && !input.assignedPropertyId) {
       throw new Error("Forbidden: Staff account has no assigned property.");
+    }
+    if (!isFrontdesk && isKitchenRole && !input.assignedKitchenId) {
+      throw new Error("Forbidden: Kitchen account has no assigned kitchen.");
     }
     if (
       input.propertyId &&

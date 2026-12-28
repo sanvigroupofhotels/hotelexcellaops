@@ -388,7 +388,7 @@ export async function updateBookingPayment(id: string, patch: Partial<BookingPay
   const effectiveAmount = patch.amount !== undefined ? Number(patch.amount) : Number(existing.amount);
   const effectiveMode = patch.payment_mode !== undefined ? patch.payment_mode : existing.payment_mode;
   const effectiveCollectedBy = patch.collected_by !== undefined ? patch.collected_by : existing.collected_by;
-  const effectiveIsRefund = patch.is_refund !== undefined ? Boolean(patch.is_refund) : Boolean(existing.is_refund);
+  const effectiveIsRefund = Boolean(existing.is_refund);
   const effectiveOcrPath =
     patch.ocr_image_path !== undefined ? patch.ocr_image_path : existing.ocr_image_path;
   const effectiveOcrData =
@@ -407,7 +407,7 @@ export async function updateBookingPayment(id: string, patch: Partial<BookingPay
     modeRows: (modeRows ?? []) as unknown as MasterDataRow[],
   });
 
-  const { skip_screenshot_check: _skip, property_id: _propId, ...safePatch } = patch as any;
+  const { skip_screenshot_check: _skip, property_id: _propId, is_refund: _isRefund, ...safePatch } = patch as any;
   const row: any = { ...safePatch };
   if (patch.occurred_at) row.occurred_at = patch.occurred_at;
   if (patch.utr !== undefined) row.utr = patch.utr?.trim() || null;

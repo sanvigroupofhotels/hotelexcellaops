@@ -94,12 +94,28 @@ describe("PR B — Food Ordering Authorization & Payment Policy Enforcement", ()
       orderPropertyId: "hotel-the-sunrise-inn",
     });
 
+    // Mixed-role (kitchen + fo_staff) without assignedPropertyId must be denied
+    await expect(
+      getVendorPayoutLedgerServer(
+        { propertyId: "all", callerRoles: ["kitchen", "fo_staff"], assignedPropertyId: null, assignedKitchenId: null },
+        db,
+      ),
+    ).rejects.toThrow(/no assigned property/);
+
     await expect(
       getVendorPayoutLedgerServer(
         { propertyId: "hotel-the-sunrise-inn", callerRoles: ["fo_staff"], assignedPropertyId: "hotel-excella" },
         db,
       ),
     ).rejects.toThrow(/Cross-property/);
+
+    // Mixed-role (kitchen + fo_staff) without assignedPropertyId must be denied
+    await expect(
+      getVendorPayoutLedgerServer(
+        { propertyId: "all", callerRoles: ["kitchen", "fo_staff"], assignedPropertyId: null, assignedKitchenId: null },
+        db,
+      ),
+    ).rejects.toThrow(/no assigned property/);
 
     await expect(
       getVendorPayoutLedgerServer(
@@ -219,9 +235,14 @@ describe("PR B — Food Ordering Authorization & Payment Policy Enforcement", ()
       }),
     ).toThrow(/screenshot \/ receipt is mandatory/);
 
-    // Verify caller cannot pass skip_screenshot_check to updateBookingPayment
+    // Verify caller cannot pass skip_screenshot_check or is_refund to updateBookingPayment
     const apiSrc = readFileSync(resolve(process.cwd(), "src/lib/booking-payments-api.ts"), "utf8");
     expect(apiSrc).not.toContain("skipScreenshotCheck: patch.skip_screenshot_check");
+    expect(apiSrc).toContain("const effectiveIsRefund = Boolean(existing.is_refund);");
+    expect(apiSrc).toContain("is_refund: _isRefund");
+
+    const engineSrc = readFileSync(resolve(process.cwd(), "src/lib/booking-engine.functions.ts"), "utf8");
+    expect(engineSrc).toContain("if (paySettingErr)");
 
     expect(() =>
       validateManualPaymentPatch({
