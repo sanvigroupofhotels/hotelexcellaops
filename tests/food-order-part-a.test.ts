@@ -78,6 +78,7 @@ describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () 
         id: "11111111-1111-4111-8111-111111111111",
         order_reference: "FO-HEX-888",
         property_id: "hotel-excella",
+        booking_id: "bk-1",
         status: "preparing",
         created_at: "2026-12-28T06:00:00Z",
         subtotal: 400,
@@ -152,16 +153,45 @@ describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () 
       ),
     ).rejects.toThrow(/did not match/i);
 
-    // Unified single-query lookup works by Order ID, Mobile Number, Room Number, or Booking Ref
-    for (const q of ["FO-HEX-888", "9876543210", "104", "Room 104"]) {
+    // Partial prefixes or 1-char queries must NOT match
+    for (const prefix of ["FO", "HEX", "1"]) {
+      await expect(
+        fetchPublicFoodOrderStatusServer(
+          { property_id: "hotel-excella", query: prefix },
+          mockDb,
+        ),
+      ).rejects.toThrow(/not found/i);
+    }
+
+    // Room-number, order-ref-only, or booking-ref-only lookups return order progress WITHOUT leaking guest PII in guestWhatsappUrl
+    for (const q of ["104", "Room 104", "FO-HEX-888", "HEXB-900"]) {
       const found = await fetchPublicFoodOrderStatusServer(
         { property_id: "hotel-excella", query: q },
         mockDb,
       );
       expect(found.order_reference).toBe("FO-HEX-888");
       expect(found.status).toBe("preparing");
+      expect(found.guestWhatsappUrl).toBeNull();
       expect((found as any).vendor_total).toBeUndefined();
     }
+
+    // Matching 10-digit phone lookup and saved order_id + order_reference still return guestWhatsappUrl
+    const byPhone = await fetchPublicFoodOrderStatusServer(
+      { property_id: "hotel-excella", query: "9876543210" },
+      mockDb,
+    );
+    expect(byPhone.order_reference).toBe("FO-HEX-888");
+    expect(byPhone.guestWhatsappUrl).toContain("wa.me/");
+
+    const bySavedId = await fetchPublicFoodOrderStatusServer(
+      {
+        property_id: "hotel-excella",
+        order_id: "11111111-1111-4111-8111-111111111111",
+        order_reference: "FO-HEX-888",
+      },
+      mockDb,
+    );
+    expect(bySavedId.guestWhatsappUrl).toContain("wa.me/");
 
     // Valid lookup returns safe fields only
     const res = await fetchPublicFoodOrderStatusServer(
