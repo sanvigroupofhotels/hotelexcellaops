@@ -263,7 +263,7 @@ export function AssistedReviewWriter({
           <Button
             type="button"
             onClick={() => void handleCopyAndOpenGoogle()}
-            className="w-full h-12 gold-gradient text-charcoal font-semibold text-sm sm:text-base shadow-sm"
+            className="w-full min-h-12 h-auto py-2.5 px-3 sm:px-4 whitespace-normal text-center gold-gradient text-charcoal font-semibold text-sm sm:text-base shadow-sm"
           >
             {copied ? (
               <CheckCircle2 className="h-4 w-4 mr-2 shrink-0" />
