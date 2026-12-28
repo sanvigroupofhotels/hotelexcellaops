@@ -84,6 +84,7 @@ export const getPushDispatchConfig = createServerFn({ method: "POST" })
       env_vapid_private_present: Boolean(process.env.VAPID_PRIVATE_KEY),
       env_vapid_subject: process.env.VAPID_SUBJECT ?? null,
       env_resend_present: Boolean(process.env.RESEND_API_KEY),
+      env_gmail_present: Boolean(process.env.GOOGLE_MAIL_API_KEY),
       env_lovable_api_key_present: Boolean(process.env.LOVABLE_API_KEY),
       notification_email_dispatch_url: emailUrl,
       notification_email_dispatch_secret_present: emailSecret.length > 0,
