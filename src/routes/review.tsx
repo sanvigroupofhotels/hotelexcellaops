@@ -104,29 +104,29 @@ function PublicReviewPage() {
   };
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center px-4 py-10">
-      <div className="w-full max-w-lg space-y-5">
+    <div className="min-h-screen bg-background flex items-start sm:items-center justify-center px-3.5 pt-6 pb-8 sm:px-4 sm:py-10">
+      <div className="w-full max-w-lg space-y-4 sm:space-y-5">
         <div className="text-center space-y-1.5">
-          <div className="inline-flex items-center gap-1.5 rounded-full border border-gold/40 bg-gold-soft/20 px-3 py-1 text-[11px] font-medium text-gold">
-            <Sparkles className="h-3 w-3" /> Guest Experience
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-gold/40 bg-gold-soft/20 px-3 py-1 text-xs font-medium text-gold">
+            <Sparkles className="h-3.5 w-3.5" /> Guest Experience
           </div>
           <h1 className="font-display text-2xl sm:text-3xl text-foreground">{propertyName}</h1>
-          <p className="text-xs sm:text-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             {room
               ? `Thank you for staying in Room ${room}. Tap a star below — it takes 15 seconds.`
               : "Thank you for visiting us. Tap a star below to share your experience in 15 seconds."}
           </p>
         </div>
 
-        <Card className="p-5 sm:p-6 space-y-4 border-gold/30 shadow-lg">
+        <Card className="p-4 sm:p-6 space-y-4 border-gold/30 shadow-lg">
           {contextQ.isLoading ? (
-            <div className="flex items-center justify-center py-8 text-muted-foreground text-xs gap-2">
+            <div className="flex items-center justify-center py-8 text-muted-foreground text-sm gap-2">
               <Loader2 className="h-4 w-4 animate-spin text-gold" /> Loading review assistant…
             </div>
           ) : (
             <>
-              <div className="space-y-1.5">
-                <div className="text-xs font-medium text-foreground">How would you rate your stay?</div>
+              <div className="space-y-2 text-center">
+                <div className="text-sm font-medium text-foreground">How would you rate your stay?</div>
                 <StarRatingPicker
                   stars={stars}
                   hoverStars={hoverStars}
@@ -156,13 +156,13 @@ function PublicReviewPage() {
         </Card>
 
         {contextQ.data?.phone && (
-          <div className="text-center text-xs text-muted-foreground">
-            Need immediate assistance? Call Front Desk:{" "}
+          <div className="text-center text-sm text-muted-foreground">
+            Need immediate assistance?{" "}
             <a
               href={`tel:${contextQ.data.phone}`}
-              className="inline-flex items-center gap-1 text-foreground font-medium hover:underline"
+              className="inline-flex items-center gap-1.5 py-1.5 px-2 text-foreground font-medium hover:underline"
             >
-              <Phone className="h-3 w-3 text-gold" /> {contextQ.data.phone}
+              <Phone className="h-3.5 w-3.5 text-gold" /> Call Front Desk ({contextQ.data.phone})
             </a>
           </div>
         )}
