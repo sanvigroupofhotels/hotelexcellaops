@@ -985,19 +985,17 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
       orderAmount = order.amount;
       orderCurrency = order.currency;
 
-      const { error: insErr } = await supabaseAdmin.from("razorpay_orders").insert({
-        booking_id: (b as any).id,
+      await persistPortalRazorpayOrderBinding({
+        supabaseAdmin,
+        bookingId: (b as any).id,
         token: resolvedToken,
         intent: data.intent,
-        order_id: orderId,
-        amount_paise: amountPaise,
+        orderId,
+        amountPaise,
         currency: orderCurrency,
         receipt,
         notes: orderNotes,
-      } as any);
-      if (insErr && !String(insErr.message || "").toLowerCase().includes("duplicate")) {
-        console.error("razorpay_orders insert failed:", insErr);
-      }
+      });
     }
 
     return {
@@ -1044,6 +1042,68 @@ export const recordPayAtHotelIntent = createServerFn({ method: "POST" })
 // webhook is misconfigured or delayed. Booking confirmation is driven by
 // the DB trigger that recomputes advance_paid / derives status.
 // ---------------------------------------------------------------------------
+export async function persistPortalRazorpayOrderBinding(params: {
+  supabaseAdmin: any;
+  bookingId: string;
+  token: string;
+  intent: string;
+  orderId: string;
+  amountPaise: number;
+  currency: string;
+  receipt: string;
+  notes: Record<string, unknown>;
+}) {
+  const { supabaseAdmin, bookingId, token, intent, orderId, amountPaise, currency, receipt, notes } = params;
+  const { error: insErr } = await supabaseAdmin.from("razorpay_orders").insert({
+    booking_id: bookingId,
+    token,
+    intent,
+    order_id: orderId,
+    amount_paise: amountPaise,
+    currency,
+    receipt,
+    notes,
+  } as any);
+  if (!insErr) return;
+
+  const isDuplicate =
+    insErr.code === "23505" || String(insErr.message || "").toLowerCase().includes("duplicate");
+  if (!isDuplicate) {
+    console.error("razorpay_orders insert failed:", insErr);
+    throw new Error("Could not record payment order. Please try again.");
+  }
+
+  const { data: existingOrder, error: lookupErr } = await supabaseAdmin
+    .from("razorpay_orders")
+    .select("booking_id")
+    .eq("order_id", orderId)
+    .maybeSingle();
+  if (lookupErr || !existingOrder || (existingOrder as any).booking_id !== bookingId) {
+    throw new Error("Order/booking binding conflict");
+  }
+}
+
+export async function assertPortalOrderBookingBinding(params: {
+  supabaseAdmin: any;
+  bookingId: string;
+  razorpayOrderId: string;
+  paymentNotes?: Record<string, unknown> | null;
+}) {
+  const { supabaseAdmin, bookingId, razorpayOrderId, paymentNotes } = params;
+  const { data: orderRow, error: orderErr } = await supabaseAdmin
+    .from("razorpay_orders")
+    .select("booking_id")
+    .eq("order_id", razorpayOrderId)
+    .maybeSingle();
+  if (orderErr || !orderRow || (orderRow as any).booking_id !== bookingId) {
+    throw new Error("Order/booking mismatch");
+  }
+  const notesBookingId = paymentNotes?.booking_id;
+  if (notesBookingId && String(notesBookingId) !== bookingId) {
+    throw new Error("Order/booking mismatch");
+  }
+}
+
 export const confirmRazorpayPayment = createServerFn({ method: "POST" })
   .inputValidator((input) =>
     z.object({
@@ -1080,11 +1140,14 @@ export const confirmRazorpayPayment = createServerFn({ method: "POST" })
     // just return. The unique index is still the ultimate guard below.
     const { data: existing } = await supabaseAdmin
       .from("booking_payments")
-      .select("id")
+      .select("id, booking_id")
       .eq("razorpay_payment_id", data.razorpay_payment_id)
       .limit(1)
       .maybeSingle();
     if (existing) {
+      if ((existing as any).booking_id !== (tok as any).booking_id) {
+        throw new Error("Payment/booking mismatch");
+      }
       await supabaseAdmin
         .from("razorpay_orders")
         .update({ status: "paid", captured_at: new Date().toISOString() } as any)
@@ -1103,14 +1166,20 @@ export const confirmRazorpayPayment = createServerFn({ method: "POST" })
       throw new Error("Could not verify payment with Razorpay");
     }
     const payment = await fetchRes.json() as {
-      id: string; amount: number; status: string; method?: string; order_id: string;
+      id: string; amount: number; status: string; method?: string; order_id: string; notes?: Record<string, unknown>;
     };
-    if (payment.status !== "captured" && payment.status !== "authorized") {
+    if (payment.status !== "captured") {
       throw new Error(`Payment not captured (status: ${payment.status})`);
     }
     if (payment.order_id !== data.razorpay_order_id) {
       throw new Error("Order/payment mismatch");
     }
+    await assertPortalOrderBookingBinding({
+      supabaseAdmin,
+      bookingId: (tok as any).booking_id,
+      razorpayOrderId: data.razorpay_order_id,
+      paymentNotes: payment.notes ?? null,
+    });
     const amountInr = Number(payment.amount) / 100;
 
     // UAT — Financial Consistency: one shared payment-completion workflow for

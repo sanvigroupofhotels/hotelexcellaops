@@ -193,7 +193,7 @@ export const Route = createFileRoute("/api/public/razorpay-webhook")({
             if (linkUpdateError) {
               throw new Error(`Could not sync payment link status: ${linkUpdateError.message}`);
             }
-          } else if (event === "payment.captured" || event === "payment.authorized") {
+          } else if (event === "payment.captured") {
             if (!paymentEntity || !razorpay_payment_id || !razorpay_order_id) {
               return err(400, "Missing payment fields");
             }
@@ -201,9 +201,24 @@ export const Route = createFileRoute("/api/public/razorpay-webhook")({
             const amountInr = amountPaise / 100;
             const method = paymentEntity.method as string | undefined;
             const notes = paymentEntity.notes || {};
-            const booking_id = notes.booking_id as string | undefined;
+            const notesBookingId = notes.booking_id as string | undefined;
             const token = notes.token as string | undefined;
 
+            const { data: orderRow } = await supabaseAdmin
+              .from("razorpay_orders")
+              .select("booking_id")
+              .eq("order_id", razorpay_order_id)
+              .maybeSingle();
+            if (orderRow && notesBookingId && (orderRow as any).booking_id !== notesBookingId) {
+              console.error("Webhook order/booking mismatch", {
+                razorpay_order_id,
+                orderBookingId: (orderRow as any).booking_id,
+                notesBookingId,
+              });
+              return err(400, "Order/booking mismatch");
+            }
+
+            const booking_id = (orderRow as any)?.booking_id ?? notesBookingId;
             if (!booking_id || amountInr <= 0) {
               console.error("Webhook missing booking_id or amount", { booking_id, amountInr });
               return err(400, "Missing booking_id");
