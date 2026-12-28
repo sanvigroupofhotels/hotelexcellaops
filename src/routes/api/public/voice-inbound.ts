@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { WEBSITE_BRIDGE_CORS_HEADERS } from "@/lib/food-ordering-server";
-import { handleVoiceInboundWebhook } from "@/lib/voice-inbound-server";
+import { handleVoiceInboundWebhook, normalizeNativeVoicePayload } from "@/lib/voice-inbound-server";
 import {
   timingSafeEqualString,
   verifyExotelCallback,
@@ -132,7 +132,11 @@ export async function handleVoiceInboundPost(
 
   try {
     const handler = deps?.handleWebhook ?? handleVoiceInboundWebhook;
-    const res = await handler(payload ?? {}, undefined, {
+    const normalizedPayload =
+      auth.providerKey === "exotel" || auth.providerKey === "openai_sip"
+        ? normalizeNativeVoicePayload(payload ?? {}, auth.providerKey)
+        : (payload ?? {});
+    const res = await handler(normalizedPayload, undefined, {
       authenticatedProvider: auth.providerKey,
     });
     return json(res.body, res.status);
@@ -162,7 +166,11 @@ export async function handleVoiceInboundGet(
 
   try {
     const handler = deps?.handleWebhook ?? handleVoiceInboundWebhook;
-    const res = await handler(payload, undefined, {
+    const normalizedPayload =
+      auth.providerKey === "exotel" || auth.providerKey === "openai_sip"
+        ? normalizeNativeVoicePayload(payload, auth.providerKey)
+        : payload;
+    const res = await handler(normalizedPayload, undefined, {
       authenticatedProvider: auth.providerKey,
     });
     return json(res.body, res.status);

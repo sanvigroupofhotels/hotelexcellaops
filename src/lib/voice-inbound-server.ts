@@ -90,12 +90,11 @@ export function normalizeNativeVoicePayload(
 }
 
 export async function handleVoiceInboundWebhook(
-  rawInputPayload: VoiceInboundPayload,
+  rawPayload: VoiceInboundPayload,
   db?: any,
   options?: VoiceWebhookOptions,
 ) {
   const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
-  const rawPayload = normalizeNativeVoicePayload(rawInputPayload, options?.authenticatedProvider);
 
   const providerKey = String(rawPayload.provider_key || "").trim().toLowerCase();
   const authProvider = String(options?.authenticatedProvider || "").trim().toLowerCase();
