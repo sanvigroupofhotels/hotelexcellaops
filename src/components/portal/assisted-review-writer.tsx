@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import {
@@ -37,6 +37,14 @@ function getClientBucketKey(): string {
     return "browser";
   }
 }
+
+const STAR_LABELS: Record<number, string> = {
+  1: "Very poor",
+  2: "Could be better",
+  3: "Just okay",
+  4: "Great stay",
+  5: "Amazing stay!",
+};
 
 export interface PrivateFeedbackSubmission {
   stars: number;
@@ -88,6 +96,8 @@ export function AssistedReviewWriter({
   const [draftEditedManually, setDraftEditedManually] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [draftPulse, setDraftPulse] = useState(false);
+  const isFirstDraftRender = useRef(true);
 
   // Private recovery form state (1–3 stars)
   const [feedbackText, setFeedbackText] = useState("");
@@ -101,19 +111,28 @@ export function AssistedReviewWriter({
 
   const highlightKey = useMemo(() => selectedHighlights.join(","), [selectedHighlights]);
 
+  const triggerDraftPulse = () => {
+    setDraftPulse(true);
+    window.setTimeout(() => setDraftPulse(false), 650);
+  };
+
   // Keep fallback template synced automatically when user hasn't manually typed into the box
   useEffect(() => {
     if (stars < 4 || draftEditedManually) return;
-    setDraft(
-      buildFallbackReviewDraft({
-        propertyName,
-        stars,
-        highlights: selectedHighlights,
-        language,
-        staffShoutout,
-        variationSeed,
-      }),
-    );
+    const next = buildFallbackReviewDraft({
+      propertyName,
+      stars,
+      highlights: selectedHighlights,
+      language,
+      staffShoutout,
+      variationSeed,
+    });
+    setDraft(next);
+    if (isFirstDraftRender.current) {
+      isFirstDraftRender.current = false;
+    } else if (typeof window !== "undefined") {
+      triggerDraftPulse();
+    }
   }, [propertyName, stars, highlightKey, language, staffShoutout, variationSeed, draftEditedManually]);
 
   const toggleHighlight = (id: string) => {
@@ -143,6 +162,7 @@ export function AssistedReviewWriter({
       });
       if (res?.draft) {
         setDraft(res.draft);
+        triggerDraftPulse();
       }
       if (res?.rateLimited) {
         toast.info("Using quick template draft — feel free to edit before posting.");
@@ -158,6 +178,7 @@ export function AssistedReviewWriter({
           variationSeed: seed,
         }),
       );
+      triggerDraftPulse();
     } finally {
       setGenerating(false);
     }
@@ -197,113 +218,63 @@ export function AssistedReviewWriter({
 
   if (stars >= 4) {
     return (
-      <div className="rounded-lg border border-gold/40 bg-gold-soft/15 p-4 space-y-3.5">
-        <div className="space-y-1">
+      <div className="pt-4 border-t border-border/60 space-y-4">
+        {/* 1. Draft First — visible immediately above the fold */}
+        <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-              <Sparkles className="h-3.5 w-3.5 text-gold" />
-              Tap highlights to draft your review (editable)
-            </p>
-            <div className="flex items-center gap-1">
-              {REVIEW_LANGUAGE_OPTIONS.map((lang) => (
-                <button
-                  key={lang.id}
-                  type="button"
-                  onClick={() => {
-                    setDraftEditedManually(false);
-                    setLanguage(lang.id);
-                  }}
-                  className={cn(
-                    "px-2 py-0.5 rounded text-[11px] font-medium border transition-colors",
-                    language === lang.id
-                      ? "border-gold bg-gold-soft text-gold"
-                      : "border-border text-muted-foreground hover:text-foreground",
-                  )}
-                >
-                  {lang.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          <p className="text-[11px] text-muted-foreground">
-            Pick what you liked, tweak the wording if you wish, then copy &amp; post on Google.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap gap-1.5">
-          {REVIEW_HIGHLIGHT_OPTIONS.map((chip) => {
-            const active = selectedHighlights.includes(chip.id);
-            return (
-              <button
-                key={chip.id}
-                type="button"
-                onClick={() => toggleHighlight(chip.id)}
-                className={cn(
-                  "px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors",
-                  active
-                    ? "border-gold bg-gold text-charcoal"
-                    : "border-border bg-background/70 text-foreground hover:border-gold/50",
-                )}
-              >
-                {chip.label}
-              </button>
-            );
-          })}
-        </div>
-
-        <Input
-          value={staffShoutout}
-          onChange={(e) => {
-            setDraftEditedManually(false);
-            setStaffShoutout(e.target.value);
-          }}
-          placeholder="Optional: shoutout to a staff member (e.g., Ramesh at Reception)"
-          className="h-8 text-xs bg-background/80"
-          maxLength={80}
-        />
-
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-medium text-muted-foreground">Your review draft</span>
+            <label
+              htmlFor="review-draft-textarea"
+              className="text-sm font-semibold text-foreground flex items-center gap-1.5"
+            >
+              <Sparkles className="h-4 w-4 text-gold shrink-0" />
+              Your review draft
+            </label>
             <button
               type="button"
               onClick={() => void handleGenerateAiDraft()}
               disabled={generating}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-gold hover:underline disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-md text-sm font-medium text-gold hover:bg-gold-soft/20 disabled:opacity-60 transition-colors"
             >
               {generating ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
+                <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <RefreshCw className="h-3 w-3" />
+                <RefreshCw className="h-4 w-4" />
               )}
               {generating ? "Drafting..." : "Polish with AI"}
             </button>
           </div>
           <Textarea
-            rows={3}
+            id="review-draft-textarea"
+            rows={4}
             value={draft}
             onChange={(e) => {
               setDraftEditedManually(true);
               setDraft(e.target.value);
             }}
-            className="text-xs bg-background/90 leading-relaxed"
+            className={cn(
+              "min-h-[112px] text-base sm:text-sm bg-background/90 leading-relaxed transition-all duration-300",
+              draftPulse && "ring-2 ring-gold/60 border-gold",
+            )}
           />
         </div>
 
+        {/* 2. Primary CTA right below draft */}
         {googleReviewUrl ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              onClick={() => void handleCopyAndOpenGoogle()}
-              className="gold-gradient text-charcoal font-semibold text-xs h-9 px-4"
-            >
-              {copied ? <CheckCircle2 className="h-3.5 w-3.5 mr-1.5" /> : <Copy className="h-3.5 w-3.5 mr-1.5" />}
-              Copy Draft &amp; Open Google Reviews
-              <ExternalLink className="h-3.5 w-3.5 ml-1.5" />
-            </Button>
-          </div>
+          <Button
+            type="button"
+            onClick={() => void handleCopyAndOpenGoogle()}
+            className="w-full h-12 gold-gradient text-charcoal font-semibold text-sm sm:text-base shadow-sm"
+          >
+            {copied ? (
+              <CheckCircle2 className="h-4 w-4 mr-2 shrink-0" />
+            ) : (
+              <Copy className="h-4 w-4 mr-2 shrink-0" />
+            )}
+            Copy Draft &amp; Open Google Reviews
+            <ExternalLink className="h-4 w-4 ml-2 shrink-0" />
+          </Button>
         ) : (
-          <div className="flex items-start gap-2 rounded-md border border-border bg-background/60 px-3 py-2.5 text-xs text-muted-foreground">
+          <div className="flex items-start gap-2.5 rounded-lg border border-border bg-muted/20 px-3.5 py-3 text-sm text-muted-foreground">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-gold mt-0.5" />
             <span>
               Thank you for the {stars}-star rating! Google Review link is not configured for{" "}
@@ -311,6 +282,82 @@ export function AssistedReviewWriter({
             </span>
           </div>
         )}
+
+        {/* 3. Customize below */}
+        <div className="pt-3 border-t border-border/50 space-y-3.5">
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-foreground">Customize your review</p>
+            <p className="text-xs sm:text-sm text-muted-foreground">
+              Switch language, tap highlights, or thank a team member to update the draft above.
+            </p>
+          </div>
+
+          <div
+            className="grid grid-cols-3 gap-1.5 rounded-lg bg-muted/30 p-1 border border-border/60"
+            role="group"
+            aria-label="Review language"
+          >
+            {REVIEW_LANGUAGE_OPTIONS.map((lang) => (
+              <button
+                key={lang.id}
+                type="button"
+                onClick={() => {
+                  setDraftEditedManually(false);
+                  setLanguage(lang.id);
+                }}
+                className={cn(
+                  "min-h-[40px] px-2 rounded-md text-sm font-medium border transition-colors",
+                  language === lang.id
+                    ? "border-gold bg-gold-soft text-gold shadow-sm"
+                    : "border-transparent text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {lang.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {REVIEW_HIGHLIGHT_OPTIONS.map((chip) => {
+              const active = selectedHighlights.includes(chip.id);
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => toggleHighlight(chip.id)}
+                  className={cn(
+                    "min-h-[40px] px-3.5 py-2 rounded-full text-xs sm:text-sm font-medium border transition-colors",
+                    active
+                      ? "border-gold bg-gold text-charcoal"
+                      : "border-border bg-background/70 text-foreground hover:border-gold/50",
+                  )}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor="staff-shoutout-input"
+              className="block text-sm font-medium text-foreground"
+            >
+              Staff shoutout <span className="text-muted-foreground font-normal">(optional)</span>
+            </label>
+            <Input
+              id="staff-shoutout-input"
+              value={staffShoutout}
+              onChange={(e) => {
+                setDraftEditedManually(false);
+                setStaffShoutout(e.target.value);
+              }}
+              placeholder="e.g., Ramesh at Reception"
+              className="h-11 text-base sm:text-sm bg-background/80"
+              maxLength={80}
+            />
+          </div>
+        </div>
       </div>
     );
   }
@@ -318,80 +365,122 @@ export function AssistedReviewWriter({
   // 1–3★ Policy-safe flow: prioritize private feedback + immediate Reception alert,
   // while still providing a subtle direct Google link if configured.
   return (
-    <div className="space-y-3 pt-1">
+    <div className="pt-4 border-t border-border/60 space-y-4">
       {submittedPrivate ? (
-        <div className="flex items-center gap-2 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-700 dark:text-emerald-300">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
+        <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-3 text-sm text-emerald-700 dark:text-emerald-300">
+          <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
           <span>
             Thank you — your feedback was sent straight to Front Desk for immediate resolution.
           </span>
         </div>
       ) : (
-        <form onSubmit={handlePrivateSubmit} className="space-y-2.5">
-          <p className="text-xs font-medium text-foreground">
-            We want your stay to be perfect. Tell us what we can fix right away:
-          </p>
+        <form onSubmit={handlePrivateSubmit} className="space-y-3.5">
+          <div className="space-y-1">
+            <p className="text-sm font-semibold text-foreground">
+              We want your stay to be perfect. What can we fix right away?
+            </p>
+            <p className="text-xs sm:text-sm text-muted-foreground">
+              This message goes directly to our Front Desk team so we can resolve it promptly.
+            </p>
+          </div>
+
           {showRoomNumberInput && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-              <Input
-                value={roomNumber}
-                onChange={(e) => setRoomNumber(e.target.value)}
-                placeholder="Room No. (optional, e.g. 103)"
-                className="h-8 text-xs"
-                maxLength={24}
-              />
-              <Input
-                value={guestName}
-                onChange={(e) => setGuestName(e.target.value)}
-                placeholder="Your Name (optional)"
-                className="h-8 text-xs"
-                maxLength={80}
-              />
-              <Input
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="Phone (optional)"
-                className="h-8 text-xs"
-                maxLength={24}
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="private-feedback-room"
+                  className="block text-xs font-medium text-muted-foreground"
+                >
+                  Room No. (optional)
+                </label>
+                <Input
+                  id="private-feedback-room"
+                  value={roomNumber}
+                  onChange={(e) => setRoomNumber(e.target.value)}
+                  placeholder="e.g., 103"
+                  className="h-11 text-base sm:text-sm"
+                  maxLength={24}
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="private-feedback-name"
+                  className="block text-xs font-medium text-muted-foreground"
+                >
+                  Your Name (optional)
+                </label>
+                <Input
+                  id="private-feedback-name"
+                  value={guestName}
+                  onChange={(e) => setGuestName(e.target.value)}
+                  placeholder="Your name"
+                  className="h-11 text-base sm:text-sm"
+                  maxLength={80}
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="private-feedback-phone"
+                  className="block text-xs font-medium text-muted-foreground"
+                >
+                  Phone (optional)
+                </label>
+                <Input
+                  id="private-feedback-phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="10-digit mobile"
+                  className="h-11 text-base sm:text-sm"
+                  maxLength={24}
+                />
+              </div>
             </div>
           )}
-          <Textarea
-            rows={3}
-            value={feedbackText}
-            onChange={(e) => setFeedbackText(e.target.value)}
-            placeholder="Share what went wrong so Reception can resolve it immediately..."
-            className="text-xs"
-            required
-          />
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Button
-              type="submit"
-              size="sm"
-              disabled={submittingPrivate || !feedbackText.trim()}
-              className="gold-gradient text-charcoal text-xs font-semibold"
+
+          <div className="space-y-1">
+            <label
+              htmlFor="private-feedback-text"
+              className="block text-xs font-medium text-muted-foreground"
             >
-              {submittingPrivate ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" />
-              ) : (
-                <Send className="h-3.5 w-3.5 mr-1.5" />
-              )}
-              Send Privately to Front Desk
-            </Button>
+              How can we help?
+            </label>
+            <Textarea
+              id="private-feedback-text"
+              rows={4}
+              value={feedbackText}
+              onChange={(e) => setFeedbackText(e.target.value)}
+              placeholder="Share what went wrong so Reception can resolve it immediately..."
+              className="text-base sm:text-sm leading-relaxed"
+              required
+            />
           </div>
+
+          <Button
+            type="submit"
+            disabled={submittingPrivate || !feedbackText.trim()}
+            className="w-full sm:w-auto h-11 px-5 gold-gradient text-charcoal text-sm font-semibold"
+          >
+            {submittingPrivate ? (
+              <Loader2 className="h-4 w-4 animate-spin mr-2" />
+            ) : (
+              <Send className="h-4 w-4 mr-2" />
+            )}
+            Send Privately to Front Desk
+          </Button>
         </form>
       )}
 
       {googleReviewUrl && (
-        <div className="pt-1 border-t border-border/50 flex items-center justify-between text-[11px] text-muted-foreground">
+        <div className="pt-3 border-t border-border/50 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm text-muted-foreground">
           <span>Prefer to share publicly instead?</span>
           <a
             href={googleReviewUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 hover:text-foreground underline underline-offset-2"
+            className="inline-flex items-center gap-1.5 py-1 hover:text-foreground underline underline-offset-4"
           >
-            Or post directly on Google <ExternalLink className="h-3 w-3" />
+            Or post directly on Google <ExternalLink className="h-3.5 w-3.5" />
           </a>
         </div>
       )}
@@ -411,29 +500,40 @@ export function StarRatingPicker({
   onSelect: (v: number) => void;
 }) {
   const activeStars = hoverStars || stars;
+  const label = activeStars > 0 ? STAR_LABELS[activeStars] : null;
+
   return (
-    <div className="flex items-center gap-1.5" role="group" aria-label="Stay rating">
-      {[1, 2, 3, 4, 5].map((value) => {
-        const filled = value <= activeStars;
-        return (
-          <button
-            key={value}
-            type="button"
-            onMouseEnter={() => onHover(value)}
-            onMouseLeave={() => onHover(0)}
-            onClick={() => onSelect(value)}
-            aria-label={`Rate ${value} star${value > 1 ? "s" : ""}`}
-            className="p-1.5 rounded-md transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-gold/50"
-          >
-            <Star
-              className={cn(
-                "h-7 w-7 transition-colors",
-                filled ? "fill-amber-400 text-amber-400" : "text-muted-foreground/40",
-              )}
-            />
-          </button>
-        );
-      })}
+    <div className="flex flex-col items-center gap-1.5">
+      <div
+        className="flex items-center justify-center gap-1 sm:gap-2"
+        role="group"
+        aria-label="Stay rating"
+      >
+        {[1, 2, 3, 4, 5].map((value) => {
+          const filled = value <= activeStars;
+          return (
+            <button
+              key={value}
+              type="button"
+              onMouseEnter={() => onHover(value)}
+              onMouseLeave={() => onHover(0)}
+              onClick={() => onSelect(value)}
+              aria-label={`Rate ${value} star${value > 1 ? "s" : ""}`}
+              className="p-2 min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg transition-transform hover:scale-110 focus:outline-none focus:ring-2 focus:ring-gold/50"
+            >
+              <Star
+                className={cn(
+                  "h-9 w-9 sm:h-10 sm:w-10 transition-colors",
+                  filled ? "fill-amber-400 text-amber-400" : "text-muted-foreground/40",
+                )}
+              />
+            </button>
+          );
+        })}
+      </div>
+      <div className="min-h-[20px] text-sm font-medium text-gold">
+        {label ?? <span className="text-xs text-muted-foreground font-normal">Tap a star to begin</span>}
+      </div>
     </div>
   );
 }
