@@ -16,14 +16,19 @@ describe("PR C — P2 Isolation, Validation, Branding & Workflow Fixes", () => {
     expect(src).toContain("assertBookingEngineStayDates");
     expect(src).toContain("Check-in date cannot be in the past.");
     expect(src).toContain("Stay length cannot exceed 365 nights.");
-    expect(src).toContain("Keep any pre-allocated booking_items in sync with updated stay dates/type.");
+    expect(src).toContain("Keep any pre-allocated booking_items in sync with updated stay dates, room type, rates, and guest allocations.");
   });
 
-  it("enforces MIME/extension allowlist on uploadPortalDocument and propagates customerPatch errors", () => {
+  it("enforces MIME/extension allowlist (rejecting mismatched ext) on uploadPortalDocument and propagates customerPatch errors", () => {
     const src = readFileSync(resolve(root, "src/lib/portal.functions.ts"), "utf8");
     expect(src).toContain("ALLOWED_PORTAL_DOC_TYPES");
     expect(src).toContain("Unsupported document file type.");
+    expect(src).toContain("File extension does not match document MIME type.");
     expect(src).toContain("if (custErr) throw custErr;");
+
+    const engineSrc = readFileSync(resolve(root, "src/lib/booking-engine.functions.ts"), "utf8");
+    expect(engineSrc).toContain("if (itemsLookupErr) throw itemsLookupErr;");
+    expect(engineSrc).toContain("adults: line?.adults ?? data.guests");
   });
 
   it("uses property-specific branding in notification emails and prevents un-scoped non-central push broadcasts", () => {

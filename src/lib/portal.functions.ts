@@ -1417,26 +1417,27 @@ export const uploadPortalDocument = createServerFn({ method: "POST" })
     if (insertRes.error) throw insertRes.error;
     const row = insertRes.data as any;
 
-    const ALLOWED_PORTAL_DOC_TYPES: Record<string, string> = {
-      "image/jpeg": "jpg",
-      "image/jpg": "jpg",
-      "image/png": "png",
-      "image/webp": "webp",
-      "application/pdf": "pdf",
+    const ALLOWED_PORTAL_DOC_TYPES: Record<string, string[]> = {
+      "image/jpeg": ["jpg", "jpeg"],
+      "image/jpg": ["jpg", "jpeg"],
+      "image/png": ["png"],
+      "image/webp": ["webp"],
+      "application/pdf": ["pdf"],
     };
-    const ALLOWED_PORTAL_DOC_EXTS = new Set(["jpg", "jpeg", "png", "webp", "pdf"]);
     const scope = booking.id;
     const patch: Record<string, string> = {};
     const upload = async (kind: "front" | "back" | "selfie", blob: { name: string; mime: string; base64: string } | null | undefined) => {
       if (!blob) return;
       const mime = String(blob.mime || "").toLowerCase().split(";")[0].trim();
-      const mappedExt = ALLOWED_PORTAL_DOC_TYPES[mime];
-      if (!mappedExt) {
+      const allowedExts = ALLOWED_PORTAL_DOC_TYPES[mime];
+      if (!allowedExts) {
         throw new Error("Unsupported document file type. Please upload JPG, PNG, WebP, or PDF.");
       }
       const extMatch = blob.name.match(/\.([a-z0-9]+)$/i);
-      const rawExt = extMatch?.[1]?.toLowerCase() ?? mappedExt;
-      const ext = ALLOWED_PORTAL_DOC_EXTS.has(rawExt) ? rawExt : mappedExt;
+      if (extMatch && !allowedExts.includes(extMatch[1].toLowerCase())) {
+        throw new Error("File extension does not match document MIME type.");
+      }
+      const ext = allowedExts[0];
       const bin = Buffer.from(blob.base64, "base64");
       const path = `${scope}/${row.id}/${kind}.${ext}`;
       const { error } = await supabaseAdmin.storage

@@ -1155,24 +1155,41 @@ export const updateDraftStay = createServerFn({ method: "POST" })
     } as any).eq("id", data.booking_id);
     if (error) throw error;
 
-    // Keep any pre-allocated booking_items in sync with updated stay dates/type.
-    const { data: existingItems } = await supabaseAdmin
+    // Keep any pre-allocated booking_items in sync with updated stay dates, room type, rates, and guest allocations.
+    const { data: existingItems, error: itemsLookupErr } = await supabaseAdmin
       .from("booking_items" as any)
-      .select("id")
+      .select("id, position")
       .eq("booking_id", data.booking_id)
-      .neq("item_status", "Removed");
+      .neq("item_status", "Removed")
+      .order("position", { ascending: true });
+    if (itemsLookupErr) throw itemsLookupErr;
     if (existingItems && existingItems.length > 0) {
-      const { error: itemSyncErr } = await supabaseAdmin
-        .from("booking_items" as any)
-        .update({
-          check_in: data.check_in,
-          check_out: data.check_out,
-          room_type: roomsRoomType,
-          rate: subtotal / nights,
-        } as any)
-        .eq("booking_id", data.booking_id)
-        .neq("item_status", "Removed");
-      if (itemSyncErr) throw itemSyncErr;
+      const refreshedLines = buildEngineRoomLines({
+        room_type: roomsRoomType,
+        rooms: existingItems.length,
+        guests: data.guests,
+        check_in: data.check_in,
+        check_out: data.check_out,
+        rate: subtotal / nights,
+      });
+      for (let idx = 0; idx < existingItems.length; idx++) {
+        const itemRow = existingItems[idx] as any;
+        const line = refreshedLines[idx] ?? refreshedLines[0];
+        const { error: itemSyncErr } = await supabaseAdmin
+          .from("booking_items" as any)
+          .update({
+            check_in: data.check_in,
+            check_out: data.check_out,
+            room_type: roomsRoomType,
+            rate: subtotal / nights,
+            adults: line?.adults ?? data.guests,
+            children: line?.children ?? 0,
+            extra_adults: line?.extra_adults ?? 0,
+            subtotal: line?.subtotal ?? subtotal,
+          } as any)
+          .eq("id", itemRow.id);
+        if (itemSyncErr) throw itemSyncErr;
+      }
     }
 
     return { ok: true, amount: total, subtotal, taxes, nights, draft_expires_at: newExpiry };
