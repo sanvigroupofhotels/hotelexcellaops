@@ -78,12 +78,22 @@ export function normalizeNativeVoicePayload(
     return payload;
   }
 
-  // Native Exotel Voice Flow callback (GET / form-urlencoded)
-  if ((authProv === "exotel" || payload.CallSid) && !payload.provider_key) {
+  // Native Exotel Voice Flow / Passthru callback (GET / form-urlencoded)
+  if ((authProv === "exotel" || payload.CallSid || payload.CallTo || payload.CallFrom) && !payload.provider_key) {
     payload.provider_key = "exotel";
   }
   if (String(payload.provider_key ?? "").toLowerCase() === "exotel") {
     const callSid = String(payload.provider_call_id || payload.CallSid || payload.call_id || "").trim();
+    const exotelTo = payload.To || payload.Called || payload.to || payload.CallTo || payload.to_number;
+    const exotelFrom = payload.From || payload.Caller || payload.from || payload.CallFrom || payload.from_number;
+    if (exotelTo) {
+      payload.To = exotelTo;
+      payload.to_number = exotelTo;
+    }
+    if (exotelFrom) {
+      payload.From = exotelFrom;
+      payload.from_number = exotelFrom;
+    }
     const rawStatus = String(payload.Status ?? payload.CallStatus ?? "").trim().toLowerCase();
     if (!payload.event_type && rawStatus) {
       payload.event_type =
@@ -265,16 +275,20 @@ export async function handleVoiceInboundWebhook(
 
     const durationRaw = Number(rawPayload.duration_seconds ?? rawPayload.duration);
     const durationSeconds = Number.isFinite(durationRaw) && durationRaw >= 0 ? Math.round(durationRaw) : null;
-    const { data: updatedCall } = await client
+    const summaryText =
+      typeof (rawPayload as any).summary === "string"
+        ? (rawPayload as any).summary
+        : typeof (rawPayload as any).transcript_summary === "string"
+          ? (rawPayload as any).transcript_summary
+          : null;
+    const { data: updatedCall, error: updateErr } = await client
       .from("voice_calls")
       .update({
         ended_at: new Date().toISOString(),
         status: "completed",
         duration_seconds: durationSeconds,
         resolution: rawPayload.resolution ?? "normal_hangup",
-        ...(typeof (rawPayload as any).transcript_summary === "string"
-          ? { transcript_summary: String((rawPayload as any).transcript_summary).slice(0, 4000) }
-          : {}),
+        ...(summaryText !== null ? { summary: String(summaryText).slice(0, 4000) } : {}),
         ...(typeof (rawPayload as any).detected_language === "string"
           ? { detected_language: String((rawPayload as any).detected_language).slice(0, 32) }
           : {}),
@@ -283,6 +297,7 @@ export async function handleVoiceInboundWebhook(
       .eq("id", existingCall.id)
       .select("id,property_id")
       .maybeSingle();
+    if (updateErr) throw updateErr;
 
     await client
       .from("voice_webhook_events")

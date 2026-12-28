@@ -89,11 +89,45 @@ export function verifyVoiceWebhookRequest(
   return Boolean(candidate) && timingSafeEqualString(secret, candidate);
 }
 
+export async function acceptOpenAiRealtimeCall(opts: {
+  callId: string;
+  instructions?: string;
+  apiKey?: string;
+  fetchFn?: typeof fetch;
+}): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const apiKey = (opts.apiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
+  if (!apiKey) {
+    return { ok: false, status: 503, error: "openai_api_key_not_configured" };
+  }
+  const fetchImpl = opts.fetchFn ?? fetch;
+  const res = await fetchImpl(
+    `https://api.openai.com/v1/realtime/calls/${encodeURIComponent(opts.callId)}/accept`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        type: "realtime",
+        model: "gpt-realtime",
+        ...(opts.instructions ? { instructions: opts.instructions } : {}),
+      }),
+    },
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    return { ok: false, status: 502, error: `openai_accept_failed_${res.status}:${errText.slice(0, 120)}` };
+  }
+  return { ok: true };
+}
+
 export async function handleVoiceInboundPost(
   request: Request,
   deps?: {
     handleWebhook?: typeof handleVoiceInboundWebhook;
-    env?: Parameters<typeof verifyPublicVoiceWebhook>[3];
+    env?: Parameters<typeof verifyPublicVoiceWebhook>[3] & { openaiApiKey?: string };
+    fetchFn?: typeof fetch;
   },
 ): Promise<Response> {
   const contentLength = Number(request.headers.get("content-length") ?? "0");
@@ -139,6 +173,23 @@ export async function handleVoiceInboundPost(
     const res = await handler(normalizedPayload, undefined, {
       authenticatedProvider: auth.providerKey,
     });
+    if (
+      auth.providerKey === "openai_sip" &&
+      (normalizedPayload as any)?.type === "realtime.call.incoming" &&
+      res.status === 200 &&
+      (res.body as any)?.action === "accept" &&
+      normalizedPayload?.provider_call_id
+    ) {
+      const acceptRes = await acceptOpenAiRealtimeCall({
+        callId: String(normalizedPayload.provider_call_id),
+        instructions: (res.body as any)?.greeting ?? undefined,
+        apiKey: deps?.env?.openaiApiKey,
+        fetchFn: deps?.fetchFn,
+      });
+      if (!acceptRes.ok) {
+        return json({ ok: false, action: "hangup", error: acceptRes.error }, acceptRes.status);
+      }
+    }
     return json(res.body, res.status);
   } catch (err: any) {
     return json({ ok: false, action: "hangup", error: err?.message || "Webhook error" }, 500);
@@ -149,7 +200,8 @@ export async function handleVoiceInboundGet(
   request: Request,
   deps?: {
     handleWebhook?: typeof handleVoiceInboundWebhook;
-    env?: Parameters<typeof verifyPublicVoiceWebhook>[3];
+    env?: Parameters<typeof verifyPublicVoiceWebhook>[3] & { openaiApiKey?: string };
+    fetchFn?: typeof fetch;
   },
 ): Promise<Response> {
   const url = new URL(request.url);
@@ -173,6 +225,23 @@ export async function handleVoiceInboundGet(
     const res = await handler(normalizedPayload, undefined, {
       authenticatedProvider: auth.providerKey,
     });
+    if (
+      auth.providerKey === "openai_sip" &&
+      (normalizedPayload as any)?.type === "realtime.call.incoming" &&
+      res.status === 200 &&
+      (res.body as any)?.action === "accept" &&
+      normalizedPayload?.provider_call_id
+    ) {
+      const acceptRes = await acceptOpenAiRealtimeCall({
+        callId: String(normalizedPayload.provider_call_id),
+        instructions: (res.body as any)?.greeting ?? undefined,
+        apiKey: deps?.env?.openaiApiKey,
+        fetchFn: deps?.fetchFn,
+      });
+      if (!acceptRes.ok) {
+        return json({ ok: false, action: "hangup", error: acceptRes.error }, acceptRes.status);
+      }
+    }
     return json(res.body, res.status);
   } catch (err: any) {
     return json({ ok: false, action: "hangup", error: err?.message || "Webhook error" }, 500);

@@ -32,15 +32,66 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     const exotel = normalizeNativeVoicePayload(
       {
         CallSid: "exo_sid_1",
-        To: "08912345678",
-        From: "09876543210",
+        CallTo: "08912345678",
+        CallFrom: "09876543210",
         Status: "completed",
       },
       "exotel",
     );
     expect(exotel.provider_key).toBe("exotel");
+    expect(exotel.To).toBe("08912345678");
+    expect(exotel.From).toBe("09876543210");
     expect(exotel.event_type).toBe("call_completed");
     expect(exotel.provider_event_id).toBe("exotel:exo_sid_1:call_completed");
+  });
+
+  it("calls OpenAI Realtime accept endpoint for authenticated realtime.call.incoming when action is accept", async () => {
+    const { createHmac } = await import("node:crypto");
+    const rawSec = Buffer.from("openai-test-secret", "utf8").toString("base64");
+    const ts = String(Math.floor(Date.now() / 1000));
+    const msgId = "msg_oai_accept_1";
+    const body = JSON.stringify({
+      id: "evt_oai_accept_1",
+      type: "realtime.call.incoming",
+      data: {
+        call_id: "rtc_call_accept_1",
+        sip_headers: [
+          { name: "To", value: "<sip:+918912345678@sip.openai.com>" },
+          { name: "From", value: "<sip:+919876543210@pstn.example>" },
+        ],
+      },
+    });
+    const sig = createHmac("sha256", Buffer.from(rawSec, "base64"))
+      .update(`${msgId}.${ts}.${body}`, "utf8")
+      .digest("base64");
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const handleWebhook = vi.fn(async () => ({
+      status: 200,
+      body: { ok: true, action: "accept", greeting: "Welcome to Hotel Excella" },
+    }));
+
+    const res = await handleVoiceInboundPost(
+      new Request("https://ops.hotelexcella.in/api/public/voice-inbound", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "webhook-id": msgId,
+          "webhook-timestamp": ts,
+          "webhook-signature": `v1,${sig}`,
+        },
+        body,
+      }),
+      {
+        handleWebhook,
+        env: { openaiSecrets: `whsec_${rawSec}`, openaiApiKey: "sk-test-123" },
+        fetchFn: fetchFn as any,
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(fetchFn).toHaveBeenCalledTimes(1);
+    expect(String((fetchFn.mock.calls[0] as any[])[0])).toContain(
+      "/v1/realtime/calls/rtc_call_accept_1/accept",
+    );
   });
 
   it("accepts authenticated Exotel GET and form-urlencoded POST callbacks and rejects unauthenticated requests", async () => {
