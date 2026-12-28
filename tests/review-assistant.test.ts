@@ -110,6 +110,23 @@ describe("NFC/QR Review Assistant & Policy-Safe Feedback Flow", () => {
     } as any);
     expect(sunriseMsg).toContain("https://guest.hotelexcella.in/review?property=hotel-the-sunrise-inn");
     expect(sunriseMsg).toContain("Hotel The Sunrise Inn");
+
+    const assignedRoomMsg = checkOutThankYouMessage(
+      {
+        guest_name: "Neha",
+        property_id: "hotel-excella",
+        booking_reference: "HEXB-102",
+        room_id: "room-uuid-204",
+      } as any,
+      { id: "hotel-excella", roomNumber: "204" },
+    );
+    expect(assignedRoomMsg).toContain("https://guest.hotelexcella.in/review?property=hotel-excella&room=204");
+
+    const bookingDetailSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "src/routes/_authenticated/bookings_.$id.tsx"),
+      "utf8",
+    );
+    expect(bookingDetailSrc).toContain("roomNumber: checkoutRoomNumber");
   });
 
   it("starts with no default highlights or pre-populated draft and passes existingText to AI", () => {

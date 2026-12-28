@@ -709,10 +709,14 @@ function BookingDetail() {
   const sendWa = (template: WhatsAppTemplate) => {
     if (!b.phone) { toast.error("Customer has no phone number"); return; }
     if (template === "empty") { window.open(waLink(b.phone), "_blank"); return; }
+    const assignedRoomNumbers = (activeAssignments.length > 0 ? activeAssignments : assignments)
+      .map((a) => rooms.find((r: any) => r.id === a.room_id)?.room_number)
+      .filter((num): num is string => Boolean(num && String(num).trim()));
+    const checkoutRoomNumber = assignedRoomNumbers[0] ?? null;
     const text =
       template === "confirmation" ? confirmationMessage(b, items) :
       template === "checkin" ? checkInWelcomeMessage(b) :
-      checkOutThankYouMessage(b);
+      checkOutThankYouMessage(b, { id: b.property_id, roomNumber: checkoutRoomNumber });
     window.open(bookingWhatsAppLink(b, text), "_blank");
   };
 
