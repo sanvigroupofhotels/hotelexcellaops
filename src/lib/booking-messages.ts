@@ -13,6 +13,7 @@ import { buildPropertyReviewTagUrl } from "@/lib/review-assistant-core";
 export interface MessagePropertyContext {
   id?: string | null;
   name?: string | null;
+  roomNumber?: string | null;
 }
 
 function resolveHotelName(b: BookingRow, property?: MessagePropertyContext | null): string {
@@ -194,8 +195,9 @@ export function checkInWelcomeMessage(b: BookingRow, property?: MessagePropertyC
 export function checkOutThankYouMessage(b: BookingRow, property?: MessagePropertyContext | null) {
   const hotelName = resolveHotelName(b, property);
   const propertyId = normalizePropertyId(property?.id ?? b.property_id);
+  const room = property?.roomNumber?.trim() || (b as any).room_number || null;
   const reviewLink = buildPropertyReviewTagUrl(propertyId, {
-    room: (b as any).room_number ?? null,
+    room,
   });
   return [
     `Dear ${b.guest_name},`,
