@@ -73,9 +73,7 @@ export async function reconcileRazorpayOrder(opts: {
 
     const body = (await res.json()) as { items?: RazorpayPaymentItem[] };
     const items = Array.isArray(body?.items) ? body.items : [];
-    const payment =
-      items.find((p) => p?.status === "captured") ??
-      items.find((p) => p?.status === "authorized");
+    const payment = items.find((p) => p?.status === "captured");
 
     if (!payment || !payment.id) {
       return { status: "not_captured", orderId };

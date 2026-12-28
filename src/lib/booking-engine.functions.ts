@@ -595,7 +595,7 @@ export const createBookingEngineOrder = createServerFn({ method: "POST" })
         )
       : null;
 
-    await supabaseAdmin
+    const { error: bindErr } = await supabaseAdmin
       .from("bookings")
       .update({
         gateway_order_id: order.id,
@@ -607,6 +607,10 @@ export const createBookingEngineOrder = createServerFn({ method: "POST" })
           : {}),
       } as any)
       .eq("id", (b as any).id);
+    if (bindErr) {
+      console.error("booking-engine gateway_order_id bind failed:", bindErr);
+      throw new Error("Could not bind payment order to booking. Please try again.");
+    }
 
     return {
       keyId,
@@ -630,7 +634,7 @@ export function assertBookingEnginePaymentBinding(params: {
   if (payment.order_id !== razorpayOrderId) {
     throw new Error("Order/payment mismatch");
   }
-  if (payment.status !== "captured" && payment.status !== "authorized") {
+  if (payment.status !== "captured") {
     throw new Error(`Payment not captured (status: ${payment.status ?? "unknown"})`);
   }
   if (!booking.gateway_order_id || booking.gateway_order_id !== razorpayOrderId) {
