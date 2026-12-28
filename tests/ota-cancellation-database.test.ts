@@ -165,8 +165,9 @@ describe.skipIf(!runDbTests)("OTA cancellation transaction", () => {
     } finally {
       if (createdBookingId) {
         await db.from("notifications").delete().eq("entity_id", createdBookingId);
-        await db.from("booking_payment_activities").delete().eq("booking_id", createdBookingId);
+        // Delete booking_payments before booking_payment_activities so the DELETE trigger's audit rows are also cleaned.
         await db.from("booking_payments").delete().eq("booking_id", createdBookingId);
+        await db.from("booking_payment_activities").delete().eq("booking_id", createdBookingId);
         await db.from("booking_activities").delete().eq("booking_id", createdBookingId);
         await db.from("booking_room_assignments").delete().eq("booking_id", createdBookingId);
         await db.from("bookings").delete().eq("id", createdBookingId);

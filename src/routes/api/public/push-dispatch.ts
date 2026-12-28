@@ -12,6 +12,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { resolveNotificationRoute } from "@/lib/notification-routing";
 import { pushAudienceMatches } from "@/lib/push-audience";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 // `web-push` is a Node-only library; load lazily so route module never crashes
 // the worker bundle if the package fails to resolve.
 async function getWebPush() {
@@ -40,9 +42,13 @@ export const Route = createFileRoute("/api/public/push-dispatch")({
             });
           }
           const body = await request.json().catch(() => ({}));
-          const notification_id = body?.notification_id;
-          if (!notification_id || typeof notification_id !== "string") {
-            return Response.json({ ok: false, error: "missing notification_id" });
+          const rawNotificationId = body?.notification_id;
+          if (!rawNotificationId || typeof rawNotificationId !== "string") {
+            return Response.json({ ok: false, error: "missing notification_id" }, { status: 400 });
+          }
+          const notification_id = rawNotificationId.trim();
+          if (!UUID_RE.test(notification_id)) {
+            return Response.json({ ok: false, error: "invalid notification_id" }, { status: 400 });
           }
 
           const { supabaseAdmin } = await import("@/integrations/supabase/client.server");

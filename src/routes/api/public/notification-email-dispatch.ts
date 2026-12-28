@@ -26,6 +26,7 @@ import { DEFAULT_PROPERTY_ID, scopedSettingKey } from "@/lib/property-domain";
 
 const RESEND_GATEWAY_URL = "https://connector-gateway.lovable.dev/resend";
 const DEFAULT_RESEND_FROM = "Hotel Excella <onboarding@resend.dev>";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function escapeHtml(s: string): string {
   return s
@@ -153,9 +154,13 @@ export async function handleNotificationEmailDispatch(
     }
 
     const body = await request.json().catch(() => ({}));
-    const notification_id = body?.notification_id;
-    if (!notification_id || typeof notification_id !== "string") {
-      return Response.json({ ok: false, error: "missing notification_id" });
+    const rawNotificationId = body?.notification_id;
+    if (!rawNotificationId || typeof rawNotificationId !== "string") {
+      return Response.json({ ok: false, error: "missing notification_id" }, { status: 400 });
+    }
+    const notification_id = rawNotificationId.trim();
+    if (!UUID_RE.test(notification_id)) {
+      return Response.json({ ok: false, error: "invalid notification_id" }, { status: 400 });
     }
 
     const lovableKey = env.LOVABLE_API_KEY;
@@ -312,7 +317,7 @@ export async function handleNotificationEmailDispatch(
       id: (json as any)?.id ?? null,
     });
   } catch (e: any) {
-    console.error("[notification-email-dispatch] error", e);
+    console.error("[notification-email-dispatch] error", e instanceof Error ? e.message : String(e));
     return Response.json({ ok: false, error: e?.message ?? "internal" });
   }
 }

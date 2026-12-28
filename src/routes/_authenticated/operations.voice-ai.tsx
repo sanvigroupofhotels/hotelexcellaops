@@ -230,7 +230,7 @@ function VoiceAiPage() {
           </TabsList>
 
           <TabsContent value="overview" className="space-y-5">
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
               <Card><CardHeader className="pb-2"><CardDescription>Enabled agents</CardDescription><CardTitle className="text-3xl">{enabledAgents}</CardTitle></CardHeader><CardContent className="text-xs text-muted-foreground">{overview?.agents.length ?? 0} configured across the selected scope</CardContent></Card>
               <Card><CardHeader className="pb-2"><CardDescription>Active numbers</CardDescription><CardTitle className="text-3xl">{activeNumbers}</CardTitle></CardHeader><CardContent className="text-xs text-muted-foreground">One active DID per property</CardContent></Card>
               <Card><CardHeader className="pb-2"><CardDescription>Verified knowledge</CardDescription><CardTitle className="text-3xl">{verifiedCount}</CardTitle></CardHeader><CardContent className="text-xs text-muted-foreground">Only verified content may be spoken</CardContent></Card>

@@ -51,34 +51,37 @@ function makeMockDb(opts: {
 
 describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isolation", () => {
   it("rejects unauthorized requests (401)", async () => {
-    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: "n-1" }, "wrong"), {
-      env: { PUSH_DISPATCH_SECRET: SECRET },
-    });
+    const res = await handleNotificationEmailDispatch(
+      makeReq({ notification_id: "11111111-1111-4111-8111-111111111111" }, "wrong"),
+      { env: { PUSH_DISPATCH_SECRET: SECRET } },
+    );
     expect(res.status).toBe(401);
     expect(await res.json()).toEqual({ ok: false, error: "unauthorized" });
   });
 
   it("skips super_admin_only and missing_property_id notifications", async () => {
+    const saId = "11111111-1111-4111-8111-111111111112";
     const dbSuper = makeMockDb({
       notification: {
-        id: "n-sa",
+        id: saId,
         property_id: "hotel-excella",
         audience_role: "super_admin",
         metadata: { super_admin_only: true },
       },
       settings: { notification_email_recipients: ["ops@excella.test"] },
     });
-    const r1 = await handleNotificationEmailDispatch(makeReq({ notification_id: "n-sa" }), {
+    const r1 = await handleNotificationEmailDispatch(makeReq({ notification_id: saId }), {
       supabaseAdmin: dbSuper,
       env: { PUSH_DISPATCH_SECRET: SECRET },
     });
     expect(await r1.json()).toEqual({ ok: true, skipped: "super_admin_only", sent: 0 });
 
+    const npId = "11111111-1111-4111-8111-111111111113";
     const dbNoProp = makeMockDb({
-      notification: { id: "n-np", property_id: "", audience_role: "operations", metadata: {} },
+      notification: { id: npId, property_id: "", audience_role: "operations", metadata: {} },
       settings: {},
     });
-    const r2 = await handleNotificationEmailDispatch(makeReq({ notification_id: "n-np" }), {
+    const r2 = await handleNotificationEmailDispatch(makeReq({ notification_id: npId }), {
       supabaseAdmin: dbNoProp,
       env: { PUSH_DISPATCH_SECRET: SECRET },
     });
@@ -86,9 +89,10 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
   });
 
   it("routes hotel-excella alerts via Gmail gateway when GOOGLE_MAIL_API_KEY + LOVABLE_API_KEY are set", async () => {
+    const id = "11111111-1111-4111-8111-111111111114";
     const db = makeMockDb({
       notification: {
-        id: "n-hex",
+        id,
         property_id: "hotel-excella",
         type: "booking_created",
         priority: "normal",
@@ -108,7 +112,7 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
     const gmailSendFn = vi.fn(async () => ({ id: "gmail-msg-1", threadId: "t-1" }));
     const fetchFn = vi.fn();
 
-    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: "n-hex" }), {
+    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: id }), {
       supabaseAdmin: db,
       env: {
         PUSH_DISPATCH_SECRET: SECRET,
@@ -141,9 +145,10 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
   });
 
   it("uses Resend for hotel-excella when an explicit custom non-Gmail, non-onboarding sender is configured", async () => {
+    const id = "11111111-1111-4111-8111-111111111115";
     const db = makeMockDb({
       notification: {
-        id: "n-hex-resend",
+        id,
         property_id: "hotel-excella",
         type: "complaint_created",
         priority: "high",
@@ -166,7 +171,7 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
       new Response(JSON.stringify({ id: "re_123" }), { status: 200 }),
     );
 
-    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: "n-hex-resend" }), {
+    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: id }), {
       supabaseAdmin: db,
       env: {
         PUSH_DISPATCH_SECRET: SECRET,
@@ -193,9 +198,10 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
   });
 
   it("skips secondary property (hotel-the-sunrise-inn) with no_property_sender and never uses Hotel Excella Gmail", async () => {
+    const id = "11111111-1111-4111-8111-111111111116";
     const db = makeMockDb({
       notification: {
-        id: "n-tsi",
+        id,
         property_id: "hotel-the-sunrise-inn",
         type: "booking_created",
         priority: "normal",
@@ -212,7 +218,7 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
     const gmailSendFn = vi.fn();
     const fetchFn = vi.fn();
 
-    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: "n-tsi" }), {
+    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: id }), {
       supabaseAdmin: db,
       env: {
         PUSH_DISPATCH_SECRET: SECRET,
