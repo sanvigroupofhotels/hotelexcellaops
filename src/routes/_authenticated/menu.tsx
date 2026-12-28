@@ -1037,7 +1037,7 @@ function KitchenModal({
     if (!name.trim()) return;
     const urlCheck = validateKitchenWaGroupUrl(groupUrl);
     if (!urlCheck.valid) {
-      toast.error(urlCheck.reason || "Enter a valid https://chat.whatsapp.com/... link or leave blank");
+      toast.error(urlCheck.error || "Enter a valid https://chat.whatsapp.com/... link or leave blank");
       return;
     }
     setSaving(true);

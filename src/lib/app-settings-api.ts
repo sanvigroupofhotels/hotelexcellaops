@@ -343,11 +343,20 @@ export async function listKitchenWaGroupUrls(
     .select("key,value")
     .in("key", keys);
   if (error) return {};
+  const { validateKitchenWaGroupUrl } = await import("@/lib/food-ordering-core");
   const out: Record<string, string> = {};
-  for (const row of (data ?? []) as Array<{ key: string; value?: { url?: unknown } | null }>) {
+  for (const row of (data ?? []) as Array<{ key: string; value?: { url?: unknown } | string | null }>) {
     const id = row.key.replace(/^food_kitchen_wa_group:/, "");
-    const url = typeof row.value?.url === "string" ? row.value.url.trim() : "";
-    if (id && url) out[id] = url;
+    const rawUrl =
+      typeof row.value === "string"
+        ? row.value
+        : typeof row.value?.url === "string"
+          ? row.value.url
+          : "";
+    const checked = validateKitchenWaGroupUrl(rawUrl);
+    if (id && checked.valid && checked.normalized) {
+      out[id] = checked.normalized;
+    }
   }
   return out;
 }

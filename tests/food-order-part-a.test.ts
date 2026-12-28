@@ -167,9 +167,9 @@ describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () 
     expect(await listKitchenWaGroupUrls([])).toEqual({});
 
     const rows = [
-      { key: `food_kitchen_wa_group:${k1}`, value: "https://chat.whatsapp.com/MainKitchen123" },
-      { key: `food_kitchen_wa_group:${k2}`, value: "" },
-      { key: `food_kitchen_wa_group:${k3}`, value: "https://evil.example.com/not-whatsapp" },
+      { key: `food_kitchen_wa_group:${k1}`, value: { url: "https://chat.whatsapp.com/MainKitchen123" } },
+      { key: `food_kitchen_wa_group:${k2}`, value: { url: "" } },
+      { key: `food_kitchen_wa_group:${k3}`, value: { url: "https://evil.example.com/not-whatsapp" } },
     ];
     let queriedKeys: string[] = [];
     const mockDb: any = {
