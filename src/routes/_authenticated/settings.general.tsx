@@ -11,6 +11,7 @@ import { getPushAlertsEnabled, setPushAlertsEnabled } from "@/lib/kitchen-alert-
 import { getPushDispatchConfig, configurePushDispatch, sendTestPush, setNotificationEmailRecipients } from "@/lib/push-admin.functions";
 import { useUserRole } from "@/hooks/use-role";
 import { useActivePropertyId } from "@/context/property-context";
+import { ReviewTagQrCard } from "@/components/review-tag-qr-card";
 
 export const Route = createFileRoute("/_authenticated/settings/general")({
   component: GeneralPage,
@@ -32,6 +33,7 @@ function GeneralPage() {
       <PushNotificationCard />
       <PushDispatchAdminCard />
       <NotificationRecipientsCard />
+      <ReviewTagQrCard />
     </div>
   );
 }
