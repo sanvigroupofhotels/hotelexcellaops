@@ -8,6 +8,7 @@ import {
   validateKitchenWaGroupUrl,
 } from "@/lib/food-ordering-core";
 import { fetchPublicFoodOrderStatusServer } from "@/lib/food-ordering-server";
+import { kitchenWaGroupSettingKey, listKitchenWaGroupUrls } from "@/lib/app-settings-api";
 
 describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () => {
   it("maps live order and KOT statuses to the 4-step DiningOrderTracking timeline", () => {
@@ -151,5 +152,45 @@ describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () 
     expect(res.items).toEqual([{ item_name: "Dal Tadka", quantity: 2, guest_line_total: 400, notes: null }]);
     expect((res as any).vendor_total).toBeUndefined();
     expect((res as any).whatsapp_phone).toBeUndefined();
+    expect((res as any).whatsapp_group_url).toBeUndefined();
+  });
+
+  it("resolves per-kitchen WhatsApp group invite links independently and falls back when unset", async () => {
+    const k1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const k2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const k3 = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+    expect(kitchenWaGroupSettingKey(k1)).toBe(`food_kitchen_wa_group:${k1}`);
+    expect(kitchenWaGroupSettingKey(k2)).toBe(`food_kitchen_wa_group:${k2}`);
+    expect(kitchenWaGroupSettingKey(k1)).not.toBe(kitchenWaGroupSettingKey(k2));
+
+    expect(await listKitchenWaGroupUrls([])).toEqual({});
+
+    const rows = [
+      { key: `food_kitchen_wa_group:${k1}`, value: { url: "https://chat.whatsapp.com/MainKitchen123" } },
+      { key: `food_kitchen_wa_group:${k2}`, value: { url: "" } },
+      { key: `food_kitchen_wa_group:${k3}`, value: { url: "https://evil.example.com/not-whatsapp" } },
+    ];
+    let queriedKeys: string[] = [];
+    const mockDb: any = {
+      from: (table: string) => ({
+        select: () => ({
+          in: (_col: string, keys: string[]) => {
+            queriedKeys = keys;
+            if (table !== "app_settings") return Promise.resolve({ data: [], error: null });
+            return Promise.resolve({
+              data: rows.filter((r) => keys.includes(r.key)),
+              error: null,
+            });
+          },
+        }),
+      }),
+    };
+
+    const map = await listKitchenWaGroupUrls([k1, k2, k3, k1], mockDb);
+    expect(queriedKeys).toHaveLength(3);
+    expect(map[k1]).toBe("https://chat.whatsapp.com/MainKitchen123");
+    expect(map[k2]).toBeUndefined();
+    expect(map[k3]).toBeUndefined();
   });
 });
