@@ -303,25 +303,60 @@ export const setFabHotelsRates = (
 ): Promise<void> =>
   writeSetting(scopedSettingKey("fabhotels_rates", resolvePropertyArg(propertyId)), { rules });
 
-export const getFoodKitchenWaGroupUrl = async (propertyId?: string): Promise<string> => {
-  const raw = await readSetting<{ url?: string }>(
-    scopedSettingKey("food_kitchen_wa_group", resolvePropertyArg(propertyId)),
-    { url: "" },
-  );
+export function kitchenWaGroupSettingKey(kitchenId: string): string {
+  const cleanId = (kitchenId ?? "").trim();
+  if (!cleanId) throw new Error("Kitchen ID is required.");
+  return `food_kitchen_wa_group:${cleanId}`;
+}
+
+export const getKitchenWaGroupUrl = async (kitchenId: string): Promise<string> => {
+  const cleanId = (kitchenId ?? "").trim();
+  if (!cleanId) return "";
+  const raw = await readSetting<{ url?: string }>(kitchenWaGroupSettingKey(cleanId), { url: "" });
   return typeof raw?.url === "string" ? raw.url.trim() : "";
 };
 
-export const setFoodKitchenWaGroupUrl = async (
+export const setKitchenWaGroupUrl = async (
+  kitchenId: string,
   rawUrl: string,
-  propertyId?: string,
 ): Promise<string> => {
   const { validateKitchenWaGroupUrl } = await import("@/lib/food-ordering-core");
   const checked = validateKitchenWaGroupUrl(rawUrl);
   if (!checked.valid) {
     throw new Error(checked.error || "Invalid WhatsApp group invite link");
   }
-  await writeSetting(scopedSettingKey("food_kitchen_wa_group", resolvePropertyArg(propertyId)), {
+  await writeSetting(kitchenWaGroupSettingKey(kitchenId), {
     url: checked.normalized,
   });
   return checked.normalized;
 };
+
+export async function listKitchenWaGroupUrls(
+  kitchenIds: ReadonlyArray<string>,
+  client: any = supabase,
+): Promise<Record<string, string>> {
+  const cleanIds = Array.from(new Set(kitchenIds.map((id) => (id ?? "").trim()).filter(Boolean)));
+  if (cleanIds.length === 0) return {};
+  const keys = cleanIds.map((id) => kitchenWaGroupSettingKey(id));
+  const { data, error } = await client
+    .from("app_settings")
+    .select("key,value")
+    .in("key", keys);
+  if (error) return {};
+  const { validateKitchenWaGroupUrl } = await import("@/lib/food-ordering-core");
+  const out: Record<string, string> = {};
+  for (const row of (data ?? []) as Array<{ key: string; value?: { url?: unknown } | string | null }>) {
+    const id = row.key.replace(/^food_kitchen_wa_group:/, "");
+    const rawUrl =
+      typeof row.value === "string"
+        ? row.value
+        : typeof row.value?.url === "string"
+          ? row.value.url
+          : "";
+    const checked = validateKitchenWaGroupUrl(rawUrl);
+    if (id && checked.valid && checked.normalized) {
+      out[id] = checked.normalized;
+    }
+  }
+  return out;
+}
