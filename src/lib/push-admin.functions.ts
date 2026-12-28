@@ -131,6 +131,15 @@ export const configurePushDispatch = createServerFn({ method: "POST" })
     return { ok: true, push_dispatch_url: pushUrl, notification_email_dispatch_url: emailUrl };
   });
 
+function isValidSenderFrom(value: string): boolean {
+  if (!value || /[\r\n]/.test(value)) return false;
+  const trimmed = value.trim();
+  const bareEmailRe = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+  if (bareEmailRe.test(trimmed)) return true;
+  const namedMatch = /^([^<>]+)<([^\s@<>]+@[^\s@<>]+\.[^\s@<>]+)>$/.exec(trimmed);
+  return Boolean(namedMatch && namedMatch[1].trim().length > 0);
+}
+
 export async function executeSetNotificationEmailRecipients(
   supabaseAdmin: any,
   data: { recipients: string[]; propertyId?: string; senderFrom?: string },
@@ -150,7 +159,7 @@ export async function executeSetNotificationEmailRecipients(
   const fromKey = scopedSettingKey("notification_email_from", targetPropertyId);
   const senderFrom = typeof data.senderFrom === "string" ? data.senderFrom.trim() : "";
 
-  if (senderFrom && !/.+@.+\..+/.test(senderFrom)) {
+  if (senderFrom && !isValidSenderFrom(senderFrom)) {
     throw new Error("Sender email (From) must contain a valid email address.");
   }
 

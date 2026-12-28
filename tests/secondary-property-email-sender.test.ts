@@ -72,15 +72,22 @@ describe("Secondary-property notification_email_from configuration & validation"
     ]);
   });
 
-  it("rejects malformed senderFrom and allows default property without explicit senderFrom", async () => {
+  it("rejects malformed senderFrom (including trailing tokens) and allows default property without explicit senderFrom", async () => {
     const { db } = makeAdminDb({});
-    await expect(
-      executeSetNotificationEmailRecipients(db, {
-        recipients: ["ops@excella.test"],
-        propertyId: SUNRISE_INN_PROPERTY_ID,
-        senderFrom: "not-an-email",
-      }),
-    ).rejects.toThrow(/valid email address/i);
+    for (const badSender of [
+      "not-an-email",
+      "ops@domain.com extra",
+      "Sunrise Inn <ops@domain.com> trailing",
+      "Sunrise Inn <not-an-email>",
+    ]) {
+      await expect(
+        executeSetNotificationEmailRecipients(db, {
+          recipients: ["ops@excella.test"],
+          propertyId: SUNRISE_INN_PROPERTY_ID,
+          senderFrom: badSender,
+        }),
+      ).rejects.toThrow(/valid email address/i);
+    }
 
     const { db: defaultDb, upserts: defaultUpserts } = makeAdminDb({});
     const defaultRes = await executeSetNotificationEmailRecipients(defaultDb, {
