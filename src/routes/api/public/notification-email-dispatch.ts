@@ -28,6 +28,54 @@ const RESEND_GATEWAY_URL = "https://connector-gateway.lovable.dev/resend";
 const DEFAULT_RESEND_FROM = "Hotel Excella <onboarding@resend.dev>";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const EMAIL_ALWAYS_ALLOWED_TYPES = new Set([
+  "food_order_created",
+  "food_order_ready",
+  "food_order_cancelled",
+  "complaint_created",
+  "service_request_created",
+  "safety_escalation",
+  "test",
+]);
+
+const EXTERNAL_BOOKING_SOURCES = new Set([
+  "booking engine",
+  "whatsapp booking",
+  "website",
+  "ota",
+]);
+
+/**
+ * Only send operator emails for high-signal alerts:
+ *  - Food orders (created / ready / cancelled)
+ *  - Guest Portal complaints & urgent safety escalations
+ *  - External bookings (Booking Engine, WhatsApp form, Website, OTA Email Sync)
+ *  - Settings test alerts (`type === "test"`)
+ *
+ * Skips internal PMS bookings (reception/owner/admin), payment creations,
+ * cancellations, reviews, and other noisy events (which still fire in-app & push).
+ */
+export function shouldSendNotificationEmail(notif: {
+  type?: string | null;
+  title?: string | null;
+  metadata?: Record<string, any> | null;
+}): boolean {
+  const type = String(notif?.type ?? "").trim();
+  if (EMAIL_ALWAYS_ALLOWED_TYPES.has(type)) return true;
+
+  if (type === "booking_created") {
+    const meta = notif?.metadata ?? {};
+    if (meta.origin === "pms") return false;
+    if (String(notif?.title ?? "").trim() === "New Booking Created") return false;
+    if (meta.origin === "external") return true;
+    if (meta.integration_id) return true;
+    const source = String(meta.source ?? "").trim().toLowerCase();
+    return EXTERNAL_BOOKING_SOURCES.has(source);
+  }
+
+  return false;
+}
+
 function escapeHtml(s: string): string {
   return s
     .replace(/&/g, "&amp;")
@@ -189,6 +237,15 @@ export async function handleNotificationEmailDispatch(
     const notifPropertyId = String(notif.property_id || notif.metadata?.property_id || "").trim();
     if (!notifPropertyId || notifPropertyId === "all") {
       return Response.json({ ok: true, skipped: "missing_property_id", sent: 0 });
+    }
+
+    if (!shouldSendNotificationEmail(notif)) {
+      return Response.json({
+        ok: true,
+        skipped: "email_filtered_by_type",
+        type: notif.type ?? null,
+        sent: 0,
+      });
     }
 
     const recipientsKey = scopedSettingKey("notification_email_recipients", notifPropertyId);
