@@ -250,6 +250,8 @@ describe("DEF-MOD09-003: Mobile Copilot launcher does not overlap Voice AI KPI c
     expect(copilotSrc).toContain("useRouterState");
     expect(copilotSrc).not.toContain("window.location.pathname");
     expect(copilotSrc).toContain("right-4 md:right-auto md:left-[17rem]");
+    expect(voiceAiSrc).toContain("pb-24 md:p-6");
+    expect(voiceAiSrc).toContain("grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4");
   });
 
   it("reactively repositions mounted CopilotDrawer launcher during real TanStack Router client-side navigation", async () => {
