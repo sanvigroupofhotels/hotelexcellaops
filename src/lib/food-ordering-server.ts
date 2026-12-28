@@ -2067,7 +2067,11 @@ export async function fetchPublicFoodOrderStatusServer(
       }
     }
   } else {
-    // Unified search: pull recent property-scoped orders and match Order ID, phone, room #, or booking ref.
+    if (rawQuery.length < 2) {
+      throw new Error("Order not found for this hotel.");
+    }
+    // Unified search: pull recent property-scoped orders and require exact match on
+    // Order ID, normalized 10-digit phone, room #, or booking ref (no partial wildcard leaks).
     let listQ = client
       .from("food_orders")
       .select(ORDER_SELECT)
@@ -2090,8 +2094,8 @@ export async function fetchPublicFoodOrderStatusServer(
       const rowRef = String(r.order_reference ?? "").trim().toUpperCase();
       const rowPhone = String(r.phone ?? "").replace(/\D/g, "").slice(-10);
       const rowRoom = String(r.room_number ?? "").trim().toUpperCase();
-      if (cleanRef && (rowRef === cleanRef || rowRef.includes(cleanRef))) return true;
-      if (phoneDigits.length >= 10 && rowPhone === phoneDigits) return true;
+      if (cleanRef && rowRef === cleanRef) return true;
+      if (phoneDigits.length === 10 && rowPhone === phoneDigits) return true;
       if (roomCandidate && rowRoom && rowRoom === roomCandidate.toUpperCase()) return true;
       return false;
     };
@@ -2099,13 +2103,13 @@ export async function fetchPublicFoodOrderStatusServer(
     const matched = rows.filter(matchesRow);
     ord = matched.find((r) => r.status !== "cancelled") ?? matched[0] ?? null;
 
-    // Also allow searching by Booking Reference (e.g. HEXB-1234 / TSIB-1234)
-    if (!ord && cleanRef.length >= 3) {
+    // Also allow exact lookup by Booking Reference (e.g. HEXB-1234 / TSIB-1234)
+    if (!ord && cleanRef.length >= 4) {
       let bkQ = client
         .from("bookings")
         .select("id")
         .eq("property_id", propertyId)
-        .ilike("booking_reference", `%${cleanRef}%`);
+        .ilike("booking_reference", cleanRef);
       if (typeof bkQ.limit === "function") bkQ = bkQ.limit(5);
       const { data: bkRows } = await bkQ;
       const bkIds = new Set(((bkRows ?? []) as any[]).map((b) => b.id).filter(Boolean));
@@ -2119,6 +2123,11 @@ export async function fetchPublicFoodOrderStatusServer(
   if (!ord) {
     throw new Error("Order not found for this hotel.");
   }
+
+  const matchedOrderPhone = String(ord.phone ?? "").replace(/\D/g, "").slice(-10);
+  const verifiedCaller =
+    Boolean(input.order_id) ||
+    (phoneDigits.length === 10 && matchedOrderPhone.length === 10 && matchedOrderPhone === phoneDigits);
 
   const isSecondary = propertyId !== DEFAULT_PROPERTY_ID;
   const brandKey = scopedSettingKey("branding", propertyId);
@@ -2214,8 +2223,9 @@ export async function fetchPublicFoodOrderStatusServer(
     room_number: ord.room_number ?? null,
     folio_charge_id: ord.folio_charge_id ?? null,
     cancelled: String(ord.status) === "cancelled",
-    guestWhatsappUrl: receptionWa
-      ? `https://wa.me/${receptionWa}?text=${encodeURIComponent(waText)}`
-      : null,
+    guestWhatsappUrl:
+      verifiedCaller && receptionWa
+        ? `https://wa.me/${receptionWa}?text=${encodeURIComponent(waText)}`
+        : null,
   };
 }
