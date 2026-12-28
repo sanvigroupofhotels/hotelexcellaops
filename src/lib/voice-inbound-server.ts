@@ -293,7 +293,12 @@ export async function connectOpenAiRealtimeSideband(opts: {
   maxCallSeconds?: number | null;
   maxReconnects?: number;
   reconnectDelayMs?: number;
-}): Promise<{ socket: SidebandSocketLike; done: Promise<void>; close: () => void }> {
+}): Promise<{
+  socket: SidebandSocketLike;
+  done: Promise<void>;
+  wasCleanClose: () => boolean;
+  close: () => void;
+}> {
   const apiKey = (opts.apiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
   if (!apiKey) {
     throw new Error("openai_api_key_not_configured");
@@ -445,6 +450,7 @@ export async function connectOpenAiRealtimeSideband(opts: {
   return {
     socket: activeSocket,
     done,
+    wasCleanClose: () => intentionallyClosed,
     close: () => {
       intentionallyClosed = true;
       try {

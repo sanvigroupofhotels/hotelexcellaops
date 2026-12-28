@@ -1275,5 +1275,69 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     expect(doSockets[1].closed).toBe(true);
     expect(store.size).toBe(0);
     expect(scheduledAlarm).toBeNull();
+
+    // 4. Concurrent /start requests coalesce onto a single socket and unexpected disconnect schedules recovery
+    let slowUpgradeCount = 0;
+    const slowListeners: Array<Record<string, Array<(ev: any) => void>>> = [];
+    const doConcurrent = new VoiceSidebandSessionDO(
+      makeDoState(),
+      { OPENAI_API_KEY: "sk-do-secret" },
+      {
+        db: toolDb,
+        nowMs: () => clockMs,
+        maxReconnects: 0,
+        fetchFn: (async () => {
+          slowUpgradeCount++;
+          await new Promise((r) => setTimeout(r, 25));
+          const l: Record<string, Array<(ev: any) => void>> = {};
+          slowListeners.push(l);
+          return {
+            status: 101,
+            webSocket: {
+              accept: () => {},
+              send: () => {},
+              close: () => {
+                for (const cb of l.close ?? []) cb({});
+              },
+              addEventListener: (t: string, cb: (ev: any) => void) => {
+                (l[t] ||= []).push(cb);
+              },
+            },
+          } as any;
+        }) as any,
+      },
+    );
+
+    const startBody = JSON.stringify({
+      callId: "rtc_conc_1",
+      callSessionId: "call-do-1",
+      propertyId: "hotel-sunrise",
+      maxCallSeconds: 300,
+    });
+    const [cRes1, cRes2] = await Promise.all([
+      doConcurrent.fetch(
+        new Request("https://voice-sideband.internal/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: startBody,
+        }),
+      ),
+      doConcurrent.fetch(
+        new Request("https://voice-sideband.internal/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: startBody,
+        }),
+      ),
+    ]);
+    expect(cRes1.status).toBe(200);
+    expect(cRes2.status).toBe(200);
+    expect(slowUpgradeCount).toBe(1);
+
+    // Unexpected close mid-call keeps storage in "reconnecting" and schedules recovery alarm
+    for (const cb of slowListeners[0].close ?? []) cb({});
+    await new Promise((r) => setTimeout(r, 15));
+    expect(store.get("voice_sideband_session")?.status).toBe("reconnecting");
+    expect(scheduledAlarm).toBe(clockMs + 2000);
   });
 });

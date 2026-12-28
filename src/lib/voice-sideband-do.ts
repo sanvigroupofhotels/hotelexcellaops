@@ -53,9 +53,11 @@ export class VoiceSidebandSessionDO {
   private activeSideband: {
     socket: SidebandSocketLike;
     done: Promise<void>;
+    wasCleanClose?: () => boolean;
     close: () => void;
   } | null = null;
   private activeCallId: string | null = null;
+  private connectInFlight: Promise<void> | null = null;
 
   constructor(
     ctx: DurableObjectStateLike,
@@ -90,50 +92,76 @@ export class VoiceSidebandSessionDO {
   }
 
   private async connectAndAttach(session: PersistedSidebandSession): Promise<void> {
-    const apiKey = this.getOpenAiApiKey();
-    if (!apiKey) {
-      throw new Error("openai_api_key_not_configured");
+    if (this.connectInFlight && this.activeCallId === session.callId) {
+      return this.connectInFlight;
     }
-
-    const remainingSeconds = Math.max(
-      1,
-      Math.ceil((session.expiresAtMs - this.now()) / 1000),
-    );
-
-    const sideband = await connectOpenAiRealtimeSideband({
-      callId: session.callId,
-      callSessionId: session.callSessionId,
-      apiKey,
-      db: this.deps.db,
-      fetchFn: this.deps.fetchFn,
-      webSocketFactory: this.deps.webSocketFactory,
-      maxCallSeconds: remainingSeconds,
-      maxReconnects: this.deps.maxReconnects ?? 2,
-      reconnectDelayMs: this.deps.reconnectDelayMs ?? 250,
-    });
-
-    this.activeSideband = sideband;
     this.activeCallId = session.callId;
-
-    const updated: PersistedSidebandSession = {
-      ...session,
-      status: "connected",
-    };
-    await this.ctx.storage.put(SESSION_STORAGE_KEY, updated);
-
-    const lifecycle = sideband.done.then(async () => {
-      if (this.activeSideband === sideband) {
-        this.activeSideband = null;
-        this.activeCallId = null;
+    const run = (async () => {
+      const apiKey = this.getOpenAiApiKey();
+      if (!apiKey) {
+        throw new Error("openai_api_key_not_configured");
       }
-      const current = await this.ctx.storage.get<PersistedSidebandSession>(SESSION_STORAGE_KEY);
-      if (current && current.callId === session.callId) {
-        await this.ctx.storage.deleteAlarm().catch(() => {});
-        await this.ctx.storage.deleteAll().catch(() => {});
-      }
-    });
 
-    this.ctx.waitUntil?.(lifecycle);
+      const remainingSeconds = Math.max(
+        1,
+        Math.ceil((session.expiresAtMs - this.now()) / 1000),
+      );
+
+      const sideband = await connectOpenAiRealtimeSideband({
+        callId: session.callId,
+        callSessionId: session.callSessionId,
+        apiKey,
+        db: this.deps.db,
+        fetchFn: this.deps.fetchFn,
+        webSocketFactory: this.deps.webSocketFactory,
+        maxCallSeconds: remainingSeconds,
+        maxReconnects: this.deps.maxReconnects ?? 2,
+        reconnectDelayMs: this.deps.reconnectDelayMs ?? 250,
+      });
+
+      this.activeSideband = sideband;
+      this.activeCallId = session.callId;
+
+      const updated: PersistedSidebandSession = {
+        ...session,
+        status: "connected",
+      };
+      await this.ctx.storage.put(SESSION_STORAGE_KEY, updated);
+
+      const lifecycle = sideband.done.then(async () => {
+        if (this.activeSideband === sideband) {
+          this.activeSideband = null;
+          this.activeCallId = null;
+        }
+        const current = await this.ctx.storage.get<PersistedSidebandSession>(SESSION_STORAGE_KEY);
+        if (!current || current.callId !== session.callId) return;
+
+        const clean = sideband.wasCleanClose?.() ?? false;
+        const nowMs = this.now();
+        if (clean || nowMs >= current.expiresAtMs) {
+          await this.ctx.storage.deleteAlarm().catch(() => {});
+          await this.ctx.storage.deleteAll().catch(() => {});
+        } else {
+          // Unexpected disconnect before maxCallSeconds: preserve session and schedule recovery alarm.
+          await this.ctx.storage.put(SESSION_STORAGE_KEY, {
+            ...current,
+            status: "reconnecting",
+          }).catch(() => {});
+          await this.ctx.storage.setAlarm(Math.min(current.expiresAtMs, nowMs + 2000)).catch(() => {});
+        }
+      });
+
+      this.ctx.waitUntil?.(lifecycle);
+    })();
+
+    this.connectInFlight = run;
+    try {
+      await run;
+    } finally {
+      if (this.connectInFlight === run) {
+        this.connectInFlight = null;
+      }
+    }
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -183,6 +211,31 @@ export class VoiceSidebandSessionDO {
       }
 
       const nowMs = this.now();
+      if (
+        existing &&
+        existing.callId === callId &&
+        existing.callSessionId === callSessionId &&
+        this.connectInFlight &&
+        this.activeCallId === callId
+      ) {
+        try {
+          await this.connectInFlight;
+          return Response.json({
+            ok: true,
+            deduplicated: true,
+            status: "connected",
+            callId,
+            callSessionId,
+            propertyId,
+            expiresAtMs: existing.expiresAtMs,
+          });
+        } catch (err: any) {
+          return Response.json(
+            { ok: false, error: String(err?.message || "sideband_connect_failed").slice(0, 160) },
+            { status: 502 },
+          );
+        }
+      }
       if (
         existing &&
         existing.callId === callId &&
