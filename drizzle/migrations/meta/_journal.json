@@ -757,6 +757,13 @@
       "when": 1798700000000,
       "tag": "0107_update_draft_stay_atomic",
       "breakpoints": true
+    },
+    {
+      "idx": 108,
+      "version": "7",
+      "when": 1798700000001,
+      "tag": "0108_apply_0106_with_approved_email_ownership",
+      "breakpoints": true
     }
   ]
 }

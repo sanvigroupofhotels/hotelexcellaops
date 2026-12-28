@@ -1,5 +1,10 @@
 # Roadmap
 
+## Current request — Apply 0106 and 0107
+- [x] Verified seven unlinked Nov 19 rows are queued and unsent; owner approved preserving them under Hotel Excella.
+- [ ] Apply all 0106 protections with the exact seven-row backfill and apply 0107 atomic draft update through the migration workflow.
+- [ ] Verify live grants, hotel isolation, retained rows, migration history and regression checks; repair missing snapshot using the supported tool.
+
 ## Current request — Apply all pending database changes
 - [x] Applied existing migrations 0100–0104 in order through the normal migration workflow; 0105 is a no-op completion marker.
 - [x] Verified live property-restrictive policies, new tables with RLS, function grants and follow-up booking retention rules; no booking/payment edits or message dispatch.
