@@ -12,7 +12,7 @@ import { listRooms } from "@/lib/rooms-api";
 import { supabase } from "@/integrations/supabase/client";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { toLocalYMD } from "@/lib/utils";
-import { buildDailyCashReport, computeOpeningBalance } from "@/lib/cash-report";
+import { buildDailyCashReport, computeOpeningBalance, getIstTodayYmd } from "@/lib/cash-report";
 const AddBookingPaymentModal = lazy(() =>
   import("@/components/add-booking-payment-modal").then((m) => ({ default: m.AddBookingPaymentModal })),
 );
@@ -266,10 +266,10 @@ function HomePage() {
 
   const copyTodaysCashReport = async () => {
     try {
-      const day = new Date(); day.setHours(0,0,0,0);
+      const dayYmd = getIstTodayYmd();
       const tx = await listCashTx({ propertyId: activePropertyId });
-      const opening = computeOpeningBalance(tx as any, day);
-      const report = buildDailyCashReport(tx as any, day, opening);
+      const opening = computeOpeningBalance(tx as any, dayYmd);
+      const report = buildDailyCashReport(tx as any, dayYmd, opening);
       await navigator.clipboard.writeText(report);
       toast.success("Today's cash report copied");
     } catch (e: any) {
