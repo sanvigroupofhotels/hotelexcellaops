@@ -157,13 +157,19 @@ export async function executeSetNotificationEmailRecipients(
   if (cleaned.length === 0) throw new Error("At least one valid email is required.");
   const recipientsKey = scopedSettingKey("notification_email_recipients", targetPropertyId);
   const fromKey = scopedSettingKey("notification_email_from", targetPropertyId);
-  const senderFrom = typeof data.senderFrom === "string" ? data.senderFrom.trim() : "";
+  const hasExplicitSenderField = typeof data.senderFrom === "string";
+  const senderFrom = hasExplicitSenderField ? data.senderFrom!.trim() : "";
 
   if (senderFrom && !isValidSenderFrom(senderFrom)) {
     throw new Error("Sender email (From) must contain a valid email address.");
   }
 
   if (targetPropertyId !== DEFAULT_PROPERTY_ID && !senderFrom) {
+    if (hasExplicitSenderField) {
+      throw new Error(
+        "Please configure a sender email (From) for this secondary property before saving notification recipients.",
+      );
+    }
     const { data: existingFrom } = await supabaseAdmin
       .from("app_settings" as any)
       .select("value")
@@ -186,6 +192,13 @@ export async function executeSetNotificationEmailRecipients(
     .from("app_settings" as any)
     .upsert(upserts, { onConflict: "key" });
   if (error) throw error;
+  if (targetPropertyId === DEFAULT_PROPERTY_ID && hasExplicitSenderField && !senderFrom) {
+    const { error: deleteError } = await supabaseAdmin
+      .from("app_settings" as any)
+      .delete()
+      .eq("key", fromKey);
+    if (deleteError) throw deleteError;
+  }
   return {
     ok: true,
     recipients: cleaned,

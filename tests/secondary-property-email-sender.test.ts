@@ -4,6 +4,7 @@ import { DEFAULT_PROPERTY_ID, SUNRISE_INN_PROPERTY_ID } from "@/lib/property-dom
 
 function makeAdminDb(existingSettings: Record<string, unknown> = {}) {
   const upserts: Array<{ key: string; value: unknown }> = [];
+  const deletes: string[] = [];
   const db = {
     from: (table: string) => {
       if (table !== "app_settings") throw new Error(`Unexpected table ${table}`);
@@ -20,10 +21,16 @@ function makeAdminDb(existingSettings: Record<string, unknown> = {}) {
           upserts.push(...rows);
           return { error: null };
         },
+        delete: () => ({
+          eq: async (_col: string, key: string) => {
+            deletes.push(key);
+            return { error: null };
+          },
+        }),
       };
     },
   };
-  return { db, upserts };
+  return { db, upserts, deletes };
 }
 
 describe("Secondary-property notification_email_from configuration & validation", () => {
@@ -89,7 +96,9 @@ describe("Secondary-property notification_email_from configuration & validation"
       ).rejects.toThrow(/valid email address/i);
     }
 
-    const { db: defaultDb, upserts: defaultUpserts } = makeAdminDb({});
+    const { db: defaultDb, upserts: defaultUpserts, deletes: defaultDeletes } = makeAdminDb({
+      notification_email_from: "Excella <ops@excella.test>",
+    });
     const defaultRes = await executeSetNotificationEmailRecipients(defaultDb, {
       recipients: ["ops@excella.test"],
       propertyId: DEFAULT_PROPERTY_ID,
@@ -98,5 +107,25 @@ describe("Secondary-property notification_email_from configuration & validation"
     expect(defaultUpserts).toEqual([
       { key: "notification_email_recipients", value: ["ops@excella.test"] },
     ]);
+    expect(defaultDeletes).toEqual([]);
+
+    const clearedRes = await executeSetNotificationEmailRecipients(defaultDb, {
+      recipients: ["ops@excella.test"],
+      propertyId: DEFAULT_PROPERTY_ID,
+      senderFrom: "",
+    });
+    expect(clearedRes.ok).toBe(true);
+    expect(defaultDeletes).toEqual(["notification_email_from"]);
+
+    const { db: secDb } = makeAdminDb({
+      [`notification_email_from:${SUNRISE_INN_PROPERTY_ID}`]: "Sunrise Inn <noreply@sunrise.test>",
+    });
+    await expect(
+      executeSetNotificationEmailRecipients(secDb, {
+        recipients: ["ops@sunrise.test"],
+        propertyId: SUNRISE_INN_PROPERTY_ID,
+        senderFrom: "",
+      }),
+    ).rejects.toThrow(/configure a sender email \(From\)/i);
   });
 });

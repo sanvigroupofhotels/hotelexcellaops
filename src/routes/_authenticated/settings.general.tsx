@@ -288,7 +288,7 @@ function NotificationRecipientsCard() {
         data: {
           recipients: draft.split(/[,\s]+/).filter(Boolean),
           propertyId: activePropertyId,
-          senderFrom: fromDraft.trim() || undefined,
+          senderFrom: fromDraft.trim(),
         },
       }),
     onSuccess: () => {
