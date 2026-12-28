@@ -267,7 +267,7 @@ function NotificationRecipientsCard() {
   const cfg = useServerFn(getPushDispatchConfig);
   const save = useServerFn(setNotificationEmailRecipients);
   const qc = useQueryClient();
-  const { data: status } = useQuery({
+  const { data: status, isPending: isConfigPending } = useQuery({
     queryKey: ["push-dispatch-config", activePropertyId],
     queryFn: () => cfg({ data: { propertyId: activePropertyId } }),
     enabled: isAdmin && !isAllView,
@@ -338,7 +338,7 @@ function NotificationRecipientsCard() {
       <div className="flex justify-end">
         <button
           onClick={() => saveM.mutate()}
-          disabled={saveM.isPending}
+          disabled={saveM.isPending || isConfigPending || !status}
           className="inline-flex items-center gap-1.5 gold-gradient text-charcoal rounded-md px-5 py-2 text-xs font-medium disabled:opacity-60"
         >
           {saveM.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save recipients
