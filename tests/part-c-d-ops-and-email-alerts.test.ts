@@ -15,19 +15,35 @@ describe("Part D & Part C — Email Alerts Scoping, Portal Complaint Alerts & In
     );
   });
 
-  it("wires property-scoped notification_email_recipients in push-admin.functions.ts and settings.general.tsx", () => {
+  it("wires property-scoped notification_email_recipients and notification_email_from in push-admin.functions.ts and settings.general.tsx", () => {
     const pushAdminSrc = readFileSync(resolve(root, "src/lib/push-admin.functions.ts"), "utf8");
     expect(pushAdminSrc).toContain('scopedSettingKey("notification_email_recipients", targetPropertyId)');
+    expect(pushAdminSrc).toContain('scopedSettingKey("notification_email_from", targetPropertyId)');
     expect(pushAdminSrc).toContain("Please select a specific property before saving notification recipients.");
+    expect(pushAdminSrc).toContain(
+      "Please configure a sender email (From) for this secondary property before saving notification recipients.",
+    );
 
     const settingsSrc = readFileSync(resolve(root, "src/routes/_authenticated/settings.general.tsx"), "utf8");
     expect(settingsSrc).toContain("const activePropertyId = useActivePropertyId();");
     expect(settingsSrc).toContain("cfg({ data: { propertyId: activePropertyId } })");
     expect(settingsSrc).toContain("propertyId: activePropertyId");
+    expect(settingsSrc).toContain("Sender (From)");
+    expect(settingsSrc).toContain("senderFrom:");
   });
 
-  it("emits a property-scoped complaint_created notification on submitPortalComplaint", () => {
+  it("includes property_id in both resolvePortalRef booking projections and emits a property-scoped complaint_created notification", () => {
     const portalSrc = readFileSync(resolve(root, "src/lib/portal.functions.ts"), "utf8");
+    const resolveSlice = portalSrc.slice(
+      portalSrc.indexOf("async function resolvePortalRef"),
+      portalSrc.indexOf("async function tokenToBooking"),
+    );
+    const selectMatches = resolveSlice.match(/\.from\("bookings"\)\s*\.select\("[^"]+"\)/g) ?? [];
+    expect(selectMatches).toHaveLength(2);
+    for (const m of selectMatches) {
+      expect(m).toContain("property_id");
+    }
+
     const fnSlice = portalSrc.slice(
       portalSrc.indexOf("export const submitPortalComplaint"),
       portalSrc.indexOf("export const listPortalComplaints"),
