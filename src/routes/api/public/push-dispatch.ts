@@ -42,11 +42,12 @@ export const Route = createFileRoute("/api/public/push-dispatch")({
             });
           }
           const body = await request.json().catch(() => ({}));
-          const notification_id = body?.notification_id;
-          if (!notification_id || typeof notification_id !== "string") {
+          const rawNotificationId = body?.notification_id;
+          if (!rawNotificationId || typeof rawNotificationId !== "string") {
             return Response.json({ ok: false, error: "missing notification_id" }, { status: 400 });
           }
-          if (!UUID_RE.test(notification_id.trim())) {
+          const notification_id = rawNotificationId.trim();
+          if (!UUID_RE.test(notification_id)) {
             return Response.json({ ok: false, error: "invalid notification_id" }, { status: 400 });
           }
 
