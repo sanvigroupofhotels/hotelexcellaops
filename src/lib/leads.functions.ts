@@ -76,13 +76,14 @@ async function dispatchCrmEmail(opts: {
 
   await supabaseAdmin.from("crm_outbound_emails").insert({
     lead_id: opts.leadId,
+    property_id: opts.propertyId || DEFAULT_PROPERTY_ID,
     event: opts.event,
     recipients,
     subject: opts.subject,
     body_text: opts.bodyText,
     body_html: opts.bodyHtml ?? null,
     status: enabled ? "queued" : "skipped",
-  });
+  } as any);
 
   // Note: actual outbound delivery (Resend / SMTP) is wired separately.
   // Records remain status='queued' until the delivery worker is connected.
