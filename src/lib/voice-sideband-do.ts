@@ -25,8 +25,9 @@ export interface PersistedSidebandSession {
   propertyId: string;
   maxCallSeconds: number;
   expiresAtMs: number;
-  status: "starting" | "connected" | "reconnecting" | "closed";
+  status: "starting" | "connected" | "reconnecting" | "failed" | "closed";
   reconnectAttempts: number;
+  lastError?: string | null;
   startedAtMs: number;
 }
 
@@ -37,9 +38,19 @@ export interface VoiceSidebandDoDeps {
   nowMs?: () => number;
   reconnectDelayMs?: number;
   maxReconnects?: number;
+  /** Interval for intermediate restart-recovery/health alarms while call is active (default 15_000 ms). */
+  recoveryIntervalMs?: number;
+  /** Maximum persisted DO recovery attempts before terminal failure state (default 5). */
+  maxRecoveryAttempts?: number;
+  /** Base backoff in ms for failed DO alarm recovery retries (default 1_000 ms, capped at 30_000 ms). */
+  baseRetryBackoffMs?: number;
 }
 
 const SESSION_STORAGE_KEY = "voice_sideband_session";
+const DEFAULT_RECOVERY_INTERVAL_MS = 15_000;
+const DEFAULT_MAX_RECOVERY_ATTEMPTS = 5;
+const DEFAULT_BASE_RETRY_BACKOFF_MS = 1_000;
+const MAX_RETRY_BACKOFF_MS = 30_000;
 
 /**
  * Persistent Cloudflare Durable Object owning a single accepted OpenAI Realtime SIP
@@ -71,6 +82,27 @@ export class VoiceSidebandSessionDO {
 
   private now(): number {
     return this.deps.nowMs ? this.deps.nowMs() : Date.now();
+  }
+
+  private recoveryIntervalMs(): number {
+    return Math.max(100, this.deps.recoveryIntervalMs ?? DEFAULT_RECOVERY_INTERVAL_MS);
+  }
+
+  private maxRecoveryAttempts(): number {
+    return Math.max(1, this.deps.maxRecoveryAttempts ?? DEFAULT_MAX_RECOVERY_ATTEMPTS);
+  }
+
+  private baseRetryBackoffMs(): number {
+    return Math.max(50, this.deps.baseRetryBackoffMs ?? DEFAULT_BASE_RETRY_BACKOFF_MS);
+  }
+
+  private nextHealthAlarmMs(nowMs: number, expiresAtMs: number): number {
+    return Math.min(expiresAtMs, nowMs + this.recoveryIntervalMs());
+  }
+
+  private nextRetryBackoffMs(attemptNumber: number): number {
+    const exp = Math.min(10, Math.max(0, attemptNumber - 1));
+    return Math.min(MAX_RETRY_BACKOFF_MS, this.baseRetryBackoffMs() * 2 ** exp);
   }
 
   private getOpenAiApiKey(): string {
@@ -125,8 +157,10 @@ export class VoiceSidebandSessionDO {
       const updated: PersistedSidebandSession = {
         ...session,
         status: "connected",
+        lastError: null,
       };
       await this.ctx.storage.put(SESSION_STORAGE_KEY, updated);
+      await this.ctx.storage.setAlarm(this.nextHealthAlarmMs(this.now(), session.expiresAtMs));
 
       const lifecycle = sideband.done.then(async () => {
         if (this.activeSideband === sideband) {
@@ -141,13 +175,19 @@ export class VoiceSidebandSessionDO {
         if (clean || nowMs >= current.expiresAtMs) {
           await this.ctx.storage.deleteAlarm().catch(() => {});
           await this.ctx.storage.deleteAll().catch(() => {});
-        } else {
-          // Unexpected disconnect before maxCallSeconds: preserve session and schedule recovery alarm.
-          await this.ctx.storage.put(SESSION_STORAGE_KEY, {
-            ...current,
-            status: "reconnecting",
-          }).catch(() => {});
-          await this.ctx.storage.setAlarm(Math.min(current.expiresAtMs, nowMs + 2000)).catch(() => {});
+        } else if (current.status !== "failed") {
+          // Unexpected disconnect before maxCallSeconds: preserve session and schedule bounded recovery alarm.
+          const backoff = this.nextRetryBackoffMs(Math.max(1, current.reconnectAttempts));
+          await this.ctx.storage
+            .put(SESSION_STORAGE_KEY, {
+              ...current,
+              status: "reconnecting",
+              lastError: "unexpected_socket_disconnect",
+            })
+            .catch(() => {});
+          await this.ctx.storage
+            .setAlarm(Math.min(current.expiresAtMs, nowMs + backoff))
+            .catch(() => {});
         }
       });
 
@@ -255,9 +295,10 @@ export class VoiceSidebandSessionDO {
         });
       }
 
-      const expiresAtMs = existing?.callId === callId
-        ? Math.max(existing.expiresAtMs, nowMs + maxCallSeconds * 1000)
-        : nowMs + maxCallSeconds * 1000;
+      const expiresAtMs =
+        existing?.callId === callId
+          ? Math.max(existing.expiresAtMs, nowMs + maxCallSeconds * 1000)
+          : nowMs + maxCallSeconds * 1000;
 
       const session: PersistedSidebandSession = {
         callId,
@@ -266,12 +307,14 @@ export class VoiceSidebandSessionDO {
         maxCallSeconds,
         expiresAtMs,
         status: "starting",
-        reconnectAttempts: existing?.reconnectAttempts ?? 0,
+        reconnectAttempts: existing?.callId === callId ? existing.reconnectAttempts : 0,
+        lastError: null,
         startedAtMs: existing?.startedAtMs ?? nowMs,
       };
 
       await this.ctx.storage.put(SESSION_STORAGE_KEY, session);
-      await this.ctx.storage.setAlarm(expiresAtMs);
+      // Schedule intermediate restart-recovery/health alarm before expiresAtMs
+      await this.ctx.storage.setAlarm(this.nextHealthAlarmMs(nowMs, expiresAtMs));
 
       try {
         await this.connectAndAttach(session);
@@ -288,6 +331,7 @@ export class VoiceSidebandSessionDO {
         await this.ctx.storage.put(SESSION_STORAGE_KEY, {
           ...session,
           status: "reconnecting",
+          lastError: msg,
         });
         return Response.json({ ok: false, error: msg }, { status: 502 });
       }
@@ -297,8 +341,8 @@ export class VoiceSidebandSessionDO {
   }
 
   /**
-   * Handles both DO restart recovery (reconnects if before expiresAtMs and no active socket)
-   * and maxCallSeconds call termination cleanup.
+   * Handles intermediate health checks, DO restart recovery (reconnects if before expiresAtMs
+   * and no active socket, with persisted bounded retries + exponential backoff), and expiry cleanup.
    */
   async alarm(): Promise<void> {
     const session = await this.ctx.storage.get<PersistedSidebandSession>(SESSION_STORAGE_KEY);
@@ -310,16 +354,62 @@ export class VoiceSidebandSessionDO {
       return;
     }
 
-    if (!this.activeSideband) {
-      try {
-        await this.connectAndAttach({
-          ...session,
-          reconnectAttempts: session.reconnectAttempts + 1,
+    if (session.status === "failed") {
+      // Terminal failure preserved until expiry so /status can report it; clean up at expiry.
+      await this.ctx.storage.setAlarm(session.expiresAtMs);
+      return;
+    }
+
+    if (this.connectInFlight && this.activeCallId === session.callId) {
+      await this.connectInFlight.catch(() => {});
+      await this.ctx.storage.setAlarm(this.nextHealthAlarmMs(this.now(), session.expiresAtMs));
+      return;
+    }
+
+    if (this.activeSideband) {
+      await this.ctx.storage.setAlarm(this.nextHealthAlarmMs(nowMs, session.expiresAtMs));
+      return;
+    }
+
+    const maxAttempts = this.maxRecoveryAttempts();
+    if (session.reconnectAttempts >= maxAttempts) {
+      await this.ctx.storage.put(SESSION_STORAGE_KEY, {
+        ...session,
+        status: "failed",
+        lastError: session.lastError ?? "max_recovery_attempts_exhausted",
+      });
+      await this.ctx.storage.setAlarm(session.expiresAtMs);
+      return;
+    }
+
+    const nextAttempts = session.reconnectAttempts + 1;
+    const attemptSession: PersistedSidebandSession = {
+      ...session,
+      status: "reconnecting",
+      reconnectAttempts: nextAttempts,
+    };
+    // Persist incremented reconnectAttempts BEFORE attempting reconnection
+    await this.ctx.storage.put(SESSION_STORAGE_KEY, attemptSession);
+
+    try {
+      await this.connectAndAttach(attemptSession);
+    } catch (err: any) {
+      const msg = String(err?.message || "sideband_recovery_failed").slice(0, 160);
+      if (nextAttempts >= maxAttempts) {
+        await this.ctx.storage.put(SESSION_STORAGE_KEY, {
+          ...attemptSession,
+          status: "failed",
+          lastError: msg,
         });
         await this.ctx.storage.setAlarm(session.expiresAtMs);
-      } catch {
-        // Keep bounded recovery state until expiresAtMs
-        await this.ctx.storage.setAlarm(Math.min(session.expiresAtMs, nowMs + 1000));
+      } else {
+        const backoffMs = this.nextRetryBackoffMs(nextAttempts);
+        await this.ctx.storage.put(SESSION_STORAGE_KEY, {
+          ...attemptSession,
+          status: "reconnecting",
+          lastError: msg,
+        });
+        await this.ctx.storage.setAlarm(Math.min(session.expiresAtMs, this.now() + backoffMs));
       }
     }
   }

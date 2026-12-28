@@ -1212,8 +1212,9 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     );
     expect(acceptRes).toEqual({ ok: true, stage: "in_progress" });
     expect(doSockets).toHaveLength(1);
-    // Alarm scheduled 420s in the future (beyond 30s)
-    expect(scheduledAlarm).toBe(clockMs + 420_000);
+    // Intermediate recovery/health alarm is scheduled BEFORE expiresAtMs (at +15s, not +420s)
+    expect(scheduledAlarm).toBe(clockMs + 15_000);
+    expect(scheduledAlarm).toBeLessThan(clockMs + 420_000);
     // No API key stored in DO storage
     const rawStored = JSON.stringify(Array.from(store.entries()));
     expect(rawStored).not.toContain("sk-do-secret");
@@ -1240,8 +1241,8 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     );
     expect(crossPropRes.status).toBe(403);
 
-    // 2. Simulate DO restart at +120s (>30s): fresh DO instance with same storage recovers via alarm()
-    clockMs += 120_000;
+    // 2. Simulate DO restart at the ACTUAL scheduled alarm timestamp (+15s): fresh DO instance recovers
+    clockMs = scheduledAlarm!;
     const doInstance2 = new VoiceSidebandSessionDO(
       makeDoState(),
       { OPENAI_API_KEY: "sk-do-secret" },
@@ -1249,6 +1250,10 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     );
     await doInstance2.alarm();
     expect(doSockets).toHaveLength(2);
+    expect(store.get("voice_sideband_session")?.reconnectAttempts).toBe(1);
+    expect(store.get("voice_sideband_session")?.status).toBe("connected");
+    // Next intermediate health alarm scheduled at +15s again
+    expect(scheduledAlarm).toBe(clockMs + 15_000);
 
     // Execute tool on recovered DO socket
     for (const cb of doSockets[1].listeners.message ?? []) {
@@ -1270,13 +1275,13 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     expect(doSockets[1].sent[1]).toEqual({ type: "response.create" });
 
     // 3. Reaching maxCallSeconds triggers alarm cleanup
-    clockMs += 310_000;
+    clockMs += 410_000;
     await doInstance2.alarm();
     expect(doSockets[1].closed).toBe(true);
     expect(store.size).toBe(0);
     expect(scheduledAlarm).toBeNull();
 
-    // 4. Concurrent /start requests coalesce onto a single socket and unexpected disconnect schedules recovery
+    // 4. Concurrent /start + alarm() coalesce onto a single socket and unexpected disconnect schedules bounded recovery
     let slowUpgradeCount = 0;
     const slowListeners: Array<Record<string, Array<(ev: any) => void>>> = [];
     const doConcurrent = new VoiceSidebandSessionDO(
@@ -1286,6 +1291,9 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
         db: toolDb,
         nowMs: () => clockMs,
         maxReconnects: 0,
+        recoveryIntervalMs: 15_000,
+        baseRetryBackoffMs: 1_000,
+        maxRecoveryAttempts: 3,
         fetchFn: (async () => {
           slowUpgradeCount++;
           await new Promise((r) => setTimeout(r, 25));
@@ -1329,15 +1337,53 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
           body: startBody,
         }),
       ),
+      doConcurrent.alarm(),
     ]);
     expect(cRes1.status).toBe(200);
     expect(cRes2.status).toBe(200);
     expect(slowUpgradeCount).toBe(1);
 
-    // Unexpected close mid-call keeps storage in "reconnecting" and schedules recovery alarm
+    // Unexpected close mid-call keeps storage in "reconnecting" and schedules bounded backoff alarm
     for (const cb of slowListeners[0].close ?? []) cb({});
     await new Promise((r) => setTimeout(r, 15));
     expect(store.get("voice_sideband_session")?.status).toBe("reconnecting");
-    expect(scheduledAlarm).toBe(clockMs + 2000);
+    expect(scheduledAlarm).toBe(clockMs + 1_000);
+
+    // 5. Persisted retry exhaustion -> terminal "failed" state exposed via /status, no unbounded retries
+    const doFailingRecovery = new VoiceSidebandSessionDO(
+      makeDoState(),
+      { OPENAI_API_KEY: "sk-do-secret" },
+      {
+        db: toolDb,
+        nowMs: () => clockMs,
+        maxReconnects: 0,
+        baseRetryBackoffMs: 1_000,
+        maxRecoveryAttempts: 2,
+        fetchFn: (async () => new Response("upstream down", { status: 502 })) as any,
+      },
+    );
+    // Attempt 1 (backoff = 1000ms)
+    await doFailingRecovery.alarm();
+    expect(store.get("voice_sideband_session")?.reconnectAttempts).toBe(1);
+    expect(store.get("voice_sideband_session")?.status).toBe("reconnecting");
+    expect(scheduledAlarm).toBe(clockMs + 1_000);
+
+    // Attempt 2 -> hits maxRecoveryAttempts=2 -> terminal "failed" state, alarm set to expiresAtMs
+    clockMs = scheduledAlarm!;
+    await doFailingRecovery.alarm();
+    expect(store.get("voice_sideband_session")?.reconnectAttempts).toBe(2);
+    expect(store.get("voice_sideband_session")?.status).toBe("failed");
+    expect(scheduledAlarm).toBe(store.get("voice_sideband_session")?.expiresAtMs);
+
+    const statusRes = await doFailingRecovery.fetch(new Request("https://voice-sideband.internal/status"));
+    const statusJson: any = await statusRes.json();
+    expect(statusJson.session.status).toBe("failed");
+    expect(statusJson.session.lastError).toContain("502");
+
+    // Reaching expiresAtMs cleans up terminal failed state
+    clockMs = scheduledAlarm!;
+    await doFailingRecovery.alarm();
+    expect(store.size).toBe(0);
+    expect(scheduledAlarm).toBeNull();
   });
 });
