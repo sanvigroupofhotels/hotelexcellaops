@@ -195,13 +195,24 @@ export async function handleNotificationEmailDispatch(
 
     const recipientsKey = scopedSettingKey("notification_email_recipients", notifPropertyId);
     const fromKey = scopedSettingKey("notification_email_from", notifPropertyId);
+    const brandingKey = scopedSettingKey("branding", notifPropertyId);
 
-    // Property-scoped recipients & sender (no fallback to Hotel Excella for secondary properties)
-    const [{ data: recRow }, { data: fromRow }, { data: pdu }] = await Promise.all([
-      supabaseAdmin.from("app_settings" as any).select("value").eq("key", recipientsKey).maybeSingle(),
-      supabaseAdmin.from("app_settings" as any).select("value").eq("key", fromKey).maybeSingle(),
-      supabaseAdmin.from("app_settings" as any).select("value").eq("key", "push_dispatch_url").maybeSingle(),
-    ]);
+    // Property-scoped recipients, sender & saved property identity (no fallback to Hotel Excella for secondary properties)
+    const propLookupPromise = (async () => {
+      try {
+        return await supabaseAdmin.from("properties" as any).select("name").eq("id", notifPropertyId).maybeSingle();
+      } catch {
+        return { data: null };
+      }
+    })();
+    const [{ data: recRow }, { data: fromRow }, { data: pdu }, { data: propRow }, { data: brandRow }] =
+      await Promise.all([
+        supabaseAdmin.from("app_settings" as any).select("value").eq("key", recipientsKey).maybeSingle(),
+        supabaseAdmin.from("app_settings" as any).select("value").eq("key", fromKey).maybeSingle(),
+        supabaseAdmin.from("app_settings" as any).select("value").eq("key", "push_dispatch_url").maybeSingle(),
+        propLookupPromise,
+        supabaseAdmin.from("app_settings" as any).select("value").eq("key", brandingKey).maybeSingle(),
+      ]);
 
     let recipients: string[] = [];
     const v = (recRow as any)?.value;
@@ -246,7 +257,10 @@ export async function handleNotificationEmailDispatch(
       dispatchUrl.replace(/\/api\/public\/.*$/, "") || "https://hotelexcellaops.lovable.app";
     const fullUrl = `${origin}${path}`;
 
-    const propertyName = getPropertyDisplayName(notifPropertyId);
+    const propertyName =
+      String((propRow as any)?.name ?? "").trim() ||
+      String((brandRow as any)?.value?.name ?? "").trim() ||
+      getPropertyDisplayName(notifPropertyId);
     const html = renderNotificationEmailHtml({
       title: notif.title,
       body: notif.body,

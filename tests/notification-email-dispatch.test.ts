@@ -17,6 +17,7 @@ function makeReq(body: unknown, secret = SECRET) {
 function makeMockDb(opts: {
   notification: any;
   settings: Record<string, unknown>;
+  properties?: Record<string, { name: string }>;
 }) {
   return {
     from: (table: string) => {
@@ -38,6 +39,18 @@ function makeMockDb(opts: {
             eq: (_col: string, key: string) => ({
               maybeSingle: async () => ({
                 data: key in opts.settings ? { value: opts.settings[key] } : null,
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === "properties") {
+        return {
+          select: () => ({
+            eq: (_col: string, id: string) => ({
+              maybeSingle: async () => ({
+                data: opts.properties?.[id] ?? null,
                 error: null,
               }),
             }),
@@ -288,5 +301,39 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
     ).toString("utf8");
     expect(rawMime).toContain("From: Hotel Excella <hotelexcellavizag@gmail.com>");
     expect(rawMime).not.toContain("alerts@hotelexcella.in");
+  });
+
+  it("uses saved properties.name in email subject and HTML for secondary properties", async () => {
+    const id = "11111111-1111-4111-8111-111111111118";
+    const db = makeMockDb({
+      notification: {
+        id,
+        property_id: "hotel-the-sunrise-inn",
+        type: "booking_created",
+        priority: "normal",
+        title: "New Booking",
+        body: "Guest booked Suite",
+        audience_role: "operations",
+        metadata: {},
+      },
+      properties: {
+        "hotel-the-sunrise-inn": { name: "Sunrise Ocean Retreat" },
+      },
+      settings: {
+        "notification_email_recipients:hotel-the-sunrise-inn": ["ops@sunrise.test"],
+        "notification_email_from:hotel-the-sunrise-inn": "Sunrise <alerts@sunrise.test>",
+      },
+    });
+
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify({ id: "re_sun_1" }), { status: 200 }));
+    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: id }), {
+      supabaseAdmin: db,
+      env: { PUSH_DISPATCH_SECRET: SECRET, LOVABLE_API_KEY: "lkey", RESEND_API_KEY: "rkey" },
+      fetchFn: fetchFn as any,
+    });
+    expect(res.status).toBe(200);
+    const payload = JSON.parse((fetchFn.mock.calls[0] as any[])[1].body);
+    expect(payload.subject).toContain("[Sunrise Ocean Retreat]");
+    expect(payload.html).toContain("Sunrise Ocean Retreat · Operations");
   });
 });

@@ -45,6 +45,9 @@ describe("PR C — P2 Isolation, Validation, Branding & Workflow Fixes", () => {
     expect(sunriseHtml).toContain("Hotel The Sunrise Inn PMS");
     expect(sunriseHtml).not.toContain("Hotel Excella · Operations");
 
+    const emailSrc = readFileSync(resolve(root, "src/routes/api/public/notification-email-dispatch.ts"), "utf8");
+    expect(emailSrc).toContain('.from("properties" as any).select("name")');
+
     const pushSrc = readFileSync(resolve(root, "src/routes/api/public/push-dispatch.ts"), "utf8");
     expect(pushSrc).toContain('if (!notifPropertyId || notifPropertyId === "all") return false;');
 
