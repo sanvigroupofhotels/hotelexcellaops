@@ -1202,6 +1202,24 @@ export async function resolvePortalRef(input: string): Promise<{
   supabaseAdmin: any; booking: any; token: string;
 }> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const { consumeSharedPublicRateLimit } = await import("@/lib/public-rate-limit.server");
+  let clientIp = "local";
+  try {
+    const { getRequestHeader } = await import("@tanstack/react-start/server");
+    clientIp =
+      getRequestHeader("cf-connecting-ip") ||
+      getRequestHeader("x-forwarded-for")?.split(",")[0]?.trim() ||
+      "anonymous";
+  } catch {
+    clientIp = "local";
+  }
+  await consumeSharedPublicRateLimit(supabaseAdmin, {
+    namespace: "portal-ref",
+    clientKey: clientIp,
+    maxAttempts: 60,
+    windowMinutes: 15,
+  });
+
   const raw = String(input || "").trim();
   if (!raw) throw new Error("Missing portal reference");
 
