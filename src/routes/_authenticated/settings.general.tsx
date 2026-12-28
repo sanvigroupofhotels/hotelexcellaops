@@ -267,25 +267,28 @@ function NotificationRecipientsCard() {
   const cfg = useServerFn(getPushDispatchConfig);
   const save = useServerFn(setNotificationEmailRecipients);
   const qc = useQueryClient();
-  const { data: status } = useQuery({
+  const { data: status, isPending: isConfigPending } = useQuery({
     queryKey: ["push-dispatch-config", activePropertyId],
     queryFn: () => cfg({ data: { propertyId: activePropertyId } }),
     enabled: isAdmin && !isAllView,
   });
   const [draft, setDraft] = useState<string>("");
+  const [fromDraft, setFromDraft] = useState<string>("");
   useEffect(() => {
     if (status?.notification_email_recipients?.length != null) {
       setDraft((status.notification_email_recipients ?? []).join(", "));
     } else {
       setDraft("");
     }
-  }, [status?.notification_email_recipients, activePropertyId]);
+    setFromDraft(status?.notification_email_from ?? "");
+  }, [status?.notification_email_recipients, status?.notification_email_from, activePropertyId]);
   const saveM = useMutation({
     mutationFn: () =>
       save({
         data: {
           recipients: draft.split(/[,\s]+/).filter(Boolean),
           propertyId: activePropertyId,
+          senderFrom: fromDraft.trim(),
         },
       }),
     onSuccess: () => {
@@ -305,6 +308,14 @@ function NotificationRecipientsCard() {
       ) : (
       <>
       <div className="space-y-2">
+        <Field label="Sender (From)">
+          <input
+            className={cn(inputCls, "font-mono text-xs")}
+            value={fromDraft}
+            placeholder="Hotel Name <noreply@yourdomain.com>"
+            onChange={(e) => setFromDraft(e.target.value)}
+          />
+        </Field>
         <Field label="Recipients">
           <textarea
             className={cn(inputCls, "min-h-[60px] font-mono text-xs")}
@@ -327,7 +338,7 @@ function NotificationRecipientsCard() {
       <div className="flex justify-end">
         <button
           onClick={() => saveM.mutate()}
-          disabled={saveM.isPending}
+          disabled={saveM.isPending || isConfigPending || !status}
           className="inline-flex items-center gap-1.5 gold-gradient text-charcoal rounded-md px-5 py-2 text-xs font-medium disabled:opacity-60"
         >
           {saveM.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save recipients
