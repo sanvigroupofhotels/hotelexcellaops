@@ -9,6 +9,7 @@
 // advances the business date — it only reports the current state so an
 // external scheduler can alert if a session has been left open.
 import { createFileRoute } from "@tanstack/react-router";
+import { isNightAuditAuthorized } from "@/lib/night-audit-auth";
 
 function ymd(d: Date) {
   const y = d.getFullYear();
@@ -21,9 +22,7 @@ export const Route = createFileRoute("/api/public/night-audit")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const apikey = request.headers.get("apikey");
-        const expected = process.env.SUPABASE_PUBLISHABLE_KEY;
-        if (!expected || apikey !== expected) {
+        if (!(await isNightAuditAuthorized(request))) {
           return new Response("Unauthorized", { status: 401 });
         }
         const [{ supabaseAdmin }, { getBusinessDate }, { PROPERTY_DOMAINS }] = await Promise.all([

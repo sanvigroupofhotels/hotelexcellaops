@@ -10,14 +10,13 @@
 // Idempotent: repeat calls for a Business Date that is already current, or
 // already closed by an automatic run, return `already_current` / `already_ran`.
 import { createFileRoute } from "@tanstack/react-router";
+import { isNightAuditAuthorized } from "@/lib/night-audit-auth";
 
 export const Route = createFileRoute("/api/public/night-audit-run")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const apikey = request.headers.get("apikey");
-        const expected = process.env.SUPABASE_PUBLISHABLE_KEY;
-        if (!expected || apikey !== expected) {
+        if (!(await isNightAuditAuthorized(request))) {
           return new Response("Unauthorized", { status: 401 });
         }
 
