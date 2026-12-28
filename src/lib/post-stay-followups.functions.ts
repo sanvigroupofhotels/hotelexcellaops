@@ -41,6 +41,9 @@ export async function ensurePostStayFollowupDraftServer(
   if (!booking.customer_id) {
     return { created: false, reason: "no_customer" };
   }
+  if (booking.status !== "Checked-Out" && booking.status !== "Stay Completed") {
+    return { created: false, reason: "not_checked_out" };
+  }
   const propertyId = normalizePropertyId(booking.property_id);
 
   const { data: existing, error: existingErr } = await supabaseAdmin

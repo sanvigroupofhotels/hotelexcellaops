@@ -122,6 +122,7 @@ export async function runScheduledNightAudit(opts: {
       const pending = await getPendingForAudit(current, db(), propertyId);
       if (pending.pendingCheckIns.length > 0 || pending.pendingCheckOuts.length > 0) {
         await recordRun({
+          propertyId,
           mode: "auto",
           actorName,
           previous: current,
@@ -162,6 +163,7 @@ export async function runScheduledNightAudit(opts: {
       });
 
       await recordRun({
+        propertyId,
         mode: "auto",
         actorName,
         previous: current,
@@ -241,6 +243,7 @@ export async function runScheduledNightAuditForAllProperties(opts: {
 }
 
 async function recordRun(input: {
+  propertyId: string;
   mode: "auto" | "manual";
   actorName: string;
   previous: string;
@@ -253,6 +256,7 @@ async function recordRun(input: {
     await db()
       .from("night_audit_runs" as any)
       .insert({
+        property_id: input.propertyId,
         mode: input.mode,
         actor_name: input.actorName,
         previous_business_date: input.previous,
