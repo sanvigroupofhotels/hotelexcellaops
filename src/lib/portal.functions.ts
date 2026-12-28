@@ -1243,12 +1243,29 @@ export async function resolvePortalRef(
 
   const ref = raw.toUpperCase();
 
-  await consumeSharedPublicRateLimit(
-    supabaseAdmin,
-    opts?.purpose === "polling"
-      ? { namespace: "portal-poll", clientKey: `${clientIp}:${ref}`, maxAttempts: 120, windowMinutes: 15 }
-      : { namespace: "portal-ref", clientKey: clientIp, maxAttempts: 60, windowMinutes: 15 },
-  );
+  if (opts?.purpose === "polling") {
+    // Global per-IP polling cap before any DB query so rotating unknown refs cannot brute-force bookings.
+    await consumeSharedPublicRateLimit(supabaseAdmin, {
+      namespace: "portal-poll-ip",
+      clientKey: clientIp,
+      maxAttempts: 360,
+      windowMinutes: 15,
+    });
+    // Per-(IP, reference) polling quota so guests sharing a hotel NAT IP do not exhaust each other's polling.
+    await consumeSharedPublicRateLimit(supabaseAdmin, {
+      namespace: "portal-poll",
+      clientKey: `${clientIp}:${ref}`,
+      maxAttempts: 120,
+      windowMinutes: 15,
+    });
+  } else {
+    await consumeSharedPublicRateLimit(supabaseAdmin, {
+      namespace: "portal-ref",
+      clientKey: clientIp,
+      maxAttempts: 60,
+      windowMinutes: 15,
+    });
+  }
 
   // Path 2: booking_reference lookup. References are stored uppercase.
   const { data: b } = await supabaseAdmin
