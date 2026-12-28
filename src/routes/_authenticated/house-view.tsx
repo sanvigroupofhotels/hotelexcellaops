@@ -398,6 +398,14 @@ function HouseView() {
   const [editBlock, setEditBlock] = useState<any | null>(null);
   const [vacantAction, setVacantAction] = useState<{ room: any; date: string } | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
+  useEffect(() => {
+    if (!statsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setStatsOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [statsOpen]);
   const [copiedMattresses, setCopiedMattresses] = useState(false);
   const [insightsDate, setInsightsDate] = useState<string | null>(null);
   const [searchQ, setSearchQ] = useState("");
@@ -1623,7 +1631,13 @@ function HouseView() {
       )}
 
       {statsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm" onClick={() => setStatsOpen(false)}>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="House Overview"
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm"
+          onClick={() => setStatsOpen(false)}
+        >
           <div className="luxe-card rounded-xl w-full max-w-5xl p-4 sm:p-5 space-y-4 max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>

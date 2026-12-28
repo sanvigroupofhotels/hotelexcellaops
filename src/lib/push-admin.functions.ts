@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { hasAdministratorAccess } from "@/lib/access-policy";
+import { DEFAULT_PROPERTY_ID, scopedSettingKey } from "@/lib/property-domain";
 
 /**
  * Admin-only operations for the Push Notification framework.
@@ -27,11 +28,20 @@ export async function assertAdmin(ctx: any) {
   }
 }
 
+function resolveNotificationPropertyId(propertyId?: string): string {
+  const clean = typeof propertyId === "string" ? propertyId.trim() : "";
+  if (!clean || clean === "all") return DEFAULT_PROPERTY_ID;
+  return clean;
+}
+
 export const getPushDispatchConfig = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .inputValidator((d?: { propertyId?: string }) => d ?? {})
+  .handler(async ({ data, context }) => {
     await assertAdmin(context);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const targetPropertyId = resolveNotificationPropertyId(data?.propertyId);
+    const recipientsKey = scopedSettingKey("notification_email_recipients", targetPropertyId);
     const [{ data: dispatchRows }, { data: recipientRow }] = await Promise.all([
       supabaseAdmin
         .from("internal_dispatch_config" as any)
@@ -45,7 +55,7 @@ export const getPushDispatchConfig = createServerFn({ method: "POST" })
       supabaseAdmin
         .from("app_settings" as any)
         .select("key,value")
-        .eq("key", "notification_email_recipients")
+        .eq("key", recipientsKey)
         .maybeSingle(),
     ]);
 
@@ -117,19 +127,27 @@ export const configurePushDispatch = createServerFn({ method: "POST" })
 
 export const setNotificationEmailRecipients = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { recipients: string[] }) => d)
+  .inputValidator((d: { recipients: string[]; propertyId?: string }) => d)
   .handler(async ({ data, context }) => {
     await assertAdmin(context);
+    const targetPropertyId =
+      typeof data.propertyId === "string" && data.propertyId.trim() === "all"
+        ? null
+        : resolveNotificationPropertyId(data.propertyId);
+    if (!targetPropertyId) {
+      throw new Error("Please select a specific property before saving notification recipients.");
+    }
     const cleaned = (data.recipients ?? [])
       .map((s) => String(s).trim())
       .filter((s) => /.+@.+\..+/.test(s));
     if (cleaned.length === 0) throw new Error("At least one valid email is required.");
+    const recipientsKey = scopedSettingKey("notification_email_recipients", targetPropertyId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { error } = await supabaseAdmin
       .from("app_settings" as any)
-      .upsert([{ key: "notification_email_recipients", value: cleaned as any }], { onConflict: "key" });
+      .upsert([{ key: recipientsKey, value: cleaned as any }], { onConflict: "key" });
     if (error) throw error;
-    return { ok: true, recipients: cleaned };
+    return { ok: true, recipients: cleaned, propertyId: targetPropertyId, key: recipientsKey };
   });
 
 export const sendTestPush = createServerFn({ method: "POST" })
