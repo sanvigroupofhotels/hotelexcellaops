@@ -96,125 +96,140 @@ export const generateReviewDraftFn = createServerFn({ method: "POST" })
         highlights: z.array(z.string().max(40)).max(6).default([]),
         language: z.enum(["en", "hi", "te"]).default("en"),
         staffShoutout: z.string().max(80).optional().nullable(),
+        existingText: z.string().max(1500).optional().nullable(),
         clientKey: z.string().max(80).optional().nullable(),
         variationSeed: z.number().int().min(0).max(1000).optional().default(0),
       })
       .parse(input),
   )
-  .handler(async ({ data }): Promise<{ draft: string; source: "ai" | "template"; rateLimited?: boolean }> => {
-    const propertyId = normalizePropertyId(data.propertyId ?? DEFAULT_PROPERTY_ID);
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  .handler(
+    async ({
+      data,
+    }): Promise<{
+      draft: string;
+      source: "ai" | "template" | "user";
+      rateLimited?: boolean;
+      preservedUserText?: boolean;
+    }> => {
+      const propertyId = normalizePropertyId(data.propertyId ?? DEFAULT_PROPERTY_ID);
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-    let propertyName = getPropertyDisplayName(propertyId);
-    try {
-      const { data: propRow } = await supabaseAdmin
-        .from("properties" as any)
-        .select("name")
-        .eq("id", propertyId)
-        .maybeSingle();
-      if ((propRow as any)?.name) propertyName = String((propRow as any).name).trim();
-    } catch {
-      /* fallback to canonical display name */
-    }
-
-    const rateKey = `${propertyId}:${(data.clientKey ?? "anon").slice(0, 48)}`;
-    const allowed = takeRateSlot(aiDraftRateBuckets, rateKey, MAX_AI_DRAFTS_PER_WINDOW);
-    if (!allowed) {
-      return {
-        draft: buildFallbackReviewDraft({
-          propertyName,
-          stars: data.stars,
-          highlights: data.highlights,
-          language: data.language,
-          staffShoutout: data.staffShoutout,
-          variationSeed: data.variationSeed,
-        }),
-        source: "template",
-        rateLimited: true,
-      };
-    }
-
-    const apiKey = process.env.LOVABLE_API_KEY?.trim();
-    if (!apiKey) {
-      return {
-        draft: buildFallbackReviewDraft({
-          propertyName,
-          stars: data.stars,
-          highlights: data.highlights,
-          language: data.language,
-          staffShoutout: data.staffShoutout,
-          variationSeed: data.variationSeed,
-        }),
-        source: "template",
-      };
-    }
-
-    const highlightLabels = REVIEW_HIGHLIGHT_OPTIONS.filter((h) => data.highlights.includes(h.id)).map(
-      (h) => h.label,
-    );
-    const langLabel: Record<ReviewLanguage, string> = {
-      en: "natural English",
-      hi: "natural Hindi (Devanagari script)",
-      te: "natural Telugu (Telugu script)",
-    };
-
-    const systemPrompt = [
-      `You help a hotel guest draft an authentic, concise 2-3 sentence Google review for ${propertyName}.`,
-      `Write in ${langLabel[data.language]}.`,
-      "Use ONLY the highlights and optional staff shoutout provided by the guest. Never invent amenities, room numbers, prices, or claims not mentioned.",
-      "Keep the tone warm, natural, and human (avoid clichés or marketing buzzwords). Output ONLY the review text with no quotes or markdown.",
-    ].join(" ");
-
-    const userPrompt = [
-      `Rating: ${data.stars}/5 stars`,
-      highlightLabels.length > 0 ? `Highlights: ${highlightLabels.join(", ")}` : "Highlights: Overall pleasant stay",
-      data.staffShoutout?.trim() ? `Staff shoutout: ${data.staffShoutout.trim()}` : null,
-      data.variationSeed > 0 ? `Variation #${data.variationSeed}` : null,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    try {
-      const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: "google/gemini-3.8-flash",
-          temperature: 0.7,
-          max_tokens: 180,
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userPrompt },
-          ],
-        }),
-      });
-
-      if (!res.ok) {
-        throw new Error(`AI gateway ${res.status}`);
+      let propertyName = getPropertyDisplayName(propertyId);
+      try {
+        const { data: propRow } = await supabaseAdmin
+          .from("properties" as any)
+          .select("name")
+          .eq("id", propertyId)
+          .maybeSingle();
+        if ((propRow as any)?.name) propertyName = String((propRow as any).name).trim();
+      } catch {
+        /* fallback to canonical display name */
       }
-      const json = (await res.json()) as any;
-      const text = String(json?.choices?.[0]?.message?.content ?? "").trim();
-      if (!text) {
-        throw new Error("Empty AI draft");
-      }
-      return { draft: text, source: "ai" };
-    } catch {
-      return {
-        draft: buildFallbackReviewDraft({
-          propertyName,
-          stars: data.stars,
-          highlights: data.highlights,
-          language: data.language,
-          staffShoutout: data.staffShoutout,
-          variationSeed: data.variationSeed,
-        }),
-        source: "template",
+
+      const trimmedExisting = data.existingText?.trim() || "";
+      const fallbackOrPreserve = (rateLimited?: boolean) => {
+        if (trimmedExisting) {
+          return {
+            draft: trimmedExisting,
+            source: "user" as const,
+            rateLimited,
+            preservedUserText: true,
+          };
+        }
+        return {
+          draft: buildFallbackReviewDraft({
+            propertyName,
+            stars: data.stars,
+            highlights: data.highlights,
+            language: data.language,
+            staffShoutout: data.staffShoutout,
+            variationSeed: data.variationSeed,
+          }),
+          source: "template" as const,
+          rateLimited,
+        };
       };
-    }
-  });
+
+      const rateKey = `${propertyId}:${(data.clientKey ?? "anon").slice(0, 48)}`;
+      const allowed = takeRateSlot(aiDraftRateBuckets, rateKey, MAX_AI_DRAFTS_PER_WINDOW);
+      if (!allowed) {
+        return fallbackOrPreserve(true);
+      }
+
+      const apiKey = process.env.LOVABLE_API_KEY?.trim();
+      if (!apiKey) {
+        return fallbackOrPreserve(false);
+      }
+
+      const highlightLabels = REVIEW_HIGHLIGHT_OPTIONS.filter((h) => data.highlights.includes(h.id)).map(
+        (h) => h.label,
+      );
+      const langLabel: Record<ReviewLanguage, string> = {
+        en: "natural English",
+        hi: "natural Hindi (Devanagari script)",
+        te: "natural Telugu (Telugu script)",
+      };
+
+      const systemPrompt = trimmedExisting
+        ? [
+            `You polish a hotel guest's own review for ${propertyName} in ${langLabel[data.language]}.`,
+            "Improve grammar, clarity, and natural flow while preserving the guest's exact meaning, facts, and tone.",
+            "Only weave in the selected highlights or staff shoutout if provided. Never invent amenities, room numbers, prices, or claims not mentioned.",
+            "Output ONLY the polished review text with no quotes or markdown.",
+          ].join(" ")
+        : [
+            `You help a hotel guest draft an authentic, concise 2-3 sentence Google review for ${propertyName}.`,
+            `Write in ${langLabel[data.language]}.`,
+            "Use ONLY the highlights and optional staff shoutout provided by the guest. Never invent amenities, room numbers, prices, or claims not mentioned.",
+            "Keep the tone warm, natural, and human (avoid clichés or marketing buzzwords). Output ONLY the review text with no quotes or markdown.",
+          ].join(" ");
+
+      const userPrompt = [
+        `Rating: ${data.stars}/5 stars`,
+        trimmedExisting ? `Guest's draft to polish:\n${trimmedExisting}` : null,
+        highlightLabels.length > 0
+          ? `Highlights: ${highlightLabels.join(", ")}`
+          : trimmedExisting
+            ? null
+            : "Highlights: Overall pleasant stay",
+        data.staffShoutout?.trim() ? `Staff shoutout: ${data.staffShoutout.trim()}` : null,
+        data.variationSeed > 0 ? `Variation #${data.variationSeed}` : null,
+      ]
+        .filter(Boolean)
+        .join("\n");
+
+      try {
+        const res = await fetch("https://ai.gateway.lovable.dev/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: "google/gemini-3.8-flash",
+            temperature: trimmedExisting ? 0.4 : 0.7,
+            max_tokens: 220,
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: userPrompt },
+            ],
+          }),
+        });
+
+        if (!res.ok) {
+          throw new Error(`AI gateway ${res.status}`);
+        }
+        const json = (await res.json()) as any;
+        const text = String(json?.choices?.[0]?.message?.content ?? "").trim();
+        if (!text) {
+          throw new Error("Empty AI draft");
+        }
+        return { draft: text, source: "ai" };
+      } catch {
+        return fallbackOrPreserve(false);
+      }
+    },
+  );
 
 export const submitPublicReviewFeedbackFn = createServerFn({ method: "POST" })
   .inputValidator((input) =>
