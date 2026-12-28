@@ -1,6 +1,18 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { WEBSITE_BRIDGE_CORS_HEADERS } from "@/lib/food-ordering-server";
-import { handleVoiceInboundWebhook } from "@/lib/voice-inbound-server";
+import {
+  getExecutionWaitUntil,
+  getWorkerEnv,
+  type DurableObjectNamespaceLike,
+} from "@/lib/cf-execution-context";
+import {
+  buildRealtimeToolDefinitions,
+  connectOpenAiRealtimeSideband,
+  handleVoiceInboundWebhook,
+  normalizeNativeVoicePayload,
+  type SidebandWebSocketFactory,
+  type VoiceBeforeAcceptResult,
+} from "@/lib/voice-inbound-server";
 import {
   timingSafeEqualString,
   verifyExotelCallback,
@@ -38,6 +50,7 @@ export async function verifyPublicVoiceWebhook(
     request.headers.has("x-voice-callback-token");
 
   const declaredProvider = String(payload?.provider_key ?? "").trim().toLowerCase();
+  const hasExotelPayload = Boolean(payload?.CallSid || payload?.CallTo || payload?.CallFrom);
 
   if (hasStandardWebhookHeaders || declaredProvider === "openai_sip" || declaredProvider === "openai") {
     return verifyOpenAiStandardWebhook(request, rawBody, {
@@ -45,7 +58,7 @@ export async function verifyPublicVoiceWebhook(
     });
   }
 
-  if (hasExotelHeaders || declaredProvider === "exotel") {
+  if (hasExotelHeaders || declaredProvider === "exotel" || (!declaredProvider && hasExotelPayload)) {
     return verifyExotelCallback(request, rawBody, {
       hmacSecretsRaw: env.exotelHmacSecrets,
       callbackTokensRaw: env.exotelCallbackTokens,
@@ -89,11 +102,184 @@ export function verifyVoiceWebhookRequest(
   return Boolean(candidate) && timingSafeEqualString(secret, candidate);
 }
 
+export async function acceptOpenAiRealtimeCall(opts: {
+  callId: string;
+  callSessionId?: string;
+  propertyId?: string;
+  alreadyAccepted?: boolean;
+  onAccepted?: () => Promise<void>;
+  instructions?: string;
+  sessionConfig?: {
+    property_id?: string | null;
+    voice?: string | null;
+    instructions?: string | null;
+    greeting?: string | null;
+    enabled_tools?: string[] | null;
+    max_call_seconds?: number | null;
+  };
+  apiKey?: string;
+  fetchFn?: typeof fetch;
+  db?: any;
+  webSocketFactory?: SidebandWebSocketFactory;
+  waitUntil?: (p: Promise<unknown>) => void;
+  durableObjectNamespace?: DurableObjectNamespaceLike;
+}): Promise<VoiceBeforeAcceptResult & { sidebandDone?: Promise<void> }> {
+  const workerEnv = getWorkerEnv();
+  const apiKey = (opts.apiKey ?? workerEnv?.OPENAI_API_KEY ?? process.env.OPENAI_API_KEY ?? "").trim();
+  if (!apiKey) {
+    return {
+      ok: false,
+      accepted: Boolean(opts.alreadyAccepted),
+      stage: opts.alreadyAccepted ? "sideband_failed" : "accept_failed",
+      status: 503,
+      error: "openai_api_key_not_configured",
+    };
+  }
+  const fetchImpl = opts.fetchFn ?? fetch;
+  const instructions =
+    opts.instructions ?? opts.sessionConfig?.instructions ?? opts.sessionConfig?.greeting ?? undefined;
+  const voice = opts.sessionConfig?.voice ? String(opts.sessionConfig.voice).trim() : undefined;
+  const tools = buildRealtimeToolDefinitions(
+    Array.isArray(opts.sessionConfig?.enabled_tools) ? opts.sessionConfig.enabled_tools : [],
+  );
+
+  let accepted = Boolean(opts.alreadyAccepted);
+
+  if (!accepted) {
+    try {
+      const signal =
+        typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function"
+          ? AbortSignal.timeout(10_000)
+          : undefined;
+      const res = await fetchImpl(
+        `https://api.openai.com/v1/realtime/calls/${encodeURIComponent(opts.callId)}/accept`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          ...(signal ? { signal } : {}),
+          body: JSON.stringify({
+            type: "realtime",
+            model: "gpt-realtime",
+            ...(instructions ? { instructions } : {}),
+            ...(voice ? { audio: { output: { voice } } } : {}),
+            ...(tools.length > 0 ? { tools } : {}),
+          }),
+        },
+      );
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        return {
+          ok: false,
+          accepted: false,
+          stage: "accept_failed",
+          status: 502,
+          error: `openai_accept_failed_${res.status}:${errText.slice(0, 120)}`,
+        };
+      }
+      accepted = true;
+      await opts.onAccepted?.();
+    } catch (err: any) {
+      const msg =
+        err?.name === "TimeoutError"
+          ? "openai_accept_timeout"
+          : String(err?.message || "openai_accept_network_error");
+      return {
+        ok: false,
+        accepted: false,
+        stage: "accept_failed",
+        status: 502,
+        error: msg.slice(0, 160),
+      };
+    }
+  }
+
+  let sidebandDone: Promise<void> | undefined;
+  if (opts.callSessionId) {
+    const doNamespace = opts.durableObjectNamespace ?? workerEnv?.VOICE_SIDEBAND_DO;
+    const propertyId = String(opts.propertyId ?? opts.sessionConfig?.property_id ?? "").trim();
+
+    if (doNamespace) {
+      try {
+        const stub = doNamespace.get(doNamespace.idFromName(`call:${opts.callId}`));
+        const doRes = await stub.fetch("https://voice-sideband.internal/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            callId: opts.callId,
+            callSessionId: opts.callSessionId,
+            propertyId,
+            maxCallSeconds: opts.sessionConfig?.max_call_seconds ?? 600,
+          }),
+        });
+        if (!doRes.ok) {
+          const errJson: any = await doRes.json().catch(() => ({}));
+          return {
+            ok: false,
+            accepted: true,
+            stage: "sideband_failed",
+            status: doRes.status >= 400 && doRes.status < 600 ? doRes.status : 502,
+            error: String(errJson?.error || `sideband_do_failed_${doRes.status}`).slice(0, 160),
+          };
+        }
+      } catch (err: any) {
+        return {
+          ok: false,
+          accepted: true,
+          stage: "sideband_failed",
+          status: 502,
+          error: String(err?.message || "sideband_do_unreachable").slice(0, 160),
+        };
+      }
+    } else if (opts.webSocketFactory || opts.waitUntil || getExecutionWaitUntil()) {
+      try {
+        const sideband = await connectOpenAiRealtimeSideband({
+          callId: opts.callId,
+          callSessionId: opts.callSessionId,
+          apiKey,
+          db: opts.db,
+          fetchFn: opts.fetchFn,
+          webSocketFactory: opts.webSocketFactory,
+          maxCallSeconds: opts.sessionConfig?.max_call_seconds,
+        });
+        sidebandDone = sideband.done;
+        const effectiveWaitUntil = opts.waitUntil ?? getExecutionWaitUntil();
+        effectiveWaitUntil?.(sideband.done);
+      } catch (err: any) {
+        return {
+          ok: false,
+          accepted: true,
+          stage: "sideband_failed",
+          status: 502,
+          error: String(err?.message || "sideband_connect_failed").slice(0, 160),
+        };
+      }
+    } else {
+      return {
+        ok: false,
+        accepted: true,
+        stage: "sideband_failed",
+        status: 503,
+        error: "voice_sideband_durable_object_not_configured",
+      };
+    }
+  }
+
+  return { ok: true, stage: "in_progress", ...(sidebandDone ? { sidebandDone } : {}) };
+}
+
 export async function handleVoiceInboundPost(
   request: Request,
   deps?: {
     handleWebhook?: typeof handleVoiceInboundWebhook;
-    env?: Parameters<typeof verifyPublicVoiceWebhook>[3];
+    env?: Parameters<typeof verifyPublicVoiceWebhook>[3] & { openaiApiKey?: string };
+    fetchFn?: typeof fetch;
+    db?: any;
+    webSocketFactory?: SidebandWebSocketFactory;
+    waitUntil?: (p: Promise<unknown>) => void;
+    durableObjectNamespace?: DurableObjectNamespaceLike;
   },
 ): Promise<Response> {
   const contentLength = Number(request.headers.get("content-length") ?? "0");
@@ -113,10 +299,27 @@ export async function handleVoiceInboundPost(
   }
 
   let payload: any;
-  try {
-    payload = rawBody ? JSON.parse(rawBody) : {};
-  } catch {
-    return json({ ok: false, error: "Invalid JSON body" }, 400);
+  const contentType = String(request.headers.get("content-type") ?? "").toLowerCase();
+  if (contentType.includes("application/x-www-form-urlencoded")) {
+    const params = new URLSearchParams(rawBody);
+    payload = Object.fromEntries(params.entries());
+  } else {
+    try {
+      payload = rawBody ? JSON.parse(rawBody) : {};
+    } catch {
+      return json({ ok: false, error: "Invalid JSON body" }, 400);
+    }
+  }
+
+  if (
+    !payload.provider_key &&
+    (payload.CallSid ||
+      payload.CallTo ||
+      payload.CallFrom ||
+      request.headers.has("x-exotel-signature") ||
+      request.headers.has("x-voice-callback-token"))
+  ) {
+    payload.provider_key = "exotel";
   }
 
   const auth = await verifyPublicVoiceWebhook(request, rawBody, payload, deps?.env);
@@ -126,9 +329,158 @@ export async function handleVoiceInboundPost(
 
   try {
     const handler = deps?.handleWebhook ?? handleVoiceInboundWebhook;
-    const res = await handler(payload ?? {}, undefined, {
+    const normalizedPayload =
+      auth.providerKey === "exotel" || auth.providerKey === "openai_sip"
+        ? normalizeNativeVoicePayload(payload ?? {}, auth.providerKey)
+        : (payload ?? {});
+    let acceptedViaHook = false;
+    const res = await handler(normalizedPayload, deps?.db, {
       authenticatedProvider: auth.providerKey,
+      onBeforeAccept:
+        auth.providerKey === "openai_sip" &&
+        (normalizedPayload as any)?.type === "realtime.call.incoming" &&
+        normalizedPayload?.provider_call_id
+          ? async (accepted) => {
+              acceptedViaHook = true;
+              return acceptOpenAiRealtimeCall({
+                callId: String(normalizedPayload.provider_call_id),
+                callSessionId: accepted.call_id,
+                propertyId: accepted.property_id,
+                alreadyAccepted: accepted.already_accepted,
+                onAccepted: accepted.markAccepted,
+                instructions:
+                  accepted.session_config.instructions ??
+                  accepted.session_config.greeting ??
+                  undefined,
+                sessionConfig: accepted.session_config,
+                apiKey: deps?.env?.openaiApiKey,
+                fetchFn: deps?.fetchFn,
+                db: deps?.db,
+                webSocketFactory: deps?.webSocketFactory,
+                waitUntil: deps?.waitUntil,
+                durableObjectNamespace: deps?.durableObjectNamespace,
+              });
+            }
+          : undefined,
     });
+    if (
+      !acceptedViaHook &&
+      auth.providerKey === "openai_sip" &&
+      (normalizedPayload as any)?.type === "realtime.call.incoming" &&
+      res.status === 200 &&
+      (res.body as any)?.action === "accept" &&
+      normalizedPayload?.provider_call_id
+    ) {
+      const acceptRes = await acceptOpenAiRealtimeCall({
+        callId: String(normalizedPayload.provider_call_id),
+        callSessionId: (res.body as any)?.call_id,
+        instructions:
+          (res.body as any)?.session_config?.instructions ??
+          (res.body as any)?.greeting ??
+          undefined,
+        sessionConfig: (res.body as any)?.session_config,
+        apiKey: deps?.env?.openaiApiKey,
+        fetchFn: deps?.fetchFn,
+        db: deps?.db,
+        webSocketFactory: deps?.webSocketFactory,
+        waitUntil: deps?.waitUntil,
+      });
+      if (!acceptRes.ok) {
+        return json({ ok: false, action: "hangup", error: acceptRes.error }, acceptRes.status);
+      }
+    }
+    return json(res.body, res.status);
+  } catch (err: any) {
+    return json({ ok: false, action: "hangup", error: err?.message || "Webhook error" }, 500);
+  }
+}
+
+export async function handleVoiceInboundGet(
+  request: Request,
+  deps?: {
+    handleWebhook?: typeof handleVoiceInboundWebhook;
+    env?: Parameters<typeof verifyPublicVoiceWebhook>[3] & { openaiApiKey?: string };
+    fetchFn?: typeof fetch;
+    db?: any;
+    webSocketFactory?: SidebandWebSocketFactory;
+    waitUntil?: (p: Promise<unknown>) => void;
+    durableObjectNamespace?: DurableObjectNamespaceLike;
+  },
+): Promise<Response> {
+  const url = new URL(request.url);
+  const rawQuery = url.search.startsWith("?") ? url.search.slice(1) : url.search;
+  const payload: Record<string, string> = Object.fromEntries(url.searchParams.entries());
+  if (!payload.provider_key && (payload.CallSid || request.headers.has("x-exotel-signature") || request.headers.has("x-voice-callback-token"))) {
+    payload.provider_key = "exotel";
+  }
+
+  const auth = await verifyPublicVoiceWebhook(request, rawQuery, payload, deps?.env);
+  if (!auth.ok) {
+    return json({ ok: false, error: "unauthorized_webhook" }, 401);
+  }
+
+  try {
+    const handler = deps?.handleWebhook ?? handleVoiceInboundWebhook;
+    const normalizedPayload =
+      auth.providerKey === "exotel" || auth.providerKey === "openai_sip"
+        ? normalizeNativeVoicePayload(payload, auth.providerKey)
+        : payload;
+    let acceptedViaHook = false;
+    const res = await handler(normalizedPayload, deps?.db, {
+      authenticatedProvider: auth.providerKey,
+      onBeforeAccept:
+        auth.providerKey === "openai_sip" &&
+        (normalizedPayload as any)?.type === "realtime.call.incoming" &&
+        normalizedPayload?.provider_call_id
+          ? async (accepted) => {
+              acceptedViaHook = true;
+              return acceptOpenAiRealtimeCall({
+                callId: String(normalizedPayload.provider_call_id),
+                callSessionId: accepted.call_id,
+                propertyId: accepted.property_id,
+                alreadyAccepted: accepted.already_accepted,
+                onAccepted: accepted.markAccepted,
+                instructions:
+                  accepted.session_config.instructions ??
+                  accepted.session_config.greeting ??
+                  undefined,
+                sessionConfig: accepted.session_config,
+                apiKey: deps?.env?.openaiApiKey,
+                fetchFn: deps?.fetchFn,
+                db: deps?.db,
+                webSocketFactory: deps?.webSocketFactory,
+                waitUntil: deps?.waitUntil,
+                durableObjectNamespace: deps?.durableObjectNamespace,
+              });
+            }
+          : undefined,
+    });
+    if (
+      !acceptedViaHook &&
+      auth.providerKey === "openai_sip" &&
+      (normalizedPayload as any)?.type === "realtime.call.incoming" &&
+      res.status === 200 &&
+      (res.body as any)?.action === "accept" &&
+      normalizedPayload?.provider_call_id
+    ) {
+      const acceptRes = await acceptOpenAiRealtimeCall({
+        callId: String(normalizedPayload.provider_call_id),
+        callSessionId: (res.body as any)?.call_id,
+        instructions:
+          (res.body as any)?.session_config?.instructions ??
+          (res.body as any)?.greeting ??
+          undefined,
+        sessionConfig: (res.body as any)?.session_config,
+        apiKey: deps?.env?.openaiApiKey,
+        fetchFn: deps?.fetchFn,
+        db: deps?.db,
+        webSocketFactory: deps?.webSocketFactory,
+        waitUntil: deps?.waitUntil,
+      });
+      if (!acceptRes.ok) {
+        return json({ ok: false, action: "hangup", error: acceptRes.error }, acceptRes.status);
+      }
+    }
     return json(res.body, res.status);
   } catch (err: any) {
     return json({ ok: false, action: "hangup", error: err?.message || "Webhook error" }, 500);
@@ -139,6 +491,7 @@ export const Route = createFileRoute("/api/public/voice-inbound")({
   server: {
     handlers: {
       OPTIONS: async () => new Response(null, { status: 204, headers: WEBSITE_BRIDGE_CORS_HEADERS }),
+      GET: async ({ request }) => handleVoiceInboundGet(request),
       POST: async ({ request }) => handleVoiceInboundPost(request),
     },
   },

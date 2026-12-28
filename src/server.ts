@@ -2,6 +2,12 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import {
+  runWithWorkerContext,
+  type CfExecutionContextLike,
+  type CfWorkerEnvLike,
+} from "./lib/cf-execution-context";
+export { VoiceSidebandSessionDO } from "./lib/voice-sideband-do";
 
 type ServerEntry = {
   fetch: (request: Request, env: unknown, ctx: unknown) => Promise<Response> | Response;
@@ -70,7 +76,11 @@ export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
     try {
       const handler = await getServerEntry();
-      const response = await handler.fetch(request, env, ctx);
+      const response = await runWithWorkerContext(
+        ctx as CfExecutionContextLike,
+        env as CfWorkerEnvLike,
+        () => handler.fetch(request, env, ctx),
+      );
       return await normalizeCatastrophicSsrResponse(response);
     } catch (error) {
       console.error(error);

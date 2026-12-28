@@ -4,4 +4,18 @@
   "compatibility_date": "2025-09-24",
   "compatibility_flags": ["nodejs_compat"],
   "main": "src/server.ts",
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "VOICE_SIDEBAND_DO",
+        "class_name": "VoiceSidebandSessionDO"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1_voice_sideband_do",
+      "new_sqlite_classes": ["VoiceSidebandSessionDO"]
+    }
+  ]
 }
