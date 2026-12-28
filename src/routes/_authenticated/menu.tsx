@@ -48,10 +48,12 @@ import {
   exportMenuCsv,
   resolveMenuImageUrl,
   suggestGuestPrice,
+  validateKitchenWaGroupUrl,
   type KitchenRow,
   type KitchenType,
   type MenuItemRow,
 } from "@/lib/food-ordering-core";
+import { getKitchenWaGroupUrl, setKitchenWaGroupUrl } from "@/lib/app-settings-api";
 import { cloneMenuFromPropertyFn } from "@/lib/food-ordering.functions";
 import { emitMenuPriceChangedAlert } from "@/lib/notification-engine";
 import {
@@ -996,20 +998,51 @@ function KitchenModal({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const qc = useQueryClient();
   const [name, setName] = useState(initial?.name ?? "");
   const [type, setType] = useState<KitchenType>(initial?.kitchen_type ?? "in_house");
   const [whatsapp, setWhatsapp] = useState(initial?.whatsapp_phone ?? "");
+  const [groupUrl, setGroupUrl] = useState("");
+  const [groupUrlLoading, setGroupUrlLoading] = useState(Boolean(initial?.id));
   const [vendorTax, setVendorTax] = useState(String(initial?.vendor_tax_percent ?? 5));
   const [taxIncluded, setTaxIncluded] = useState(initial?.vendor_tax_included ?? true);
   const [margin, setMargin] = useState(String(initial?.default_margin_percent ?? 25));
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    if (!initial?.id) {
+      setGroupUrl("");
+      setGroupUrlLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setGroupUrlLoading(true);
+    getKitchenWaGroupUrl(initial.id)
+      .then((val) => {
+        if (!cancelled) setGroupUrl(val);
+      })
+      .catch(() => {
+        if (!cancelled) setGroupUrl("");
+      })
+      .finally(() => {
+        if (!cancelled) setGroupUrlLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initial?.id]);
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) return;
+    const urlCheck = validateKitchenWaGroupUrl(groupUrl);
+    if (!urlCheck.valid) {
+      toast.error(urlCheck.reason || "Enter a valid https://chat.whatsapp.com/... link or leave blank");
+      return;
+    }
     setSaving(true);
     try {
-      await upsertKitchen({
+      const savedKitchen = await upsertKitchen({
         id: initial?.id,
         property_id: propertyId,
         name,
@@ -1020,6 +1053,10 @@ function KitchenModal({
         default_margin_percent: Number(margin) || 0,
         active: true,
       });
+      if (urlCheck.normalized || initial?.id) {
+        await setKitchenWaGroupUrl(savedKitchen.id, urlCheck.normalized);
+        qc.invalidateQueries({ queryKey: ["kitchen-wa-group-urls"] });
+      }
       toast.success(initial ? "Kitchen updated" : "Kitchen created");
       onSaved();
     } catch (err: any) {
@@ -1053,6 +1090,20 @@ function KitchenModal({
         <label className="block space-y-1">
           <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Kitchen WhatsApp Number</span>
           <input value={whatsapp} onChange={(e) => setWhatsapp(e.target.value)} placeholder="e.g. 919876543210" className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm" />
+        </label>
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">WhatsApp Group Invite Link (Optional)</span>
+          <input
+            type="url"
+            value={groupUrl}
+            onChange={(e) => setGroupUrl(e.target.value)}
+            disabled={groupUrlLoading}
+            placeholder={groupUrlLoading ? "Loading…" : "https://chat.whatsapp.com/..."}
+            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm disabled:opacity-60"
+          />
+          <p className="text-[10px] text-muted-foreground">
+            Staff-only. When set, staff can copy the KOT and open this kitchen&apos;s WhatsApp group directly; leave blank to use the WhatsApp chat picker.
+          </p>
         </label>
 
         {type === "third_party" && (

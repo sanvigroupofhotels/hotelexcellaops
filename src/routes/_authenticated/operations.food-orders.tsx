@@ -46,7 +46,7 @@ import {
   type KotStatus,
   type VendorSettlementSummary,
 } from "@/lib/food-ordering-core";
-import { getFoodKitchenWaGroupUrl } from "@/lib/app-settings-api";
+import { listKitchenWaGroupUrls } from "@/lib/app-settings-api";
 import {
   collectWalkInFoodOrderPayment,
   KITCHEN_VENDOR_PAYOUT_TYPE,
@@ -139,13 +139,24 @@ function FoodOrdersOperationsPage() {
     queryFn: () => listFoodOrders(propertyId),
     refetchInterval: 30_000,
   });
-  const kitchenGroupQ = useQuery({
-    queryKey: ["food-kitchen-wa-group", propertyId || "none"],
-    queryFn: () => getFoodKitchenWaGroupUrl(propertyId && propertyId !== "all" ? propertyId : undefined),
-    enabled: Boolean(propertyId && propertyId !== "all"),
+  const kitchenIds = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          (ordersQ.data ?? [])
+            .flatMap((o) => o.kots.map((k) => k.kitchen_id))
+            .filter(Boolean),
+        ),
+      ),
+    [ordersQ.data],
+  );
+  const kitchenGroupUrlsQ = useQuery({
+    queryKey: ["kitchen-wa-group-urls", kitchenIds.join(",")],
+    queryFn: () => listKitchenWaGroupUrls(kitchenIds),
+    enabled: kitchenIds.length > 0,
     staleTime: 60_000,
   });
-  const kitchenWaGroupUrl = kitchenGroupQ.data ?? "";
+  const kitchenWaGroupUrls = kitchenGroupUrlsQ.data ?? {};
   const linkedBookingIds = useMemo(
     () => [...new Set((ordersQ.data ?? []).map((o) => o.booking_id).filter(Boolean) as string[])],
     [ordersQ.data],
@@ -707,6 +718,7 @@ function FoodOrdersOperationsPage() {
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   {(() => {
                                     const kName = k.kitchen?.name || "Kitchen";
+                                    const kGroupUrl = kitchenWaGroupUrls[k.kitchen_id] || "";
                                     const kotText = buildKitchenKotMessage({
                                       hotelName: propName,
                                       kitchenName: kName,
@@ -817,7 +829,7 @@ function FoodOrdersOperationsPage() {
                                             <CheckCircle2 className="h-3 w-3" /> Mark Delivered
                                           </button>
                                         )}
-                                        {kitchenWaGroupUrl && (
+                                        {kGroupUrl && (
                                           <button
                                             type="button"
                                             onClick={async () => {
@@ -827,7 +839,7 @@ function FoodOrdersOperationsPage() {
                                                 qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
                                               } catch {}
                                               await navigator.clipboard?.writeText(kotText).catch(() => {});
-                                              window.open(kitchenWaGroupUrl, "_blank", "noopener,noreferrer");
+                                              window.open(kGroupUrl, "_blank", "noopener,noreferrer");
                                               toast.success("Kitchen order copied — paste & send in Kitchen Group");
                                             }}
                                             className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20"

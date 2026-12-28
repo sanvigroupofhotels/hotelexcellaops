@@ -9,7 +9,6 @@ import { usePushNotifications, type PushStatus } from "@/hooks/use-push-notifica
 import { useKdsAudio } from "@/lib/kds-audio";
 import { getPushAlertsEnabled, setPushAlertsEnabled } from "@/lib/kitchen-alert-prefs";
 import { getPushDispatchConfig, configurePushDispatch, sendTestPush, setNotificationEmailRecipients } from "@/lib/push-admin.functions";
-import { getFoodKitchenWaGroupUrl, setFoodKitchenWaGroupUrl } from "@/lib/app-settings-api";
 import { useUserRole } from "@/hooks/use-role";
 import { useActivePropertyId } from "@/context/property-context";
 
@@ -33,7 +32,6 @@ function GeneralPage() {
       <PushNotificationCard />
       <PushDispatchAdminCard />
       <NotificationRecipientsCard />
-      <FoodKitchenWaGroupCard />
     </div>
   );
 }
@@ -319,65 +317,6 @@ function NotificationRecipientsCard() {
           {saveM.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save recipients
         </button>
       </div>
-    </Card>
-  );
-}
-
-function FoodKitchenWaGroupCard() {
-  const qc = useQueryClient();
-  const { isAdmin } = useUserRole();
-  const propertyId = useActivePropertyId();
-  const isGroupAll = !propertyId || propertyId === "all";
-  const groupQ = useQuery({
-    queryKey: ["food-kitchen-wa-group", propertyId || "none"],
-    queryFn: () => getFoodKitchenWaGroupUrl(propertyId),
-    enabled: isAdmin && !isGroupAll,
-  });
-  const [urlDraft, setUrlDraft] = useState("");
-  useEffect(() => {
-    setUrlDraft(groupQ.data ?? "");
-  }, [groupQ.data]);
-
-  const saveM = useMutation({
-    mutationFn: () => setFoodKitchenWaGroupUrl(urlDraft, propertyId),
-    onSuccess: (saved) => {
-      setUrlDraft(saved);
-      qc.invalidateQueries({ queryKey: ["food-kitchen-wa-group"] });
-      toast.success(saved ? "Kitchen WhatsApp group link saved" : "Kitchen WhatsApp group link cleared");
-    },
-    onError: (e: any) => toast.error(e?.message ?? "Failed to save WhatsApp group link"),
-  });
-
-  if (!isAdmin) return null;
-
-  return (
-    <Card title="Food Ordering — Kitchen WhatsApp Group">
-      <p className="text-xs text-muted-foreground leading-relaxed">
-        Optional: paste your Kitchen WhatsApp group invite link (from WhatsApp: Group info → Invite via link → Copy link).
-        When saved, <span className="text-foreground font-medium">Copy &amp; Open Kitchen Group</span> appears on food orders
-        alongside the pre-filled WhatsApp picker. Leave blank to clear.
-      </p>
-      {isGroupAll ? (
-        <p className="text-xs text-amber-400">Select a specific hotel in the property switcher to configure its Kitchen WhatsApp group link.</p>
-      ) : (
-        <div className="space-y-2.5">
-          <input
-            type="url"
-            value={urlDraft}
-            onChange={(e) => setUrlDraft(e.target.value)}
-            placeholder="https://chat.whatsapp.com/..."
-            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-xs font-mono text-foreground focus:outline-none focus:ring-2 focus:ring-gold/40"
-          />
-          <button
-            type="button"
-            onClick={() => saveM.mutate()}
-            disabled={saveM.isPending}
-            className="inline-flex items-center gap-1.5 gold-gradient text-charcoal rounded-md px-5 py-2 text-xs font-medium disabled:opacity-60"
-          >
-            {saveM.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save Group Link
-          </button>
-        </div>
-      )}
     </Card>
   );
 }

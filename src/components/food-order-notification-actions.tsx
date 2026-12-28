@@ -19,7 +19,7 @@ import {
   buildKitchenKotMessage,
   buildKitchenKotWhatsAppLink,
 } from "@/lib/food-ordering-core";
-import { getFoodKitchenWaGroupUrl } from "@/lib/app-settings-api";
+import { listKitchenWaGroupUrls } from "@/lib/app-settings-api";
 import {
   detachFoodOrderFolio,
   getFoodOrderWithKots,
@@ -63,14 +63,17 @@ export function FoodOrderNotificationActions({
     enabled: !!orderId && !isKitchen,
     staleTime: 20_000,
   });
-  const effectivePropId = orderQ.data?.property_id || propertyId || "hotel-excella";
+  const kotKitchenIds = useMemo(
+    () => Array.from(new Set((orderQ.data?.kots ?? []).map((k) => k.kitchen_id).filter(Boolean))),
+    [orderQ.data?.kots],
+  );
   const kitchenGroupQ = useQuery({
-    queryKey: ["food-kitchen-wa-group", effectivePropId],
-    queryFn: () => getFoodKitchenWaGroupUrl(effectivePropId),
-    enabled: !isKitchen && Boolean(effectivePropId && effectivePropId !== "all"),
+    queryKey: ["kitchen-wa-group-urls", kotKitchenIds.join(",")],
+    queryFn: () => listKitchenWaGroupUrls(kotKitchenIds),
+    enabled: !isKitchen && kotKitchenIds.length > 0,
     staleTime: 60_000,
   });
-  const kitchenWaGroupUrl = kitchenGroupQ.data ?? "";
+  const kitchenWaGroupUrls = kitchenGroupQ.data ?? {};
 
   const activeBookingsQ = useQuery({
     queryKey: ["food-order-active-bookings", orderQ.data?.property_id ?? propertyId],
@@ -166,9 +169,10 @@ export function FoodOrderNotificationActions({
         })),
         vendorTotal: kot.vendor_total,
       });
-      if (kitchenWaGroupUrl) {
+      const kGroupUrl = kitchenWaGroupUrls[kot.kitchen_id] || "";
+      if (kGroupUrl) {
         await navigator.clipboard?.writeText(msg).catch(() => {});
-        window.open(kitchenWaGroupUrl, "_blank", "noopener,noreferrer");
+        window.open(kGroupUrl, "_blank", "noopener,noreferrer");
         toast.success(`Copied KOT ${kot.kot_reference} — paste & send in Kitchen Group`);
       } else {
         window.open(buildKitchenGroupWhatsAppUrl(msg), "_blank", "noopener,noreferrer");
