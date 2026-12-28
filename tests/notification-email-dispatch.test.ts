@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { handleNotificationEmailDispatch } from "@/routes/api/public/notification-email-dispatch";
+import {
+  handleNotificationEmailDispatch,
+  shouldSendNotificationEmail,
+} from "@/routes/api/public/notification-email-dispatch";
 
 const SECRET = "test-dispatch-secret-123456";
 
@@ -115,7 +118,7 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
         entity_id: "bk-1",
         entity_reference: "HEXB-101",
         audience_role: "operations",
-        metadata: {},
+        metadata: { source: "Booking Engine" },
       },
       settings: {
         notification_email_recipients: ["ops@excella.test"],
@@ -221,7 +224,7 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
         title: "New Booking",
         body: "Guest booked Deluxe",
         audience_role: "operations",
-        metadata: {},
+        metadata: { source: "Booking Engine" },
       },
       settings: {
         "notification_email_recipients:hotel-the-sunrise-inn": ["ops@sunrise.test"],
@@ -264,7 +267,7 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
         title: "New Booking",
         body: "Guest booked Executive",
         audience_role: "operations",
-        metadata: {},
+        metadata: { source: "Booking Engine" },
       },
       settings: {
         notification_email_recipients: ["ops@excella.test"],
@@ -311,10 +314,10 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
         property_id: "hotel-the-sunrise-inn",
         type: "booking_created",
         priority: "normal",
-        title: "New Booking",
+        title: "New Booking · Booking Engine (HEXB-108)",
         body: "Guest booked Suite",
         audience_role: "operations",
-        metadata: {},
+        metadata: { source: "Booking Engine" },
       },
       properties: {
         "hotel-the-sunrise-inn": { name: "Sunrise Ocean Retreat" },
@@ -335,5 +338,130 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
     const payload = JSON.parse((fetchFn.mock.calls[0] as any[])[1].body);
     expect(payload.subject).toContain("[Sunrise Ocean Retreat]");
     expect(payload.html).toContain("Sunrise Ocean Retreat · Operations");
+  });
+
+  it("filters out internal PMS bookings and payments while allowing food orders, external bookings, complaints, and test alerts", async () => {
+    expect(
+      shouldSendNotificationEmail({
+        type: "food_order_created",
+        title: "New Food Order",
+        metadata: {},
+      }),
+    ).toBe(true);
+    expect(
+      shouldSendNotificationEmail({
+        type: "food_order_cancelled",
+        title: "Food Order Cancelled",
+        metadata: {},
+      }),
+    ).toBe(true);
+    expect(
+      shouldSendNotificationEmail({
+        type: "complaint_created",
+        title: "Guest Portal Complaint",
+        metadata: {},
+      }),
+    ).toBe(true);
+    expect(
+      shouldSendNotificationEmail({
+        type: "service_request_created",
+        title: "Room Service Request",
+        metadata: {},
+      }),
+    ).toBe(true);
+    expect(
+      shouldSendNotificationEmail({
+        type: "safety_escalation",
+        title: "Urgent Safety Escalation",
+        metadata: {},
+      }),
+    ).toBe(true);
+    expect(
+      shouldSendNotificationEmail({
+        type: "test",
+        title: "Push test",
+        metadata: {},
+      }),
+    ).toBe(true);
+    expect(
+      shouldSendNotificationEmail({
+        type: "booking_created",
+        title: "New Booking · Booking Engine (HEXB-101)",
+        metadata: { source: "Booking Engine" },
+      }),
+    ).toBe(true);
+    expect(
+      shouldSendNotificationEmail({
+        type: "booking_created",
+        title: "New Booking · FabHotels (#FB123)",
+        metadata: { source: "FabHotels", integration_id: "intg-1" },
+      }),
+    ).toBe(true);
+
+    // Filtered out: PMS reception/owner bookings & payments
+    expect(
+      shouldSendNotificationEmail({
+        type: "booking_created",
+        title: "New Booking Created",
+        metadata: { source: "Walk-In", origin: "pms" },
+      }),
+    ).toBe(false);
+    expect(
+      shouldSendNotificationEmail({
+        type: "booking_created",
+        title: "New Booking Created",
+        metadata: { source: "Booking Engine" },
+      }),
+    ).toBe(false);
+    expect(
+      shouldSendNotificationEmail({
+        type: "payment_received",
+        title: "Payment Recorded",
+        metadata: {},
+      }),
+    ).toBe(false);
+    expect(
+      shouldSendNotificationEmail({
+        type: "booking_cancelled",
+        title: "Booking Cancelled",
+        metadata: {},
+      }),
+    ).toBe(false);
+
+    const paymentId = "11111111-1111-4111-8111-111111111118";
+    const dbPayment = makeMockDb({
+      notification: {
+        id: paymentId,
+        property_id: "hotel-excella",
+        type: "payment_received",
+        title: "Payment Recorded",
+        body: "₹1500 · UPI",
+        audience_role: "operations",
+        metadata: {},
+      },
+      settings: {
+        notification_email_recipients: ["ops@excella.test"],
+      },
+    });
+    const gmailSendFn = vi.fn();
+    const fetchFn = vi.fn();
+    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: paymentId }), {
+      supabaseAdmin: dbPayment,
+      env: {
+        PUSH_DISPATCH_SECRET: SECRET,
+        LOVABLE_API_KEY: "lovable-key",
+        GOOGLE_MAIL_API_KEY: "gmail-key",
+      },
+      gmailSendFn,
+      fetchFn: fetchFn as any,
+    });
+    expect(await res.json()).toEqual({
+      ok: true,
+      skipped: "email_filtered_by_type",
+      type: "payment_received",
+      sent: 0,
+    });
+    expect(gmailSendFn).not.toHaveBeenCalled();
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 });
