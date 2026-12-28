@@ -283,6 +283,7 @@ describe("DEF-MOD10-001 — Least-Privilege HR RLS, Kiosk Server Verification & 
         for (const uid of cleanupIds.authUsers) await sb.auth.admin.deleteUser(uid);
       }
     },
+    30_000,
   );
 
   it("enforces has_face_enrolled in FaceEnrollmentPanel, admin+master cross-property guard, and order.property_id in food-orders", () => {

@@ -1220,6 +1220,7 @@ export async function resolvePortalRef(input: string): Promise<{
       .from("bookings")
       .select("id, user_id, customer_id, property_id, check_in, advance_paid, status, booking_reference, guest_name")
       .eq("id", (tok as any).booking_id)
+      .is("deleted_at", null)
       .maybeSingle();
     if (!b) throw new Error("Booking not found");
     return { supabaseAdmin, booking: b as any, token: (tok as any).token };
@@ -1231,6 +1232,7 @@ export async function resolvePortalRef(input: string): Promise<{
     .from("bookings")
     .select("id, user_id, customer_id, property_id, check_in, advance_paid, status, booking_reference, guest_name")
     .eq("booking_reference", ref)
+    .is("deleted_at", null)
     .maybeSingle();
   if (!b) throw new Error("This booking link is invalid or expired.");
   const mintedToken = await ensurePortalToken(supabaseAdmin, (b as any).id);
