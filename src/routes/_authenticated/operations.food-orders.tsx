@@ -857,11 +857,13 @@ function FoodOrdersOperationsPage() {
                                               roomNumber: o.room_number,
                                               guestName: o.guest_name,
                                               phone: o.phone,
-                                              items: o.items.map((it) => ({
-                                                quantity: it.quantity,
-                                                item_name: it.item_name,
-                                                notes: it.notes,
-                                              })),
+                                              items: o.kots.flatMap((kt) =>
+                                                kt.items.map((it) => ({
+                                                  quantity: it.quantity,
+                                                  item_name: it.item_name,
+                                                  notes: it.notes,
+                                                })),
+                                              ),
                                               total: o.total,
                                               folioPosted: Boolean(o.folio_charge_id),
                                               orderReference: o.order_reference,

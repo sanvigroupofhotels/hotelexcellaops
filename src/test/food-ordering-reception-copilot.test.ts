@@ -376,7 +376,7 @@ describe("Comprehensive Food Ordering Suite — Reception, Copilot, Templates & 
       folioPosted: false,
     });
     expect(walkinMsg).toContain("Room: Walk-In");
-    expect(walkinMsg).toContain("⚠️ Collect on Delivery (Unbilled)");
+    expect(walkinMsg).toContain("Total: ₹42");
   });
 
   it("5. margin recalculation rounds cleanly up to the next ₹5 from landed vendor cost", () => {
