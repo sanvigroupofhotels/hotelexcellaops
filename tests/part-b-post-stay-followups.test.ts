@@ -153,4 +153,43 @@ describe("Part B — Post-Stay Follow-Up Drafts", () => {
     );
     expect(uiSrc).toContain("(Archived stay)");
   });
+
+  it("rejects follow-up draft creation when booking is not Checked-Out or Stay Completed", async () => {
+    for (const status of ["Confirmed", "Checked-In", "Cancelled", "No-Show"]) {
+      let postStayTableTouched = false;
+      const mockAdmin: any = {
+        from: (table: string) => {
+          if (table === "bookings") {
+            const chain: any = {
+              select: () => chain,
+              eq: () => chain,
+              maybeSingle: async () => ({
+                data: {
+                  id: "11111111-1111-4111-8111-111111111199",
+                  property_id: "hotel-excella",
+                  booking_reference: "HEXB-999",
+                  customer_id: "22222222-2222-4222-8222-222222222299",
+                  guest_name: "Rohan",
+                  status,
+                },
+                error: null,
+              }),
+            };
+            return chain;
+          }
+          if (table === "post_stay_followups") {
+            postStayTableTouched = true;
+          }
+          throw new Error(`Unexpected table ${table}`);
+        },
+      };
+
+      const res = await ensurePostStayFollowupDraftServer(
+        mockAdmin,
+        "11111111-1111-4111-8111-111111111199",
+      );
+      expect(res).toEqual({ created: false, reason: "not_checked_out" });
+      expect(postStayTableTouched).toBe(false);
+    }
+  });
 });
