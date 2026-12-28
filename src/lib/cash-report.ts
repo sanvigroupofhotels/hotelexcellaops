@@ -28,7 +28,8 @@ export function resolveCashReportDayYmd(day: Date | string): string {
   return `${y}-${m}-${d}`;
 }
 
-function txIstYmd(occurredAt: string): string | null {
+/** Format an ISO/timestamp string as a `YYYY-MM-DD` calendar date in `Asia/Kolkata`. */
+export function toIstYmd(occurredAt: string): string | null {
   const d = new Date(occurredAt);
   if (Number.isNaN(d.getTime())) return null;
   return istYmdFormatter.format(d);
@@ -40,7 +41,7 @@ function txIstYmd(occurredAt: string): string | null {
  */
 export function buildDailyCashReport(tx: CashTxRow[], day: Date | string, openingBalance: number) {
   const ymdKey = resolveCashReportDayYmd(day);
-  const dayTx = tx.filter((t) => t.active && txIstYmd(t.occurred_at) === ymdKey);
+  const dayTx = tx.filter((t) => t.active && toIstYmd(t.occurred_at) === ymdKey);
   const income = dayTx.filter((t) => t.kind === "collection");
   const expense = dayTx.filter((t) => t.kind === "expense");
   const totalIn = income.reduce((s, t) => s + Number(t.amount), 0);
@@ -97,7 +98,7 @@ export function computeOpeningBalance(tx: CashTxRow[], day: Date | string): numb
   let opening = 0;
   for (const t of tx) {
     if (!t.active) continue;
-    const txYmd = txIstYmd(t.occurred_at);
+    const txYmd = toIstYmd(t.occurred_at);
     if (!txYmd || txYmd >= ymdKey) continue;
     opening += t.kind === "collection" ? Number(t.amount) : -Number(t.amount);
   }
@@ -109,10 +110,6 @@ export interface EodCashBookSummary {
   cashbook_collections: number;
   cashbook_expenses: number;
   closing_balance: number;
-}
-
-function toIstYmd(occurredAt: string): string {
-  return new Date(occurredAt).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 }
 
 /**
@@ -134,6 +131,7 @@ export function computeEodCashBookSummary(
     if (!t.active) continue;
     if (propertyId && t.property_id && t.property_id !== propertyId) continue;
     const txDay = toIstYmd(t.occurred_at);
+    if (!txDay) continue;
     const amt = Number(t.amount ?? 0);
     if (txDay < businessDate) {
       opening_balance += t.kind === "collection" ? amt : -amt;

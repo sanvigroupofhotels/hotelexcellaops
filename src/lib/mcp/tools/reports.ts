@@ -1,7 +1,7 @@
 import { defineTool } from "@lovable.dev/mcp-js";
 import { z } from "zod";
 import { listCashTx } from "@/lib/cash-api";
-import { buildDailyCashReport, computeOpeningBalance } from "@/lib/cash-report";
+import { buildDailyCashReport, computeOpeningBalance, toIstYmd } from "@/lib/cash-report";
 import { ADR, OccupancyPct, RevPAR } from "@/lib/kpi-defs";
 import { groupStayItems } from "@/lib/stay-segments";
 import { sumCommittedRoomNights } from "@/lib/room-counts";
@@ -15,9 +15,9 @@ export const cashSummaryTool = defineTool({
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   handler: guarded(async ({ date }, ctx) => {
     const client = await requirePerm(ctx, PERM.cash);
-    const rows = await listCashTx({ to: date + "T23:59:59", includeInactive: false }, client);
+    const rows = await listCashTx({ to: `${date}T23:59:59.999+05:30`, includeInactive: false }, client);
     const opening = computeOpeningBalance(rows, date);
-    const current = rows.filter((r) => r.occurred_at.slice(0, 10) === date);
+    const current = rows.filter((r) => toIstYmd(r.occurred_at) === date);
     const income = current.filter((r) => r.kind === "collection").reduce((s, r) => s + Number(r.amount), 0);
     const expenses = current.filter((r) => r.kind === "expense").reduce((s, r) => s + Number(r.amount), 0);
     buildDailyCashReport(rows, date, opening); // canonical engine invocation

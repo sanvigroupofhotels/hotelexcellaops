@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isTxLocked, type CashAuditClose } from "@/lib/cash-audit-api";
 import {
   buildDailyCashReport,
@@ -9,6 +8,16 @@ import {
   resolveCashReportDayYmd,
 } from "@/lib/cash-report";
 import type { CashTxRow } from "@/lib/cash-api";
+
+const mcpMockState = vi.hoisted(() => ({
+  client: null as any,
+}));
+
+vi.mock("@/lib/mcp/supabase", () => ({
+  supabaseForUser: () => mcpMockState.client,
+}));
+
+import { cashSummaryTool } from "@/lib/mcp/tools/reports";
 
 const makeClose = (closedThroughDate: string): CashAuditClose => ({
   id: "close-1",
@@ -124,5 +133,59 @@ describe("CashBook IST timezone bucketing, business-date preservation, and lock 
         hasClosing: true,
       });
     }
+  });
+
+  it("cashSummaryTool queries through IST end-of-day and buckets 00:30 IST & 23:59:59 IST into 2026-12-27", async () => {
+    const lteCalls: Array<[string, unknown]> = [];
+    const allRows: CashTxRow[] = [
+      // 2026-12-26T18:00:00Z === 2026-12-26 23:30 IST (prior business day -> opening)
+      makeTx("tx-prior", "2026-12-26T18:00:00Z", "collection", 1000),
+      // 2026-12-26T19:00:00Z === 2026-12-27 00:30 IST (start of 2026-12-27 IST)
+      makeTx("tx-start", "2026-12-26T19:00:00Z", "collection", 500),
+      // 2026-12-27T18:29:59Z === 2026-12-27 23:59:59 IST (end of 2026-12-27 IST)
+      makeTx("tx-end", "2026-12-27T18:29:59Z", "expense", 200),
+      // 2026-12-27T18:30:00Z === 2026-12-28 00:00:00 IST (next IST day -> excluded by lte +05:30)
+      makeTx("tx-next", "2026-12-27T18:30:00Z", "collection", 9000),
+    ];
+
+    mcpMockState.client = {
+      rpc: async () => ({ data: ["cash.view"], error: null }),
+      from: () => {
+        let toFilter: string | null = null;
+        const builder: any = {
+          select: () => builder,
+          eq: () => builder,
+          gte: () => builder,
+          lte: (col: string, val: string) => {
+            lteCalls.push([col, val]);
+            toFilter = val;
+            return builder;
+          },
+          order: () => builder,
+          range: async () => {
+            const cutoffMs = toFilter ? new Date(toFilter).getTime() : Number.POSITIVE_INFINITY;
+            const filtered = allRows.filter((r) => new Date(r.occurred_at).getTime() <= cutoffMs);
+            return { data: filtered, error: null };
+          },
+        };
+        return builder;
+      },
+    };
+
+    const res = await cashSummaryTool.handler(
+      { date: "2026-12-27" },
+      { isAuthenticated: () => true } as any,
+    );
+    const payload = JSON.parse((res as any).content[0].text);
+
+    expect(lteCalls).toContainEqual(["occurred_at", "2026-12-27T23:59:59.999+05:30"]);
+    expect(payload).toEqual({
+      date: "2026-12-27",
+      opening_balance: 1000,
+      income: 500,
+      expenses: 200,
+      closing_balance: 1300,
+      transaction_count: 2,
+    });
   });
 });
