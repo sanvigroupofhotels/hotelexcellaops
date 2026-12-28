@@ -13,6 +13,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { resolveNotificationRoute } from "@/lib/notification-routing";
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 const GATEWAY_URL = "https://connector-gateway.lovable.dev/resend";
 
 // Default sender — uses Resend's onboarding sandbox so dispatch works
@@ -42,7 +44,10 @@ export const Route = createFileRoute("/api/public/notification-email-dispatch")(
           const body = await request.json().catch(() => ({}));
           const notification_id = body?.notification_id;
           if (!notification_id || typeof notification_id !== "string") {
-            return Response.json({ ok: false, error: "missing notification_id" });
+            return Response.json({ ok: false, error: "missing notification_id" }, { status: 400 });
+          }
+          if (!UUID_RE.test(notification_id.trim())) {
+            return Response.json({ ok: false, error: "invalid notification_id" }, { status: 400 });
           }
 
           const lovableKey = process.env.LOVABLE_API_KEY;
@@ -157,7 +162,7 @@ export const Route = createFileRoute("/api/public/notification-email-dispatch")(
           }
           return Response.json({ ok: true, sent: recipients.length, recipients, id: (json as any)?.id ?? null });
         } catch (e: any) {
-          console.error("[notification-email-dispatch] error", e);
+          console.error("[notification-email-dispatch] error", e instanceof Error ? e.message : String(e));
           return Response.json({ ok: false, error: e?.message ?? "internal" });
         }
       },

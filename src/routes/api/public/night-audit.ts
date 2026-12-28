@@ -1,7 +1,8 @@
 // Public read-only endpoint to inspect the current Night Audit state.
 //
 //   POST /api/public/night-audit
-//   header: apikey: <SUPABASE_PUBLISHABLE_KEY>
+//   header: Authorization: Bearer <LOVABLE_CRON_SECRET>
+//   (transitional fallback: apikey: <SUPABASE_PUBLISHABLE_KEY> until pg_cron cutover)
 //
 // IMPORTANT: As of the Reception Command Center redesign, Business Date is
 // ONLY advanced through the Night Audit session close flow (see
