@@ -262,25 +262,35 @@ function PushDispatchAdminCard() {
  */
 function NotificationRecipientsCard() {
   const { canManage: isAdmin } = useUserRole();
+  const activePropertyId = useActivePropertyId();
+  const isAllView = activePropertyId === "all";
   const cfg = useServerFn(getPushDispatchConfig);
   const save = useServerFn(setNotificationEmailRecipients);
   const qc = useQueryClient();
   const { data: status } = useQuery({
-    queryKey: ["push-dispatch-config"],
-    queryFn: () => cfg(),
-    enabled: isAdmin,
+    queryKey: ["push-dispatch-config", activePropertyId],
+    queryFn: () => cfg({ data: { propertyId: activePropertyId } }),
+    enabled: isAdmin && !isAllView,
   });
   const [draft, setDraft] = useState<string>("");
   useEffect(() => {
     if (status?.notification_email_recipients?.length != null) {
       setDraft((status.notification_email_recipients ?? []).join(", "));
+    } else {
+      setDraft("");
     }
-  }, [status?.notification_email_recipients]);
+  }, [status?.notification_email_recipients, activePropertyId]);
   const saveM = useMutation({
-    mutationFn: () => save({ data: { recipients: draft.split(/[,\s]+/).filter(Boolean) } }),
+    mutationFn: () =>
+      save({
+        data: {
+          recipients: draft.split(/[,\s]+/).filter(Boolean),
+          propertyId: activePropertyId,
+        },
+      }),
     onSuccess: () => {
       toast.success("Notification recipients updated");
-      qc.invalidateQueries({ queryKey: ["push-dispatch-config"] });
+      qc.invalidateQueries({ queryKey: ["push-dispatch-config", activePropertyId] });
     },
     onError: (e: any) => toast.error(e?.message ?? "Failed to save recipients"),
   });
@@ -288,8 +298,12 @@ function NotificationRecipientsCard() {
   return (
     <Card title="Notification Email Recipients">
       <p className="text-sm text-muted-foreground">
-        Operator inboxes that receive emails for every notification (new bookings, cancellations, payments, complaints, reviews, abandoned leads). Comma-separated.
+        Operator inboxes that receive emails for every notification (new bookings, cancellations, payments, complaints, reviews, abandoned leads) for this property. Comma-separated.
       </p>
+      {isAllView ? (
+        <p className="text-xs text-amber-400">Select a specific property in the top bar to view or edit its notification email recipients.</p>
+      ) : (
+      <>
       <div className="space-y-2">
         <Field label="Recipients">
           <textarea
@@ -319,6 +333,8 @@ function NotificationRecipientsCard() {
           {saveM.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save recipients
         </button>
       </div>
+      </>
+      )}
     </Card>
   );
 }

@@ -1414,20 +1414,52 @@ export const submitPortalComplaint = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { supabaseAdmin, booking } = await tokenToBooking(data.token);
-    const { error } = await supabaseAdmin.from("complaints" as any).insert({
-      user_id: booking.user_id,
-      complaint_type: "General",
-      booking_id: booking.id,
-      customer_id: booking.customer_id ?? null,
-      category: data.category,
-      priority: "Medium",
-      status: "Open",
-      entered_by_name: `${booking.guest_name || "Guest"} (Portal)`,
-      description: data.description,
-      issue_type: "Guest Complaint",
-      guest_impacted: true,
-    } as any);
+    const propertyId = booking.property_id ?? "hotel-excella";
+    const { data: created, error } = await supabaseAdmin
+      .from("complaints" as any)
+      .insert({
+        user_id: booking.user_id,
+        property_id: propertyId,
+        complaint_type: "General",
+        booking_id: booking.id,
+        customer_id: booking.customer_id ?? null,
+        category: data.category,
+        priority: "Medium",
+        status: "Open",
+        entered_by_name: `${booking.guest_name || "Guest"} (Portal)`,
+        description: data.description,
+        issue_type: "Guest Complaint",
+        guest_impacted: true,
+      } as any)
+      .select("id, complaint_number")
+      .single();
     if (error) throw error;
+
+    // Best-effort notification so Guest Portal complaints trigger push & email alerts.
+    try {
+      const ref = (created as any)?.complaint_number || booking.booking_reference || null;
+      await supabaseAdmin.from("notifications" as any).insert({
+        type: "complaint_created",
+        title: `Guest Portal Complaint${ref ? ` · ${ref}` : ""}`,
+        body: `${booking.guest_name || "Guest"} (${booking.booking_reference || "Booking"}): ${data.category} — ${data.description.slice(0, 120)}`,
+        entity_type: "complaint",
+        entity_id: (created as any)?.id ?? null,
+        entity_reference: ref,
+        priority: "high",
+        audience_role: "operations",
+        property_id: propertyId,
+        status: "unread",
+        metadata: {
+          source: "guest_portal",
+          booking_id: booking.id,
+          booking_reference: booking.booking_reference ?? null,
+          category: data.category,
+        },
+      } as any);
+    } catch {
+      // Never block complaint submission if notification dispatch fails.
+    }
+
     return { ok: true };
   });
 
