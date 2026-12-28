@@ -1,6 +1,6 @@
 # HEOS — Remote DEV Hosting Readiness & Deployment Runbook
 
-> **Audit Date:** 2026-12-27 | **Baseline Commit:** `1773a008` (`main`) | **DEV Supabase:** `ggfkhtmwiozknbfugdtj`
+> **Audit Date:** 2026-12-27 | **Baseline Commit:** `704f05fc` (`main`) | **DEV Supabase:** `ggfkhtmwiozknbfugdtj`
 
 ## 1. Current Architecture & Gap Assessment
 - **Persistent remote DEV environment:** **Does not exist.**
