@@ -233,7 +233,7 @@ export const getPortalFoodOrdersFn = createServerFn({ method: "GET" })
     const { resolvePortalRef } = await import("@/lib/portal.functions");
     let bookingId: string;
     try {
-      const resolved = await resolvePortalRef(data.token);
+      const resolved = await resolvePortalRef(data.token, { purpose: "polling" });
       bookingId = String((resolved.booking as any)?.id ?? "");
       if (!bookingId) return [];
     } catch {

@@ -2,6 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { WEBSITE_BRIDGE_CORS_HEADERS } from "@/lib/food-ordering-server";
 import { publicLeadInputSchema, upsertPublicLeadServer } from "@/lib/leads.functions";
 import { getPropertyDomainConfig, resolvePropertyFromHost } from "@/lib/property-domain";
+import {
+  consumeSharedPublicRateLimit,
+  extractClientIp,
+  PublicRateLimitError,
+} from "@/lib/public-rate-limit.server";
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -15,6 +20,21 @@ export const Route = createFileRoute("/api/public/website-enquiry")({
     handlers: {
       OPTIONS: async () => new Response(null, { status: 204, headers: WEBSITE_BRIDGE_CORS_HEADERS }),
       POST: async ({ request }) => {
+        try {
+          const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+          await consumeSharedPublicRateLimit(supabaseAdmin, {
+            namespace: "website-enquiry",
+            clientKey: extractClientIp(request),
+            maxAttempts: 20,
+            windowMinutes: 15,
+          });
+        } catch (err: any) {
+          if (err instanceof PublicRateLimitError || err?.status === 429) {
+            return json({ ok: false, error: err?.message || "Too many requests" }, 429);
+          }
+          return json({ ok: false, error: "Rate limit check failed" }, 500);
+        }
+
         let rawBody: any;
         try {
           rawBody = await request.json();
