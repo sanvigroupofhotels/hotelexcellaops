@@ -52,9 +52,22 @@ async function dispatchCrmEmail(opts: {
 }) {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
+  let resolvedPropertyId = (opts.propertyId ?? "").trim();
+  if (!resolvedPropertyId && opts.leadId) {
+    const { data: leadRow } = await supabaseAdmin
+      .from("leads")
+      .select("property_id")
+      .eq("id", opts.leadId)
+      .maybeSingle();
+    resolvedPropertyId = String((leadRow as any)?.property_id ?? "").trim();
+  }
+  if (!resolvedPropertyId) {
+    resolvedPropertyId = DEFAULT_PROPERTY_ID;
+  }
+
   // Read CRM settings for recipients + per-event toggles
   const { scopedSettingKey } = await import("@/lib/property-domain");
-  const crmKey = scopedSettingKey("crm", opts.propertyId || DEFAULT_PROPERTY_ID);
+  const crmKey = scopedSettingKey("crm", resolvedPropertyId);
   const { data: row } = await supabaseAdmin
     .from("app_settings").select("value").eq("key", crmKey).maybeSingle();
   const cfg = (row?.value as any) ?? {};
@@ -76,7 +89,7 @@ async function dispatchCrmEmail(opts: {
 
   await supabaseAdmin.from("crm_outbound_emails").insert({
     lead_id: opts.leadId,
-    property_id: opts.propertyId || DEFAULT_PROPERTY_ID,
+    property_id: resolvedPropertyId,
     event: opts.event,
     recipients,
     subject: opts.subject,
@@ -284,6 +297,7 @@ export async function upsertPublicLeadServer(data: PublicLeadInput) {
         await Promise.all([
           dispatchCrmEmail({
             leadId: existing.id,
+            propertyId: (lead as any)?.property_id ?? propertyId,
             event: "lead_reopened",
             subject: `Lead reopened — ${data.guest_name} (${phone})`,
             bodyText: `Previously Lost lead is interested again.\n\n${leadHumanSummary(lead)}`,
@@ -326,6 +340,7 @@ export async function upsertPublicLeadServer(data: PublicLeadInput) {
     await Promise.all([
       dispatchCrmEmail({
         leadId: created.id,
+        propertyId: (created as any)?.property_id ?? propertyId,
         event: "lead_created",
         subject: `New lead — ${data.guest_name} (${phone})`,
         bodyText: `A new guest started a booking inquiry.\n\n${leadHumanSummary(created)}`,
@@ -539,6 +554,7 @@ export const markLeadLost = createServerFn({ method: "POST" })
     if (lead) {
       await dispatchCrmEmail({
         leadId: data.id,
+        propertyId: (lead as any)?.property_id ?? null,
         event: "lead_lost",
         subject: `Lead marked Lost — ${lead.guest_name}`,
         bodyText: `Reason: ${data.reason}\n\n${leadHumanSummary(lead)}`,

@@ -45,6 +45,10 @@ describe("night_audit_runs property scoping & crm_outbound_emails RLS (0106)", (
       leadsSrc.indexOf("async function dispatchCrmEmail"),
       leadsSrc.indexOf("function resolveLeadPropertyId"),
     );
-    expect(crmBlock).toContain("property_id: opts.propertyId || DEFAULT_PROPERTY_ID");
+    expect(crmBlock).toContain("property_id: resolvedPropertyId");
+    expect(crmBlock).toContain('.from("leads")');
+    expect(leadsSrc).toContain('propertyId: (lead as any)?.property_id ?? propertyId');
+    expect(leadsSrc).toContain('propertyId: (created as any)?.property_id ?? propertyId');
+    expect(leadsSrc).toContain('propertyId: (lead as any)?.property_id ?? null');
   });
 });
