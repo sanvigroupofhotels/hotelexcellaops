@@ -205,7 +205,7 @@ export function emitBookingCreated(b: {
     entity_reference: b.booking_reference ?? null,
     priority: "normal",
     propertyId: property_id,
-    metadata: { booking_id: b.id, property_id, source: b.source ?? null },
+    metadata: { booking_id: b.id, property_id, source: b.source ?? null, origin: "pms" },
   });
 }
 
