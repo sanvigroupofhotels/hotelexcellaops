@@ -16,6 +16,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as OrderFoodRouteImport } from './routes/order-food'
 import { Route as PortalRouteImport } from './routes/portal'
+import { Route as ReviewRouteImport } from './routes/review'
 import { Route as WhatsappBookingRouteImport } from './routes/whatsapp-booking'
 import { Route as Char91DotmcpChar93ListToolsRouteImport } from './routes/[.mcp]/list-tools'
 import { Route as Char91DotwellKnownChar93OauthProtectedResourceRouteImport } from './routes/[.well-known]/oauth-protected-resource'
@@ -181,6 +182,11 @@ const OrderFoodRoute = OrderFoodRouteImport.update({
 const PortalRoute = PortalRouteImport.update({
   id: '/portal',
   path: '/portal',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ReviewRoute = ReviewRouteImport.update({
+  id: '/review',
+  path: '/review',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WhatsappBookingRoute = WhatsappBookingRouteImport.update({
@@ -932,6 +938,7 @@ export interface FileRoutesByFullPath {
   '/mcp': typeof McpRoute
   '/order-food': typeof OrderFoodRoute
   '/portal': typeof PortalRouteWithChildren
+  '/review': typeof ReviewRoute
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -1069,6 +1076,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/order-food': typeof OrderFoodRoute
+  '/review': typeof ReviewRoute
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -1208,6 +1216,7 @@ export interface FileRoutesById {
   '/mcp': typeof McpRoute
   '/order-food': typeof OrderFoodRoute
   '/portal': typeof PortalRouteWithChildren
+  '/review': typeof ReviewRoute
   '/whatsapp-booking': typeof WhatsappBookingRoute
   '/.mcp/list-tools': typeof Char91DotmcpChar93ListToolsRoute
   '/.well-known/oauth-protected-resource': typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -1351,6 +1360,7 @@ export interface FileRouteTypes {
     | '/mcp'
     | '/order-food'
     | '/portal'
+    | '/review'
     | '/whatsapp-booking'
     | '/.mcp/list-tools'
     | '/.well-known/oauth-protected-resource'
@@ -1488,6 +1498,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/mcp'
     | '/order-food'
+    | '/review'
     | '/whatsapp-booking'
     | '/.mcp/list-tools'
     | '/.well-known/oauth-protected-resource'
@@ -1626,6 +1637,7 @@ export interface FileRouteTypes {
     | '/mcp'
     | '/order-food'
     | '/portal'
+    | '/review'
     | '/whatsapp-booking'
     | '/.mcp/list-tools'
     | '/.well-known/oauth-protected-resource'
@@ -1768,6 +1780,7 @@ export interface RootRouteChildren {
   McpRoute: typeof McpRoute
   OrderFoodRoute: typeof OrderFoodRoute
   PortalRoute: typeof PortalRouteWithChildren
+  ReviewRoute: typeof ReviewRoute
   WhatsappBookingRoute: typeof WhatsappBookingRoute
   Char91DotmcpChar93ListToolsRoute: typeof Char91DotmcpChar93ListToolsRoute
   Char91DotwellKnownChar93OauthProtectedResourceRoute: typeof Char91DotwellKnownChar93OauthProtectedResourceRouteWithChildren
@@ -1844,6 +1857,13 @@ declare module '@tanstack/react-router' {
       path: '/portal'
       fullPath: '/portal'
       preLoaderRoute: typeof PortalRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/review': {
+      id: '/review'
+      path: '/review'
+      fullPath: '/review'
+      preLoaderRoute: typeof ReviewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/whatsapp-booking': {
@@ -3141,6 +3161,7 @@ const rootRouteChildren: RootRouteChildren = {
   McpRoute: McpRoute,
   OrderFoodRoute: OrderFoodRoute,
   PortalRoute: PortalRouteWithChildren,
+  ReviewRoute: ReviewRoute,
   WhatsappBookingRoute: WhatsappBookingRoute,
   Char91DotmcpChar93ListToolsRoute: Char91DotmcpChar93ListToolsRoute,
   Char91DotwellKnownChar93OauthProtectedResourceRoute:
@@ -3175,13 +3196,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}
