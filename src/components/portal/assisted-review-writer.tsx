@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import {
@@ -77,27 +77,14 @@ export function AssistedReviewWriter({
   onSubmitPrivateFeedback: (payload: PrivateFeedbackSubmission) => Promise<void>;
 }) {
   const generateDraft = useServerFn(generateReviewDraftFn);
-  const [selectedHighlights, setSelectedHighlights] = useState<string[]>([
-    "clean_rooms",
-    "courteous_staff",
-  ]);
+  const [selectedHighlights, setSelectedHighlights] = useState<string[]>([]);
   const [language, setLanguage] = useState<ReviewLanguage>("en");
   const [staffShoutout, setStaffShoutout] = useState("");
   const [variationSeed, setVariationSeed] = useState(0);
-  const [draft, setDraft] = useState(() =>
-    buildFallbackReviewDraft({
-      propertyName,
-      stars: Math.max(4, stars),
-      highlights: ["clean_rooms", "courteous_staff"],
-      language: "en",
-      variationSeed: 0,
-    }),
-  );
-  const [draftEditedManually, setDraftEditedManually] = useState(false);
+  const [draft, setDraft] = useState("");
   const [generating, setGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
   const [draftPulse, setDraftPulse] = useState(false);
-  const isFirstDraftRender = useRef(true);
 
   // Private recovery form state (1–3 stars)
   const [feedbackText, setFeedbackText] = useState("");
@@ -109,34 +96,13 @@ export function AssistedReviewWriter({
     if (defaultRoomNumber && !roomNumber) setRoomNumber(defaultRoomNumber);
   }, [defaultRoomNumber, roomNumber]);
 
-  const highlightKey = useMemo(() => selectedHighlights.join(","), [selectedHighlights]);
-
   const triggerDraftPulse = () => {
+    if (typeof window === "undefined") return;
     setDraftPulse(true);
     window.setTimeout(() => setDraftPulse(false), 650);
   };
 
-  // Keep fallback template synced automatically when user hasn't manually typed into the box
-  useEffect(() => {
-    if (stars < 4 || draftEditedManually) return;
-    const next = buildFallbackReviewDraft({
-      propertyName,
-      stars,
-      highlights: selectedHighlights,
-      language,
-      staffShoutout,
-      variationSeed,
-    });
-    setDraft(next);
-    if (isFirstDraftRender.current) {
-      isFirstDraftRender.current = false;
-    } else if (typeof window !== "undefined") {
-      triggerDraftPulse();
-    }
-  }, [propertyName, stars, highlightKey, language, staffShoutout, variationSeed, draftEditedManually]);
-
   const toggleHighlight = (id: string) => {
-    setDraftEditedManually(false);
     setSelectedHighlights((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
     );
@@ -145,8 +111,8 @@ export function AssistedReviewWriter({
   const handleGenerateAiDraft = async (nextSeed?: number) => {
     if (generating) return;
     const seed = nextSeed ?? variationSeed + 1;
+    const currentText = draft.trim();
     setVariationSeed(seed);
-    setDraftEditedManually(false);
     setGenerating(true);
     try {
       const res = await generateDraft({
@@ -156,29 +122,36 @@ export function AssistedReviewWriter({
           highlights: selectedHighlights,
           language,
           staffShoutout: staffShoutout.trim() || null,
+          existingText: currentText || null,
           clientKey: getClientBucketKey(),
           variationSeed: seed,
         },
       });
-      if (res?.draft) {
+      if (res?.preservedUserText) {
+        toast.info("Kept your review text as written — feel free to edit or post.");
+      } else if (res?.draft) {
         setDraft(res.draft);
         triggerDraftPulse();
-      }
-      if (res?.rateLimited) {
-        toast.info("Using quick template draft — feel free to edit before posting.");
+        if (res?.rateLimited) {
+          toast.info("Using quick template draft — feel free to edit before posting.");
+        }
       }
     } catch {
-      setDraft(
-        buildFallbackReviewDraft({
-          propertyName,
-          stars,
-          highlights: selectedHighlights,
-          language,
-          staffShoutout,
-          variationSeed: seed,
-        }),
-      );
-      triggerDraftPulse();
+      if (!currentText) {
+        setDraft(
+          buildFallbackReviewDraft({
+            propertyName,
+            stars,
+            highlights: selectedHighlights,
+            language,
+            staffShoutout,
+            variationSeed: seed,
+          }),
+        );
+        triggerDraftPulse();
+      } else {
+        toast.error("Could not reach AI right now — your written review is untouched.");
+      }
     } finally {
       setGenerating(false);
     }
@@ -247,10 +220,8 @@ export function AssistedReviewWriter({
             id="review-draft-textarea"
             rows={4}
             value={draft}
-            onChange={(e) => {
-              setDraftEditedManually(true);
-              setDraft(e.target.value);
-            }}
+            onChange={(e) => setDraft(e.target.value)}
+            placeholder="Write your review here, or tap highlights below and click 'Polish with AI'..."
             className={cn(
               "min-h-[112px] text-base sm:text-sm bg-background/90 leading-relaxed transition-all duration-300",
               draftPulse && "ring-2 ring-gold/60 border-gold",
@@ -288,7 +259,7 @@ export function AssistedReviewWriter({
           <div className="space-y-1">
             <p className="text-sm font-semibold text-foreground">Customize your review</p>
             <p className="text-xs sm:text-sm text-muted-foreground">
-              Switch language, tap highlights, or thank a team member to update the draft above.
+              Tap highlights, pick a language, or add a staff shoutout, then click &ldquo;Polish with AI&rdquo; above.
             </p>
           </div>
 
@@ -301,10 +272,7 @@ export function AssistedReviewWriter({
               <button
                 key={lang.id}
                 type="button"
-                onClick={() => {
-                  setDraftEditedManually(false);
-                  setLanguage(lang.id);
-                }}
+                onClick={() => setLanguage(lang.id)}
                 className={cn(
                   "min-h-[40px] px-2 rounded-md text-sm font-medium border transition-colors",
                   language === lang.id
@@ -348,10 +316,7 @@ export function AssistedReviewWriter({
             <Input
               id="staff-shoutout-input"
               value={staffShoutout}
-              onChange={(e) => {
-                setDraftEditedManually(false);
-                setStaffShoutout(e.target.value);
-              }}
+              onChange={(e) => setStaffShoutout(e.target.value)}
               placeholder="e.g., Ramesh at Reception"
               className="h-11 text-base sm:text-sm bg-background/80"
               maxLength={80}

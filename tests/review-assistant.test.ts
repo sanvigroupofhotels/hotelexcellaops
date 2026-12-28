@@ -111,4 +111,22 @@ describe("NFC/QR Review Assistant & Policy-Safe Feedback Flow", () => {
     expect(sunriseMsg).toContain("https://guest.hotelexcella.in/review?property=hotel-the-sunrise-inn");
     expect(sunriseMsg).toContain("Hotel The Sunrise Inn");
   });
+
+  it("starts with no default highlights or pre-populated draft and passes existingText to AI", () => {
+    const writerSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "src/components/portal/assisted-review-writer.tsx"),
+      "utf8",
+    );
+    expect(writerSrc).toContain("useState<string[]>([])");
+    expect(writerSrc).toContain('useState("")');
+    expect(writerSrc).toContain("existingText: currentText || null");
+    expect(writerSrc).not.toContain("draftEditedManually");
+
+    const serverSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "src/lib/review-assistant.functions.ts"),
+      "utf8",
+    );
+    expect(serverSrc).toContain("existingText");
+    expect(serverSrc).toContain("preservedUserText");
+  });
 });

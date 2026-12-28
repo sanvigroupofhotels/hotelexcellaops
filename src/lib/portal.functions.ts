@@ -1198,14 +1198,17 @@ const GUEST_DOC_BUCKET = "guest-documents";
  * internal token (needed by createRazorpayOrder which stores it on
  * razorpay_orders rows).
  */
-export async function resolvePortalRef(input: string): Promise<{
+export async function resolvePortalRef(
+  input: string,
+  opts?: { purpose?: "default" | "polling" },
+): Promise<{
   supabaseAdmin: any; booking: any; token: string;
 }> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const raw = String(input || "").trim();
   if (!raw) throw new Error("Missing portal reference");
 
-  // Path 1: token lookup.
+  // Path 1: token lookup (does not consume brute-force budget when a valid active token is presented).
   const { data: tok } = await supabaseAdmin
     .from("booking_tokens")
     .select("booking_id, revoked_at, expires_at, token")
@@ -1226,15 +1229,63 @@ export async function resolvePortalRef(input: string): Promise<{
     return { supabaseAdmin, booking: b as any, token: (tok as any).token };
   }
 
-  // Path 2: booking_reference lookup. References are stored uppercase.
+  const { consumeSharedPublicRateLimit } = await import("@/lib/public-rate-limit.server");
+  let clientIp = "local";
+  try {
+    const { getRequestHeader } = await import("@tanstack/react-start/server");
+    clientIp =
+      getRequestHeader("cf-connecting-ip") ||
+      getRequestHeader("x-forwarded-for")?.split(",")[0]?.trim() ||
+      "anonymous";
+  } catch {
+    clientIp = "local";
+  }
+
   const ref = raw.toUpperCase();
+
+  if (opts?.purpose === "polling") {
+    // Global per-IP polling cap before any DB query so rotating unknown refs cannot brute-force bookings.
+    await consumeSharedPublicRateLimit(supabaseAdmin, {
+      namespace: "portal-poll-ip",
+      clientKey: clientIp,
+      maxAttempts: 360,
+      windowMinutes: 15,
+    });
+    // Per-(IP, reference) polling quota so guests sharing a hotel NAT IP do not exhaust each other's polling.
+    await consumeSharedPublicRateLimit(supabaseAdmin, {
+      namespace: "portal-poll",
+      clientKey: `${clientIp}:${ref}`,
+      maxAttempts: 120,
+      windowMinutes: 15,
+    });
+  } else {
+    await consumeSharedPublicRateLimit(supabaseAdmin, {
+      namespace: "portal-ref",
+      clientKey: clientIp,
+      maxAttempts: 60,
+      windowMinutes: 15,
+    });
+  }
+
+  // Path 2: booking_reference lookup. References are stored uppercase.
   const { data: b } = await supabaseAdmin
     .from("bookings")
     .select("id, user_id, customer_id, property_id, check_in, advance_paid, status, booking_reference, guest_name")
     .eq("booking_reference", ref)
     .is("deleted_at", null)
     .maybeSingle();
-  if (!b) throw new Error("This booking link is invalid or expired.");
+
+  if (!b) {
+    if (opts?.purpose === "polling") {
+      await consumeSharedPublicRateLimit(supabaseAdmin, {
+        namespace: "portal-ref",
+        clientKey: clientIp,
+        maxAttempts: 60,
+        windowMinutes: 15,
+      });
+    }
+    throw new Error("This booking link is invalid or expired.");
+  }
   const mintedToken = await ensurePortalToken(supabaseAdmin, (b as any).id);
   return { supabaseAdmin, booking: b as any, token: mintedToken };
 }

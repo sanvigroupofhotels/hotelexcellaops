@@ -326,9 +326,11 @@ function NotificationRecipientsCard() {
         </Field>
         <div className="text-[11px] text-muted-foreground">
           Email channel status:{" "}
-          {status?.env_resend_present
-            ? <span className="text-emerald-400">Resend connected</span>
-            : <span className="text-rose-400">Resend not connected</span>}
+          {activePropertyId === "hotel-excella" && (status as any)?.env_gmail_present && !fromDraft.trim()
+            ? <span className="text-emerald-400">Gmail connected (Hotel Excella)</span>
+            : status?.env_resend_present
+              ? <span className="text-emerald-400">Resend connected</span>
+              : <span className="text-rose-400">Email sender not connected</span>}
           {" · "}
           {status?.notification_email_dispatch_secret_present
             ? <span className="text-emerald-400">Dispatcher configured</span>
