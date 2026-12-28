@@ -78,7 +78,8 @@ const REALTIME_TOOL_SCHEMAS: Record<string, Omit<RealtimeToolDefinition, "type" 
       properties: {
         checkIn: { type: "string", description: "Check-in date (YYYY-MM-DD)" },
         checkOut: { type: "string", description: "Check-out date (YYYY-MM-DD)" },
-        guests: { type: "number", description: "Number of guests" },
+        adults: { type: "number", description: "Number of adults (default 2)" },
+        children: { type: "number", description: "Number of children (default 0)" },
       },
       required: ["checkIn", "checkOut"],
       additionalProperties: false,
@@ -95,12 +96,13 @@ const REALTIME_TOOL_SCHEMAS: Record<string, Omit<RealtimeToolDefinition, "type" 
     },
   },
   search_booking: {
-    description: "Search a guest booking by reference code or phone number scoped to this property.",
+    description: "Search a guest booking by bookingRef + guestPhone or guestPhone + checkInDate scoped to this property.",
     parameters: {
       type: "object",
       properties: {
-        reference: { type: "string" },
-        phone: { type: "string" },
+        bookingRef: { type: "string", description: "Booking reference code (e.g. HEXB-101)" },
+        guestPhone: { type: "string", description: "Guest 10-digit phone number" },
+        checkInDate: { type: "string", description: "Check-in date (YYYY-MM-DD)" },
       },
       additionalProperties: false,
     },
@@ -110,11 +112,16 @@ const REALTIME_TOOL_SCHEMAS: Record<string, Omit<RealtimeToolDefinition, "type" 
     parameters: {
       type: "object",
       properties: {
-        bookingId: { type: "string" },
-        category: { type: "string" },
-        description: { type: "string" },
+        roomNumber: { type: "string", description: "Guest room number" },
+        itemKey: { type: "string", description: "Requested item or service key" },
+        guestPhone: { type: "string", description: "Guest phone number for verification" },
+        bookingRef: { type: "string", description: "Booking reference code" },
+        quantity: { type: "number", description: "Quantity requested (default 1)" },
+        notes: { type: "string", description: "Additional request notes" },
+        priority: { type: "string", enum: ["normal", "high", "urgent"], description: "Request priority" },
+        idempotencyKey: { type: "string", description: "Optional idempotency key" },
       },
-      required: ["category", "description"],
+      required: ["roomNumber", "itemKey"],
       additionalProperties: false,
     },
   },
@@ -160,12 +167,20 @@ export async function executeLiveVoiceTool(
     return voiceToolGetRoomRates(callSessionId, db);
   }
   if (toolName === "check_availability") {
+    const adults =
+      toolArgs.adults != null
+        ? Number(toolArgs.adults)
+        : toolArgs.guests != null
+          ? Number(toolArgs.guests)
+          : 2;
+    const children = toolArgs.children != null ? Number(toolArgs.children) : 0;
     return voiceToolCheckAvailabilityAndRates(
       callSessionId,
       {
         checkIn: String(toolArgs.checkIn ?? ""),
         checkOut: String(toolArgs.checkOut ?? ""),
-        adults: toolArgs.guests != null ? Number(toolArgs.guests) : 2,
+        adults,
+        children,
       },
       db,
     );
@@ -206,6 +221,196 @@ export async function executeLiveVoiceTool(
     );
   }
   throw new Error(`Unsupported Voice AI tool: ${toolName}`);
+}
+
+export interface SidebandSocketLike {
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  addEventListener?(type: string, listener: (event: any) => void): void;
+  removeEventListener?(type: string, listener: (event: any) => void): void;
+  onmessage?: ((event: any) => void) | null;
+  onclose?: ((event: any) => void) | null;
+  onerror?: ((event: any) => void) | null;
+}
+
+export type SidebandWebSocketFactory = (
+  url: string,
+  headers: Record<string, string>,
+) => Promise<SidebandSocketLike> | SidebandSocketLike;
+
+async function defaultSidebandWebSocketFactory(
+  url: string,
+  headers: Record<string, string>,
+): Promise<SidebandSocketLike> {
+  // Cloudflare Workers supports WebSocket upgrade via fetch(); Node/undici supports new WebSocket(url, { headers }).
+  try {
+    const httpsUrl = url.replace(/^wss:/i, "https:").replace(/^ws:/i, "http:");
+    const upgradeRes = await fetch(httpsUrl, {
+      headers: { ...headers, Upgrade: "websocket" },
+    });
+    const cfWs = (upgradeRes as any)?.webSocket;
+    if (cfWs) {
+      if (typeof cfWs.accept === "function") cfWs.accept();
+      return cfWs as SidebandSocketLike;
+    }
+  } catch {
+    // Fall through to standard WebSocket constructor.
+  }
+  const WsCtor = globalThis.WebSocket as any;
+  if (!WsCtor) {
+    throw new Error("WebSocket runtime unavailable for OpenAI Realtime sideband");
+  }
+  return new WsCtor(url, { headers }) as SidebandSocketLike;
+}
+
+function parseToolArgs(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    return raw as Record<string, unknown>;
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+export async function connectOpenAiRealtimeSideband(opts: {
+  callId: string;
+  callSessionId: string;
+  apiKey?: string;
+  db?: any;
+  webSocketFactory?: SidebandWebSocketFactory;
+  maxCallSeconds?: number | null;
+}): Promise<{ socket: SidebandSocketLike; done: Promise<void>; close: () => void }> {
+  const apiKey = (opts.apiKey ?? process.env.OPENAI_API_KEY ?? "").trim();
+  if (!apiKey) {
+    throw new Error("openai_api_key_not_configured");
+  }
+
+  const url = `wss://api.openai.com/v1/realtime?call_id=${encodeURIComponent(opts.callId)}`;
+  const headers = { Authorization: `Bearer ${apiKey}` };
+  const factory = opts.webSocketFactory ?? defaultSidebandWebSocketFactory;
+  const socket = await factory(url, headers);
+
+  const handledFnCalls = new Set<string>();
+  let pendingTasks: Promise<void> = Promise.resolve();
+  let resolveDone!: () => void;
+  const done = new Promise<void>((resolve) => {
+    resolveDone = resolve;
+  });
+
+  const maxMs = Math.max(10_000, Math.min(3_600_000, Number(opts.maxCallSeconds ?? 600) * 1000));
+  let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    try {
+      socket.close(1000, "max_call_seconds_reached");
+    } catch {
+      // ignore
+    }
+  }, maxMs);
+
+  const cleanup = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    resolveDone();
+  };
+
+  const handleMessage = (event: any) => {
+    let msg: any;
+    try {
+      const raw = typeof event?.data === "string" ? event.data : String(event?.data ?? "");
+      msg = raw ? JSON.parse(raw) : null;
+    } catch {
+      return;
+    }
+    if (!msg || typeof msg !== "object") return;
+
+    if (msg.type === "session.closed" || msg.type === "call.ended") {
+      try {
+        socket.close(1000, "call_ended");
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    let fnCallId = "";
+    let toolName = "";
+    let rawArgs: unknown = undefined;
+
+    if (msg.type === "response.function_call_arguments.done") {
+      fnCallId = String(msg.call_id ?? "").trim();
+      toolName = String(msg.name ?? "").trim();
+      rawArgs = msg.arguments;
+    } else if (msg.type === "response.output_item.done" && msg.item?.type === "function_call") {
+      fnCallId = String(msg.item.call_id ?? "").trim();
+      toolName = String(msg.item.name ?? "").trim();
+      rawArgs = msg.item.arguments;
+    } else {
+      return;
+    }
+
+    if (!fnCallId || !toolName || handledFnCalls.has(fnCallId)) return;
+    handledFnCalls.add(fnCallId);
+
+    const parsedArgs = parseToolArgs(rawArgs);
+    pendingTasks = pendingTasks.then(async () => {
+      let outputStr: string;
+      try {
+        const result = await executeLiveVoiceTool(opts.callSessionId, toolName, parsedArgs, opts.db);
+        outputStr = JSON.stringify(result);
+      } catch (err: any) {
+        outputStr = JSON.stringify({ error: String(err?.message || "tool_execution_failed") });
+      }
+      try {
+        socket.send(
+          JSON.stringify({
+            type: "conversation.item.create",
+            item: {
+              type: "function_call_output",
+              call_id: fnCallId,
+              output: outputStr,
+            },
+          }),
+        );
+        socket.send(JSON.stringify({ type: "response.create" }));
+      } catch {
+        // Socket may already be closed if caller hung up mid-tool.
+      }
+    });
+  };
+
+  const handleClose = () => {
+    void pendingTasks.finally(cleanup);
+  };
+
+  if (typeof socket.addEventListener === "function") {
+    socket.addEventListener("message", handleMessage);
+    socket.addEventListener("close", handleClose);
+    socket.addEventListener("error", handleClose);
+  } else {
+    socket.onmessage = handleMessage;
+    socket.onclose = handleClose;
+    socket.onerror = handleClose;
+  }
+
+  return {
+    socket,
+    done,
+    close: () => {
+      try {
+        socket.close(1000, "closed_by_server");
+      } catch {
+        // ignore
+      }
+      cleanup();
+    },
+  };
 }
 
 export function buildVoiceSessionInstructions(cfg: Omit<VoiceSessionConfig, "instructions">): string {

@@ -4,7 +4,12 @@ import {
   handleVoiceInboundGet,
   handleVoiceInboundPost,
 } from "@/routes/api/public/voice-inbound";
-import { handleVoiceInboundWebhook, normalizeNativeVoicePayload } from "@/lib/voice-inbound-server";
+import {
+  buildRealtimeToolDefinitions,
+  handleVoiceInboundWebhook,
+  normalizeNativeVoicePayload,
+  type SidebandSocketLike,
+} from "@/lib/voice-inbound-server";
 import { voiceToolGetRoomRates } from "@/lib/voice-ai-tools";
 
 describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
@@ -523,5 +528,238 @@ describe("PR D — Voice AI Native Webhooks & get_room_rates Tool", () => {
     expect(toolRes.status).toBe(200);
     expect((toolRes.body as any).action).toBe("tool_result");
     expect((toolRes.body as any).result.roomRates[0]).toMatchObject({ roomType: "Deluxe Room", defaultRate: 3000 });
+  });
+
+  it("aligns all Realtime tool schemas and executes full OpenAI Realtime sideband WebSocket event exchange", async () => {
+    const defs = buildRealtimeToolDefinitions([
+      "get_property_info",
+      "get_room_types",
+      "get_room_rates",
+      "check_availability",
+      "get_transfer_target",
+      "search_booking",
+      "create_guest_service_request",
+    ]);
+    const byName = Object.fromEntries(defs.map((d) => [d.name, d.parameters as any]));
+    expect(Object.keys(byName.search_booking.properties)).toEqual([
+      "bookingRef",
+      "guestPhone",
+      "checkInDate",
+    ]);
+    expect(Object.keys(byName.create_guest_service_request.properties)).toEqual([
+      "roomNumber",
+      "itemKey",
+      "guestPhone",
+      "bookingRef",
+      "quantity",
+      "notes",
+      "priority",
+      "idempotencyKey",
+    ]);
+    expect(Object.keys(byName.check_availability.properties)).toEqual([
+      "checkIn",
+      "checkOut",
+      "adults",
+      "children",
+    ]);
+
+    const { createHmac } = await import("node:crypto");
+    const rawSec = Buffer.from("openai-sideband-secret", "utf8").toString("base64");
+    const ts = String(Math.floor(Date.now() / 1000));
+    const msgId = "msg_sideband_1";
+    const body = JSON.stringify({
+      id: "evt_sideband_1",
+      type: "realtime.call.incoming",
+      data: {
+        call_id: "rtc_sideband_1",
+        sip_headers: [
+          { name: "To", value: "<sip:+918912345678@sip.openai.com>" },
+          { name: "From", value: "<sip:+919876543210@pstn.example>" },
+        ],
+      },
+    });
+    const sig = createHmac("sha256", Buffer.from(rawSec, "utf8")) // placeholder replaced below
+      .update(`${msgId}.${ts}.${body}`, "utf8")
+      .digest("base64");
+    void sig;
+    const validSig = createHmac("sha256", Buffer.from(rawSec, "base64"))
+      .update(`${msgId}.${ts}.${body}`, "utf8")
+      .digest("base64");
+
+    const sentFrames: any[] = [];
+    const listeners: Record<string, Array<(ev: any) => void>> = {
+      message: [],
+      close: [],
+      error: [],
+    };
+    const fakeSocket: SidebandSocketLike = {
+      send: (data: string) => {
+        sentFrames.push(JSON.parse(data));
+      },
+      close: () => {
+        for (const cb of listeners.close) cb({});
+      },
+      addEventListener: (type: string, cb: (ev: any) => void) => {
+        (listeners[type] ||= []).push(cb);
+      },
+    };
+
+    let wsUrl = "";
+    let wsHeaders: Record<string, string> = {};
+    const sidebandPromises: Promise<unknown>[] = [];
+
+    const db = {
+      from: (table: string) => ({
+        insert: (row: any) => ({
+          select: () => ({
+            single: async () => {
+              if (table === "voice_webhook_events") {
+                return { data: { id: "evt-sb-1", ...row }, error: null };
+              }
+              return { data: { id: "call-sb-1", ...row }, error: null };
+            },
+          }),
+        }),
+        update: () => ({ eq: async () => ({ error: null }) }),
+        select: () => {
+          const chain: any = {
+            eq: () => chain,
+            order: () => ({
+              data: [{ room_type: "Suite", default_rate: 4500, weekday_rate: 4200, weekend_rate: 4800 }],
+              error: null,
+            }),
+            maybeSingle: async () => {
+              if (table === "voice_phone_numbers") {
+                return {
+                  data: {
+                    id: "num-sb-1",
+                    property_id: "hotel-sunrise",
+                    agent_id: "agent-sb-1",
+                    did_e164: "+918912345678",
+                    provider_key: "openai_sip",
+                    active: true,
+                  },
+                  error: null,
+                };
+              }
+              if (table === "voice_agents") {
+                return {
+                  data: {
+                    id: "agent-sb-1",
+                    property_id: "hotel-sunrise",
+                    name: "Sunrise Voice",
+                    enabled: true,
+                    active_config_id: "cfg-sb-1",
+                  },
+                  error: null,
+                };
+              }
+              if (table === "properties") {
+                return { data: { id: "hotel-sunrise", name: "Sunrise Inn", active: true }, error: null };
+              }
+              if (table === "voice_agent_configs") {
+                return {
+                  data: {
+                    id: "cfg-sb-1",
+                    property_id: "hotel-sunrise",
+                    agent_id: "agent-sb-1",
+                    voice: "alloy",
+                    greeting: "Welcome to Sunrise Inn",
+                    languages: ["en"],
+                    fallback_language: "en",
+                    max_call_seconds: 300,
+                    enabled_tools: ["get_room_rates"],
+                  },
+                  error: null,
+                };
+              }
+              if (table === "voice_calls") {
+                return {
+                  data: {
+                    id: "call-sb-1",
+                    property_id: "hotel-sunrise",
+                    agent_id: "agent-sb-1",
+                    config_id: "cfg-sb-1",
+                    status: "initiated",
+                    ended_at: null,
+                  },
+                  error: null,
+                };
+              }
+              return { data: null, error: null };
+            },
+          };
+          return chain;
+        },
+      }),
+    };
+
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    const res = await handleVoiceInboundPost(
+      new Request("https://ops.hotelexcella.in/api/public/voice-inbound", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "webhook-id": msgId,
+          "webhook-timestamp": ts,
+          "webhook-signature": `v1,${validSig}`,
+        },
+        body,
+      }),
+      {
+        env: { openaiSecrets: `whsec_${rawSec}`, openaiApiKey: "sk-sb-test" },
+        fetchFn: fetchFn as any,
+        db,
+        webSocketFactory: (url, headers) => {
+          wsUrl = url;
+          wsHeaders = headers;
+          return fakeSocket;
+        },
+        waitUntil: (p) => sidebandPromises.push(p),
+      },
+    );
+
+    expect(res.status).toBe(200);
+    expect(wsUrl).toBe("wss://api.openai.com/v1/realtime?call_id=rtc_sideband_1");
+    expect(wsHeaders.Authorization).toBe("Bearer sk-sb-test");
+
+    // Emit function_call_arguments.done + duplicate output_item.done + session.closed
+    for (const cb of listeners.message) {
+      cb({
+        data: JSON.stringify({
+          type: "response.function_call_arguments.done",
+          call_id: "fn_call_rate_1",
+          name: "get_room_rates",
+          arguments: "{}",
+        }),
+      });
+      cb({
+        data: JSON.stringify({
+          type: "response.output_item.done",
+          item: {
+            type: "function_call",
+            call_id: "fn_call_rate_1",
+            name: "get_room_rates",
+            arguments: "{}",
+          },
+        }),
+      });
+      cb({ data: JSON.stringify({ type: "session.closed" }) });
+    }
+
+    await Promise.all(sidebandPromises);
+
+    expect(sentFrames).toHaveLength(2);
+    expect(sentFrames[0]).toMatchObject({
+      type: "conversation.item.create",
+      item: {
+        type: "function_call_output",
+        call_id: "fn_call_rate_1",
+      },
+    });
+    const outputJson = JSON.parse(sentFrames[0].item.output);
+    expect(outputJson.propertyId).toBe("hotel-sunrise");
+    expect(outputJson.roomRates[0]).toMatchObject({ roomType: "Suite", defaultRate: 4500 });
+    expect(sentFrames[1]).toEqual({ type: "response.create" });
   });
 });
