@@ -1198,7 +1198,10 @@ const GUEST_DOC_BUCKET = "guest-documents";
  * internal token (needed by createRazorpayOrder which stores it on
  * razorpay_orders rows).
  */
-export async function resolvePortalRef(input: string): Promise<{
+export async function resolvePortalRef(
+  input: string,
+  opts?: { purpose?: "default" | "polling" },
+): Promise<{
   supabaseAdmin: any; booking: any; token: string;
 }> {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -1226,7 +1229,6 @@ export async function resolvePortalRef(input: string): Promise<{
     return { supabaseAdmin, booking: b as any, token: (tok as any).token };
   }
 
-  // Rate-limit unauthenticated Path 2 (booking_reference) and invalid/unknown token guesses.
   const { consumeSharedPublicRateLimit } = await import("@/lib/public-rate-limit.server");
   let clientIp = "local";
   try {
@@ -1238,21 +1240,35 @@ export async function resolvePortalRef(input: string): Promise<{
   } catch {
     clientIp = "local";
   }
-  await consumeSharedPublicRateLimit(supabaseAdmin, {
-    namespace: "portal-ref",
-    clientKey: clientIp,
-    maxAttempts: 60,
-    windowMinutes: 15,
-  });
+
+  const ref = raw.toUpperCase();
+
+  if (opts?.purpose !== "polling") {
+    await consumeSharedPublicRateLimit(supabaseAdmin, {
+      namespace: "portal-ref",
+      clientKey: clientIp,
+      maxAttempts: 60,
+      windowMinutes: 15,
+    });
+  }
 
   // Path 2: booking_reference lookup. References are stored uppercase.
-  const ref = raw.toUpperCase();
   const { data: b } = await supabaseAdmin
     .from("bookings")
     .select("id, user_id, customer_id, property_id, check_in, advance_paid, status, booking_reference, guest_name")
     .eq("booking_reference", ref)
     .is("deleted_at", null)
     .maybeSingle();
+
+  if (opts?.purpose === "polling") {
+    await consumeSharedPublicRateLimit(
+      supabaseAdmin,
+      b
+        ? { namespace: "portal-poll", clientKey: `${clientIp}:${ref}`, maxAttempts: 120, windowMinutes: 15 }
+        : { namespace: "portal-ref", clientKey: clientIp, maxAttempts: 60, windowMinutes: 15 },
+    );
+  }
+
   if (!b) throw new Error("This booking link is invalid or expired.");
   const mintedToken = await ensurePortalToken(supabaseAdmin, (b as any).id);
   return { supabaseAdmin, booking: b as any, token: mintedToken };

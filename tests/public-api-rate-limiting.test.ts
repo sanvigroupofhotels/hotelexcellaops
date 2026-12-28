@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let mockAllowed = true;
 const rpcCalls: Array<{ fn: string; args: any }> = [];
+const knownBookings: Record<string, any> = {};
 
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
@@ -9,10 +10,27 @@ vi.mock("@/integrations/supabase/client.server", () => ({
       rpcCalls.push({ fn, args });
       return { data: { allowed: mockAllowed, attempts: mockAllowed ? 1 : 999 }, error: null };
     },
-    from: () => ({
+    from: (table: string) => ({
       select: () => ({
-        eq: () => ({
-          maybeSingle: async () => ({ data: null, error: null }),
+        eq: (col: string, val: string) => ({
+          is: () => ({
+            maybeSingle: async () => ({
+              data: table === "bookings" ? (knownBookings[val] ?? null) : null,
+              error: null,
+            }),
+            order: () => ({
+              limit: () => ({
+                maybeSingle: async () => ({
+                  data: table === "booking_tokens" ? { token: `tok-${val}` } : null,
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+          maybeSingle: async () => ({
+            data: table === "booking_tokens" && col === "booking_id" ? { token: `tok-${val}` } : null,
+            error: null,
+          }),
         }),
       }),
     }),
@@ -25,6 +43,7 @@ describe("Public API & portal rate limiting", () => {
   beforeEach(() => {
     mockAllowed = true;
     rpcCalls.length = 0;
+    for (const k of Object.keys(knownBookings)) delete knownBookings[k];
     process.env.WEBSITE_ORDER_API_KEY = "test-website-order-key";
   });
 
@@ -84,10 +103,29 @@ describe("Public API & portal rate limiting", () => {
     ]);
   });
 
-  it("enforces shared rate limiting in resolvePortalRef", async () => {
-    mockAllowed = false;
+  it("isolates routine booking-reference polling per guest ref while still throttling guessed references", async () => {
+    knownBookings["HEXB-GUEST1"] = { id: "bk-1", booking_reference: "HEXB-GUEST1" };
+    knownBookings["HEXB-GUEST2"] = { id: "bk-2", booking_reference: "HEXB-GUEST2" };
+
     const { resolvePortalRef } = await import("@/lib/portal.functions");
-    await expect(resolvePortalRef("HEXB-123456")).rejects.toThrow(/Too many requests/i);
-    expect(rpcCalls[0]?.args?.p_client_key).toMatch(/^portal-ref:/);
+
+    // Two guests on the same NAT IP polling their own valid booking_reference use separate portal-poll buckets
+    await resolvePortalRef("HEXB-GUEST1", { purpose: "polling" });
+    await resolvePortalRef("HEXB-GUEST2", { purpose: "polling" });
+    expect(rpcCalls.map((c) => c.args.p_client_key)).toEqual([
+      "portal-poll:local:hexb-guest1",
+      "portal-poll:local:hexb-guest2",
+    ]);
+
+    // Guessing an unknown booking_reference (even with purpose: "polling") hits the strict portal-ref bucket
+    rpcCalls.length = 0;
+    mockAllowed = false;
+    await expect(resolvePortalRef("HEXB-UNKNOWN", { purpose: "polling" })).rejects.toThrow(/Too many requests/i);
+    expect(rpcCalls[0]?.args?.p_client_key).toBe("portal-ref:local");
+
+    // Default resolvePortalRef on booking_reference also enforces portal-ref
+    rpcCalls.length = 0;
+    await expect(resolvePortalRef("HEXB-GUEST1")).rejects.toThrow(/Too many requests/i);
+    expect(rpcCalls[0]?.args?.p_client_key).toBe("portal-ref:local");
   });
 });
