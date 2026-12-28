@@ -42,7 +42,14 @@ describe("In-Room Google Review Booster & Private Feedback Interceptor", () => {
     );
     expect(feedbackSrc).toContain('itemKey: "service_recovery"');
     expect(feedbackSrc).toContain('priority: "urgent"');
-    expect(feedbackSrc).toContain("Share on Google Reviews");
+    expect(feedbackSrc).toContain("<AssistedReviewWriter");
+    expect(feedbackSrc).toContain("googleReviewUrl={resolvedGoogleUrl}");
+
+    const assistedWriterSrc = readFileSync(
+      resolve(process.cwd(), "src/components/portal/assisted-review-writer.tsx"),
+      "utf8",
+    );
+    expect(assistedWriterSrc).toContain("Or post directly on Google");
 
     const deskSrc = readFileSync(
       resolve(process.cwd(), "src/components/portal/in-room-service-desk.tsx"),
