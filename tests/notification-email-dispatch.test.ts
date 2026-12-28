@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { handleNotificationEmailDispatch } from "@/lib/notification-email-dispatch-server";
+import { handleNotificationEmailDispatch } from "@/routes/api/public/notification-email-dispatch";
 
 const SECRET = "test-dispatch-secret-123456";
 
