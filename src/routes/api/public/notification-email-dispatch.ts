@@ -262,7 +262,10 @@ export async function handleNotificationEmailDispatch(
       isDefaultProperty && isCustomResendSender(configuredFrom) && Boolean(lovableKey && resendKey);
 
     if (isDefaultProperty && !useExplicitResendForExcella && lovableKey && gmailKey) {
-      const gmailFrom = configuredFrom || FABHOTELS_MANUAL_CHECKIN_FROM;
+      const gmailFrom =
+        !configuredFrom || isCustomResendSender(configuredFrom)
+          ? FABHOTELS_MANUAL_CHECKIN_FROM
+          : configuredFrom;
       const { rawBase64Url } = buildNotificationHtmlMimeMessage({
         from: gmailFrom,
         to: recipients,

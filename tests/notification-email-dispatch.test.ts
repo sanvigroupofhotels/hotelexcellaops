@@ -239,4 +239,54 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
     expect(gmailSendFn).not.toHaveBeenCalled();
     expect(fetchFn).not.toHaveBeenCalled();
   });
+
+  it("keeps custom Resend senders off Gmail From header when RESEND_API_KEY is absent", async () => {
+    const id = "11111111-1111-4111-8111-111111111117";
+    const db = makeMockDb({
+      notification: {
+        id,
+        property_id: "hotel-excella",
+        type: "booking_created",
+        priority: "normal",
+        title: "New Booking",
+        body: "Guest booked Executive",
+        audience_role: "operations",
+        metadata: {},
+      },
+      settings: {
+        notification_email_recipients: ["ops@excella.test"],
+        notification_email_from: "Hotel Excella <alerts@hotelexcella.in>",
+      },
+    });
+
+    const gmailSendFn = vi.fn(async () => ({ id: "gm_fallback_1" }));
+    const fetchFn = vi.fn();
+
+    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: id }), {
+      supabaseAdmin: db,
+      env: {
+        PUSH_DISPATCH_SECRET: SECRET,
+        LOVABLE_API_KEY: "lovable-key",
+        GOOGLE_MAIL_API_KEY: "gmail-key",
+      },
+      gmailSendFn,
+      fetchFn: fetchFn as any,
+    });
+
+    expect(await res.json()).toEqual({
+      ok: true,
+      sent: 1,
+      provider: "gmail",
+      recipients: ["ops@excella.test"],
+      id: "gm_fallback_1",
+    });
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(gmailSendFn).toHaveBeenCalledTimes(1);
+    const rawMime = Buffer.from(
+      String((gmailSendFn.mock.calls[0] as any[])[0]).replace(/-/g, "+").replace(/_/g, "/"),
+      "base64",
+    ).toString("utf8");
+    expect(rawMime).toContain("From: Hotel Excella <hotelexcellavizag@gmail.com>");
+    expect(rawMime).not.toContain("alerts@hotelexcella.in");
+  });
 });
