@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { RotateCcw } from "lucide-react";
+import { Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { setBrowserTabBranding } from "@/lib/dynamic-favicon";
 import { DEFAULT_PROPERTY_ID, getPropertyDomainConfig, getPublicFoodMenuUrl } from "@/lib/property-domain";
@@ -11,12 +11,17 @@ import {
   DEFAULT_FOOD_GST_PERCENT,
   getGuestCancelRemainingSeconds,
   matchesDietFilter,
+  resolveDiningTimelineStep,
 } from "@/lib/food-ordering-core";
 import {
   cancelFoodOrderFn,
   createPublicFoodOrderFn,
   getPublicFoodMenuFn,
+  getPublicFoodOrderStatusFn,
 } from "@/lib/food-ordering.functions";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { foodOrderPhoneError } from "@/lib/food-ordering-validation";
 import {
   resolveRepeatOrderItems,
@@ -117,6 +122,7 @@ function PublicOrderFoodPage() {
   const fetchMenu = useServerFn(getPublicFoodMenuFn);
   const submitOrder = useServerFn(createPublicFoodOrderFn);
   const cancelOrder = useServerFn(cancelFoodOrderFn);
+  const fetchOrderStatus = useServerFn(getPublicFoodOrderStatusFn);
 
   const menuQ = useQuery({
     queryKey: ["public-food-menu", propertyId],
@@ -141,32 +147,97 @@ function PublicOrderFoodPage() {
   const [cancelSecsLeft, setCancelSecsLeft] = useState(0);
   const [reconcileNotice, setReconcileNotice] = useState<string | null>(null);
   const [placedOrder, setPlacedOrder] = useState<PlacedFoodOrder | null>(null);
+  const [savedActiveOrder, setSavedActiveOrder] = useState<PlacedFoodOrder | null>(null);
+  const [refreshingStatus, setRefreshingStatus] = useState(false);
+  const [statusLookupOpen, setStatusLookupOpen] = useState(false);
+  const [lookupRef, setLookupRef] = useState("");
+  const [lookupPhone, setLookupPhone] = useState(search.mobile?.trim() || "");
+  const [lookupBusy, setLookupBusy] = useState(false);
 
-  useEffect(() => {
+  const persistPlacedOrder = (ord: PlacedFoodOrder | null) => {
     if (typeof window === "undefined") return;
     try {
-      const raw = window.sessionStorage.getItem(foodLastOrderStorageKey(propertyId));
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed?.id && parsed?.created_at && Date.now() - new Date(parsed.created_at).getTime() < 2 * 3600_000) {
-          setPlacedOrder(parsed);
-        }
+      const k = foodLastOrderStorageKey(propertyId);
+      if (ord) {
+        const raw = JSON.stringify(ord);
+        window.localStorage.setItem(k, raw);
+        window.sessionStorage.setItem(k, raw);
+      } else {
+        window.localStorage.removeItem(k);
+        window.sessionStorage.removeItem(k);
       }
     } catch {
-      // Ignore corrupt session storage
+      // Ignore storage quota errors
     }
-  }, [propertyId]);
+  };
 
   useEffect(() => {
     if (typeof window === "undefined") return;
     try {
       const k = foodLastOrderStorageKey(propertyId);
-      if (placedOrder) window.sessionStorage.setItem(k, JSON.stringify(placedOrder));
-      else window.sessionStorage.removeItem(k);
+      const raw = window.localStorage.getItem(k) || window.sessionStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw) as PlacedFoodOrder;
+        if (parsed?.id && parsed?.created_at && Date.now() - new Date(parsed.created_at).getTime() < 24 * 3600_000) {
+          setSavedActiveOrder(parsed);
+          setPlacedOrder(parsed);
+        }
+      }
     } catch {
-      // Ignore storage quota errors
+      // Ignore corrupt storage
     }
+  }, [propertyId]);
+
+  useEffect(() => {
+    persistPlacedOrder(placedOrder);
+    if (placedOrder) setSavedActiveOrder(placedOrder);
   }, [placedOrder, propertyId]);
+
+  async function refreshPlacedOrderStatus(target: PlacedFoodOrder, silent = false) {
+    if (!target?.id || !target?.order_reference) return;
+    setRefreshingStatus(true);
+    try {
+      const live = await fetchOrderStatus({
+        data: {
+          property_id: propertyId,
+          order_id: target.id,
+          order_reference: target.order_reference,
+        },
+      });
+      const updated: PlacedFoodOrder = {
+        id: live.id,
+        order_reference: live.order_reference,
+        created_at: live.created_at,
+        status: live.status,
+        kot_statuses: live.kot_statuses,
+        items: live.items,
+        total: live.total,
+        subtotal: live.subtotal,
+        taxes: live.taxes,
+        room_number: live.room_number,
+        folio_charge_id: live.folio_charge_id,
+        guestWhatsappUrl: live.guestWhatsappUrl,
+        cancelled: live.cancelled,
+      };
+      setPlacedOrder(updated);
+      setSavedActiveOrder(updated);
+      persistPlacedOrder(updated);
+    } catch (err: any) {
+      if (!silent) toast.error(err?.message || "Could not refresh order status");
+    } finally {
+      setRefreshingStatus(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!placedOrder || placedOrder.cancelled) return;
+    if (resolveDiningTimelineStep(placedOrder.status, placedOrder.kot_statuses) >= 3) return;
+    void refreshPlacedOrderStatus(placedOrder, true);
+    const id = window.setInterval(() => {
+      void refreshPlacedOrderStatus(placedOrder, true);
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, [placedOrder?.id, placedOrder?.order_reference, placedOrder?.cancelled, placedOrder?.status]);
 
   useEffect(() => {
     if (!placedOrder || placedOrder.cancelled) {
@@ -467,10 +538,17 @@ function PublicOrderFoodPage() {
       });
       const created = (res as any).order;
       setConfirmCancelOpen(false);
-      setPlacedOrder({
+      const nextPlacedOrder: PlacedFoodOrder = {
         id: created.id,
         order_reference: created.order_reference,
         created_at: created.created_at || new Date().toISOString(),
+        status: created.status || "received",
+        kot_statuses: ((res as any).kots ?? []).map((k: any) => String(k.status ?? "new")),
+        items: cartLines.map((c) => ({
+          item_name: c.item.name,
+          quantity: c.qty,
+          notes: c.notes ?? null,
+        })),
         total: created.total,
         subtotal: created.subtotal,
         taxes: created.taxes,
@@ -478,7 +556,11 @@ function PublicOrderFoodPage() {
         folio_charge_id: created.folio_charge_id ?? null,
         guestWhatsappUrl: (res as any).guestWhatsappUrl ?? null,
         cancelled: created.status === "cancelled",
-      });
+      };
+      // Save locally BEFORE navigating so returning from WhatsApp lands on live status
+      persistPlacedOrder(nextPlacedOrder);
+      setSavedActiveOrder(nextPlacedOrder);
+      setPlacedOrder(nextPlacedOrder);
       const nextLastOrder: LastOrderSnapshot = {
         orderReference: created.order_reference,
         savedAt: new Date().toISOString(),
@@ -502,6 +584,9 @@ function PublicOrderFoodPage() {
       clientOrderIdRef.current = generateClientOrderUuid();
       setCheckoutOpen(false);
       toast.success(`Order #${created.order_reference} sent to reception & kitchen!`);
+      if (!nextPlacedOrder.cancelled && nextPlacedOrder.guestWhatsappUrl && typeof window !== "undefined") {
+        window.location.href = nextPlacedOrder.guestWhatsappUrl;
+      }
     } catch (err: any) {
       toast.error(err?.message || "Could not place food order");
     } finally {
@@ -552,6 +637,15 @@ function PublicOrderFoodPage() {
         multiRooms={multiRooms}
         deskPhone={deskPhone}
         onChangeRoom={setRoomNumber}
+        onCheckOrderStatus={() => {
+          if (savedActiveOrder) {
+            setPlacedOrder(savedActiveOrder);
+            void refreshPlacedOrderStatus(savedActiveOrder, true);
+          } else {
+            setLookupRef(lastOrder?.orderReference ?? "");
+            setStatusLookupOpen(true);
+          }
+        }}
       />
 
       {placedOrder ? (
@@ -564,6 +658,8 @@ function PublicOrderFoodPage() {
           onDismissCancel={() => setConfirmCancelOpen(false)}
           onConfirmCancel={() => void handleGuestCancelOrder()}
           onOrderMore={() => setPlacedOrder(null)}
+          onRefreshStatus={() => void refreshPlacedOrderStatus(placedOrder)}
+          refreshing={refreshingStatus}
         />
       ) : (
         <>
@@ -721,6 +817,88 @@ function PublicOrderFoodPage() {
           />
         </>
       )}
+
+      <Dialog open={statusLookupOpen} onOpenChange={setStatusLookupOpen}>
+        <DialogContent className="max-w-sm bg-white text-[#1E1B19]">
+          <DialogHeader>
+            <DialogTitle className="font-serif text-xl">Check Order Status</DialogTitle>
+            <DialogDescription className="text-xs text-[#1E1B19]/70">
+              Enter your Order # and mobile number to view live kitchen progress.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setLookupBusy(true);
+              try {
+                const live = await fetchOrderStatus({
+                  data: {
+                    property_id: propertyId,
+                    order_reference: lookupRef.trim(),
+                    phone: lookupPhone.trim(),
+                  },
+                });
+                const found: PlacedFoodOrder = {
+                  id: live.id,
+                  order_reference: live.order_reference,
+                  created_at: live.created_at,
+                  status: live.status,
+                  kot_statuses: live.kot_statuses,
+                  items: live.items,
+                  total: live.total,
+                  subtotal: live.subtotal,
+                  taxes: live.taxes,
+                  room_number: live.room_number,
+                  folio_charge_id: live.folio_charge_id,
+                  guestWhatsappUrl: live.guestWhatsappUrl,
+                  cancelled: live.cancelled,
+                };
+                persistPlacedOrder(found);
+                setSavedActiveOrder(found);
+                setPlacedOrder(found);
+                setStatusLookupOpen(false);
+              } catch (err: any) {
+                toast.error(err?.message || "Order not found");
+              } finally {
+                setLookupBusy(false);
+              }
+            }}
+            className="space-y-3"
+          >
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium uppercase tracking-wider text-[#7B5802]">
+                Order Number
+              </label>
+              <Input
+                value={lookupRef}
+                onChange={(e) => setLookupRef(e.target.value)}
+                placeholder="e.g. FO-HEX-102"
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-[11px] font-medium uppercase tracking-wider text-[#7B5802]">
+                Mobile Number
+              </label>
+              <Input
+                type="tel"
+                value={lookupPhone}
+                onChange={(e) => setLookupPhone(e.target.value)}
+                placeholder="10-digit mobile number"
+                required
+              />
+            </div>
+            <Button
+              type="submit"
+              disabled={lookupBusy || !lookupRef.trim() || !lookupPhone.trim()}
+              className="w-full bg-[#1E1B19] hover:bg-[#312d2a] text-[#FBF9F6]"
+            >
+              {lookupBusy && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+              Check Status
+            </Button>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

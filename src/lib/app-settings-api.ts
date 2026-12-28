@@ -302,3 +302,26 @@ export const setFabHotelsRates = (
   propertyId?: string,
 ): Promise<void> =>
   writeSetting(scopedSettingKey("fabhotels_rates", resolvePropertyArg(propertyId)), { rules });
+
+export const getFoodKitchenWaGroupUrl = async (propertyId?: string): Promise<string> => {
+  const raw = await readSetting<{ url?: string }>(
+    scopedSettingKey("food_kitchen_wa_group", resolvePropertyArg(propertyId)),
+    { url: "" },
+  );
+  return typeof raw?.url === "string" ? raw.url.trim() : "";
+};
+
+export const setFoodKitchenWaGroupUrl = async (
+  rawUrl: string,
+  propertyId?: string,
+): Promise<string> => {
+  const { validateKitchenWaGroupUrl } = await import("@/lib/food-ordering-core");
+  const checked = validateKitchenWaGroupUrl(rawUrl);
+  if (!checked.valid) {
+    throw new Error(checked.error || "Invalid WhatsApp group invite link");
+  }
+  await writeSetting(scopedSettingKey("food_kitchen_wa_group", resolvePropertyArg(propertyId)), {
+    url: checked.normalized,
+  });
+  return checked.normalized;
+};

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, Pencil, Phone, UtensilsCrossed } from "lucide-react";
+import { Check, ClipboardList, Pencil, Phone, UtensilsCrossed } from "lucide-react";
 import { Input } from "@/components/ui/input";
 
 export function DiningHeader({
@@ -9,6 +9,7 @@ export function DiningHeader({
   multiRooms,
   deskPhone,
   onChangeRoom,
+  onCheckOrderStatus,
 }: {
   hotelName: string;
   logoUrl?: string | null;
@@ -16,6 +17,7 @@ export function DiningHeader({
   multiRooms: string[];
   deskPhone?: string | null;
   onChangeRoom: (nextRoom: string) => void;
+  onCheckOrderStatus?: () => void;
 }) {
   const [editingRoom, setEditingRoom] = useState(false);
   const [draftRoom, setDraftRoom] = useState(roomNumber);
@@ -47,6 +49,17 @@ export function DiningHeader({
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
+          {onCheckOrderStatus && (
+            <button
+              type="button"
+              onClick={onCheckOrderStatus}
+              className="h-8 rounded-lg border border-[#EAE6DF] bg-white px-2.5 text-xs font-medium text-[#1E1B19] hover:border-[#D0A54E] inline-flex items-center gap-1.5"
+            >
+              <ClipboardList className="h-3.5 w-3.5 text-[#7B5802]" />
+              <span className="hidden sm:inline">Check Order Status</span>
+              <span className="sm:hidden">Status</span>
+            </button>
+          )}
           {editingRoom ? (
             <form
               onSubmit={(e) => {

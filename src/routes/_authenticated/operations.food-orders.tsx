@@ -34,6 +34,7 @@ import { useKdsAudio } from "@/lib/kds-audio";
 import {
   buildGuestOrderStatusWhatsAppLink,
   buildGuestOrderStatusWhatsAppMessage,
+  buildKitchenGroupWhatsAppUrl,
   buildKitchenKotMessage,
   buildKitchenKotWhatsAppLink,
   buildStaffGroupOrderSummaryMessage,
@@ -45,6 +46,7 @@ import {
   type KotStatus,
   type VendorSettlementSummary,
 } from "@/lib/food-ordering-core";
+import { getFoodKitchenWaGroupUrl } from "@/lib/app-settings-api";
 import {
   collectWalkInFoodOrderPayment,
   KITCHEN_VENDOR_PAYOUT_TYPE,
@@ -137,6 +139,13 @@ function FoodOrdersOperationsPage() {
     queryFn: () => listFoodOrders(propertyId),
     refetchInterval: 30_000,
   });
+  const kitchenGroupQ = useQuery({
+    queryKey: ["food-kitchen-wa-group", propertyId || "none"],
+    queryFn: () => getFoodKitchenWaGroupUrl(propertyId && propertyId !== "all" ? propertyId : undefined),
+    enabled: Boolean(propertyId && propertyId !== "all"),
+    staleTime: 60_000,
+  });
+  const kitchenWaGroupUrl = kitchenGroupQ.data ?? "";
   const linkedBookingIds = useMemo(
     () => [...new Set((ordersQ.data ?? []).map((o) => o.booking_id).filter(Boolean) as string[])],
     [ordersQ.data],
@@ -735,22 +744,16 @@ function FoodOrdersOperationsPage() {
                                                 nextStatus: "preparing",
                                                 order: o,
                                               });
-                                              const kPhone = k.kitchen?.whatsapp_phone?.trim();
-                                              if (kPhone) {
-                                                window.open(
-                                                  buildKitchenKotWhatsAppLink(kPhone, kotText),
-                                                  "_blank",
-                                                  "noopener,noreferrer",
-                                                );
-                                                toast.success(`Dispatched KOT & opened WhatsApp for ${kName}`);
-                                              } else {
-                                                await navigator.clipboard?.writeText(kotText).catch(() => {});
-                                                toast.success(`Dispatched KOT (${kName} has no WhatsApp number set — copied)`);
-                                              }
+                                              window.open(
+                                                buildKitchenGroupWhatsAppUrl(kotText),
+                                                "_blank",
+                                                "noopener,noreferrer",
+                                              );
+                                              toast.success(`Dispatched KOT & opened WhatsApp picker for ${kName}`);
                                             }}
                                             className="inline-flex items-center gap-1 rounded gold-gradient px-2.5 py-1 text-[10px] font-semibold text-charcoal disabled:opacity-60"
                                           >
-                                            <Send className="h-3 w-3" /> Dispatch KOT to Kitchen
+                                            <Send className="h-3 w-3" /> Send to Kitchen (WhatsApp)
                                           </button>
                                         )}
                                         <button
@@ -761,22 +764,12 @@ function FoodOrdersOperationsPage() {
                                               qc.invalidateQueries({ queryKey: ["food-orders"] });
                                               qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
                                             } catch {}
-                                            const kPhone = k.kitchen?.whatsapp_phone?.trim();
-                                            if (kPhone) {
-                                              window.open(
-                                                buildKitchenKotWhatsAppLink(kPhone, kotText),
-                                                "_blank",
-                                                "noopener,noreferrer",
-                                              );
-                                              toast.success(kotDispatchEnabled ? `Opened WhatsApp KOT for ${kName}` : `Opened WhatsApp order for ${kName}`);
-                                            } else {
-                                              await navigator.clipboard?.writeText(kotText).catch(() => {});
-                                              toast.success(
-                                                kotDispatchEnabled
-                                                  ? `Copied KOT (${kName} has no WhatsApp number set)`
-                                                  : `Copied order (${kName} has no WhatsApp number set)`,
-                                              );
-                                            }
+                                            window.open(
+                                              buildKitchenGroupWhatsAppUrl(kotText),
+                                              "_blank",
+                                              "noopener,noreferrer",
+                                            );
+                                            toast.success(`Opened WhatsApp picker for ${kName}`);
                                           }}
                                           className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] hover:border-gold/50"
                                         >
@@ -824,15 +817,55 @@ function FoodOrdersOperationsPage() {
                                             <CheckCircle2 className="h-3 w-3" /> Mark Delivered
                                           </button>
                                         )}
+                                        {kitchenWaGroupUrl && (
+                                          <button
+                                            type="button"
+                                            onClick={async () => {
+                                              try {
+                                                await markKotSentToKitchen(k.id, actorName);
+                                                qc.invalidateQueries({ queryKey: ["food-orders"] });
+                                                qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
+                                              } catch {}
+                                              await navigator.clipboard?.writeText(kotText).catch(() => {});
+                                              window.open(kitchenWaGroupUrl, "_blank", "noopener,noreferrer");
+                                              toast.success("Kitchen order copied — paste & send in Kitchen Group");
+                                            }}
+                                            className="inline-flex items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20"
+                                          >
+                                            <MessageCircle className="h-3 w-3" /> Copy &amp; Open Kitchen Group
+                                          </button>
+                                        )}
+                                        {k.kitchen?.whatsapp_phone?.trim() && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              window.open(
+                                                buildKitchenKotWhatsAppLink(k.kitchen!.whatsapp_phone!.trim(), kotText),
+                                                "_blank",
+                                                "noopener,noreferrer",
+                                              );
+                                            }}
+                                            className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] text-muted-foreground hover:text-foreground"
+                                          >
+                                            <MessageCircle className="h-3 w-3" /> Direct ({kName})
+                                          </button>
+                                        )}
                                         <button
                                           type="button"
                                           onClick={() => {
                                             const summary = buildStaffGroupOrderSummaryMessage({
                                               roomNumber: o.room_number,
                                               guestName: o.guest_name,
+                                              phone: o.phone,
+                                              items: o.items.map((it) => ({
+                                                quantity: it.quantity,
+                                                item_name: it.item_name,
+                                                notes: it.notes,
+                                              })),
                                               total: o.total,
                                               folioPosted: Boolean(o.folio_charge_id),
                                               orderReference: o.order_reference,
+                                              notes: o.notes,
                                             });
                                             window.open(buildStaffGroupWhatsAppUrl(summary), "_blank", "noopener,noreferrer");
                                           }}

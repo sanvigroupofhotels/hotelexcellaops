@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { CheckCircle2, Clock, ExternalLink, MessageCircle, Star, UtensilsCrossed, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, ExternalLink, Loader2, MessageCircle, RefreshCw, Star, UtensilsCrossed, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { resolveFeedbackRouting } from "@/components/portal/guest-stay-feedback";
+import { resolveDiningTimelineStep } from "@/lib/food-ordering-core";
 
 function inr(n: number) {
   return `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
@@ -11,6 +12,9 @@ export interface PlacedFoodOrder {
   id: string;
   order_reference: string;
   created_at: string;
+  status?: string;
+  kot_statuses?: string[];
+  items?: Array<{ item_name: string; quantity: number; notes?: string | null }>;
   total: number;
   subtotal: number;
   taxes: number;
@@ -36,6 +40,8 @@ export function DiningOrderTracking({
   onDismissCancel,
   onConfirmCancel,
   onOrderMore,
+  onRefreshStatus,
+  refreshing = false,
 }: {
   order: PlacedFoodOrder;
   cancelSecsLeft: number;
@@ -45,9 +51,12 @@ export function DiningOrderTracking({
   onDismissCancel: () => void;
   onConfirmCancel: () => void;
   onOrderMore: () => void;
+  onRefreshStatus?: () => void;
+  refreshing?: boolean;
 }) {
   const [diningRating, setDiningRating] = useState<number>(0);
   const reviewRouting = diningRating > 0 ? resolveFeedbackRouting(diningRating) : null;
+  const activeStep = resolveDiningTimelineStep(order.status, order.kot_statuses);
 
   return (
     <div className="mx-auto max-w-xl px-4 py-8 space-y-5">
@@ -78,15 +87,36 @@ export function DiningOrderTracking({
 
         {/* 4-Step Kitchen Progress Timeline */}
         {!order.cancelled && (
-          <div className="rounded-xl border border-[#EAE6DF] bg-[#FBF9F6] p-4">
+          <div className="rounded-xl border border-[#EAE6DF] bg-[#FBF9F6] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-[#7B5802]">
+                Live Order Status
+              </span>
+              {onRefreshStatus && (
+                <button
+                  type="button"
+                  onClick={onRefreshStatus}
+                  disabled={refreshing}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#EAE6DF] bg-white px-2 py-1 text-[11px] font-medium text-[#1E1B19] hover:border-[#D0A54E] disabled:opacity-60"
+                >
+                  {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
+                  Refresh Status
+                </button>
+              )}
+            </div>
             <div className="grid grid-cols-4 gap-2 text-center">
               {TIMELINE_STEPS.map((step, idx) => {
-                const active = idx === 0;
+                const active = idx <= activeStep;
+                const current = idx === activeStep;
                 return (
                   <div key={step.key} className="space-y-1.5">
                     <div
                       className={`mx-auto h-2.5 w-2.5 rounded-full ${
-                        active ? "bg-[#15803D] ring-4 ring-[#15803D]/20" : "bg-[#EAE6DF]"
+                        active
+                          ? current
+                            ? "bg-[#15803D] ring-4 ring-[#15803D]/20"
+                            : "bg-[#15803D]"
+                          : "bg-[#EAE6DF]"
                       }`}
                     />
                     <p
@@ -100,6 +130,20 @@ export function DiningOrderTracking({
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {order.items && order.items.length > 0 && (
+          <div className="rounded-xl border border-[#EAE6DF] bg-[#FBF9F6] p-4 space-y-1.5 text-xs">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-[#7B5802]">Items</div>
+            {order.items.map((it, i) => (
+              <div key={`${it.item_name}-${i}`} className="flex justify-between gap-2 text-[#1E1B19]">
+                <span>
+                  {it.item_name} x {it.quantity}
+                  {it.notes ? <span className="text-[#1E1B19]/60"> ({it.notes})</span> : null}
+                </span>
+              </div>
+            ))}
           </div>
         )}
 
@@ -169,7 +213,7 @@ export function DiningOrderTracking({
               className="flex-1 min-h-[46px] rounded-xl border-[#15803D] text-[#15803D] hover:bg-[#15803D] hover:text-white font-semibold"
             >
               <a href={order.guestWhatsappUrl} target="_blank" rel="noreferrer">
-                <MessageCircle className="h-4 w-4 mr-1.5" /> Share on WhatsApp
+                <MessageCircle className="h-4 w-4 mr-1.5" /> Send Order on WhatsApp
               </a>
             </Button>
           )}

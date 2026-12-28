@@ -192,7 +192,7 @@ describe("Multi-Kitchen Food Ordering & Vendor Margin Engine", () => {
     expect(msg).not.toContain("Guest Total");
   });
 
-  it("formats guest WhatsApp order confirmation with SAC 996331 Food GST", () => {
+  it("formats guest WhatsApp order confirmation in simplified format", () => {
     const wa = buildGuestFoodWhatsAppMessage({
       hotelName: "Hotel Excella",
       orderReference: "FO-HEX-999",
@@ -205,9 +205,13 @@ describe("Multi-Kitchen Food Ordering & Vendor Margin Engine", () => {
       taxes: 3,
       total: 63,
     });
-    expect(wa).toContain(`SAC ${FOOD_SAC_CODE}`);
+    expect(wa).toContain("Order #: FO-HEX-999");
+    expect(wa).toContain("Guest: Sita");
+    expect(wa).toContain("Mobile: 9876543210");
     expect(wa).toContain("Room: 105");
-    expect(wa).toContain("*Total: ₹63*");
+    expect(wa).toContain("• Butter Naan x 1");
+    expect(wa).toContain("Total: ₹63");
+    expect(wa).not.toContain(`SAC ${FOOD_SAC_CODE}`);
   });
 
   it("parses and round-trips Excella default CSV menu cleanly", () => {
