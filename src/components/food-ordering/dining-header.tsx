@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, ClipboardList, Pencil, Phone, UtensilsCrossed } from "lucide-react";
+import { Check, Pencil, Phone, UtensilsCrossed } from "lucide-react";
 import { Input } from "@/components/ui/input";
 
 export function DiningHeader({
@@ -9,7 +9,6 @@ export function DiningHeader({
   multiRooms,
   deskPhone,
   onChangeRoom,
-  onCheckOrderStatus,
 }: {
   hotelName: string;
   logoUrl?: string | null;
@@ -17,7 +16,6 @@ export function DiningHeader({
   multiRooms: string[];
   deskPhone?: string | null;
   onChangeRoom: (nextRoom: string) => void;
-  onCheckOrderStatus?: () => void;
 }) {
   const [editingRoom, setEditingRoom] = useState(false);
   const [draftRoom, setDraftRoom] = useState(roomNumber);
@@ -25,8 +23,8 @@ export function DiningHeader({
 
   return (
     <header className="sticky top-0 z-30 border-b border-[#EAE6DF] bg-[#FBF9F6]/95 backdrop-blur-md">
-      <div className="mx-auto max-w-6xl px-4 md:px-6 h-16 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="mx-auto max-w-6xl px-3.5 sm:px-4 md:px-6 h-16 flex items-center justify-between gap-2.5 sm:gap-3">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
           {logoUrl ? (
             <img
               src={logoUrl}
@@ -39,27 +37,16 @@ export function DiningHeader({
             </span>
           )}
           <div className="min-w-0">
-            <p className="font-serif text-lg md:text-xl font-semibold leading-tight text-[#1E1B19] truncate">
+            <p className="font-serif text-base sm:text-lg md:text-xl font-semibold leading-tight text-[#1E1B19] truncate">
               {hotelName}
             </p>
-            <p className="text-[10px] font-medium uppercase tracking-[0.18em] text-[#7B5802] truncate">
+            <p className="text-[10px] font-medium uppercase tracking-[0.16em] sm:tracking-[0.18em] text-[#7B5802] truncate">
               In-Room Dining
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {onCheckOrderStatus && (
-            <button
-              type="button"
-              onClick={onCheckOrderStatus}
-              className="h-8 rounded-lg border border-[#EAE6DF] bg-white px-2.5 text-xs font-medium text-[#1E1B19] hover:border-[#D0A54E] inline-flex items-center gap-1.5"
-            >
-              <ClipboardList className="h-3.5 w-3.5 text-[#7B5802]" />
-              <span className="hidden sm:inline">Check Order Status</span>
-              <span className="sm:hidden">Status</span>
-            </button>
-          )}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {editingRoom ? (
             <form
               onSubmit={(e) => {

@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { Loader2, RotateCcw } from "lucide-react";
+import { ClipboardList, Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { setBrowserTabBranding } from "@/lib/dynamic-favicon";
 import { DEFAULT_PROPERTY_ID, getPropertyDomainConfig, getPublicFoodMenuUrl } from "@/lib/property-domain";
@@ -637,15 +637,6 @@ function PublicOrderFoodPage() {
         multiRooms={multiRooms}
         deskPhone={deskPhone}
         onChangeRoom={setRoomNumber}
-        onCheckOrderStatus={() => {
-          if (savedActiveOrder) {
-            setPlacedOrder(savedActiveOrder);
-            void refreshPlacedOrderStatus(savedActiveOrder, true);
-          } else {
-            setLookupRef(lastOrder?.orderReference ?? "");
-            setStatusLookupOpen(true);
-          }
-        }}
       />
 
       {placedOrder ? (
@@ -663,6 +654,27 @@ function PublicOrderFoodPage() {
         />
       ) : (
         <>
+          <div className="border-b border-[#EAE6DF]/70 bg-[#FBF9F6]">
+            <div className="mx-auto max-w-6xl px-4 md:px-6 py-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (savedActiveOrder) {
+                    setPlacedOrder(savedActiveOrder);
+                    void refreshPlacedOrderStatus(savedActiveOrder, true);
+                  } else {
+                    setLookupRef(lastOrder?.orderReference ?? "");
+                    setStatusLookupOpen(true);
+                  }
+                }}
+                className="w-full sm:w-auto min-h-[40px] rounded-xl border border-[#EAE6DF] bg-white px-4 py-2 text-xs font-semibold text-[#1E1B19] hover:border-[#D0A54E] inline-flex items-center justify-center gap-2 shadow-xs transition-colors"
+              >
+                <ClipboardList className="h-4 w-4 text-[#7B5802] shrink-0" />
+                <span>Check Previous Order Status</span>
+              </button>
+            </div>
+          </div>
+
           <DiningCategoryNav
             categories={categories}
             selectedCategory={selectedCategory}
