@@ -28,86 +28,101 @@ const NO_SHOW = new Set(["No-Show"]);
 const OTA_SOURCES = new Set(["Booking.com", "MakeMyTrip", "Goibibo", "Agoda", "Expedia", "Hotelzify", "OTA"]);
 
 
-export const getOwnerDashboardKpis = createServerFn({ method: "POST" })
-  .middleware([requireSupabaseAuth])
-  .inputValidator((input) =>
-    z.object({
-      range_start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      range_end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-      property_id: z.string().optional().default("hotel-excella"),
-    }).parse(input),
-  )
-  .handler(async ({ data, context }) => {
-    const { supabase, userId } = context as { supabase: any; userId: string };
-    const { data: roleRows, error: roleErr } = await supabase
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", userId);
-    if (roleErr) throw roleErr;
-    const roles = (roleRows ?? []).map((r: any) => String(r?.role ?? ""));
-    if (!hasAdministratorAccess(roles)) {
-      throw new Error("Forbidden: Owner or Admin access required");
-    }
+export async function executeOwnerDashboardKpis(
+  supabase: any,
+  userId: string,
+  data: { range_start: string; range_end: string; property_id?: string },
+) {
+  const { data: roleRows, error: roleErr } = await supabase
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", userId);
+  if (roleErr) throw roleErr;
+  const roles = (roleRows ?? []).map((r: any) => String(r?.role ?? ""));
+  if (!hasAdministratorAccess(roles)) {
+    throw new Error("Forbidden: Owner or Admin access required");
+  }
 
-    const { range_start, range_end, property_id } = data;
-    const propertyId = property_id && property_id !== "all" ? property_id : null;
-    const bdKey = !propertyId || propertyId === "hotel-excella" ? "business_date" : `business_date:${propertyId}`;
+  const { range_start, range_end, property_id = "hotel-excella" } = data;
+  const propertyId = property_id && property_id !== "all" ? property_id : null;
+  const bdKey = !propertyId || propertyId === "hotel-excella" ? "business_date" : `business_date:${propertyId}`;
+  const rangeEndNext = isoNext(range_end);
+  const payStartIso = `${range_start}T00:00:00+05:30`;
+  const payEndIso = `${range_end}T23:59:59.999+05:30`;
 
-    // Asia/Kolkata calendar date for the Business-Date freshness chip
-    const tzFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
-    const calendarDate = tzFmt.format(new Date());
+  // Asia/Kolkata calendar date for the Business-Date freshness chip
+  const tzFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
+  const calendarDate = tzFmt.format(new Date());
 
-    let roomsQ = supabase.from("rooms" as any).select("id,room_type,active");
-    if (propertyId) roomsQ = roomsQ.eq("property_id", propertyId);
-
-    let staysQ = supabase
-      .from("bookings" as any)
-      .select("id,customer_id,status,source_channel,room_details,check_in,check_out,amount,advance_paid,created_at")
-      .lt("check_in", isoNext(range_end))
-      .gt("check_out", range_start);
-    if (propertyId) staysQ = staysQ.eq("property_id", propertyId);
-
-    let itemsQ = supabase
-      .from("booking_items" as any)
-      .select("booking_id,position,room_type,rooms,check_in,check_out,bookings!inner(check_in,check_out,property_id)")
-      .lt("bookings.check_in", isoNext(range_end))
-      .gt("bookings.check_out", range_start);
-    if (propertyId) itemsQ = itemsQ.eq("property_id", propertyId).eq("bookings.property_id", propertyId);
-
-    let paymentsQ = supabase
-      .from("booking_payments" as any)
-      .select("amount,payment_mode,is_refund,occurred_at,bookings!inner(property_id)")
-      .gte("occurred_at", range_start + "T00:00:00")
-      .lte("occurred_at", range_end + "T23:59:59");
-    if (propertyId) paymentsQ = paymentsQ.eq("bookings.property_id", propertyId);
-
-    let chargesQ = supabase
-      .from("booking_charges" as any)
-      .select("amount,occurred_at,bookings!inner(property_id)")
-      .gte("occurred_at", range_start + "T00:00:00")
-      .lte("occurred_at", range_end + "T23:59:59");
-    if (propertyId) chargesQ = chargesQ.eq("bookings.property_id", propertyId);
-
-    let cashQ = supabase.from("cash_transactions" as any).select("kind,amount").eq("active", true);
-    if (propertyId) cashQ = cashQ.eq("property_id", propertyId);
-
-    const [
-      { data: bdRow },
-      { data: rooms },
-      { data: stays },
-      { data: items },
-      { data: payments },
-      { data: charges },
-      { data: cash },
-    ] = await Promise.all([
-      supabase.from("app_settings" as any).select("value").eq("key", bdKey).maybeSingle(),
-      roomsQ,
-      staysQ,
-      itemsQ,
-      paymentsQ,
-      chargesQ,
-      cashQ,
-    ]);
+  const [
+    { data: bdRow },
+    rooms,
+    stays,
+    items,
+    payments,
+    charges,
+    cash,
+  ] = await Promise.all([
+    supabase.from("app_settings" as any).select("value").eq("key", bdKey).maybeSingle(),
+    readWindowPages<any>((from, to) => {
+      let q = supabase.from("rooms" as any).select("id,room_type,active").order("id").range(from, to);
+      if (propertyId) q = q.eq("property_id", propertyId);
+      return q;
+    }),
+    readWindowPages<any>((from, to) => {
+      let q = supabase
+        .from("bookings" as any)
+        .select("id,customer_id,status,source_channel,room_details,check_in,check_out,amount,advance_paid,created_at")
+        .is("deleted_at", null)
+        .lt("check_in", rangeEndNext)
+        .gt("check_out", range_start)
+        .order("id")
+        .range(from, to);
+      if (propertyId) q = q.eq("property_id", propertyId);
+      return q;
+    }),
+    readWindowPages<any>((from, to) => {
+      let q = supabase
+        .from("booking_items" as any)
+        .select("booking_id,position,room_type,rooms,check_in,check_out,bookings!inner(check_in,check_out,property_id,deleted_at)")
+        .is("bookings.deleted_at", null)
+        .lt("bookings.check_in", rangeEndNext)
+        .gt("bookings.check_out", range_start)
+        .order("id")
+        .range(from, to);
+      if (propertyId) q = q.eq("property_id", propertyId).eq("bookings.property_id", propertyId);
+      return q;
+    }),
+    readWindowPages<any>((from, to) => {
+      let q = supabase
+        .from("booking_payments" as any)
+        .select("amount,payment_mode,is_refund,occurred_at,bookings!inner(property_id,deleted_at)")
+        .is("bookings.deleted_at", null)
+        .gte("occurred_at", payStartIso)
+        .lte("occurred_at", payEndIso)
+        .order("id")
+        .range(from, to);
+      if (propertyId) q = q.eq("bookings.property_id", propertyId);
+      return q;
+    }),
+    readWindowPages<any>((from, to) => {
+      let q = supabase
+        .from("booking_charges" as any)
+        .select("amount,occurred_at,bookings!inner(property_id,deleted_at)")
+        .is("bookings.deleted_at", null)
+        .gte("occurred_at", payStartIso)
+        .lte("occurred_at", payEndIso)
+        .order("id")
+        .range(from, to);
+      if (propertyId) q = q.eq("bookings.property_id", propertyId);
+      return q;
+    }),
+    readWindowPages<any>((from, to) => {
+      let q = supabase.from("cash_transactions" as any).select("kind,amount").eq("active", true).order("id").range(from, to);
+      if (propertyId) q = q.eq("property_id", propertyId);
+      return q;
+    }),
+  ]);
 
 
     const businessDate = (bdRow as any)?.value?.date ?? calendarDate;
@@ -136,15 +151,19 @@ export const getOwnerDashboardKpis = createServerFn({ method: "POST" })
     const newGuestBookings: string[] = [];
     const revenueByCategory = new Map<string, number>();
 
-    // Customer-id → previous bookings count snapshot
+    // Customer-id → previous bookings count snapshot (batched to avoid PostgREST URL limits)
     const customerIds = Array.from(new Set((stays ?? []).map((s: any) => s.customer_id).filter(Boolean)));
-    let customerBookingCounts = new Map<string, number>();
-    if (customerIds.length > 0) {
-      const { data: cust } = await supabase
+    const customerBookingCounts = new Map<string, number>();
+    for (let i = 0; i < customerIds.length; i += 100) {
+      const batch = customerIds.slice(i, i + 100);
+      const { data: cust, error: custErr } = await supabase
         .from("customers" as any)
         .select("id,total_bookings")
-        .in("id", customerIds);
-      customerBookingCounts = new Map(((cust ?? []) as any[]).map((c) => [c.id, Number(c.total_bookings ?? 0)]));
+        .in("id", batch);
+      if (custErr) throw custErr;
+      for (const c of (cust ?? []) as any[]) {
+        customerBookingCounts.set(c.id, Number(c.total_bookings ?? 0));
+      }
     }
 
     for (const s of (stays ?? []) as any[]) {
@@ -186,17 +205,19 @@ export const getOwnerDashboardKpis = createServerFn({ method: "POST" })
 
 
     // ---- Outstanding dues (current snapshot — not range-bound) ----
-    let openBookingsQ = supabase
-      .from("bookings" as any)
-      .select("amount,advance_paid,status")
-      .is("deleted_at", null)
-      .not("status", "in", "(Cancelled,No-Show,Draft)");
-    if (propertyId) {
-      openBookingsQ = openBookingsQ.eq("property_id", propertyId);
-    }
-    const { data: openBookings } = await openBookingsQ;
+    const openBookings = await readWindowPages<any>((from, to) => {
+      let openBookingsQ = supabase
+        .from("bookings" as any)
+        .select("amount,advance_paid,status")
+        .is("deleted_at", null)
+        .not("status", "in", "(Cancelled,No-Show,Draft)");
+      if (propertyId) {
+        openBookingsQ = openBookingsQ.eq("property_id", propertyId);
+      }
+      return openBookingsQ.order("id").range(from, to);
+    });
     let outstandingDues = 0;
-    for (const b of (openBookings ?? []) as any[]) {
+    for (const b of openBookings) {
       const amt = Number(b.amount ?? 0);
       const paid = Number(b.advance_paid ?? 0);
       outstandingDues += Math.max(0, amt - paid);
@@ -261,12 +282,24 @@ export const getOwnerDashboardKpis = createServerFn({ method: "POST" })
       },
       topRooms,
     };
+}
+
+export const getOwnerDashboardKpis = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input) =>
+    z.object({
+      range_start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      range_end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      property_id: z.string().optional().default("hotel-excella"),
+    }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const { supabase, userId } = context as { supabase: any; userId: string };
+    return executeOwnerDashboardKpis(supabase, userId, data);
   });
 
 function isoNext(ymd: string): string {
-  const d = new Date(ymd + "T00:00:00");
-  d.setDate(d.getDate() + 1);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  return shiftYmd(ymd, 1);
 }
 
 /**
@@ -371,7 +404,8 @@ export const getGroupDashboardMetrics = createServerFn({ method: "POST" })
       readWindowPages<any>((from, to) =>
         supabase
           .from("booking_payments" as any)
-          .select("id,booking_id,amount,payment_mode,is_refund,occurred_at,bookings!inner(property_id)")
+          .select("id,booking_id,amount,payment_mode,is_refund,occurred_at,bookings!inner(property_id,deleted_at)")
+          .is("bookings.deleted_at", null)
           .in("bookings.property_id", [...GROUP_PROPERTY_IDS])
           .gte("occurred_at", payStartIso)
           .lte("occurred_at", payEndIso)
