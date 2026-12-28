@@ -240,8 +240,8 @@ describe("DEF-SEC-002 & DEF-SEC-003 — Migration 0102 Storage & Guest Document 
     () => {
       it("verifies live cross-property denial on booking_tokens, guest_documents, and storage.objects", async () => {
         const { createClient } = await import("@supabase/supabase-js");
-        const { assertSafeTestSupabaseEnv } = await import("../src/lib/test-db-preflight");
-        const env = assertSafeTestSupabaseEnv(process.env);
+        const { assertIsolatedTestSupabaseEnv } = await import("../src/test/helpers/test-db-preflight");
+        const env = assertIsolatedTestSupabaseEnv(process.env);
         const admin = createClient(env.url, env.serviceRoleKey, {
           auth: { persistSession: false, autoRefreshToken: false },
         });
@@ -273,8 +273,8 @@ describe("DEF-SEC-002 & DEF-SEC-003 — Migration 0102 Storage & Guest Document 
           uidA = uA.data.user?.id ?? null;
           uidB = uB.data.user?.id ?? null;
           const { error: profErr } = await admin.from("profiles").upsert([
-            { id: uidA, full_name: "QA A", assigned_property_id: propA },
-            { id: uidB, full_name: "QA B", assigned_property_id: propB },
+            { id: uidA, display_name: "QA A", assigned_property_id: propA },
+            { id: uidB, display_name: "QA B", assigned_property_id: propB },
           ]);
           if (profErr) throw profErr;
           await admin.from("user_roles").delete().in("user_id", [uidA!, uidB!]);
@@ -288,6 +288,7 @@ describe("DEF-SEC-002 & DEF-SEC-003 — Migration 0102 Storage & Guest Document 
             .from("bookings")
             .insert({
               property_id: propB,
+              user_id: uidB!,
               booking_reference: `QAB-${tag}`,
               guest_name: "QA Guest B",
               phone: "9999900001",
@@ -317,8 +318,8 @@ describe("DEF-SEC-002 & DEF-SEC-003 — Migration 0102 Storage & Guest Document 
             .from("guest_documents")
             .insert({
               booking_id: bkBId,
-              guest_name: "QA Guest B",
               doc_type: "Aadhaar",
+              user_id: uidB,
             })
             .select("id")
             .single();
@@ -345,12 +346,14 @@ describe("DEF-SEC-002 & DEF-SEC-003 — Migration 0102 Storage & Guest Document 
           if (docId) track("guest_documents", (await admin.from("guest_documents").delete().eq("id", docId)).error);
           if (tokId) track("booking_tokens", (await admin.from("booking_tokens").delete().eq("id", tokId)).error);
           if (bkBId) track("bookings", (await admin.from("bookings").delete().eq("id", bkBId)).error);
+          if (uidB) track("customers", (await admin.from("customers").delete().eq("user_id", uidB)).error);
           if (uidA || uidB) {
             const ids = [uidA, uidB].filter(Boolean) as string[];
             track("user_roles", (await admin.from("user_roles").delete().in("user_id", ids)).error);
             track("profiles", (await admin.from("profiles").delete().in("id", ids)).error);
             for (const id of ids) track(`auth.user(${id})`, (await admin.auth.admin.deleteUser(id)).error);
           }
+          track("activity_log", (await admin.from("activity_log").delete().in("property_key", [propA, propB])).error);
           track("properties", (await admin.from("properties").delete().in("id", [propA, propB])).error);
           if (cleanupErrors.length > 0) {
             throw new Error(`Synthetic RLS test cleanup failed: ${cleanupErrors.join("; ")}`);
