@@ -173,12 +173,12 @@ export const generateReviewDraftFn = createServerFn({ method: "POST" })
       const systemPrompt = trimmedExisting
         ? [
             `You polish a hotel guest's own review for ${propertyName} in ${langLabel[data.language]}.`,
-            "Improve grammar, clarity, and natural flow while preserving the guest's exact meaning, facts, and tone.",
+            "Improve grammar, clarity, and natural flow while preserving all of the guest's points, tone, and similar detail/length. Never shorten or summarize a multi-sentence review into one short phrase.",
             "Only weave in the selected highlights or staff shoutout if provided. Never invent amenities, room numbers, prices, or claims not mentioned.",
-            "Output ONLY the polished review text with no quotes or markdown.",
+            "Output ONLY the complete polished review text with no quotes or markdown.",
           ].join(" ")
         : [
-            `You help a hotel guest draft an authentic, concise 2-3 sentence Google review for ${propertyName}.`,
+            `You help a hotel guest draft an authentic, complete 2-4 sentence Google review for ${propertyName}.`,
             `Write in ${langLabel[data.language]}.`,
             "Use ONLY the highlights and optional staff shoutout provided by the guest. Never invent amenities, room numbers, prices, or claims not mentioned.",
             "Keep the tone warm, natural, and human (avoid clichés or marketing buzzwords). Output ONLY the review text with no quotes or markdown.",
@@ -208,7 +208,7 @@ export const generateReviewDraftFn = createServerFn({ method: "POST" })
           body: JSON.stringify({
             model: "google/gemini-3.8-flash",
             temperature: trimmedExisting ? 0.4 : 0.7,
-            max_tokens: 220,
+            max_tokens: 1024,
             messages: [
               { role: "system", content: systemPrompt },
               { role: "user", content: userPrompt },
@@ -223,6 +223,13 @@ export const generateReviewDraftFn = createServerFn({ method: "POST" })
         const text = String(json?.choices?.[0]?.message?.content ?? "").trim();
         if (!text) {
           throw new Error("Empty AI draft");
+        }
+        // Guard against truncated model responses shrinking a guest's written review into a tiny fragment.
+        if (
+          trimmedExisting.length >= 40 &&
+          text.length < Math.max(35, Math.floor(trimmedExisting.length * 0.45))
+        ) {
+          return fallbackOrPreserve(false);
         }
         return { draft: text, source: "ai" };
       } catch {

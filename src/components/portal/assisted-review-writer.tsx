@@ -82,6 +82,7 @@ export function AssistedReviewWriter({
   const [staffShoutout, setStaffShoutout] = useState("");
   const [variationSeed, setVariationSeed] = useState(0);
   const [draft, setDraft] = useState("");
+  const [hasCustomTypedText, setHasCustomTypedText] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [copied, setCopied] = useState(false);
   const [draftPulse, setDraftPulse] = useState(false);
@@ -102,10 +103,35 @@ export function AssistedReviewWriter({
     window.setTimeout(() => setDraftPulse(false), 650);
   };
 
-  const toggleHighlight = (id: string) => {
-    setSelectedHighlights((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+  const syncDraftFromCustomize = (
+    nextHighlights: string[],
+    nextLang: ReviewLanguage,
+    nextShoutout: string,
+  ) => {
+    if (hasCustomTypedText || stars < 4) return;
+    if (nextHighlights.length === 0 && !nextShoutout.trim()) {
+      setDraft("");
+      return;
+    }
+    setDraft(
+      buildFallbackReviewDraft({
+        propertyName,
+        stars,
+        highlights: nextHighlights,
+        language: nextLang,
+        staffShoutout: nextShoutout,
+        variationSeed,
+      }),
     );
+    triggerDraftPulse();
+  };
+
+  const toggleHighlight = (id: string) => {
+    const next = selectedHighlights.includes(id)
+      ? selectedHighlights.filter((item) => item !== id)
+      : [...selectedHighlights, id];
+    setSelectedHighlights(next);
+    syncDraftFromCustomize(next, language, staffShoutout);
   };
 
   const handleGenerateAiDraft = async (nextSeed?: number) => {
@@ -213,15 +239,19 @@ export function AssistedReviewWriter({
               ) : (
                 <RefreshCw className="h-4 w-4" />
               )}
-              {generating ? "Drafting..." : "Polish with AI"}
+              {generating ? "Drafting..." : draft.trim() ? "Polish with AI" : "Draft with AI"}
             </button>
           </div>
           <Textarea
             id="review-draft-textarea"
             rows={4}
             value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Write your review here, or tap highlights below and click 'Polish with AI'..."
+            onChange={(e) => {
+              const val = e.target.value;
+              setDraft(val);
+              setHasCustomTypedText(val.trim().length > 0);
+            }}
+            placeholder="Write your review here, or tap highlights below to build one automatically..."
             className={cn(
               "min-h-[112px] text-base sm:text-sm bg-background/90 leading-relaxed transition-all duration-300",
               draftPulse && "ring-2 ring-gold/60 border-gold",
@@ -259,7 +289,7 @@ export function AssistedReviewWriter({
           <div className="space-y-1">
             <p className="text-sm font-semibold text-foreground">Customize your review</p>
             <p className="text-xs sm:text-sm text-muted-foreground">
-              Tap highlights, pick a language, or add a staff shoutout, then click &ldquo;Polish with AI&rdquo; above.
+              Tap highlights below to generate a draft instantly, or type your own review above and tap &ldquo;Polish with AI&rdquo;.
             </p>
           </div>
 
@@ -272,7 +302,10 @@ export function AssistedReviewWriter({
               <button
                 key={lang.id}
                 type="button"
-                onClick={() => setLanguage(lang.id)}
+                onClick={() => {
+                  setLanguage(lang.id);
+                  syncDraftFromCustomize(selectedHighlights, lang.id, staffShoutout);
+                }}
                 className={cn(
                   "min-h-[40px] px-2 rounded-md text-sm font-medium border transition-colors",
                   language === lang.id
@@ -316,7 +349,11 @@ export function AssistedReviewWriter({
             <Input
               id="staff-shoutout-input"
               value={staffShoutout}
-              onChange={(e) => setStaffShoutout(e.target.value)}
+              onChange={(e) => {
+                const nextShoutout = e.target.value;
+                setStaffShoutout(nextShoutout);
+                syncDraftFromCustomize(selectedHighlights, language, nextShoutout);
+              }}
               placeholder="e.g., Ramesh at Reception"
               className="h-11 text-base sm:text-sm bg-background/80"
               maxLength={80}

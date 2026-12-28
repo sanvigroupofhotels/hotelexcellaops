@@ -128,5 +128,7 @@ describe("NFC/QR Review Assistant & Policy-Safe Feedback Flow", () => {
     );
     expect(serverSrc).toContain("existingText");
     expect(serverSrc).toContain("preservedUserText");
+    expect(serverSrc).not.toContain("max_tokens: 220");
+    expect(serverSrc).toContain("max_tokens: 1024");
   });
 });
