@@ -101,13 +101,19 @@ describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () 
             return chain;
           },
           ilike: (c: string, v: string) => {
-            filters.push((r) => String(r[c] ?? "").toLowerCase() === v.toLowerCase());
+            const needle = v.replace(/%/g, "").toLowerCase();
+            filters.push((r) => {
+              const hay = String(r[c] ?? "").toLowerCase();
+              return v.includes("%") ? hay.includes(needle) : hay === needle;
+            });
             return chain;
           },
+          order: () => chain,
           limit: () => chain,
           maybeSingle: async () => {
             const rowsByTable: Record<string, any[]> = {
               food_orders: orders,
+              bookings: [{ id: "bk-1", property_id: "hotel-excella", booking_reference: "HEXB-900" }],
               properties: [{ id: "hotel-excella", name: "Hotel Excella", phone: "919999999999" }],
               app_settings: [],
             };
@@ -116,6 +122,10 @@ describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () 
           },
           then: (resolve: any) => {
             const rowsByTable: Record<string, any[]> = {
+              food_orders: orders.filter((r) => filters.every((f) => f(r))),
+              bookings: [{ id: "bk-1", property_id: "hotel-excella", booking_reference: "HEXB-900" }].filter((r) =>
+                filters.every((f) => f(r)),
+              ),
               food_order_kots: [{ status: "preparing", sent_to_kitchen_at: "2026-12-28T06:01:00Z", preparing_started_at: "2026-12-28T06:02:00Z", ready_at: null, delivered_at: null }],
               food_order_items: [{ item_name: "Dal Tadka", quantity: 2, guest_line_total: 400, notes: null }],
             };
@@ -134,13 +144,24 @@ describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () 
       ),
     ).rejects.toThrow(/not found/i);
 
-    // Wrong phone rejected
+    // Wrong phone rejected when legacy pair is explicitly provided
     await expect(
       fetchPublicFoodOrderStatusServer(
         { property_id: "hotel-excella", order_reference: "FO-HEX-888", phone: "9999999999" },
         mockDb,
       ),
     ).rejects.toThrow(/did not match/i);
+
+    // Unified single-query lookup works by Order ID, Mobile Number, Room Number, or Booking Ref
+    for (const q of ["FO-HEX-888", "9876543210", "104", "Room 104"]) {
+      const found = await fetchPublicFoodOrderStatusServer(
+        { property_id: "hotel-excella", query: q },
+        mockDb,
+      );
+      expect(found.order_reference).toBe("FO-HEX-888");
+      expect(found.status).toBe("preparing");
+      expect((found as any).vendor_total).toBeUndefined();
+    }
 
     // Valid lookup returns safe fields only
     const res = await fetchPublicFoodOrderStatusServer(

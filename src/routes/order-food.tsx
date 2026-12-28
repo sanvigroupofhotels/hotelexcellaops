@@ -150,8 +150,7 @@ function PublicOrderFoodPage() {
   const [savedActiveOrder, setSavedActiveOrder] = useState<PlacedFoodOrder | null>(null);
   const [refreshingStatus, setRefreshingStatus] = useState(false);
   const [statusLookupOpen, setStatusLookupOpen] = useState(false);
-  const [lookupRef, setLookupRef] = useState("");
-  const [lookupPhone, setLookupPhone] = useState(search.mobile?.trim() || "");
+  const [lookupQuery, setLookupQuery] = useState(search.mobile?.trim() || "");
   const [lookupBusy, setLookupBusy] = useState(false);
 
   const persistPlacedOrder = (ord: PlacedFoodOrder | null) => {
@@ -663,7 +662,7 @@ function PublicOrderFoodPage() {
                     setPlacedOrder(savedActiveOrder);
                     void refreshPlacedOrderStatus(savedActiveOrder, true);
                   } else {
-                    setLookupRef(lastOrder?.orderReference ?? "");
+                    setLookupQuery(roomNumber || lastOrder?.orderReference || "");
                     setStatusLookupOpen(true);
                   }
                 }}
@@ -833,21 +832,21 @@ function PublicOrderFoodPage() {
       <Dialog open={statusLookupOpen} onOpenChange={setStatusLookupOpen}>
         <DialogContent className="max-w-sm bg-white text-[#1E1B19]">
           <DialogHeader>
-            <DialogTitle className="font-serif text-xl">Check Order Status</DialogTitle>
+            <DialogTitle className="font-serif text-xl">Check Previous Order Status</DialogTitle>
             <DialogDescription className="text-xs text-[#1E1B19]/70">
-              Enter your Order # and mobile number to view live kitchen progress.
+              Enter any one detail — Order ID, mobile number, room number, or booking ref — to pull up your latest food order.
             </DialogDescription>
           </DialogHeader>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
+              if (!lookupQuery.trim()) return;
               setLookupBusy(true);
               try {
                 const live = await fetchOrderStatus({
                   data: {
                     property_id: propertyId,
-                    order_reference: lookupRef.trim(),
-                    phone: lookupPhone.trim(),
+                    query: lookupQuery.trim(),
                   },
                 });
                 const found: PlacedFoodOrder = {
@@ -877,36 +876,26 @@ function PublicOrderFoodPage() {
             }}
             className="space-y-3"
           >
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label className="text-[11px] font-medium uppercase tracking-wider text-[#7B5802]">
-                Order Number
+                Order ID, Mobile, Room #, or Booking Ref
               </label>
               <Input
-                value={lookupRef}
-                onChange={(e) => setLookupRef(e.target.value)}
-                placeholder="e.g. FO-HEX-102"
-                required
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-[11px] font-medium uppercase tracking-wider text-[#7B5802]">
-                Mobile Number
-              </label>
-              <Input
-                type="tel"
-                value={lookupPhone}
-                onChange={(e) => setLookupPhone(e.target.value)}
-                placeholder="10-digit mobile number"
+                value={lookupQuery}
+                onChange={(e) => setLookupQuery(e.target.value)}
+                placeholder="e.g. 103, 9876543210, FO-HEX-102, or HEXB-..."
+                className="h-11 text-base sm:text-sm"
+                autoFocus
                 required
               />
             </div>
             <Button
               type="submit"
-              disabled={lookupBusy || !lookupRef.trim() || !lookupPhone.trim()}
-              className="w-full bg-[#1E1B19] hover:bg-[#312d2a] text-[#FBF9F6]"
+              disabled={lookupBusy || !lookupQuery.trim()}
+              className="w-full h-11 bg-[#1E1B19] hover:bg-[#312d2a] text-[#FBF9F6]"
             >
               {lookupBusy && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
-              Check Status
+              Find Latest Order
             </Button>
           </form>
         </DialogContent>
