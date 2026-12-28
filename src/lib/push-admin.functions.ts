@@ -42,7 +42,8 @@ export const getPushDispatchConfig = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const targetPropertyId = resolveNotificationPropertyId(data?.propertyId);
     const recipientsKey = scopedSettingKey("notification_email_recipients", targetPropertyId);
-    const [{ data: dispatchRows }, { data: recipientRow }] = await Promise.all([
+    const fromKey = scopedSettingKey("notification_email_from", targetPropertyId);
+    const [{ data: dispatchRows }, { data: settingRows }] = await Promise.all([
       supabaseAdmin
         .from("internal_dispatch_config" as any)
         .select("key,value")
@@ -55,21 +56,25 @@ export const getPushDispatchConfig = createServerFn({ method: "POST" })
       supabaseAdmin
         .from("app_settings" as any)
         .select("key,value")
-        .eq("key", recipientsKey)
-        .maybeSingle(),
+        .in("key", [recipientsKey, fromKey]),
     ]);
 
     const map = new Map((dispatchRows ?? []).map((r: any) => [r.key, r.value]));
+    const settingsMap = new Map((settingRows ?? []).map((r: any) => [r.key, r.value]));
+    const recipientRowVal = settingsMap.get(recipientsKey);
+    const fromRowVal = settingsMap.get(fromKey);
     const url = String(map.get("push_dispatch_url") ?? "");
     const secret = String(map.get("push_dispatch_secret") ?? "");
     const emailUrl = String(map.get("notification_email_dispatch_url") ?? "");
     const emailSecret = String(map.get("notification_email_dispatch_secret") ?? "");
     const recipients = (() => {
-      const v: any = (recipientRow as any)?.value;
+      const v: any = recipientRowVal;
       if (Array.isArray(v)) return v as string[];
       if (typeof v === "string") return [v];
       return [];
     })();
+    const notificationEmailFrom =
+      typeof fromRowVal === "string" && fromRowVal.trim().length > 0 ? fromRowVal.trim() : null;
 
     return {
       push_dispatch_url: url,
@@ -83,6 +88,7 @@ export const getPushDispatchConfig = createServerFn({ method: "POST" })
       notification_email_dispatch_url: emailUrl,
       notification_email_dispatch_secret_present: emailSecret.length > 0,
       notification_email_recipients: recipients,
+      notification_email_from: notificationEmailFrom,
       secret_matches_env:
         secret.length > 0 && process.env.PUSH_DISPATCH_SECRET === secret,
     };
@@ -125,29 +131,68 @@ export const configurePushDispatch = createServerFn({ method: "POST" })
     return { ok: true, push_dispatch_url: pushUrl, notification_email_dispatch_url: emailUrl };
   });
 
+export async function executeSetNotificationEmailRecipients(
+  supabaseAdmin: any,
+  data: { recipients: string[]; propertyId?: string; senderFrom?: string },
+) {
+  const targetPropertyId =
+    typeof data.propertyId === "string" && data.propertyId.trim() === "all"
+      ? null
+      : resolveNotificationPropertyId(data.propertyId);
+  if (!targetPropertyId) {
+    throw new Error("Please select a specific property before saving notification recipients.");
+  }
+  const cleaned = (data.recipients ?? [])
+    .map((s) => String(s).trim())
+    .filter((s) => /.+@.+\..+/.test(s));
+  if (cleaned.length === 0) throw new Error("At least one valid email is required.");
+  const recipientsKey = scopedSettingKey("notification_email_recipients", targetPropertyId);
+  const fromKey = scopedSettingKey("notification_email_from", targetPropertyId);
+  const senderFrom = typeof data.senderFrom === "string" ? data.senderFrom.trim() : "";
+
+  if (senderFrom && !/.+@.+\..+/.test(senderFrom)) {
+    throw new Error("Sender email (From) must contain a valid email address.");
+  }
+
+  if (targetPropertyId !== DEFAULT_PROPERTY_ID && !senderFrom) {
+    const { data: existingFrom } = await supabaseAdmin
+      .from("app_settings" as any)
+      .select("value")
+      .eq("key", fromKey)
+      .maybeSingle();
+    const hasExistingFrom =
+      typeof (existingFrom as any)?.value === "string" && (existingFrom as any).value.trim().length > 0;
+    if (!hasExistingFrom) {
+      throw new Error(
+        "Please configure a sender email (From) for this secondary property before saving notification recipients.",
+      );
+    }
+  }
+
+  const upserts: Array<{ key: string; value: any }> = [{ key: recipientsKey, value: cleaned as any }];
+  if (senderFrom) {
+    upserts.push({ key: fromKey, value: senderFrom as any });
+  }
+  const { error } = await supabaseAdmin
+    .from("app_settings" as any)
+    .upsert(upserts, { onConflict: "key" });
+  if (error) throw error;
+  return {
+    ok: true,
+    recipients: cleaned,
+    propertyId: targetPropertyId,
+    key: recipientsKey,
+    senderFrom: senderFrom || null,
+  };
+}
+
 export const setNotificationEmailRecipients = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { recipients: string[]; propertyId?: string }) => d)
+  .inputValidator((d: { recipients: string[]; propertyId?: string; senderFrom?: string }) => d)
   .handler(async ({ data, context }) => {
     await assertAdmin(context);
-    const targetPropertyId =
-      typeof data.propertyId === "string" && data.propertyId.trim() === "all"
-        ? null
-        : resolveNotificationPropertyId(data.propertyId);
-    if (!targetPropertyId) {
-      throw new Error("Please select a specific property before saving notification recipients.");
-    }
-    const cleaned = (data.recipients ?? [])
-      .map((s) => String(s).trim())
-      .filter((s) => /.+@.+\..+/.test(s));
-    if (cleaned.length === 0) throw new Error("At least one valid email is required.");
-    const recipientsKey = scopedSettingKey("notification_email_recipients", targetPropertyId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { error } = await supabaseAdmin
-      .from("app_settings" as any)
-      .upsert([{ key: recipientsKey, value: cleaned as any }], { onConflict: "key" });
-    if (error) throw error;
-    return { ok: true, recipients: cleaned, propertyId: targetPropertyId, key: recipientsKey };
+    return executeSetNotificationEmailRecipients(supabaseAdmin, data);
   });
 
 export const sendTestPush = createServerFn({ method: "POST" })
