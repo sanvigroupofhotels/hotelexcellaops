@@ -40,12 +40,62 @@ export interface VoiceWebhookOptions {
   authenticatedProvider?: string;
 }
 
+function extractSipHeaderPhone(headers: any, targetName: string): string | undefined {
+  if (!Array.isArray(headers)) return undefined;
+  const h = headers.find((item: any) => String(item?.name ?? "").toLowerCase() === targetName.toLowerCase());
+  if (!h?.value) return undefined;
+  const val = String(h.value);
+  const sipMatch = val.match(/sip:([^@>;\s]+)/i);
+  return sipMatch ? sipMatch[1] : val.trim();
+}
+
+export function normalizeNativeVoicePayload(
+  raw: any,
+  authenticatedProvider?: string,
+): VoiceInboundPayload {
+  const payload = { ...(raw ?? {}) };
+  const authProv = String(authenticatedProvider ?? "").trim().toLowerCase();
+
+  // OpenAI SIP realtime.call.incoming webhook
+  if (payload.type === "realtime.call.incoming" && payload.data?.call_id) {
+    const sipHeaders = payload.data?.sip_headers;
+    payload.provider_key = payload.provider_key || "openai_sip";
+    payload.provider_event_id = payload.provider_event_id || payload.id || `oai:${payload.data.call_id}`;
+    payload.provider_call_id = payload.provider_call_id || payload.data.call_id;
+    payload.event_type = payload.event_type || "call_initiated";
+    payload.to_number = payload.to_number || extractSipHeaderPhone(sipHeaders, "to");
+    payload.from_number = payload.from_number || extractSipHeaderPhone(sipHeaders, "from");
+    return payload;
+  }
+
+  // Native Exotel Voice Flow callback (GET / form-urlencoded)
+  if ((authProv === "exotel" || payload.CallSid) && !payload.provider_key) {
+    payload.provider_key = "exotel";
+  }
+  if (String(payload.provider_key ?? "").toLowerCase() === "exotel") {
+    const callSid = String(payload.provider_call_id || payload.CallSid || payload.call_id || "").trim();
+    const rawStatus = String(payload.Status ?? payload.CallStatus ?? "").trim().toLowerCase();
+    if (!payload.event_type && rawStatus) {
+      payload.event_type =
+        rawStatus === "completed" || rawStatus === "busy" || rawStatus === "no-answer" || rawStatus === "failed"
+          ? "call_completed"
+          : "call_initiated";
+    }
+    if (!payload.provider_event_id && callSid) {
+      payload.provider_event_id = `exotel:${callSid}:${payload.event_type || "call_initiated"}`;
+    }
+  }
+
+  return payload;
+}
+
 export async function handleVoiceInboundWebhook(
-  rawPayload: VoiceInboundPayload,
+  rawInputPayload: VoiceInboundPayload,
   db?: any,
   options?: VoiceWebhookOptions,
 ) {
   const client = db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+  const rawPayload = normalizeNativeVoicePayload(rawInputPayload, options?.authenticatedProvider);
 
   const providerKey = String(rawPayload.provider_key || "").trim().toLowerCase();
   const authProvider = String(options?.authenticatedProvider || "").trim().toLowerCase();
@@ -213,6 +263,12 @@ export async function handleVoiceInboundWebhook(
         status: "completed",
         duration_seconds: durationSeconds,
         resolution: rawPayload.resolution ?? "normal_hangup",
+        ...(typeof (rawPayload as any).transcript_summary === "string"
+          ? { transcript_summary: String((rawPayload as any).transcript_summary).slice(0, 4000) }
+          : {}),
+        ...(typeof (rawPayload as any).detected_language === "string"
+          ? { detected_language: String((rawPayload as any).detected_language).slice(0, 32) }
+          : {}),
         updated_at: new Date().toISOString(),
       })
       .eq("id", existingCall.id)

@@ -113,10 +113,16 @@ export async function handleVoiceInboundPost(
   }
 
   let payload: any;
-  try {
-    payload = rawBody ? JSON.parse(rawBody) : {};
-  } catch {
-    return json({ ok: false, error: "Invalid JSON body" }, 400);
+  const contentType = String(request.headers.get("content-type") ?? "").toLowerCase();
+  if (contentType.includes("application/x-www-form-urlencoded")) {
+    const params = new URLSearchParams(rawBody);
+    payload = Object.fromEntries(params.entries());
+  } else {
+    try {
+      payload = rawBody ? JSON.parse(rawBody) : {};
+    } catch {
+      return json({ ok: false, error: "Invalid JSON body" }, 400);
+    }
   }
 
   const auth = await verifyPublicVoiceWebhook(request, rawBody, payload, deps?.env);
@@ -135,10 +141,41 @@ export async function handleVoiceInboundPost(
   }
 }
 
+export async function handleVoiceInboundGet(
+  request: Request,
+  deps?: {
+    handleWebhook?: typeof handleVoiceInboundWebhook;
+    env?: Parameters<typeof verifyPublicVoiceWebhook>[3];
+  },
+): Promise<Response> {
+  const url = new URL(request.url);
+  const rawQuery = url.search.startsWith("?") ? url.search.slice(1) : url.search;
+  const payload: Record<string, string> = Object.fromEntries(url.searchParams.entries());
+  if (!payload.provider_key && (payload.CallSid || request.headers.has("x-exotel-signature") || request.headers.has("x-voice-callback-token"))) {
+    payload.provider_key = "exotel";
+  }
+
+  const auth = await verifyPublicVoiceWebhook(request, rawQuery, payload, deps?.env);
+  if (!auth.ok) {
+    return json({ ok: false, error: "unauthorized_webhook" }, 401);
+  }
+
+  try {
+    const handler = deps?.handleWebhook ?? handleVoiceInboundWebhook;
+    const res = await handler(payload, undefined, {
+      authenticatedProvider: auth.providerKey,
+    });
+    return json(res.body, res.status);
+  } catch (err: any) {
+    return json({ ok: false, action: "hangup", error: err?.message || "Webhook error" }, 500);
+  }
+}
+
 export const Route = createFileRoute("/api/public/voice-inbound")({
   server: {
     handlers: {
       OPTIONS: async () => new Response(null, { status: 204, headers: WEBSITE_BRIDGE_CORS_HEADERS }),
+      GET: async ({ request }) => handleVoiceInboundGet(request),
       POST: async ({ request }) => handleVoiceInboundPost(request),
     },
   },

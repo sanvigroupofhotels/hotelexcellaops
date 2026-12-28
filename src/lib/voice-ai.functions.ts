@@ -309,6 +309,7 @@ export const executeVoiceToolSimulation = createServerFn({ method: "POST" })
       toolName: z.enum([
         "get_property_info",
         "get_room_types",
+        "get_room_rates",
         "check_availability",
         "get_transfer_target",
         "search_booking",
@@ -324,6 +325,7 @@ export const executeVoiceToolSimulation = createServerFn({ method: "POST" })
     const {
       voiceToolGetPropertyInfo,
       voiceToolGetRoomTypes,
+      voiceToolGetRoomRates,
       voiceToolCheckAvailabilityAndRates,
       voiceToolGetTransferTarget,
       voiceToolSearchGuestBooking,
@@ -336,6 +338,8 @@ export const executeVoiceToolSimulation = createServerFn({ method: "POST" })
       result = await voiceToolGetPropertyInfo(data.callSessionId, supabaseAdmin);
     } else if (data.toolName === "get_room_types") {
       result = await voiceToolGetRoomTypes(data.callSessionId, supabaseAdmin);
+    } else if (data.toolName === "get_room_rates") {
+      result = await voiceToolGetRoomRates(data.callSessionId, supabaseAdmin);
     } else if (data.toolName === "check_availability") {
       result = await voiceToolCheckAvailabilityAndRates(
         data.callSessionId,
