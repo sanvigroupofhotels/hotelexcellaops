@@ -93,12 +93,13 @@ export const Route = createFileRoute("/api/public/push-dispatch")({
             const userRoles = (roles ?? []).filter((r) => r.user_id === s.user_id).map((r) => String(r.role));
             const matchesAudience = notif.user_id || pushAudienceMatches(notif.audience_role, userRoles);
             if (!matchesAudience) return false;
-            if (!notif.user_id && notifPropertyId && notifPropertyId !== "all") {
+            if (!notif.user_id) {
               const isCentral = userRoles.some((r) => {
                 const lc = r.toLowerCase();
                 return lc === "super_admin" || lc === "admin" || lc === "owner";
               });
               if (!isCentral) {
+                if (!notifPropertyId || notifPropertyId === "all") return false;
                 const assignedProp = assignedPropByUser.get(String(s.user_id)) || "";
                 if (assignedProp !== notifPropertyId) return false;
               }

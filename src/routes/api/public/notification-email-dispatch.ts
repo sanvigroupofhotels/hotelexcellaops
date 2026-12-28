@@ -22,7 +22,7 @@ import {
   sendViaGmailGateway,
   type GmailSendResult,
 } from "@/lib/fabhotels-manual-checkin-server";
-import { DEFAULT_PROPERTY_ID, scopedSettingKey } from "@/lib/property-domain";
+import { DEFAULT_PROPERTY_ID, getPropertyDisplayName, scopedSettingKey } from "@/lib/property-domain";
 
 const RESEND_GATEWAY_URL = "https://connector-gateway.lovable.dev/resend";
 const DEFAULT_RESEND_FROM = "Hotel Excella <onboarding@resend.dev>";
@@ -101,11 +101,13 @@ export function renderNotificationEmailHtml(o: {
   reference: string | null;
   type: string;
   priority: string;
+  propertyName?: string | null;
 }): string {
+  const brandName = o.propertyName?.trim() || "Hotel Excella";
   const bodyHtml = escapeHtml(o.body).replace(/\n/g, "<br />");
   return `<!doctype html><html><body style="margin:0;padding:0;background:#f5f5f5;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#111">
   <div style="max-width:560px;margin:24px auto;background:#fff;border-radius:12px;overflow:hidden;border:1px solid #e5e5e5">
-    <div style="padding:16px 24px;background:linear-gradient(90deg,#C9972B,#E4C26A);color:#1a1a1a;font-weight:600;letter-spacing:.3px">Hotel Excella · Operations</div>
+    <div style="padding:16px 24px;background:linear-gradient(90deg,#C9972B,#E4C26A);color:#1a1a1a;font-weight:600;letter-spacing:.3px">${escapeHtml(brandName)} · Operations</div>
     <div style="padding:24px">
       <h1 style="font-size:18px;margin:0 0 8px 0">${escapeHtml(o.title)}</h1>
       <div style="font-size:12px;color:#666;margin-bottom:16px">${escapeHtml(o.type)} · ${escapeHtml(o.priority)}${o.reference ? ` · ${escapeHtml(o.reference)}` : ""}</div>
@@ -114,7 +116,7 @@ export function renderNotificationEmailHtml(o: {
         <a href="${escapeHtml(o.url)}" style="display:inline-block;background:#1a1a1a;color:#fff;text-decoration:none;padding:10px 18px;border-radius:8px;font-size:14px;font-weight:600">Open in PMS</a>
       </div>
     </div>
-    <div style="padding:12px 24px;background:#fafafa;color:#999;font-size:11px">This is an operational notification from Hotel Excella PMS. Manage recipients in Settings → General.</div>
+    <div style="padding:12px 24px;background:#fafafa;color:#999;font-size:11px">This is an operational notification from ${escapeHtml(brandName)} PMS. Manage recipients in Settings → General.</div>
   </div>
 </body></html>`;
 }
@@ -244,6 +246,7 @@ export async function handleNotificationEmailDispatch(
       dispatchUrl.replace(/\/api\/public\/.*$/, "") || "https://hotelexcellaops.lovable.app";
     const fullUrl = `${origin}${path}`;
 
+    const propertyName = getPropertyDisplayName(notifPropertyId);
     const html = renderNotificationEmailHtml({
       title: notif.title,
       body: notif.body,
@@ -251,8 +254,9 @@ export async function handleNotificationEmailDispatch(
       reference: notif.entity_reference ?? null,
       type: notif.type,
       priority: notif.priority,
+      propertyName,
     });
-    const subject = `[Hotel Excella] ${notif.title}${notif.entity_reference ? ` · ${notif.entity_reference}` : ""}`;
+    const subject = `[${propertyName}] ${notif.title}${notif.entity_reference ? ` · ${notif.entity_reference}` : ""}`;
 
     // Routing:
     // 1. Secondary properties always use Resend with their explicit configuredFrom.

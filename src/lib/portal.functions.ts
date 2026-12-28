@@ -850,10 +850,11 @@ export const updateGuestPortalDetails = createServerFn({ method: "POST" })
 
     if (customerId && Object.keys(customerPatch).length > 0) {
       // Don't overwrite customer name/phone/email if they're empty strings (already covered) — patch only sent fields.
-      await supabaseAdmin
+      const { error: custErr } = await supabaseAdmin
         .from("customers")
         .update(customerPatch as any)
         .eq("id", customerId);
+      if (custErr) throw custErr;
     }
 
     await supabaseAdmin.from("booking_activities" as any).insert({
@@ -1416,17 +1417,31 @@ export const uploadPortalDocument = createServerFn({ method: "POST" })
     if (insertRes.error) throw insertRes.error;
     const row = insertRes.data as any;
 
+    const ALLOWED_PORTAL_DOC_TYPES: Record<string, string> = {
+      "image/jpeg": "jpg",
+      "image/jpg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+      "application/pdf": "pdf",
+    };
+    const ALLOWED_PORTAL_DOC_EXTS = new Set(["jpg", "jpeg", "png", "webp", "pdf"]);
     const scope = booking.id;
     const patch: Record<string, string> = {};
     const upload = async (kind: "front" | "back" | "selfie", blob: { name: string; mime: string; base64: string } | null | undefined) => {
       if (!blob) return;
+      const mime = String(blob.mime || "").toLowerCase().split(";")[0].trim();
+      const mappedExt = ALLOWED_PORTAL_DOC_TYPES[mime];
+      if (!mappedExt) {
+        throw new Error("Unsupported document file type. Please upload JPG, PNG, WebP, or PDF.");
+      }
       const extMatch = blob.name.match(/\.([a-z0-9]+)$/i);
-      const ext = (extMatch?.[1] || (blob.mime.split("/")[1] ?? "jpg")).toLowerCase();
+      const rawExt = extMatch?.[1]?.toLowerCase() ?? mappedExt;
+      const ext = ALLOWED_PORTAL_DOC_EXTS.has(rawExt) ? rawExt : mappedExt;
       const bin = Buffer.from(blob.base64, "base64");
       const path = `${scope}/${row.id}/${kind}.${ext}`;
       const { error } = await supabaseAdmin.storage
         .from(GUEST_DOC_BUCKET)
-        .upload(path, bin, { upsert: true, cacheControl: "3600", contentType: blob.mime || "image/jpeg" });
+        .upload(path, bin, { upsert: true, cacheControl: "3600", contentType: mime });
       if (error) throw error;
       patch[`${kind}_path`] = path;
     };

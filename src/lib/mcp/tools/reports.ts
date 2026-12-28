@@ -36,7 +36,7 @@ export const occupancyRevenueSummaryTool = defineTool({
     const after = addDaysYmd(range_end, 1);
     const [roomsRes, bookingsRes, itemsRes, paymentsRes, chargesRes] = await Promise.all([
       client.from("rooms").select("id").eq("active", true),
-      client.from("bookings").select("id,status,check_in,check_out,amount").lt("check_in", after).gt("check_out", range_start),
+      client.from("bookings").select("id,status,check_in,check_out,amount").is("deleted_at", null).lt("check_in", after).gt("check_out", range_start),
       client.from("booking_items" as any).select("booking_id,position,room_type,rooms,check_in,check_out").lt("check_in", after).gt("check_out", range_start),
       client.from("booking_payments" as any).select("amount,is_refund,occurred_at").gte("occurred_at", range_start + "T00:00:00").lte("occurred_at", range_end + "T23:59:59"),
       client.from("booking_charges" as any).select("amount,occurred_at").gte("occurred_at", range_start + "T00:00:00").lte("occurred_at", range_end + "T23:59:59"),

@@ -238,6 +238,18 @@ async function getSystemUserId(): Promise<string> {
   return data.user_id;
 }
 
+export function assertBookingEngineStayDates(
+  checkIn: string,
+  checkOut: string,
+  todayIso = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10),
+): number {
+  if (checkOut <= checkIn) throw new Error("Check-out must be after check-in.");
+  if (checkIn < todayIso) throw new Error("Check-in date cannot be in the past.");
+  const nights = nightsBetween(checkIn, checkOut);
+  if (nights > 365) throw new Error("Stay length cannot exceed 365 nights.");
+  return nights;
+}
+
 // ----------------------------------------------------------------------------
 // createDraftBooking — holds inventory for 15 minutes
 // ----------------------------------------------------------------------------
@@ -278,11 +290,8 @@ export const createDraftBooking = createServerFn({ method: "POST" })
     // Canonicalize phone so Lead.phone == Customer.phone == Booking.phone everywhere.
     const phone = normalizeOrThrow(data.phone);
 
-    if (data.check_out <= data.check_in) throw new Error("Check-out must be after check-in.");
-
-
     // Re-check availability for the chosen type
-    const nights = nightsBetween(data.check_in, data.check_out);
+    const nights = assertBookingEngineStayDates(data.check_in, data.check_out);
 
     // Resolve type against both forms: "Oak" vs "Oak Room"
     const typeIn = data.room_type;
@@ -1033,7 +1042,7 @@ export const updateDraftStay = createServerFn({ method: "POST" })
     room_type: z.string().min(1).max(80),
   }).parse(input))
   .handler(async ({ data }) => {
-    if (data.check_out <= data.check_in) throw new Error("Check-out must be after check-in.");
+    const nights = assertBookingEngineStayDates(data.check_in, data.check_out);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
     const { data: b } = await supabaseAdmin
@@ -1053,7 +1062,6 @@ export const updateDraftStay = createServerFn({ method: "POST" })
     const updTaxKeys = propertyId === DEFAULT_PROPERTY_ID
       ? [scopedSettingKey("ops", propertyId), "tax"]
       : [scopedSettingKey("ops", propertyId)];
-    const nights = nightsBetween(data.check_in, data.check_out);
     const typeIn = data.room_type;
     const typeStripped = typeIn.replace(/\s+Room$/i, "");
     const typeCandidates = Array.from(new Set([typeIn, typeStripped, `${typeStripped} Room`]));
@@ -1146,6 +1154,26 @@ export const updateDraftStay = createServerFn({ method: "POST" })
       draft_expires_at: newExpiry,
     } as any).eq("id", data.booking_id);
     if (error) throw error;
+
+    // Keep any pre-allocated booking_items in sync with updated stay dates/type.
+    const { data: existingItems } = await supabaseAdmin
+      .from("booking_items" as any)
+      .select("id")
+      .eq("booking_id", data.booking_id)
+      .neq("item_status", "Removed");
+    if (existingItems && existingItems.length > 0) {
+      const { error: itemSyncErr } = await supabaseAdmin
+        .from("booking_items" as any)
+        .update({
+          check_in: data.check_in,
+          check_out: data.check_out,
+          room_type: roomsRoomType,
+          rate: subtotal / nights,
+        } as any)
+        .eq("booking_id", data.booking_id)
+        .neq("item_status", "Removed");
+      if (itemSyncErr) throw itemSyncErr;
+    }
 
     return { ok: true, amount: total, subtotal, taxes, nights, draft_expires_at: newExpiry };
   });

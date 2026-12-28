@@ -25,6 +25,7 @@ jobs:
       - name: Trigger conversion outbox worker
         env:
           CONVERSION_DISPATCH_SECRET: ${{ secrets.CONVERSION_DISPATCH_SECRET }}
+          CONVERSION_DISPATCH_URL: ${{ vars.CONVERSION_DISPATCH_URL || 'https://ops.hotelexcella.in/api/public/conversion-outbox-dispatch' }}
         run: |
           if [ -z "$CONVERSION_DISPATCH_SECRET" ]; then
             echo "::error::CONVERSION_DISPATCH_SECRET is not configured in environment 'conversion-production'."
@@ -32,7 +33,7 @@ jobs:
           fi
 
           response=$(curl --fail-with-body -sS --max-time 30 -X POST \
-            "https://ops.hotelexcella.in/api/public/conversion-outbox-dispatch" \
+            "$CONVERSION_DISPATCH_URL" \
             -H "Content-Type: application/json" \
             -H "x-dispatch-secret: $CONVERSION_DISPATCH_SECRET" \
             -d '{"limit":25,"lease_seconds":120}')
