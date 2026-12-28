@@ -6,7 +6,9 @@ import {
   DEFAULT_PROPERTY_ID,
   getGuestPortalUrl,
   getPropertyDisplayName,
+  normalizePropertyId,
 } from "@/lib/property-domain";
+import { buildPropertyReviewTagUrl } from "@/lib/review-assistant-core";
 
 export interface MessagePropertyContext {
   id?: string | null;
@@ -191,10 +193,10 @@ export function checkInWelcomeMessage(b: BookingRow, property?: MessagePropertyC
 
 export function checkOutThankYouMessage(b: BookingRow, property?: MessagePropertyContext | null) {
   const hotelName = resolveHotelName(b, property);
-  const original = isOriginalProperty(b, property);
-  const reviewLink = original
-    ? `https://hotelexcella.in/review`
-    : getGuestPortalUrl(property?.id ?? b.property_id, b.booking_reference);
+  const propertyId = normalizePropertyId(property?.id ?? b.property_id);
+  const reviewLink = buildPropertyReviewTagUrl(propertyId, {
+    room: (b as any).room_number ?? null,
+  });
   return [
     `Dear ${b.guest_name},`,
     ``,
