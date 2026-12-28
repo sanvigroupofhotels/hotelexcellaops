@@ -64,7 +64,7 @@ export async function loadBookingEngineAvailability(input: BookingEngineAvailabi
   ] = await Promise.all([
     client.from("rooms").select("id,room_type").eq("active", true).eq("property_id", propertyId),
     client.from("room_rates").select("room_type,default_rate,weekday_rate,weekend_rate").eq("property_id", propertyId),
-    client.from("rate_overrides").select("room_type,date,rate").gte("date", input.check_in).lt("date", input.check_out),
+    client.from("rate_overrides").select("room_type,date,rate").eq("property_id", propertyId).gte("date", input.check_in).lt("date", input.check_out),
     client.from("app_settings").select("key,value").in("key", settingKeys),
     client.from("bookings")
       .select("id,room_id,room_details,check_in,check_out,status,draft_expires_at")
