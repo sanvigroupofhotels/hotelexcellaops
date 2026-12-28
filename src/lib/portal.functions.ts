@@ -1243,14 +1243,12 @@ export async function resolvePortalRef(
 
   const ref = raw.toUpperCase();
 
-  if (opts?.purpose !== "polling") {
-    await consumeSharedPublicRateLimit(supabaseAdmin, {
-      namespace: "portal-ref",
-      clientKey: clientIp,
-      maxAttempts: 60,
-      windowMinutes: 15,
-    });
-  }
+  await consumeSharedPublicRateLimit(
+    supabaseAdmin,
+    opts?.purpose === "polling"
+      ? { namespace: "portal-poll", clientKey: `${clientIp}:${ref}`, maxAttempts: 120, windowMinutes: 15 }
+      : { namespace: "portal-ref", clientKey: clientIp, maxAttempts: 60, windowMinutes: 15 },
+  );
 
   // Path 2: booking_reference lookup. References are stored uppercase.
   const { data: b } = await supabaseAdmin
@@ -1260,16 +1258,17 @@ export async function resolvePortalRef(
     .is("deleted_at", null)
     .maybeSingle();
 
-  if (opts?.purpose === "polling") {
-    await consumeSharedPublicRateLimit(
-      supabaseAdmin,
-      b
-        ? { namespace: "portal-poll", clientKey: `${clientIp}:${ref}`, maxAttempts: 120, windowMinutes: 15 }
-        : { namespace: "portal-ref", clientKey: clientIp, maxAttempts: 60, windowMinutes: 15 },
-    );
+  if (!b) {
+    if (opts?.purpose === "polling") {
+      await consumeSharedPublicRateLimit(supabaseAdmin, {
+        namespace: "portal-ref",
+        clientKey: clientIp,
+        maxAttempts: 60,
+        windowMinutes: 15,
+      });
+    }
+    throw new Error("This booking link is invalid or expired.");
   }
-
-  if (!b) throw new Error("This booking link is invalid or expired.");
   const mintedToken = await ensurePortalToken(supabaseAdmin, (b as any).id);
   return { supabaseAdmin, booking: b as any, token: mintedToken };
 }

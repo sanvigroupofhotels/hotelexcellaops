@@ -117,11 +117,12 @@ describe("Public API & portal rate limiting", () => {
       "portal-poll:local:hexb-guest2",
     ]);
 
-    // Guessing an unknown booking_reference (even with purpose: "polling") hits the strict portal-ref bucket
+    // Guessing an unknown booking_reference (even with purpose: "polling") is throttled before DB lookup on portal-poll
+    // and also consumes the strict per-IP portal-ref bucket when not found
     rpcCalls.length = 0;
     mockAllowed = false;
     await expect(resolvePortalRef("HEXB-UNKNOWN", { purpose: "polling" })).rejects.toThrow(/Too many requests/i);
-    expect(rpcCalls[0]?.args?.p_client_key).toBe("portal-ref:local");
+    expect(rpcCalls[0]?.args?.p_client_key).toBe("portal-poll:local:hexb-unknown");
 
     // Default resolvePortalRef on booking_reference also enforces portal-ref
     rpcCalls.length = 0;
