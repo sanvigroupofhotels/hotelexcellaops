@@ -2,7 +2,35 @@ import type { CashTxRow } from "./cash-api";
 
 const istYmdFormatter = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" });
 
-function ymd(d: Date) {
+/** Current calendar date (`YYYY-MM-DD`) in `Asia/Kolkata`. */
+export function getIstTodayYmd(now: Date = new Date()): string {
+  return istYmdFormatter.format(now);
+}
+
+/**
+ * Resolve an intended CashBook business date (`YYYY-MM-DD`) without shifting
+ * a caller's selected calendar date across browser timezones.
+ */
+export function resolveCashReportDayYmd(day: Date | string): string {
+  if (typeof day === "string") {
+    const trimmed = day.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) return istYmdFormatter.format(parsed);
+    throw new Error(`Invalid CashBook report date: ${day}`);
+  }
+  if (Number.isNaN(day.getTime())) {
+    throw new Error("Invalid CashBook report Date");
+  }
+  const y = day.getFullYear();
+  const m = String(day.getMonth() + 1).padStart(2, "0");
+  const d = String(day.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function txIstYmd(occurredAt: string): string | null {
+  const d = new Date(occurredAt);
+  if (Number.isNaN(d.getTime())) return null;
   return istYmdFormatter.format(d);
 }
 
@@ -10,16 +38,21 @@ function ymd(d: Date) {
  * Single source of truth for the WhatsApp-friendly "Today's Cash Report"
  * shared between CashBook and Reporting.
  */
-export function buildDailyCashReport(tx: CashTxRow[], day: Date, openingBalance: number) {
-  const ymdKey = ymd(day);
-  const dayTx = tx.filter((t) => t.active && ymd(new Date(t.occurred_at)) === ymdKey);
+export function buildDailyCashReport(tx: CashTxRow[], day: Date | string, openingBalance: number) {
+  const ymdKey = resolveCashReportDayYmd(day);
+  const dayTx = tx.filter((t) => t.active && txIstYmd(t.occurred_at) === ymdKey);
   const income = dayTx.filter((t) => t.kind === "collection");
   const expense = dayTx.filter((t) => t.kind === "expense");
   const totalIn = income.reduce((s, t) => s + Number(t.amount), 0);
   const totalOut = expense.reduce((s, t) => s + Number(t.amount), 0);
   const closing = openingBalance + totalIn - totalOut;
   const fmt = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
-  const dateLabel = day.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+  const dateLabel = new Date(`${ymdKey}T12:00:00Z`).toLocaleDateString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
   const lines: string[] = [];
   lines.push(`Cash Report – ${dateLabel}`);
   lines.push("");
@@ -58,13 +91,14 @@ export function buildDailyCashReport(tx: CashTxRow[], day: Date, openingBalance:
   return lines.join("\n");
 }
 
-/** Compute opening balance for a given day from full tx list. */
-export function computeOpeningBalance(tx: CashTxRow[], day: Date): number {
-  const ymdKey = ymd(day);
+/** Compute opening balance for a given business day from full tx list. */
+export function computeOpeningBalance(tx: CashTxRow[], day: Date | string): number {
+  const ymdKey = resolveCashReportDayYmd(day);
   let opening = 0;
   for (const t of tx) {
     if (!t.active) continue;
-    if (ymd(new Date(t.occurred_at)) >= ymdKey) continue;
+    const txYmd = txIstYmd(t.occurred_at);
+    if (!txYmd || txYmd >= ymdKey) continue;
     opening += t.kind === "collection" ? Number(t.amount) : -Number(t.amount);
   }
   return opening;

@@ -16,12 +16,11 @@ export const cashSummaryTool = defineTool({
   handler: guarded(async ({ date }, ctx) => {
     const client = await requirePerm(ctx, PERM.cash);
     const rows = await listCashTx({ to: date + "T23:59:59", includeInactive: false }, client);
-    const day = new Date(date + "T00:00:00");
-    const opening = computeOpeningBalance(rows, day);
+    const opening = computeOpeningBalance(rows, date);
     const current = rows.filter((r) => r.occurred_at.slice(0, 10) === date);
     const income = current.filter((r) => r.kind === "collection").reduce((s, r) => s + Number(r.amount), 0);
     const expenses = current.filter((r) => r.kind === "expense").reduce((s, r) => s + Number(r.amount), 0);
-    buildDailyCashReport(rows, day, opening); // canonical engine invocation
+    buildDailyCashReport(rows, date, opening); // canonical engine invocation
     return ok({ date, opening_balance: money(opening), income: money(income), expenses: money(expenses), closing_balance: money(opening + income - expenses), transaction_count: current.length });
   }),
 });

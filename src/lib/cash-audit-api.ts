@@ -126,7 +126,8 @@ const istYmdFormatter = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolka
 export function isTxLocked(occurredAt: string, activeClose: CashAuditClose | null): boolean {
   if (!activeClose) return false;
   const d = new Date(occurredAt);
-  if (Number.isNaN(d.getTime())) return false;
+  // Fail closed on invalid timestamps when an active audit close exists.
+  if (Number.isNaN(d.getTime())) return true;
   const ymd = istYmdFormatter.format(d);
   return ymd <= activeClose.closed_through_date;
 }
