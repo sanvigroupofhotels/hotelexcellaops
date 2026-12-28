@@ -878,6 +878,42 @@ export const updateGuestPortalDetails = createServerFn({ method: "POST" })
 //   pattern.
 // - Persists every order in `razorpay_orders` for reconciliation.
 // ---------------------------------------------------------------------------
+export function assertPortalOrderAmountPolicy(params: {
+  intent: "full" | "part";
+  amountPaise: number;
+  balancePaise: number;
+  payablePaise: number;
+  allowFullPayment: boolean;
+  allowPartPayment: boolean;
+  partPaymentType?: string | null;
+  partPaymentValue?: number | null;
+}) {
+  const {
+    intent,
+    amountPaise,
+    balancePaise,
+    payablePaise,
+    allowFullPayment,
+    allowPartPayment,
+    partPaymentType,
+    partPaymentValue,
+  } = params;
+  if (intent === "full") {
+    if (!allowFullPayment) throw new Error("Full payment is not enabled for this booking.");
+    if (amountPaise < balancePaise) throw new Error("Full payment must cover the full balance due.");
+    return;
+  }
+  if (!allowPartPayment) throw new Error("Part payment is not enabled for this booking.");
+  const ptype = partPaymentType ?? "percent";
+  const pval = Number(partPaymentValue ?? 25);
+  const rawMinPaise =
+    ptype === "percent" ? Math.round((payablePaise * pval) / 100) : Math.round(pval * 100);
+  const minPartPaise = Math.min(balancePaise, Math.max(100, rawMinPaise));
+  if (amountPaise < minPartPaise) {
+    throw new Error(`Minimum part payment is ₹${(minPartPaise / 100).toFixed(2)}.`);
+  }
+}
+
 export const createRazorpayOrder = createServerFn({ method: "POST" })
   .inputValidator((input) =>
     z
@@ -900,7 +936,7 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
       await resolvePortalRef(data.token);
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id, property_id, amount, advance_paid, booking_reference, guest_name, phone, status, deleted_at")
+      .select("id, property_id, amount, advance_paid, booking_reference, guest_name, phone, status, deleted_at, allow_full_payment, allow_part_payment, part_payment_type, part_payment_value")
       .eq("id", (bLite as any).id)
       .maybeSingle();
     if (!b) throw new Error("Booking not found");
@@ -920,9 +956,10 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
     const chargesTotal = (chargeRows ?? []).reduce((s: number, r: any) => s + Number(r.amount || 0), 0);
 
     const payable = Number((b as any).amount) + chargesTotal;
+    const payablePaise = Math.max(0, Math.round(payable * 100));
     // Work in paise from here on. Client amounts like ₹0.25 (25% of ₹1) must
     // survive without being floored to zero. UAT-025.
-    const balancePaise = Math.max(0, Math.round(payable * 100) - Math.round(Number((b as any).advance_paid || 0) * 100));
+    const balancePaise = Math.max(0, payablePaise - Math.round(Number((b as any).advance_paid || 0) * 100));
     if (balancePaise <= 0) throw new Error("No balance due on this booking");
     const requestedPaise = Math.round(Number(data.amount) * 100);
     const amountPaise = Math.min(balancePaise, requestedPaise);
@@ -931,6 +968,16 @@ export const createRazorpayOrder = createServerFn({ method: "POST" })
     // rejected with BAD_REQUEST_ERROR; surface a clear message instead of
     // the generic "Could not initiate payment".
     if (amountPaise < 100) throw new Error("Minimum payable amount is ₹1. Please enter a higher amount.");
+    assertPortalOrderAmountPolicy({
+      intent: data.intent,
+      amountPaise,
+      balancePaise,
+      payablePaise,
+      allowFullPayment: (b as any).allow_full_payment !== false,
+      allowPartPayment: (b as any).allow_part_payment !== false,
+      partPaymentType: (b as any).part_payment_type ?? "percent",
+      partPaymentValue: (b as any).part_payment_value ?? 25,
+    });
     const amount = amountPaise / 100;
 
     // Reuse an existing OPEN order for the same booking + intent + amount.

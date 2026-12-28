@@ -91,6 +91,8 @@ export const cancelFoodOrderFn = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     let isStaffOrAdmin = false;
     let actorName: string | null = null;
+    let callerRoles: string[] = [];
+    let assignedPropertyId: string | null = null;
 
     const req = getRequest();
     const authHeader = req?.headers?.get("authorization") ?? "";
@@ -101,10 +103,11 @@ export const cancelFoodOrderFn = createServerFn({ method: "POST" })
         if (userRes?.user?.id) {
           const [{ data: roleRows }, { data: prof }] = await Promise.all([
             supabaseAdmin.from("user_roles").select("role").eq("user_id", userRes.user.id),
-            supabaseAdmin.from("profiles").select("display_name,email").eq("id", userRes.user.id).maybeSingle(),
+            supabaseAdmin.from("profiles").select("display_name,email,assigned_property_id").eq("id", userRes.user.id).maybeSingle(),
           ]);
-          const roles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => r.role);
-          if (canAccessFrontdeskData(roles)) {
+          callerRoles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => r.role);
+          assignedPropertyId = (prof as any)?.assigned_property_id ?? null;
+          if (canAccessFrontdeskData(callerRoles)) {
             isStaffOrAdmin = true;
             actorName = (prof as any)?.display_name || (prof as any)?.email || "Front Desk";
           }
@@ -117,6 +120,8 @@ export const cancelFoodOrderFn = createServerFn({ method: "POST" })
       orderReference: data.order_reference,
       reason: data.reason,
       isStaffOrAdmin,
+      callerRoles,
+      assignedPropertyId,
       actorName,
     });
   });
@@ -149,7 +154,7 @@ export const adjustKotItemsFn = createServerFn({ method: "POST" })
       context.supabase.from("user_roles").select("role").eq("user_id", context.userId),
       supabaseAdmin
         .from("profiles")
-        .select("display_name,email,assigned_kitchen_id")
+        .select("display_name,email,assigned_kitchen_id,assigned_property_id")
         .eq("id", context.userId)
         .maybeSingle(),
     ]);
@@ -161,6 +166,7 @@ export const adjustKotItemsFn = createServerFn({ method: "POST" })
       updates: data.updates,
       callerRoles,
       assignedKitchenId: (prof as any)?.assigned_kitchen_id ?? null,
+      assignedPropertyId: (prof as any)?.assigned_property_id ?? null,
       actorName: (prof as any)?.display_name || (prof as any)?.email || "Kitchen",
     });
   });
@@ -181,7 +187,7 @@ export const rejectKotOutOfStockFn = createServerFn({ method: "POST" })
       context.supabase.from("user_roles").select("role").eq("user_id", context.userId),
       supabaseAdmin
         .from("profiles")
-        .select("display_name,email,assigned_kitchen_id")
+        .select("display_name,email,assigned_kitchen_id,assigned_property_id")
         .eq("id", context.userId)
         .maybeSingle(),
     ]);
@@ -193,6 +199,7 @@ export const rejectKotOutOfStockFn = createServerFn({ method: "POST" })
       reason: data.reason,
       callerRoles,
       assignedKitchenId: (prof as any)?.assigned_kitchen_id ?? null,
+      assignedPropertyId: (prof as any)?.assigned_property_id ?? null,
       actorName: (prof as any)?.display_name || (prof as any)?.email || "Kitchen",
     });
   });
@@ -212,10 +219,14 @@ export const getKotGuestWhatsAppLinkFn = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    const { data: roleRows, error: roleErr } = await context.supabase
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", context.userId);
+    const [{ data: roleRows, error: roleErr }, { data: prof }] = await Promise.all([
+      context.supabase.from("user_roles").select("role").eq("user_id", context.userId),
+      context.supabase
+        .from("profiles")
+        .select("assigned_kitchen_id,assigned_property_id")
+        .eq("id", context.userId)
+        .maybeSingle(),
+    ]);
     if (roleErr) throw new Error(roleErr.message);
     const callerRoles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => r.role);
 
@@ -223,6 +234,8 @@ export const getKotGuestWhatsAppLinkFn = createServerFn({ method: "POST" })
       kotId: data.kot_id,
       stage: data.stage,
       callerRoles,
+      assignedKitchenId: (prof as any)?.assigned_kitchen_id ?? null,
+      assignedPropertyId: (prof as any)?.assigned_property_id ?? null,
     });
   });
 
