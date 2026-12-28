@@ -1,6 +1,6 @@
 # HEOS — Complete Migration Inventory & Reconciliation (`main`: `0000`–`0103`)
 
-> **Audit Date:** 2026-12-27 | **Audited `main` Baseline:** `704f05fc` (authoritative inventory covering `0000`–`0103`, `104` Drizzle files) | **Merged Unapplied Migrations:** `0102` (PR `#320`), `0103` (PR `#321`, journal in PR `#328`) | **DEV Target:** `ggfkhtmwiozknbfugdtj` | **Production:** `zkvstlhjrzvdsllasvsx` (untouched)
+> **Audit Date:** 2026-12-27 | **Audited `main` Baseline:** `d3942914` (authoritative inventory covering `0000`–`0103`, `104` Drizzle files) | **Merged Unapplied Migrations:** `0102` (PR `#320`), `0103` (PR `#321`, journal in PR `#328`) | **DEV Target:** `ggfkhtmwiozknbfugdtj` | **Production:** `zkvstlhjrzvdsllasvsx` (untouched)
 > **Scope:** Strictly read-only audit. Zero migrations executed, zero `drizzle-kit migrate` runs, zero manual tracking inserts. Migrations `0102` and `0103` are merged into `main` but remain **not applied** on DEV or Production.
 
 ## 1. Stream Inventory & Parity Summary
