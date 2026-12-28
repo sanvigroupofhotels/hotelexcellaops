@@ -323,7 +323,6 @@ export function validateManualPaymentPatch(params: {
   isRefund: boolean;
   ocrImagePath?: string | null;
   ocrData?: Partial<ValidatedPaymentOcrResult> | null;
-  skipScreenshotCheck?: boolean;
   userEmail?: string | null;
   primaryUserRole: string | null;
   resolvedUserRoles: string[];
@@ -335,15 +334,13 @@ export function validateManualPaymentPatch(params: {
   if (!params.paymentMode) throw new Error("Payment mode is required");
   if (!params.collectedBy?.trim()) throw new Error("Collected by is required");
 
-  if (!params.skipScreenshotCheck) {
-    assertPaymentScreenshotAllowed({
-      email: params.userEmail,
-      role: params.primaryUserRole,
-      ocrImagePath: params.ocrImagePath,
-      isRefund: params.isRefund,
-      paymentMode: params.paymentMode,
-    });
-  }
+  assertPaymentScreenshotAllowed({
+    email: params.userEmail,
+    role: params.primaryUserRole,
+    ocrImagePath: params.ocrImagePath,
+    isRefund: params.isRefund,
+    paymentMode: params.paymentMode,
+  });
   assertSubmittedAmountMatchesVerifiedOcr({
     amount: params.amount,
     email: params.userEmail,
@@ -404,7 +401,6 @@ export async function updateBookingPayment(id: string, patch: Partial<BookingPay
     isRefund: effectiveIsRefund,
     ocrImagePath: effectiveOcrPath,
     ocrData: effectiveOcrData,
-    skipScreenshotCheck: patch.skip_screenshot_check,
     userEmail: user.email,
     primaryUserRole,
     resolvedUserRoles,

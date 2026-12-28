@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   adjustKotItemsServer,
@@ -192,7 +194,7 @@ describe("PR B — Food Ordering Authorization & Payment Policy Enforcement", ()
     ).toThrow("Minimum part payment is ₹500.");
   });
 
-  it("validates positive amount and role-permitted payment modes in validateManualPaymentPatch", () => {
+  it("validates positive amount, mandatory screenshot, and role-permitted payment modes in validateManualPaymentPatch", () => {
     expect(() =>
       validateManualPaymentPatch({
         amount: 0,
@@ -216,6 +218,10 @@ describe("PR B — Food Ordering Authorization & Payment Policy Enforcement", ()
         modeRows: [],
       }),
     ).toThrow(/screenshot \/ receipt is mandatory/);
+
+    // Verify caller cannot pass skip_screenshot_check to updateBookingPayment
+    const apiSrc = readFileSync(resolve(process.cwd(), "src/lib/booking-payments-api.ts"), "utf8");
+    expect(apiSrc).not.toContain("skipScreenshotCheck: patch.skip_screenshot_check");
 
     expect(() =>
       validateManualPaymentPatch({
