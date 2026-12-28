@@ -21,6 +21,7 @@ function makeMockDb(opts: {
   notification: any;
   settings: Record<string, unknown>;
   properties?: Record<string, { name: string }>;
+  propertiesError?: { message: string } | null;
 }) {
   return {
     from: (table: string) => {
@@ -53,8 +54,8 @@ function makeMockDb(opts: {
           select: () => ({
             eq: (_col: string, id: string) => ({
               maybeSingle: async () => ({
-                data: opts.properties?.[id] ?? null,
-                error: null,
+                data: opts.propertiesError ? null : (opts.properties?.[id] ?? null),
+                error: opts.propertiesError ?? null,
               }),
             }),
           }),
@@ -462,6 +463,110 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
       sent: 0,
     });
     expect(gmailSendFn).not.toHaveBeenCalled();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("uses renamed properties.name over static names and escapes HTML in property branding", async () => {
+    const id = "11111111-1111-4111-8111-111111111119";
+    const db = makeMockDb({
+      notification: {
+        id,
+        property_id: "hotel-dynamic-renamed",
+        type: "food_order_created",
+        priority: "normal",
+        title: "New Food Order",
+        body: "Guest ordered tea",
+        audience_role: "operations",
+        metadata: {},
+      },
+      properties: {
+        "hotel-dynamic-renamed": { name: 'Sunrise <script>alert(1)</script> & "Spa"' },
+      },
+      settings: {
+        "notification_email_recipients:hotel-dynamic-renamed": ["ops@sunrise.test"],
+        "notification_email_from:hotel-dynamic-renamed": "Sunrise <alerts@sunrise.test>",
+        "branding:hotel-dynamic-renamed": { name: "Old Branding Name" },
+      },
+    });
+
+    const fetchFn = vi.fn(async () => new Response(JSON.stringify({ id: "re_ren_1" }), { status: 200 }));
+    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: id }), {
+      supabaseAdmin: db,
+      env: { PUSH_DISPATCH_SECRET: SECRET, LOVABLE_API_KEY: "lkey", RESEND_API_KEY: "rkey" },
+      fetchFn: fetchFn as any,
+    });
+    expect(res.status).toBe(200);
+    const payload = JSON.parse((fetchFn.mock.calls[0] as any[])[1].body);
+    expect(payload.subject).toContain('[Sunrise <script>alert(1)</script> & "Spa"]');
+    expect(payload.html).toContain("Sunrise &lt;script&gt;alert(1)&lt;/script&gt; &amp; &quot;Spa&quot; · Operations");
+    expect(payload.html).not.toContain("<script>");
+    expect(payload.html).not.toContain("Old Branding Name");
+  });
+
+  it("skips secondary property emails when both properties row and branding setting are missing", async () => {
+    const id = "11111111-1111-4111-8111-111111111120";
+    const db = makeMockDb({
+      notification: {
+        id,
+        property_id: "hotel-the-sunrise-inn",
+        type: "food_order_created",
+        priority: "normal",
+        title: "New Food Order",
+        body: "Guest ordered coffee",
+        audience_role: "operations",
+        metadata: {},
+      },
+      properties: {},
+      settings: {
+        "notification_email_recipients:hotel-the-sunrise-inn": ["ops@sunrise.test"],
+        "notification_email_from:hotel-the-sunrise-inn": "Sunrise <alerts@sunrise.test>",
+      },
+    });
+
+    const fetchFn = vi.fn();
+    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: id }), {
+      supabaseAdmin: db,
+      env: { PUSH_DISPATCH_SECRET: SECRET, LOVABLE_API_KEY: "lkey", RESEND_API_KEY: "rkey" },
+      fetchFn: fetchFn as any,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      ok: true,
+      skipped: "missing_property_branding",
+      property_id: "hotel-the-sunrise-inn",
+      sent: 0,
+    });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when properties lookup returns a database error", async () => {
+    const id = "11111111-1111-4111-8111-111111111121";
+    const db = makeMockDb({
+      notification: {
+        id,
+        property_id: "hotel-the-sunrise-inn",
+        type: "food_order_created",
+        priority: "normal",
+        title: "New Food Order",
+        body: "Guest ordered coffee",
+        audience_role: "operations",
+        metadata: {},
+      },
+      propertiesError: { message: "properties_db_timeout" },
+      settings: {
+        "notification_email_recipients:hotel-the-sunrise-inn": ["ops@sunrise.test"],
+        "notification_email_from:hotel-the-sunrise-inn": "Sunrise <alerts@sunrise.test>",
+      },
+    });
+
+    const fetchFn = vi.fn();
+    const res = await handleNotificationEmailDispatch(makeReq({ notification_id: id }), {
+      supabaseAdmin: db,
+      env: { PUSH_DISPATCH_SECRET: SECRET, LOVABLE_API_KEY: "lkey", RESEND_API_KEY: "rkey" },
+      fetchFn: fetchFn as any,
+    });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ ok: false, error: "properties_db_timeout" });
     expect(fetchFn).not.toHaveBeenCalled();
   });
 });

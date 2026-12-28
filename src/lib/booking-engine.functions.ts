@@ -1136,7 +1136,7 @@ export const updateDraftStay = createServerFn({ method: "POST" })
 
     const { data: b } = await supabaseAdmin
       .from("bookings")
-      .select("id,property_id,status,source_channel,draft_expires_at")
+      .select("id,property_id,status,source_channel,draft_expires_at,check_in,check_out,adults,guests,room_details,amount,subtotal,taxes,tax_rate")
       .eq("id", data.booking_id).maybeSingle();
     if (!b) throw new Error("Booking not found");
     if ((b as any).source_channel !== SOURCE) throw new Error("Invalid booking source");
@@ -1225,61 +1225,152 @@ export const updateDraftStay = createServerFn({ method: "POST" })
       subtotal += rate;
     }
     // Shared pricing engine — no inline tax arithmetic (single source of truth).
-    const { taxes, total } = applyTaxes(subtotal, tax_rate);
+    // Read existing booking_items before writing so timing fees and rollback snapshots are preserved.
+    const { data: existingItems, error: itemsLookupErr } = await supabaseAdmin
+      .from("booking_items" as any)
+      .select("id,position,check_in,check_out,room_type,rate,adults,children,extra_adults,subtotal,early_check_in,early_check_in_slot,late_check_out,late_check_out_slot")
+      .eq("booking_id", data.booking_id)
+      .neq("item_status", "Removed")
+      .order("position", { ascending: true });
+    if (itemsLookupErr) throw itemsLookupErr;
+
+    const { finalSubtotal, itemUpdates } = buildDraftStaySyncPlan({
+      existingItems: (existingItems ?? []) as any[],
+      roomsRoomType,
+      guests: data.guests,
+      check_in: data.check_in,
+      check_out: data.check_out,
+      nightlyRate: subtotal / nights,
+      baseSubtotal: subtotal,
+    });
+
+    const { taxes, total } = applyTaxes(finalSubtotal, tax_rate);
     if (total <= 0) throw new Error("Pricing unavailable for the selected dates. Please contact the hotel.");
 
     // Extend hold by 15 more minutes when the guest is actively editing.
     const newExpiry = new Date(Date.now() + DRAFT_TTL_MIN * 60_000).toISOString();
-    const { error } = await supabaseAdmin.from("bookings").update({
+    const previousBooking = {
+      check_in: (b as any).check_in,
+      check_out: (b as any).check_out,
+      adults: (b as any).adults,
+      guests: (b as any).guests,
+      room_details: (b as any).room_details,
+      amount: (b as any).amount,
+      subtotal: (b as any).subtotal,
+      taxes: (b as any).taxes,
+      tax_rate: (b as any).tax_rate,
+      draft_expires_at: (b as any).draft_expires_at,
+    };
+    const nextBooking = {
       check_in: data.check_in,
       check_out: data.check_out,
       adults: data.guests,
       guests: data.guests,
       room_details: data.room_type,
       amount: total,
-      subtotal,
+      subtotal: finalSubtotal,
       taxes,
       tax_rate,
       draft_expires_at: newExpiry,
-    } as any).eq("id", data.booking_id);
-    if (error) throw error;
+    };
 
-    // Keep any pre-allocated booking_items in sync with updated stay dates, room type, rates, and guest allocations.
-    const { data: existingItems, error: itemsLookupErr } = await supabaseAdmin
-      .from("booking_items" as any)
-      .select("id, position")
-      .eq("booking_id", data.booking_id)
-      .neq("item_status", "Removed")
-      .order("position", { ascending: true });
-    if (itemsLookupErr) throw itemsLookupErr;
-    if (existingItems && existingItems.length > 0) {
-      const refreshedLines = buildEngineRoomLines({
-        room_type: roomsRoomType,
-        rooms: existingItems.length,
-        guests: data.guests,
-        check_in: data.check_in,
-        check_out: data.check_out,
-        rate: subtotal / nights,
-      });
-      for (let idx = 0; idx < existingItems.length; idx++) {
-        const itemRow = existingItems[idx] as any;
-        const line = refreshedLines[idx] ?? refreshedLines[0];
-        const { error: itemSyncErr } = await supabaseAdmin
-          .from("booking_items" as any)
-          .update({
-            check_in: data.check_in,
-            check_out: data.check_out,
-            room_type: roomsRoomType,
-            rate: subtotal / nights,
-            adults: line?.adults ?? data.guests,
-            children: line?.children ?? 0,
-            extra_adults: line?.extra_adults ?? 0,
-            subtotal: line?.subtotal ?? subtotal,
-          } as any)
-          .eq("id", itemRow.id);
-        if (itemSyncErr) throw itemSyncErr;
-      }
-    }
+    await persistDraftStayUpdate(supabaseAdmin, data.booking_id, previousBooking, nextBooking, itemUpdates);
 
-    return { ok: true, amount: total, subtotal, taxes, nights, draft_expires_at: newExpiry };
+    return { ok: true, amount: total, subtotal: finalSubtotal, taxes, nights, draft_expires_at: newExpiry };
   });
+
+export function buildDraftStaySyncPlan(opts: {
+  existingItems: any[];
+  roomsRoomType: string;
+  guests: number;
+  check_in: string;
+  check_out: string;
+  nightlyRate: number;
+  baseSubtotal: number;
+}) {
+  const { existingItems, roomsRoomType, guests, check_in, check_out, nightlyRate, baseSubtotal } = opts;
+  if (!existingItems || existingItems.length === 0) {
+    return { finalSubtotal: baseSubtotal, itemUpdates: [] as Array<{ id: string; previous: any; next: any }> };
+  }
+
+  const baseLines = buildEngineRoomLines({
+    room_type: roomsRoomType,
+    rooms: existingItems.length,
+    guests,
+    check_in,
+    check_out,
+    rate: nightlyRate,
+  });
+
+  const itemUpdates = existingItems.map((itemRow, idx) => {
+    const earlySlot = itemRow.early_check_in ? (itemRow.early_check_in_slot ?? null) : null;
+    const lateSlot = itemRow.late_check_out ? (itemRow.late_check_out_slot ?? null) : null;
+    const line =
+      earlySlot || lateSlot
+        ? (buildEngineRoomLines({
+            room_type: roomsRoomType,
+            rooms: existingItems.length,
+            guests,
+            check_in,
+            check_out,
+            rate: nightlyRate,
+            early: earlySlot,
+            late: lateSlot,
+          })[idx] ?? baseLines[idx] ?? baseLines[0])
+        : (baseLines[idx] ?? baseLines[0]);
+
+    return {
+      id: itemRow.id as string,
+      previous: {
+        check_in: itemRow.check_in,
+        check_out: itemRow.check_out,
+        room_type: itemRow.room_type,
+        rate: itemRow.rate,
+        adults: itemRow.adults,
+        children: itemRow.children,
+        extra_adults: itemRow.extra_adults,
+        subtotal: itemRow.subtotal,
+      },
+      next: {
+        check_in,
+        check_out,
+        room_type: roomsRoomType,
+        rate: nightlyRate,
+        adults: line?.adults ?? guests,
+        children: line?.children ?? 0,
+        extra_adults: line?.extra_adults ?? 0,
+        subtotal: line?.subtotal ?? baseSubtotal,
+      },
+    };
+  });
+
+  const finalSubtotal = itemUpdates.reduce((sum, u) => sum + Number(u.next.subtotal || 0), 0);
+  return { finalSubtotal, itemUpdates };
+}
+
+export async function persistDraftStayUpdate(
+  supabaseAdmin: any,
+  bookingId: string,
+  previousBooking: Record<string, unknown>,
+  nextBooking: Record<string, unknown>,
+  itemUpdates: Array<{ id: string; previous: Record<string, unknown>; next: Record<string, unknown> }>,
+) {
+  const { error } = await supabaseAdmin.from("bookings").update(nextBooking as any).eq("id", bookingId);
+  if (error) throw error;
+
+  const appliedItems: Array<{ id: string; previous: Record<string, unknown> }> = [];
+  for (const item of itemUpdates) {
+    const { error: itemSyncErr } = await supabaseAdmin
+      .from("booking_items" as any)
+      .update(item.next as any)
+      .eq("id", item.id);
+    if (itemSyncErr) {
+      for (const prev of appliedItems.reverse()) {
+        await supabaseAdmin.from("booking_items" as any).update(prev.previous as any).eq("id", prev.id);
+      }
+      await supabaseAdmin.from("bookings").update(previousBooking as any).eq("id", bookingId);
+      throw itemSyncErr;
+    }
+    appliedItems.push({ id: item.id, previous: item.previous });
+  }
+}

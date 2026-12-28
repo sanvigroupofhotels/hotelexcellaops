@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { renderNotificationEmailHtml } from "@/routes/api/public/notification-email-dispatch";
+import { buildDraftStaySyncPlan, persistDraftStayUpdate } from "@/lib/booking-engine.functions";
 
 const root = resolve(process.cwd());
 
@@ -16,7 +17,8 @@ describe("PR C — P2 Isolation, Validation, Branding & Workflow Fixes", () => {
     expect(src).toContain("assertBookingEngineStayDates");
     expect(src).toContain("Check-in date cannot be in the past.");
     expect(src).toContain("Stay length cannot exceed 365 nights.");
-    expect(src).toContain("Keep any pre-allocated booking_items in sync with updated stay dates, room type, rates, and guest allocations.");
+    expect(src).toContain("buildDraftStaySyncPlan");
+    expect(src).toContain("persistDraftStayUpdate");
   });
 
   it("enforces MIME/extension allowlist (rejecting mismatched ext) on uploadPortalDocument and propagates customerPatch errors", () => {
@@ -28,7 +30,7 @@ describe("PR C — P2 Isolation, Validation, Branding & Workflow Fixes", () => {
 
     const engineSrc = readFileSync(resolve(root, "src/lib/booking-engine.functions.ts"), "utf8");
     expect(engineSrc).toContain("if (itemsLookupErr) throw itemsLookupErr;");
-    expect(engineSrc).toContain("adults: line?.adults ?? data.guests");
+    expect(engineSrc).toContain("adults: line?.adults ?? guests");
   });
 
   it("uses property-specific branding in notification emails and prevents un-scoped non-central push broadcasts", () => {
@@ -53,5 +55,122 @@ describe("PR C — P2 Isolation, Validation, Branding & Workflow Fixes", () => {
 
     const wfSrc = readFileSync(resolve(root, ".github/workflows/conversion-outbox-dispatch.yml"), "utf8");
     expect(wfSrc).toContain("vars.CONVERSION_DISPATCH_URL");
+  });
+
+  it("preserves early_check_in/late_check_out fees and distributes multi-room guest allocations in buildDraftStaySyncPlan", () => {
+    const plan = buildDraftStaySyncPlan({
+      existingItems: [
+        {
+          id: "item-1",
+          position: 0,
+          check_in: "2026-05-01",
+          check_out: "2026-05-02",
+          room_type: "Deluxe",
+          rate: 2500,
+          adults: 2,
+          children: 0,
+          extra_adults: 0,
+          subtotal: 2500,
+          early_check_in: true,
+          early_check_in_slot: "6-9",
+          late_check_out: false,
+          late_check_out_slot: null,
+        },
+        {
+          id: "item-2",
+          position: 1,
+          check_in: "2026-05-01",
+          check_out: "2026-05-02",
+          room_type: "Deluxe",
+          rate: 2500,
+          adults: 2,
+          children: 0,
+          extra_adults: 0,
+          subtotal: 2500,
+          early_check_in: false,
+          early_check_in_slot: null,
+          late_check_out: true,
+          late_check_out_slot: "1-4pm",
+        },
+      ],
+      roomsRoomType: "Deluxe",
+      guests: 5,
+      check_in: "2026-05-10",
+      check_out: "2026-05-12",
+      nightlyRate: 3000,
+      baseSubtotal: 6000,
+    });
+
+    expect(plan.itemUpdates).toHaveLength(2);
+    const totalAdults = plan.itemUpdates.reduce((s, u) => s + u.next.adults, 0);
+    const totalChildren = plan.itemUpdates.reduce((s, u) => s + u.next.children, 0);
+    expect(totalAdults + totalChildren).toBe(5);
+    // Room 1 has extra_adult (3 adults -> 1 extra_adult) + early check-in fee (6-9 slot = 50% of 3000 = 1500),
+    // Room 2 has 2 adults + late check-out fee (1-4pm slot = 50% of 3000 = 1500)
+    expect(plan.itemUpdates[0].next.extra_adults).toBe(1);
+    expect(plan.itemUpdates[0].next.subtotal).toBeGreaterThan(6000);
+    expect(plan.itemUpdates[1].next.subtotal).toBeGreaterThan(6000);
+    expect(plan.finalSubtotal).toBe(
+      plan.itemUpdates[0].next.subtotal + plan.itemUpdates[1].next.subtotal,
+    );
+  });
+
+  it("rolls back bookings and previously updated booking_items when a child update fails in persistDraftStayUpdate", async () => {
+    const bookingState: Record<string, any> = {
+      "bk-1": { check_in: "2026-05-01", subtotal: 5000, amount: 5600 },
+    };
+    const itemState: Record<string, any> = {
+      "item-1": { check_in: "2026-05-01", subtotal: 2500 },
+      "item-2": { check_in: "2026-05-01", subtotal: 2500 },
+    };
+    let item2UpdateCalls = 0;
+    const mockDb = {
+      from: (table: string) => ({
+        update: (patch: Record<string, any>) => ({
+          eq: async (_col: string, id: string) => {
+            if (table === "bookings") {
+              bookingState[id] = { ...bookingState[id], ...patch };
+              return { error: null };
+            }
+            if (table === "booking_items") {
+              if (id === "item-2") {
+                item2UpdateCalls++;
+                if (item2UpdateCalls === 1) {
+                  return { error: new Error("simulated_item_2_failure") };
+                }
+              }
+              itemState[id] = { ...itemState[id], ...patch };
+              return { error: null };
+            }
+            return { error: null };
+          },
+        }),
+      }),
+    };
+
+    await expect(
+      persistDraftStayUpdate(
+        mockDb,
+        "bk-1",
+        { check_in: "2026-05-01", subtotal: 5000, amount: 5600 },
+        { check_in: "2026-05-10", subtotal: 12000, amount: 13440 },
+        [
+          {
+            id: "item-1",
+            previous: { check_in: "2026-05-01", subtotal: 2500 },
+            next: { check_in: "2026-05-10", subtotal: 6000 },
+          },
+          {
+            id: "item-2",
+            previous: { check_in: "2026-05-01", subtotal: 2500 },
+            next: { check_in: "2026-05-10", subtotal: 6000 },
+          },
+        ],
+      ),
+    ).rejects.toThrow("simulated_item_2_failure");
+
+    expect(bookingState["bk-1"]).toEqual({ check_in: "2026-05-01", subtotal: 5000, amount: 5600 });
+    expect(itemState["item-1"]).toEqual({ check_in: "2026-05-01", subtotal: 2500 });
+    expect(itemState["item-2"]).toEqual({ check_in: "2026-05-01", subtotal: 2500 });
   });
 });

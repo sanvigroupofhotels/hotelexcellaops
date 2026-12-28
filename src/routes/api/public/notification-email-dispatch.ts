@@ -255,21 +255,21 @@ export async function handleNotificationEmailDispatch(
     const brandingKey = scopedSettingKey("branding", notifPropertyId);
 
     // Property-scoped recipients, sender & saved property identity (no fallback to Hotel Excella for secondary properties)
-    const propLookupPromise = (async () => {
-      try {
-        return await supabaseAdmin.from("properties" as any).select("name").eq("id", notifPropertyId).maybeSingle();
-      } catch {
-        return { data: null };
-      }
-    })();
-    const [{ data: recRow }, { data: fromRow }, { data: pdu }, { data: propRow }, { data: brandRow }] =
+    const [{ data: recRow }, { data: fromRow }, { data: pdu }, { data: propRow, error: propErr }, { data: brandRow }] =
       await Promise.all([
         supabaseAdmin.from("app_settings" as any).select("value").eq("key", recipientsKey).maybeSingle(),
         supabaseAdmin.from("app_settings" as any).select("value").eq("key", fromKey).maybeSingle(),
         supabaseAdmin.from("app_settings" as any).select("value").eq("key", "push_dispatch_url").maybeSingle(),
-        propLookupPromise,
+        supabaseAdmin.from("properties" as any).select("name").eq("id", notifPropertyId).maybeSingle(),
         supabaseAdmin.from("app_settings" as any).select("value").eq("key", brandingKey).maybeSingle(),
       ]);
+
+    if (propErr) {
+      return Response.json(
+        { ok: false, error: propErr.message || "property_lookup_failed" },
+        { status: 500 },
+      );
+    }
 
     let recipients: string[] = [];
     const v = (recRow as any)?.value;
@@ -314,10 +314,18 @@ export async function handleNotificationEmailDispatch(
       dispatchUrl.replace(/\/api\/public\/.*$/, "") || "https://hotelexcellaops.lovable.app";
     const fullUrl = `${origin}${path}`;
 
-    const propertyName =
+    const resolvedPropertyName =
       String((propRow as any)?.name ?? "").trim() ||
-      String((brandRow as any)?.value?.name ?? "").trim() ||
-      getPropertyDisplayName(notifPropertyId);
+      String((brandRow as any)?.value?.name ?? "").trim();
+    if (!resolvedPropertyName && !isDefaultProperty) {
+      return Response.json({
+        ok: true,
+        skipped: "missing_property_branding",
+        property_id: notifPropertyId,
+        sent: 0,
+      });
+    }
+    const propertyName = resolvedPropertyName || getPropertyDisplayName(notifPropertyId);
     const html = renderNotificationEmailHtml({
       title: notif.title,
       body: notif.body,
