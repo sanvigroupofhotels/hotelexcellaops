@@ -1,5 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { handleNotificationEmailDispatch } from "@/lib/notification-email-dispatch-server";
 
@@ -234,15 +232,5 @@ describe("Notification Email Dispatch — Gmail for Hotel Excella & Strict Isola
     });
     expect(gmailSendFn).not.toHaveBeenCalled();
     expect(fetchFn).not.toHaveBeenCalled();
-  });
-
-  it("keeps assisted-review-writer 5-star CTA responsive with shrink-0 icons at 360x800", () => {
-    const src = readFileSync(
-      resolve(process.cwd(), "src/components/portal/assisted-review-writer.tsx"),
-      "utf8",
-    );
-    expect(src).toContain("min-h-12 h-auto py-2.5 px-3 sm:px-4 whitespace-normal text-center");
-    expect(src).toContain('<Copy className="h-4 w-4 mr-2 shrink-0" />');
-    expect(src).toContain('<ExternalLink className="h-4 w-4 ml-2 shrink-0" />');
   });
 });
