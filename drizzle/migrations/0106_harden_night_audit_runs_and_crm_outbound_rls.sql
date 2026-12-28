@@ -46,19 +46,9 @@ CREATE INDEX IF NOT EXISTS crm_outbound_emails_property_idx
 
 ALTER TABLE public.crm_outbound_emails ENABLE ROW LEVEL SECURITY;
 
-DO $$
-DECLARE
-  pol record;
-BEGIN
-  FOR pol IN
-    SELECT policyname
-    FROM pg_policies
-    WHERE schemaname = 'public'
-      AND tablename = 'crm_outbound_emails'
-  LOOP
-    EXECUTE format('DROP POLICY IF EXISTS %I ON public.crm_outbound_emails', pol.policyname);
-  END LOOP;
-END $$;
+-- Replace the overly permissive legacy policies from 20260621062519 explicitly by name.
+DROP POLICY IF EXISTS "crm_emails_select" ON public.crm_outbound_emails;
+DROP POLICY IF EXISTS "crm_emails_modify" ON public.crm_outbound_emails;
 
 CREATE POLICY "Restrict crm_outbound_emails to accessible properties"
   ON public.crm_outbound_emails
@@ -68,7 +58,7 @@ CREATE POLICY "Restrict crm_outbound_emails to accessible properties"
   USING (public.has_property_access(property_id))
   WITH CHECK (public.has_property_access(property_id));
 
-CREATE POLICY "crm_outbound_emails_select_authorized"
+CREATE POLICY "crm_emails_select"
   ON public.crm_outbound_emails
   FOR SELECT
   TO authenticated
@@ -82,4 +72,26 @@ CREATE POLICY "crm_outbound_emails_select_authorized"
         WHERE p IN ('leads.view', 'crm.view')
       )
     )
+  );
+
+CREATE POLICY "crm_emails_insert_admin"
+  ON public.crm_outbound_emails
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    public.has_property_access(property_id)
+    AND public.is_admin()
+  );
+
+CREATE POLICY "crm_emails_update_admin"
+  ON public.crm_outbound_emails
+  FOR UPDATE
+  TO authenticated
+  USING (
+    public.has_property_access(property_id)
+    AND public.is_admin()
+  )
+  WITH CHECK (
+    public.has_property_access(property_id)
+    AND public.is_admin()
   );
