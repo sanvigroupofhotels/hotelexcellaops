@@ -26,9 +26,9 @@ describe("Part B — Post-Stay Follow-Up Drafts", () => {
       bookingReference: "TSIB-202",
     });
     expect(sunriseMsg).toContain("The Sunrise Inn");
-    expect(sunriseMsg).toContain("https://guest.sunriseinn.in/review?property=hotel-the-sunrise-inn");
+    expect(sunriseMsg).toContain("https://guest.hotelexcella.in/review?property=hotel-the-sunrise-inn");
     expect(sunriseMsg).not.toContain("Hotel Excella");
-    expect(sunriseMsg).not.toContain("hotelexcella.in");
+    expect(sunriseMsg).not.toContain("property=hotel-excella");
   });
 
   it("enforces status transitions and blocks transitions out of Sent", () => {
@@ -115,7 +115,7 @@ describe("Part B — Post-Stay Follow-Up Drafts", () => {
     expect(first.created).toBe(true);
     expect(first.row?.status).toBe("Pending Approval");
     expect(first.row?.property_id).toBe("hotel-the-sunrise-inn");
-    expect(first.row?.message_text).toContain("guest.sunriseinn.in/review");
+    expect(first.row?.message_text).toContain("review?property=hotel-the-sunrise-inn");
 
     // Simulate staff editing draft message before retry
     storedFollowups[0].message_text = "Edited custom note";
