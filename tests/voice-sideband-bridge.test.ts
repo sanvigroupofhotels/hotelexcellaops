@@ -62,7 +62,14 @@ function createBridgeDbMock(opts?: {
         }
         if (table === "voice_phone_numbers") {
           return {
-            data: { id: "num-1", property_id: "prop-1", agent_id: "agent-1", config_id: "cfg-1", active: true },
+            data: {
+              id: "num-1",
+              property_id: "prop-1",
+              agent_id: "agent-1",
+              config_id: "cfg-1",
+              provider_key: "openai_sip",
+              active: true,
+            },
             error: null,
           };
         }
@@ -165,7 +172,13 @@ describe("Voice Sideband Bridge", () => {
 
   it("enforces property + call_session scoping and read-only tool allowlist", async () => {
     const { db, updates } = createBridgeDbMock({
-      callRow: { id: "call-sess-1", property_id: "prop-1", status: "accepted" },
+      callRow: {
+        id: "call-sess-1",
+        property_id: "prop-1",
+        status: "in_progress",
+        agent_id: "agent-1",
+        config_id: "cfg-1",
+      },
     });
     const nowSec = Math.floor(Date.now() / 1000);
 
