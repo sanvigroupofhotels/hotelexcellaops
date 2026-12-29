@@ -112,6 +112,18 @@ export interface PlacedChip {
   [key: string]: any;
 }
 
+function toKolkataYMD(isoTimestamp?: string | null): string | null {
+  if (!isoTimestamp) return null;
+  const d = new Date(isoTimestamp);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
+
 /**
  * Date the room is physically free again, for lane/turnover purposes.
  *
@@ -128,9 +140,16 @@ export function vacateDate(
   // on that very date — it stays drawn, but never blocks a turnover arrival.
   if (chip._zeroNight) return chip.check_in;
   const end = slotEndExclusive(chip);
-  if (!businessDate || !isChipDeparted(chip)) return end;
+  const checkedOutIstDate = toKolkataYMD(chip._itemCheckedOutAt);
+  const refDate =
+    businessDate && checkedOutIstDate
+      ? businessDate > checkedOutIstDate
+        ? businessDate
+        : checkedOutIstDate
+      : businessDate || checkedOutIstDate;
+  if (!refDate || !isChipDeparted(chip)) return end;
   const floor = nextDay(chip.check_in) > chip.check_in ? nextDay(chip.check_in) : end;
-  const clamped = businessDate > floor ? businessDate : floor;
+  const clamped = refDate > floor ? refDate : floor;
   return clamped < end ? clamped : end;
 }
 

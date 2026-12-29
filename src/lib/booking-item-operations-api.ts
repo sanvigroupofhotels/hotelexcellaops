@@ -2,6 +2,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { removeAssignment } from "@/lib/booking-room-assignments-api";
 import { getBusinessDate } from "@/lib/night-audit-api";
 import { dayUseCheckoutDate } from "@/lib/day-use";
+import { effectiveCheckoutDate } from "@/lib/early-checkout";
 import { addLocalDay } from "@/lib/room-type-availability-core";
 
 export type BookingItemStatus = "Confirmed" | "Checked-In" | "Checked-Out" | "Cancelled" | "No-Show" | "Removed";
@@ -99,9 +100,26 @@ async function getAssignment(assignmentId: string) {
  * the GiST exclusion constraint, the conflict trigger, or a same-day re-sale
  * of the room.
  */
+const CHECKOUT_CLOSE_REASONS = new Set(["item_check_out", "booking_check_out"]);
+
+export function resolveSegmentCloseDate(
+  assignment: { start_date: string; end_date?: string | null },
+  reason: string,
+  businessDate: string,
+  calendarDate?: string,
+): string {
+  if (CHECKOUT_CLOSE_REASONS.has(reason)) {
+    const rawDate = effectiveCheckoutDate(businessDate, calendarDate);
+    const capped =
+      assignment.end_date && rawDate > assignment.end_date ? assignment.end_date : rawDate;
+    return capped > assignment.start_date ? capped : assignment.start_date;
+  }
+  return businessDate > assignment.start_date ? businessDate : assignment.start_date;
+}
+
 async function closeAssignmentSegment(assignment: any, reason: string, businessDateOverride?: string) {
   const businessDate = businessDateOverride ?? (await getBusinessDate(undefined, await getBookingPropertyId(assignment.booking_id)));
-  const effectiveDate = businessDate > assignment.start_date ? businessDate : assignment.start_date;
+  const effectiveDate = resolveSegmentCloseDate(assignment, reason, businessDate);
   const { error } = await supabase
     .from("booking_room_assignments" as any)
     .update({ end_date: effectiveDate, ended_reason: reason } as any)
@@ -204,6 +222,7 @@ export async function checkOutBookingItem(itemId: string, opts: { allowOverride?
   const previous = item.item_status ?? "Confirmed";
   const propertyId = (item.bookings?.property_id as string | undefined) ?? (await getBookingPropertyId(item.booking_id));
   const businessDate = await getBusinessDate(undefined, propertyId);
+  const checkoutDate = effectiveCheckoutDate(businessDate);
   const occupancyDate = dayUseCheckoutDate(item.check_in, item.check_out, businessDate);
   const { data: activeAssignment, error: activeErr } = await supabase
     .from("booking_room_assignments" as any)
@@ -223,7 +242,7 @@ export async function checkOutBookingItem(itemId: string, opts: { allowOverride?
     .eq("id", itemId);
   if (error) throw error;
   if (activeAssignment) {
-    await closeAssignmentSegment(activeAssignment, "item_check_out", businessDate);
+    await closeAssignmentSegment(activeAssignment, "item_check_out", checkoutDate);
   } else {
     // Fallback for un-checked-in or date-shifted rooms: close any remaining open
     // segment for this item so no orphaned open assignment blocks future inventory.
@@ -233,7 +252,7 @@ export async function checkOutBookingItem(itemId: string, opts: { allowOverride?
       .eq("item_id", itemId)
       .is("ended_reason", null);
     for (const seg of (openSegs ?? []) as any[]) {
-      await closeAssignmentSegment(seg, "item_check_out", businessDate);
+      await closeAssignmentSegment(seg, "item_check_out", checkoutDate);
     }
   }
   try {
@@ -270,14 +289,17 @@ export async function checkOutBookingItem(itemId: string, opts: { allowOverride?
 export async function closeOpenSegmentsForBooking(bookingId: string, reason = "booking_check_out") {
   const propertyId = await getBookingPropertyId(bookingId);
   const businessDate = await getBusinessDate(undefined, propertyId);
+  const effectiveDate = CHECKOUT_CLOSE_REASONS.has(reason)
+    ? effectiveCheckoutDate(businessDate)
+    : businessDate;
   const { data, error } = await supabase
     .from("booking_room_assignments" as any)
     .select("id, booking_id, room_id, item_id, start_date, end_date")
     .eq("booking_id", bookingId)
-    .gt("end_date", businessDate);
+    .is("ended_reason", null);
   if (error) throw error;
   for (const seg of ((data ?? []) as any[])) {
-    await closeAssignmentSegment(seg, reason, businessDate);
+    await closeAssignmentSegment(seg, reason, effectiveDate);
   }
 }
 
