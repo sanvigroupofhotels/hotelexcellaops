@@ -123,8 +123,9 @@ function createBridgeDbMock(opts?: {
           if (table === "voice_calls" && callRow) {
             const matchesId = !updEqs.id || updEqs.id === callRow.id;
             const matchesProp = !updEqs.property_id || updEqs.property_id === callRow.property_id;
+            const matchesEqStatus = !updEqs.status || updEqs.status === callRow.status;
             const matchesInStatus = !updIns.status || updIns.status.includes(callRow.status);
-            if (matchesId && matchesProp && matchesInStatus) {
+            if (matchesId && matchesProp && matchesEqStatus && matchesInStatus) {
               if (typeof values.status === "string") {
                 callRow.status = values.status;
               }
@@ -243,6 +244,7 @@ function createBridgeDbMock(opts?: {
   return {
     updates,
     eventsStore,
+    callRow,
     db: { from: (table: string) => makeTableBuilder(table) },
   };
 }
@@ -534,15 +536,16 @@ describe("Voice Sideband Bridge", () => {
       expect(updates.some((u) => u.table === "voice_calls")).toBe(false);
     }
 
-    // Zero affected rows on voice_webhook_events update => 409 (not 200)
-    const { db: zeroDb } = createBridgeDbMock({
-      callRow: {
-        id: "call-sess-1",
-        property_id: "prop-1",
-        status: "accepted",
-        provider_key: "openai_sip",
-        provider_call_id: "rtc_1",
-      },
+    // Zero affected rows on voice_webhook_events update => 409 and BOTH voice_calls + voice_webhook_events remain unchanged
+    const zeroCallRow = {
+      id: "call-sess-1",
+      property_id: "prop-1",
+      status: "accepted",
+      provider_key: "openai_sip",
+      provider_call_id: "rtc_1",
+    };
+    const { db: zeroDb, eventsStore: zeroEvents } = createBridgeDbMock({
+      callRow: zeroCallRow,
       webhookEvents: [
         {
           id: "evt-1",
@@ -550,6 +553,7 @@ describe("Voice Sideband Bridge", () => {
           provider_key: "openai_sip",
           provider_event_id: "oai:1",
           payload: { provider_call_id: "rtc_1" },
+          processed_at: null,
         },
       ],
       zeroWebhookUpdate: true,
@@ -568,18 +572,25 @@ describe("Voice Sideband Bridge", () => {
       nowSec,
     });
     expect(zeroRes.status).toBe(409);
-    expect(await zeroRes.json()).toEqual({ ok: false, error: "webhook_event_not_updated" });
+    expect(await zeroRes.json()).toEqual({
+      ok: false,
+      error: "webhook_event_not_updated",
+      call_state_reverted: true,
+    });
+    expect(zeroCallRow.status).toBe("accepted");
+    expect(zeroEvents[0].processed_at).toBeNull();
   });
 
-  it("returns 500 when voice_webhook_events update fails in report_call_state", async () => {
-    const { db } = createBridgeDbMock({
-      callRow: {
-        id: "call-sess-1",
-        property_id: "prop-1",
-        status: "accepted",
-        provider_key: "openai_sip",
-        provider_call_id: "rtc_1",
-      },
+  it("reverts voice_calls when voice_webhook_events update fails in report_call_state", async () => {
+    const failCallRow = {
+      id: "call-sess-1",
+      property_id: "prop-1",
+      status: "accepted",
+      provider_key: "openai_sip",
+      provider_call_id: "rtc_1",
+    };
+    const { db, eventsStore } = createBridgeDbMock({
+      callRow: failCallRow,
       webhookEvents: [
         {
           id: "evt-1",
@@ -587,6 +598,7 @@ describe("Voice Sideband Bridge", () => {
           provider_key: "openai_sip",
           provider_event_id: "oai:1",
           payload: { provider_call_id: "rtc_1" },
+          processed_at: null,
         },
       ],
       failWebhookUpdate: true,
@@ -606,7 +618,13 @@ describe("Voice Sideband Bridge", () => {
       nowSec,
     });
     expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({ ok: false, error: "webhook_event_update_failed" });
+    expect(await res.json()).toEqual({
+      ok: false,
+      error: "webhook_event_update_failed",
+      call_state_reverted: true,
+    });
+    expect(failCallRow.status).toBe("accepted");
+    expect(eventsStore[0].processed_at).toBeNull();
   });
 
   it("guards against terminal call-state regressions and allows idempotent finalize_call", async () => {

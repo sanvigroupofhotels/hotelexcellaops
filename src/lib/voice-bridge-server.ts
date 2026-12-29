@@ -180,6 +180,7 @@ interface ScopedCallRow {
   status: string;
   provider_key?: string | null;
   provider_call_id?: string | null;
+  error_code?: string | null;
 }
 
 async function loadScopedVoiceCall(
@@ -192,7 +193,7 @@ async function loadScopedVoiceCall(
   }
   const { data: row, error } = await client
     .from("voice_calls")
-    .select("id,property_id,status,provider_key,provider_call_id")
+    .select("id,property_id,status,provider_key,provider_call_id,error_code")
     .eq("id", callSessionId)
     .eq("property_id", propertyId)
     .maybeSingle();
@@ -319,11 +320,13 @@ export async function handleVoiceSidebandBridgeAction(
       }
     }
 
-    // 2. Atomically transition voice_calls with explicit allowed-from predicates.
+    // 2. Atomically transition voice_calls with explicit allowed-from predicates, capturing prior state for rollback.
     const allowedFrom =
       nextState === "in_progress"
         ? ["initiated", "ringing", "accepted", "sideband_failed"]
         : ["initiated", "ringing", "accepted"];
+    const priorErrorCode = scoped.row.error_code ?? null;
+    let callMutated = false;
 
     if (currentStatus !== nextState) {
       const { data: updated, error } = await client
@@ -347,10 +350,13 @@ export async function handleVoiceSidebandBridgeAction(
         if (!recheck.ok || String(recheck.row.status ?? "").toLowerCase() !== nextState) {
           return { status: 409, body: { ok: false, error: "invalid_state_transition" } };
         }
+      } else {
+        callMutated = true;
       }
     }
 
     // 3. Enforce exact scope predicates on voice_webhook_events update and verify 1 row affected.
+    //    If event update fails or affects 0 rows, roll back voice_calls so neither record is left partially mutated.
     if (webhookEventId) {
       const callProvider = String(scoped.row.provider_key ?? "").trim().toLowerCase();
       const { data: evtUpdated, error: evtUpdateErr } = await client
@@ -366,11 +372,36 @@ export async function handleVoiceSidebandBridgeAction(
         .select("id")
         .maybeSingle();
 
-      if (evtUpdateErr) {
-        return { status: 500, body: { ok: false, error: "webhook_event_update_failed" } };
-      }
-      if (!evtUpdated) {
-        return { status: 409, body: { ok: false, error: "webhook_event_not_updated" } };
+      if (evtUpdateErr || !evtUpdated) {
+        let reverted = !callMutated;
+        if (callMutated) {
+          const { data: rbData, error: rbErr } = await client
+            .from("voice_calls")
+            .update({
+              status: currentStatus,
+              error_code: priorErrorCode,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", callSessionId)
+            .eq("property_id", propertyId)
+            .eq("status", nextState)
+            .select("id,status")
+            .maybeSingle();
+          reverted = !rbErr && Boolean(rbData);
+        }
+        if (!reverted) {
+          return {
+            status: 500,
+            body: {
+              ok: false,
+              error: "partial_commit_call_updated_event_failed",
+              call_state_reverted: false,
+            },
+          };
+        }
+        return evtUpdateErr
+          ? { status: 500, body: { ok: false, error: "webhook_event_update_failed", call_state_reverted: true } }
+          : { status: 409, body: { ok: false, error: "webhook_event_not_updated", call_state_reverted: true } };
       }
     }
     return { status: 200, body: { ok: true } };
