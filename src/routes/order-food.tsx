@@ -657,6 +657,7 @@ function PublicOrderFoodPage() {
       {placedOrder ? (
         <DiningOrderTracking
           order={placedOrder}
+          propertyId={propertyId}
           cancelSecsLeft={cancelSecsLeft}
           cancelling={cancelling}
           confirmCancelOpen={confirmCancelOpen}

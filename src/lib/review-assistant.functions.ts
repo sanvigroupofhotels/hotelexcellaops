@@ -248,8 +248,9 @@ export const submitPublicReviewFeedbackFn = createServerFn({ method: "POST" })
         roomNumber: z.string().trim().max(24).optional().nullable(),
         guestName: z.string().trim().max(80).optional().nullable(),
         phone: z.string().trim().max(24).optional().nullable(),
+        orderReference: z.string().trim().max(48).optional().nullable(),
         highlights: z.array(z.string().max(40)).max(6).optional().default([]),
-        source: z.enum(["nfc", "qr", "link"]).optional().default("qr"),
+        source: z.enum(["nfc", "qr", "link", "dining"]).optional().default("qr"),
         clientKey: z.string().max(80).optional().nullable(),
       })
       .parse(input),
@@ -266,14 +267,28 @@ export const submitPublicReviewFeedbackFn = createServerFn({ method: "POST" })
     const room = data.roomNumber?.trim() || null;
     const guest = data.guestName?.trim() || null;
     const phone = data.phone?.trim() || null;
-    const sourceLabel = data.source === "nfc" ? "NFC Tag" : data.source === "qr" ? "QR Standee" : "Direct Link";
+    const orderRef = data.orderReference?.trim() || null;
+    const sourceLabel =
+      data.source === "nfc"
+        ? "NFC Tag"
+        : data.source === "dining"
+          ? "In-Room Dining"
+          : data.source === "qr"
+            ? "QR Standee"
+            : "Direct Link";
 
     const titleParts = [
-      data.rating <= 3 ? `Urgent Guest Feedback (${stars})` : `Guest Feedback (${stars})`,
+      data.rating <= 3
+        ? orderRef
+          ? `Urgent Dining Feedback (${stars})`
+          : `Urgent Guest Feedback (${stars})`
+        : `Guest Feedback (${stars})`,
+      orderRef ? `#${orderRef}` : null,
       room ? `Room ${room}` : null,
     ].filter(Boolean);
 
     const bodyLines = [
+      orderRef ? `Order: #${orderRef}` : null,
       room ? `Room: ${room}` : "Room: Not specified (Walk-in / Counter)",
       guest ? `Guest: ${guest}` : null,
       phone ? `Phone: ${phone}` : null,
@@ -287,7 +302,7 @@ export const submitPublicReviewFeedbackFn = createServerFn({ method: "POST" })
       body: bodyLines.join("\n"),
       entity_type: "review",
       entity_id: null,
-      entity_reference: room ? `Room ${room}` : `${data.rating}/5`,
+      entity_reference: orderRef ? `#${orderRef}` : room ? `Room ${room}` : `${data.rating}/5`,
       priority: data.rating <= 3 ? "high" : "normal",
       audience_role: "operations",
       user_id: null,
@@ -297,6 +312,7 @@ export const submitPublicReviewFeedbackFn = createServerFn({ method: "POST" })
         property_id: propertyId,
         rating: data.rating,
         room_number: room,
+        order_reference: orderRef,
         guest_name: guest,
         phone,
         highlights: data.highlights,

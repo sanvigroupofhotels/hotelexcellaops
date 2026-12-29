@@ -283,4 +283,24 @@ describe("Part A — Food Ordering WhatsApp, Live Tracking & Kitchen Group", () 
     const apiSrc = fs.readFileSync(path.join(root, "src/routes/api/public/food-orders.ts"), "utf8");
     expect(apiSrc).toContain("enforceOrderingHours: true");
   });
+
+  it("collects 1-3 star private dining feedback with issue chips, comment box, and Reception alert", () => {
+    const root = process.cwd();
+    const trackingSrc = fs.readFileSync(
+      path.join(root, "src/components/food-ordering/dining-order-tracking.tsx"),
+      "utf8",
+    );
+    expect(trackingSrc).toContain("DINING_ISSUE_CHIPS");
+    expect(trackingSrc).toContain("Send Privately to Front Desk");
+    expect(trackingSrc).toContain("submitPublicReviewFeedbackFn");
+    expect(trackingSrc).toContain("orderReference: order.order_reference");
+    expect(trackingSrc).toContain("Or post directly on Google");
+
+    const reviewFnSrc = fs.readFileSync(
+      path.join(root, "src/lib/review-assistant.functions.ts"),
+      "utf8",
+    );
+    expect(reviewFnSrc).toContain("orderReference");
+    expect(reviewFnSrc).toContain('"dining"');
+  });
 });
