@@ -21,6 +21,8 @@ function createBridgeDbMock(opts?: {
     config_id?: string;
     provider_key?: string;
     provider_call_id?: string;
+    error_code?: string | null;
+    updated_at?: string | null;
   } | null;
   propertyRow?: { id: string; name: string; active: boolean } | null;
   webhookEvents?: Array<{
@@ -34,6 +36,7 @@ function createBridgeDbMock(opts?: {
   }>;
   failWebhookUpdate?: boolean;
   zeroWebhookUpdate?: boolean;
+  onBeforeWebhookUpdate?: () => void;
 }) {
   const updates: Array<{ table: string; values: Record<string, unknown>; eqs: Record<string, unknown> }> = [];
   const callRow =
@@ -100,6 +103,7 @@ function createBridgeDbMock(opts?: {
         const applyUpdate = () => {
           updates.push({ table, values, eqs: updEqs });
           if (table === "voice_webhook_events") {
+            opts?.onBeforeWebhookUpdate?.();
             if (opts?.failWebhookUpdate) {
               return { data: null, error: { message: "db_update_failed" } };
             }
@@ -124,12 +128,19 @@ function createBridgeDbMock(opts?: {
             const matchesId = !updEqs.id || updEqs.id === callRow.id;
             const matchesProp = !updEqs.property_id || updEqs.property_id === callRow.property_id;
             const matchesEqStatus = !updEqs.status || updEqs.status === callRow.status;
+            const matchesUpdatedAt = !updEqs.updated_at || updEqs.updated_at === callRow.updated_at;
             const matchesInStatus = !updIns.status || updIns.status.includes(callRow.status);
-            if (matchesId && matchesProp && matchesEqStatus && matchesInStatus) {
+            if (matchesId && matchesProp && matchesEqStatus && matchesUpdatedAt && matchesInStatus) {
               if (typeof values.status === "string") {
                 callRow.status = values.status;
               }
-              return { data: { id: callRow.id, status: callRow.status }, error: null };
+              if ("error_code" in values) {
+                callRow.error_code = (values.error_code as string | null) ?? null;
+              }
+              if (typeof values.updated_at === "string") {
+                callRow.updated_at = values.updated_at;
+              }
+              return { data: { id: callRow.id, status: callRow.status, updated_at: callRow.updated_at }, error: null };
             }
             return { data: null, error: null };
           }
@@ -581,13 +592,15 @@ describe("Voice Sideband Bridge", () => {
     expect(zeroEvents[0].processed_at).toBeNull();
   });
 
-  it("reverts voice_calls when voice_webhook_events update fails in report_call_state", async () => {
+  it("reverts voice_calls and restores prior error_code when voice_webhook_events update fails", async () => {
     const failCallRow = {
       id: "call-sess-1",
       property_id: "prop-1",
-      status: "accepted",
+      status: "sideband_failed",
       provider_key: "openai_sip",
       provider_call_id: "rtc_1",
+      error_code: "prior_err_123",
+      updated_at: "2026-12-29T00:00:00.000Z",
     };
     const { db, eventsStore } = createBridgeDbMock({
       callRow: failCallRow,
@@ -623,8 +636,67 @@ describe("Voice Sideband Bridge", () => {
       error: "webhook_event_update_failed",
       call_state_reverted: true,
     });
-    expect(failCallRow.status).toBe("accepted");
+    expect(failCallRow.status).toBe("sideband_failed");
+    expect(failCallRow.error_code).toBe("prior_err_123");
+    expect(failCallRow.updated_at).toBe("2026-12-29T00:00:00.000Z");
     expect(eventsStore[0].processed_at).toBeNull();
+  });
+
+  it("preserves concurrent same-status writer update and returns explicit partial_commit error", async () => {
+    const concurrentCallRow = {
+      id: "call-sess-1",
+      property_id: "prop-1",
+      status: "accepted",
+      provider_key: "openai_sip",
+      provider_call_id: "rtc_1",
+      error_code: null as string | null,
+      updated_at: "2026-12-29T00:00:00.000Z",
+    };
+    const concurrentTs = "2099-01-01T00:00:00.000Z";
+    const { db } = createBridgeDbMock({
+      callRow: concurrentCallRow,
+      webhookEvents: [
+        {
+          id: "evt-1",
+          property_id: "prop-1",
+          provider_key: "openai_sip",
+          provider_event_id: "oai:1",
+          payload: { provider_call_id: "rtc_1" },
+          processed_at: null,
+        },
+      ],
+      failWebhookUpdate: true,
+      onBeforeWebhookUpdate: () => {
+        // Intervening concurrent writer keeps status="in_progress" but advances updated_at + error_code
+        concurrentCallRow.status = "in_progress";
+        concurrentCallRow.error_code = "concurrent_writer_tag";
+        concurrentCallRow.updated_at = concurrentTs;
+      },
+    });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const body = JSON.stringify({
+      action: "report_call_state",
+      call_session_id: "call-sess-1",
+      property_id: "prop-1",
+      status: "in_progress",
+      webhook_event_id: "evt-1",
+    });
+    const sig = await signVoiceBridgeRequest(body, BRIDGE_SECRET, nowSec);
+    const res = await handleVoiceSidebandBridgePost(makeSignedReq(body, sig), {
+      secretsRaw: BRIDGE_SECRET,
+      db,
+      nowSec,
+    });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({
+      ok: false,
+      error: "partial_commit_call_updated_event_failed",
+      call_state_reverted: false,
+    });
+    // Concurrent writer's state MUST be preserved and not overwritten by rollback
+    expect(concurrentCallRow.status).toBe("in_progress");
+    expect(concurrentCallRow.error_code).toBe("concurrent_writer_tag");
+    expect(concurrentCallRow.updated_at).toBe(concurrentTs);
   });
 
   it("guards against terminal call-state regressions and allows idempotent finalize_call", async () => {

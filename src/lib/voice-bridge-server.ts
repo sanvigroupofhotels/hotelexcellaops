@@ -181,6 +181,7 @@ interface ScopedCallRow {
   provider_key?: string | null;
   provider_call_id?: string | null;
   error_code?: string | null;
+  updated_at?: string | null;
 }
 
 async function loadScopedVoiceCall(
@@ -193,7 +194,7 @@ async function loadScopedVoiceCall(
   }
   const { data: row, error } = await client
     .from("voice_calls")
-    .select("id,property_id,status,provider_key,provider_call_id,error_code")
+    .select("id,property_id,status,provider_key,provider_call_id,error_code,updated_at")
     .eq("id", callSessionId)
     .eq("property_id", propertyId)
     .maybeSingle();
@@ -320,27 +321,35 @@ export async function handleVoiceSidebandBridgeAction(
       }
     }
 
-    // 2. Atomically transition voice_calls with explicit allowed-from predicates, capturing prior state for rollback.
+    // 2. Atomically transition voice_calls with explicit allowed-from + optimistic updated_at predicates.
     const allowedFrom =
       nextState === "in_progress"
         ? ["initiated", "ringing", "accepted", "sideband_failed"]
         : ["initiated", "ringing", "accepted"];
     const priorErrorCode = scoped.row.error_code ?? null;
+    const priorUpdatedAt = scoped.row.updated_at ? String(scoped.row.updated_at) : null;
+    let mutationUpdatedAt = new Date().toISOString();
+    if (priorUpdatedAt && mutationUpdatedAt === priorUpdatedAt) {
+      const parsedMs = Date.parse(priorUpdatedAt);
+      mutationUpdatedAt = new Date((Number.isFinite(parsedMs) ? parsedMs : Date.now()) + 1).toISOString();
+    }
     let callMutated = false;
 
     if (currentStatus !== nextState) {
-      const { data: updated, error } = await client
+      let updateQuery = client
         .from("voice_calls")
         .update({
           status: nextState,
           error_code: errorCode,
-          updated_at: nowIso,
+          updated_at: mutationUpdatedAt,
         })
         .eq("id", callSessionId)
         .eq("property_id", propertyId)
-        .in("status", allowedFrom)
-        .select("id,status")
-        .maybeSingle();
+        .in("status", allowedFrom);
+      if (priorUpdatedAt !== null) {
+        updateQuery = updateQuery.eq("updated_at", priorUpdatedAt);
+      }
+      const { data: updated, error } = await updateQuery.select("id,status,updated_at").maybeSingle();
 
       if (error) {
         return { status: 500, body: { ok: false, error: "report_call_state_failed" } };
@@ -356,7 +365,7 @@ export async function handleVoiceSidebandBridgeAction(
     }
 
     // 3. Enforce exact scope predicates on voice_webhook_events update and verify 1 row affected.
-    //    If event update fails or affects 0 rows, roll back voice_calls so neither record is left partially mutated.
+    //    If event update fails or affects 0 rows, roll back voice_calls ONLY if updated_at still matches mutationUpdatedAt.
     if (webhookEventId) {
       const callProvider = String(scoped.row.provider_key ?? "").trim().toLowerCase();
       const { data: evtUpdated, error: evtUpdateErr } = await client
@@ -380,11 +389,12 @@ export async function handleVoiceSidebandBridgeAction(
             .update({
               status: currentStatus,
               error_code: priorErrorCode,
-              updated_at: new Date().toISOString(),
+              updated_at: priorUpdatedAt ?? new Date().toISOString(),
             })
             .eq("id", callSessionId)
             .eq("property_id", propertyId)
             .eq("status", nextState)
+            .eq("updated_at", mutationUpdatedAt)
             .select("id,status")
             .maybeSingle();
           reverted = !rbErr && Boolean(rbData);
