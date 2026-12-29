@@ -288,6 +288,7 @@ export async function connectOpenAiRealtimeSideband(opts: {
   callSessionId: string;
   apiKey?: string;
   db?: any;
+  toolExecutor?: (toolName: string, toolArgs: Record<string, unknown>) => Promise<unknown>;
   fetchFn?: typeof fetch;
   webSocketFactory?: SidebandWebSocketFactory;
   maxCallSeconds?: number | null;
@@ -385,7 +386,9 @@ export async function connectOpenAiRealtimeSideband(opts: {
     pendingTasks = pendingTasks.then(async () => {
       let outputStr: string;
       try {
-        const result = await executeLiveVoiceTool(opts.callSessionId, toolName, parsedArgs, opts.db);
+        const result = opts.toolExecutor
+          ? await opts.toolExecutor(toolName, parsedArgs)
+          : await executeLiveVoiceTool(opts.callSessionId, toolName, parsedArgs, opts.db);
         outputStr = JSON.stringify(result);
       } catch (err: any) {
         outputStr = JSON.stringify({ error: String(err?.message || "tool_execution_failed") });
@@ -501,6 +504,8 @@ export interface VoiceWebhookOptions {
   isSimulation?: boolean;
   /** Verified provider identity from route-level authentication (e.g. "exotel" | "openai_sip"). */
   authenticatedProvider?: string;
+  /** Set to "bridge_defer" when an external Worker handles OpenAI accept + DO start over the bridge. */
+  beforeAccept?: "bridge_defer";
   /** Optional provider acceptance hook invoked before marking voice_webhook_events processed_at. */
   onBeforeAccept?: (accepted: {
     call_id: string;
@@ -1035,6 +1040,25 @@ export async function handleVoiceInboundWebhook(
         updated_at: new Date().toISOString(),
       })
       .eq("id", createdCall.id);
+  } else if (options?.beforeAccept === "bridge_defer") {
+    const callStatus = String(createdCall.status ?? "initiated").toLowerCase();
+    const alreadyAccepted = callStatus === "accepted" || callStatus === "sideband_failed";
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        action: "accept",
+        call_id: createdCall.id,
+        call_status: callStatus,
+        already_accepted: alreadyAccepted,
+        property_id: resolved.route.propertyId,
+        webhook_event_id: webhookEventId,
+        greeting: sessionConfig.greeting,
+        voice: sessionConfig.voice,
+        languages: sessionConfig.languages,
+        session_config: sessionConfig,
+      },
+    };
   }
 
   await client

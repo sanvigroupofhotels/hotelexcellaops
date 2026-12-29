@@ -135,7 +135,7 @@ export function timingSafeEqualString(a: string, b: string): boolean {
   return timingSafeEqualBytes(encoder.encode(a), encoder.encode(b));
 }
 
-function parseRotationSecrets(raw: string | undefined): string[] {
+export function parseRotationSecrets(raw: string | undefined): string[] {
   return String(raw ?? "")
     .split(",")
     .map((s) => s.trim())

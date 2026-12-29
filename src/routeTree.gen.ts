@@ -141,6 +141,7 @@ import { Route as ApiPublicOtaEmailSyncRouteImport } from './routes/api/public/o
 import { Route as ApiPublicPushDispatchRouteImport } from './routes/api/public/push-dispatch'
 import { Route as ApiPublicRazorpayWebhookRouteImport } from './routes/api/public/razorpay-webhook'
 import { Route as ApiPublicVoiceInboundRouteImport } from './routes/api/public/voice-inbound'
+import { Route as ApiPublicVoiceSidebandBridgeRouteImport } from './routes/api/public/voice-sideband-bridge'
 import { Route as ApiPublicWebsiteEnquiryRouteImport } from './routes/api/public/website-enquiry'
 import { Route as BookingEngineConfirmationRefRouteImport } from './routes/booking-engine.confirmation.$ref'
 import { Route as AuthenticatedBookingsIdEditRouteImport } from './routes/_authenticated/bookings_.$id_.edit'
@@ -880,6 +881,12 @@ const ApiPublicVoiceInboundRoute = ApiPublicVoiceInboundRouteImport.update({
   path: '/api/public/voice-inbound',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicVoiceSidebandBridgeRoute =
+  ApiPublicVoiceSidebandBridgeRouteImport.update({
+    id: '/api/public/voice-sideband-bridge',
+    path: '/api/public/voice-sideband-bridge',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicWebsiteEnquiryRoute = ApiPublicWebsiteEnquiryRouteImport.update({
   id: '/api/public/website-enquiry',
   path: '/api/public/website-enquiry',
@@ -1058,6 +1065,7 @@ export interface FileRoutesByFullPath {
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/api/public/voice-inbound': typeof ApiPublicVoiceInboundRoute
+  '/api/public/voice-sideband-bridge': typeof ApiPublicVoiceSidebandBridgeRoute
   '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
   '/night-audit/': typeof AuthenticatedNightAuditIndexRoute
@@ -1194,6 +1202,7 @@ export interface FileRoutesByTo {
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/api/public/voice-inbound': typeof ApiPublicVoiceInboundRoute
+  '/api/public/voice-sideband-bridge': typeof ApiPublicVoiceSidebandBridgeRoute
   '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
   '/night-audit': typeof AuthenticatedNightAuditIndexRoute
@@ -1337,6 +1346,7 @@ export interface FileRoutesById {
   '/api/public/push-dispatch': typeof ApiPublicPushDispatchRoute
   '/api/public/razorpay-webhook': typeof ApiPublicRazorpayWebhookRoute
   '/api/public/voice-inbound': typeof ApiPublicVoiceInboundRoute
+  '/api/public/voice-sideband-bridge': typeof ApiPublicVoiceSidebandBridgeRoute
   '/api/public/website-enquiry': typeof ApiPublicWebsiteEnquiryRoute
   '/booking-engine/confirmation/$ref': typeof BookingEngineConfirmationRefRoute
   '/_authenticated/night-audit/': typeof AuthenticatedNightAuditIndexRoute
@@ -1803,6 +1813,7 @@ export interface RootRouteChildren {
   ApiPublicPushDispatchRoute: typeof ApiPublicPushDispatchRoute
   ApiPublicRazorpayWebhookRoute: typeof ApiPublicRazorpayWebhookRoute
   ApiPublicVoiceInboundRoute: typeof ApiPublicVoiceInboundRoute
+  ApiPublicVoiceSidebandBridgeRoute: typeof ApiPublicVoiceSidebandBridgeRoute
   ApiPublicWebsiteEnquiryRoute: typeof ApiPublicWebsiteEnquiryRoute
   ApiPublicMulesoftOauthTokenRoute: typeof ApiPublicMulesoftOauthTokenRoute
   Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute: typeof Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute
@@ -2734,6 +2745,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicVoiceInboundRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/voice-sideband-bridge': {
+      id: '/api/public/voice-sideband-bridge'
+      path: '/api/public/voice-sideband-bridge'
+      fullPath: '/api/public/voice-sideband-bridge'
+      preLoaderRoute: typeof ApiPublicVoiceSidebandBridgeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/website-enquiry': {
       id: '/api/public/website-enquiry'
       path: '/api/public/website-enquiry'
@@ -3188,6 +3206,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicPushDispatchRoute: ApiPublicPushDispatchRoute,
   ApiPublicRazorpayWebhookRoute: ApiPublicRazorpayWebhookRoute,
   ApiPublicVoiceInboundRoute: ApiPublicVoiceInboundRoute,
+  ApiPublicVoiceSidebandBridgeRoute: ApiPublicVoiceSidebandBridgeRoute,
   ApiPublicWebsiteEnquiryRoute: ApiPublicWebsiteEnquiryRoute,
   ApiPublicMulesoftOauthTokenRoute: ApiPublicMulesoftOauthTokenRoute,
   Char91DotwellKnownChar93OauthAuthorizationServerApiPublicMulesoftOauthRoute:
