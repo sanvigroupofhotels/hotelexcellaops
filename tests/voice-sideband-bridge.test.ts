@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  getVoiceBridgeSecret,
+  getVoiceBridgeUrl,
   MAX_VOICE_BRIDGE_BODY_BYTES,
   signVoiceBridgeRequest,
   verifyVoiceBridgeRequest,
@@ -11,13 +13,41 @@ import { VoiceSidebandSessionDO } from "../src/lib/voice-sideband-do";
 const BRIDGE_SECRET = "bridge_secret_test_0123456789abcdef";
 
 function createBridgeDbMock(opts?: {
-  callRow?: { id: string; property_id: string; status: string; agent_id?: string; config_id?: string } | null;
+  callRow?: {
+    id: string;
+    property_id: string;
+    status: string;
+    agent_id?: string;
+    config_id?: string;
+    provider_key?: string;
+    provider_call_id?: string;
+  } | null;
   propertyRow?: { id: string; name: string; active: boolean } | null;
+  webhookEvents?: Array<{
+    id: string;
+    property_id: string | null;
+    provider_key: string;
+    provider_event_id: string;
+    payload?: Record<string, unknown>;
+    processed_at?: string | null;
+    processing_error?: string | null;
+  }>;
+  failWebhookUpdate?: boolean;
 }) {
   const updates: Array<{ table: string; values: Record<string, unknown>; eqs: Record<string, unknown> }> = [];
-  const callRow = opts && "callRow" in opts
-    ? opts.callRow
-    : { id: "call-sess-1", property_id: "prop-1", status: "initiated", agent_id: "agent-1", config_id: "cfg-1" };
+  const callRow =
+    opts && "callRow" in opts
+      ? opts.callRow
+      : {
+          id: "call-sess-1",
+          property_id: "prop-1",
+          status: "initiated",
+          agent_id: "agent-1",
+          config_id: "cfg-1",
+          provider_key: "openai_sip",
+          provider_call_id: "rtc_1",
+        };
+  const eventsStore = [...(opts?.webhookEvents ?? [])];
 
   const makeTableBuilder = (table: string) => {
     const eqs: Record<string, unknown> = {};
@@ -36,19 +66,73 @@ function createBridgeDbMock(opts?: {
       },
       insert: (values: Record<string, unknown>) => ({
         select: () => ({
-          single: async () => ({ data: { id: `${table}-new-1`, ...values }, error: null }),
+          single: async () => {
+            if (table === "voice_webhook_events") {
+              const dup = eventsStore.find(
+                (e) =>
+                  e.provider_key === values.provider_key &&
+                  e.provider_event_id === values.provider_event_id,
+              );
+              if (dup) {
+                return { data: null, error: { code: "23505", message: "duplicate key" } };
+              }
+              const newEvt = {
+                id: `${table}-new-${eventsStore.length + 1}`,
+                property_id: (values.property_id as string | null) ?? null,
+                provider_key: String(values.provider_key ?? ""),
+                provider_event_id: String(values.provider_event_id ?? ""),
+                payload: (values.payload as Record<string, unknown>) ?? {},
+                processed_at: (values.processed_at as string | null) ?? null,
+                processing_error: null,
+              };
+              eventsStore.push(newEvt);
+              return { data: newEvt, error: null };
+            }
+            return { data: { id: `${table}-new-1`, ...values }, error: null };
+          },
         }),
       }),
       update: (values: Record<string, unknown>) => {
         const updEqs: Record<string, unknown> = {};
+        const updIns: Record<string, unknown[]> = {};
+        let wantsSelect = false;
+        const applyUpdate = () => {
+          updates.push({ table, values, eqs: updEqs });
+          if (table === "voice_webhook_events" && opts?.failWebhookUpdate) {
+            return { data: null, error: { message: "db_update_failed" } };
+          }
+          if (table === "voice_calls" && callRow) {
+            const matchesId = !updEqs.id || updEqs.id === callRow.id;
+            const matchesProp = !updEqs.property_id || updEqs.property_id === callRow.property_id;
+            const matchesInStatus = !updIns.status || updIns.status.includes(callRow.status);
+            if (matchesId && matchesProp && matchesInStatus) {
+              if (typeof values.status === "string") {
+                callRow.status = values.status;
+              }
+              return { data: { id: callRow.id, status: callRow.status }, error: null };
+            }
+            return { data: null, error: null };
+          }
+          return { data: { id: String(updEqs.id ?? "ok") }, error: null };
+        };
+
         const updBuilder: any = {
           eq: (col: string, val: unknown) => {
             updEqs[col] = val;
             return updBuilder;
           },
+          in: (col: string, vals: unknown[]) => {
+            updIns[col] = vals;
+            return updBuilder;
+          },
+          select: () => {
+            wantsSelect = true;
+            return updBuilder;
+          },
+          maybeSingle: async () => applyUpdate(),
           then: (resolve: (v: any) => void) => {
-            updates.push({ table, values, eqs: updEqs });
-            resolve({ error: null });
+            const res = applyUpdate();
+            resolve(wantsSelect ? res : { error: res.error });
           },
         };
         return updBuilder;
@@ -60,9 +144,18 @@ function createBridgeDbMock(opts?: {
             (!eqs.id || eqs.id === callRow.id) &&
             (!eqs.property_id || eqs.property_id === callRow.property_id)
           ) {
-            return { data: callRow, error: null };
+            return { data: { ...callRow }, error: null };
           }
           return { data: null, error: null };
+        }
+        if (table === "voice_webhook_events") {
+          const found = eventsStore.find(
+            (e) =>
+              (!eqs.id || e.id === eqs.id) &&
+              (!eqs.provider_key || e.provider_key === eqs.provider_key) &&
+              (!eqs.provider_event_id || e.provider_event_id === eqs.provider_event_id),
+          );
+          return { data: found ?? null, error: null };
         }
         if (table === "voice_phone_numbers") {
           return {
@@ -130,8 +223,22 @@ function createBridgeDbMock(opts?: {
 
   return {
     updates,
+    eventsStore,
     db: { from: (table: string) => makeTableBuilder(table) },
   };
+}
+
+function makeSignedReq(body: string, sig: { timestamp: string; requestId: string; signature: string }) {
+  return new Request("https://ops.hotelexcella.in/api/public/voice-sideband-bridge", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "x-voice-bridge-timestamp": sig.timestamp,
+      "x-voice-bridge-request-id": sig.requestId,
+      "x-voice-bridge-signature": sig.signature,
+    },
+    body,
+  });
 }
 
 describe("Voice Sideband Bridge", () => {
@@ -157,34 +264,53 @@ describe("Voice Sideband Bridge", () => {
     expect(res.status).toBe(413);
   });
 
-  it("rejects expired timestamps outside the 5-minute replay window and bad HMAC signatures", async () => {
-    const rawBody = JSON.stringify({ action: "mark_accepted", call_session_id: "c1", property_id: "p1" });
-    const nowSec = 1_700_000_000;
-    const staleSig = await signVoiceBridgeRequest(rawBody, BRIDGE_SECRET, nowSec - 301);
-    const staleReq = new Request("https://ops.hotelexcella.in/api/public/voice-sideband-bridge", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-voice-bridge-timestamp": staleSig.timestamp,
-        "x-voice-bridge-signature": staleSig.signature,
-      },
-      body: rawBody,
+  it("rejects expired timestamps, missing request IDs, bad HMAC signatures, and identical request replays", async () => {
+    const rawBody = JSON.stringify({
+      action: "mark_accepted",
+      call_session_id: "call-sess-1",
+      property_id: "prop-1",
     });
-    const staleVerify = await verifyVoiceBridgeRequest(staleReq, rawBody, BRIDGE_SECRET, nowSec);
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    const staleSig = await signVoiceBridgeRequest(rawBody, BRIDGE_SECRET, nowSec - 301, "req-stale-1234");
+    const staleVerify = await verifyVoiceBridgeRequest(makeSignedReq(rawBody, staleSig), rawBody, BRIDGE_SECRET, nowSec);
     expect(staleVerify).toEqual({ ok: false, status: 401, reason: "timestamp_outside_replay_window" });
 
-    const freshSig = await signVoiceBridgeRequest(rawBody, "wrong_secret", nowSec);
-    const badReq = new Request("https://ops.hotelexcella.in/api/public/voice-sideband-bridge", {
+    const badSig = await signVoiceBridgeRequest(rawBody, "wrong_secret", nowSec, "req-wrong-1234");
+    const badVerify = await verifyVoiceBridgeRequest(makeSignedReq(rawBody, badSig), rawBody, BRIDGE_SECRET, nowSec);
+    expect(badVerify).toEqual({ ok: false, status: 401, reason: "signature_mismatch" });
+
+    const noReqId = new Request("https://ops.hotelexcella.in/api/public/voice-sideband-bridge", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "x-voice-bridge-timestamp": freshSig.timestamp,
-        "x-voice-bridge-signature": freshSig.signature,
+        "x-voice-bridge-timestamp": String(nowSec),
+        "x-voice-bridge-signature": badSig.signature,
       },
       body: rawBody,
     });
-    const badVerify = await verifyVoiceBridgeRequest(badReq, rawBody, BRIDGE_SECRET, nowSec);
-    expect(badVerify).toEqual({ ok: false, status: 401, reason: "signature_mismatch" });
+    const noReqIdVerify = await verifyVoiceBridgeRequest(noReqId, rawBody, BRIDGE_SECRET, nowSec);
+    expect(noReqIdVerify).toEqual({ ok: false, status: 401, reason: "missing_or_invalid_request_id" });
+
+    // Atomic replay protection: identical signed request accepted once, rejected on replay with 409
+    const { db } = createBridgeDbMock({
+      callRow: { id: "call-sess-1", property_id: "prop-1", status: "initiated" },
+    });
+    const freshSig = await signVoiceBridgeRequest(rawBody, BRIDGE_SECRET, nowSec, "req-unique-0001");
+    const first = await handleVoiceSidebandBridgePost(makeSignedReq(rawBody, freshSig), {
+      secretsRaw: BRIDGE_SECRET,
+      db,
+      nowSec,
+    });
+    expect(first.status).toBe(200);
+
+    const replay = await handleVoiceSidebandBridgePost(makeSignedReq(rawBody, freshSig), {
+      secretsRaw: BRIDGE_SECRET,
+      db,
+      nowSec,
+    });
+    expect(replay.status).toBe(409);
+    expect(await replay.json()).toEqual({ ok: false, error: "replayed_request" });
   });
 
   it("enforces property + call_session scoping and read-only tool allowlist", async () => {
@@ -206,18 +332,11 @@ describe("Voice Sideband Bridge", () => {
       property_id: "prop-other",
     });
     const sig1 = await signVoiceBridgeRequest(mismatchBody, BRIDGE_SECRET, nowSec);
-    const res1 = await handleVoiceSidebandBridgePost(
-      new Request("https://ops.hotelexcella.in/api/public/voice-sideband-bridge", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-voice-bridge-timestamp": sig1.timestamp,
-          "x-voice-bridge-signature": sig1.signature,
-        },
-        body: mismatchBody,
-      }),
-      { secretsRaw: BRIDGE_SECRET, db, nowSec },
-    );
+    const res1 = await handleVoiceSidebandBridgePost(makeSignedReq(mismatchBody, sig1), {
+      secretsRaw: BRIDGE_SECRET,
+      db,
+      nowSec,
+    });
     expect(res1.status).toBe(404);
     expect(updates).toHaveLength(0);
 
@@ -230,18 +349,11 @@ describe("Voice Sideband Bridge", () => {
       tool_args: { roomNumber: "101" },
     });
     const sig2 = await signVoiceBridgeRequest(mutToolBody, BRIDGE_SECRET, nowSec);
-    const res2 = await handleVoiceSidebandBridgePost(
-      new Request("https://ops.hotelexcella.in/api/public/voice-sideband-bridge", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-voice-bridge-timestamp": sig2.timestamp,
-          "x-voice-bridge-signature": sig2.signature,
-        },
-        body: mutToolBody,
-      }),
-      { secretsRaw: BRIDGE_SECRET, db, nowSec },
-    );
+    const res2 = await handleVoiceSidebandBridgePost(makeSignedReq(mutToolBody, sig2), {
+      secretsRaw: BRIDGE_SECRET,
+      db,
+      nowSec,
+    });
     expect(res2.status).toBe(400);
     expect(await res2.json()).toEqual({ ok: false, error: "tool_not_allowed" });
 
@@ -254,27 +366,37 @@ describe("Voice Sideband Bridge", () => {
       tool_args: {},
     });
     const sig3 = await signVoiceBridgeRequest(readToolBody, BRIDGE_SECRET, nowSec);
-    const res3 = await handleVoiceSidebandBridgePost(
-      new Request("https://ops.hotelexcella.in/api/public/voice-sideband-bridge", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-voice-bridge-timestamp": sig3.timestamp,
-          "x-voice-bridge-signature": sig3.signature,
-        },
-        body: readToolBody,
-      }),
-      { secretsRaw: BRIDGE_SECRET, db, nowSec },
-    );
+    const res3 = await handleVoiceSidebandBridgePost(makeSignedReq(readToolBody, sig3), {
+      secretsRaw: BRIDGE_SECRET,
+      db,
+      nowSec,
+    });
     expect(res3.status).toBe(200);
     const json3: any = await res3.json();
     expect(json3.ok).toBe(true);
     expect(json3.result?.propertyName).toBe("Hotel Excella");
   });
 
-  it("preserves retryable state on inbound_webhook bridge_defer and supports report_call_state", async () => {
+  it("preserves retryable state on inbound_webhook bridge_defer and scopes webhook_event updates", async () => {
     const { db, updates } = createBridgeDbMock({
-      callRow: { id: "call-sess-1", property_id: "prop-1", status: "sideband_failed", agent_id: "agent-1", config_id: "cfg-1" },
+      callRow: {
+        id: "call-sess-1",
+        property_id: "prop-1",
+        status: "sideband_failed",
+        agent_id: "agent-1",
+        config_id: "cfg-1",
+        provider_key: "openai_sip",
+        provider_call_id: "rtc_1",
+      },
+      webhookEvents: [
+        {
+          id: "evt-other-prop",
+          property_id: "prop-other",
+          provider_key: "openai_sip",
+          provider_event_id: "oai:other",
+          payload: { provider_call_id: "rtc_other" },
+        },
+      ],
     });
     const nowSec = Math.floor(Date.now() / 1000);
 
@@ -291,48 +413,145 @@ describe("Voice Sideband Bridge", () => {
       },
     });
     const sig1 = await signVoiceBridgeRequest(inboundBody, BRIDGE_SECRET, nowSec);
-    const res1 = await handleVoiceSidebandBridgePost(
-      new Request("https://ops.hotelexcella.in/api/public/voice-sideband-bridge", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-voice-bridge-timestamp": sig1.timestamp,
-          "x-voice-bridge-signature": sig1.signature,
-        },
-        body: inboundBody,
-      }),
-      { secretsRaw: BRIDGE_SECRET, db, nowSec },
-    );
+    const res1 = await handleVoiceSidebandBridgePost(makeSignedReq(inboundBody, sig1), {
+      secretsRaw: BRIDGE_SECRET,
+      db,
+      nowSec,
+    });
     expect(res1.status).toBe(200);
     const json1: any = await res1.json();
     expect(json1.action).toBe("accept");
     expect(json1.already_accepted).toBe(true);
     expect(updates.some((u) => u.table === "voice_calls" && u.values.status === "in_progress")).toBe(false);
 
-    // Report in_progress back over bridge
+    // Cross-property webhook_event_id rejected with 403
+    const badEvtBody = JSON.stringify({
+      action: "report_call_state",
+      call_session_id: "call-sess-1",
+      property_id: "prop-1",
+      status: "in_progress",
+      webhook_event_id: "evt-other-prop",
+    });
+    const sigBadEvt = await signVoiceBridgeRequest(badEvtBody, BRIDGE_SECRET, nowSec);
+    const resBadEvt = await handleVoiceSidebandBridgePost(makeSignedReq(badEvtBody, sigBadEvt), {
+      secretsRaw: BRIDGE_SECRET,
+      db,
+      nowSec,
+    });
+    expect(resBadEvt.status).toBe(403);
+    expect(await resBadEvt.json()).toEqual({ ok: false, error: "webhook_event_scope_mismatch" });
+
+    // Valid scoped report_call_state succeeds
     const stateBody = JSON.stringify({
       action: "report_call_state",
       call_session_id: "call-sess-1",
       property_id: "prop-1",
       status: "in_progress",
-      webhook_event_id: "voice_webhook_events-new-1",
+      webhook_event_id: json1.webhook_event_id,
     });
     const sig2 = await signVoiceBridgeRequest(stateBody, BRIDGE_SECRET, nowSec);
-    const res2 = await handleVoiceSidebandBridgePost(
-      new Request("https://ops.hotelexcella.in/api/public/voice-sideband-bridge", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-voice-bridge-timestamp": sig2.timestamp,
-          "x-voice-bridge-signature": sig2.signature,
-        },
-        body: stateBody,
-      }),
-      { secretsRaw: BRIDGE_SECRET, db, nowSec },
-    );
+    const res2 = await handleVoiceSidebandBridgePost(makeSignedReq(stateBody, sig2), {
+      secretsRaw: BRIDGE_SECRET,
+      db,
+      nowSec,
+    });
     expect(res2.status).toBe(200);
     expect(updates.some((u) => u.table === "voice_calls" && u.values.status === "in_progress")).toBe(true);
     expect(updates.some((u) => u.table === "voice_webhook_events" && Boolean(u.values.processed_at))).toBe(true);
+  });
+
+  it("returns 500 when voice_webhook_events update fails in report_call_state", async () => {
+    const { db } = createBridgeDbMock({
+      callRow: {
+        id: "call-sess-1",
+        property_id: "prop-1",
+        status: "accepted",
+        provider_key: "openai_sip",
+        provider_call_id: "rtc_1",
+      },
+      webhookEvents: [
+        {
+          id: "evt-1",
+          property_id: "prop-1",
+          provider_key: "openai_sip",
+          provider_event_id: "oai:1",
+          payload: { provider_call_id: "rtc_1" },
+        },
+      ],
+      failWebhookUpdate: true,
+    });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const body = JSON.stringify({
+      action: "report_call_state",
+      call_session_id: "call-sess-1",
+      property_id: "prop-1",
+      status: "in_progress",
+      webhook_event_id: "evt-1",
+    });
+    const sig = await signVoiceBridgeRequest(body, BRIDGE_SECRET, nowSec);
+    const res = await handleVoiceSidebandBridgePost(makeSignedReq(body, sig), {
+      secretsRaw: BRIDGE_SECRET,
+      db,
+      nowSec,
+    });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ ok: false, error: "webhook_event_update_failed" });
+  });
+
+  it("guards against terminal call-state regressions and allows idempotent finalize_call", async () => {
+    const { db } = createBridgeDbMock({
+      callRow: { id: "call-sess-1", property_id: "prop-1", status: "completed" },
+    });
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    for (const payload of [
+      { action: "mark_accepted", call_session_id: "call-sess-1", property_id: "prop-1" },
+      { action: "report_call_state", call_session_id: "call-sess-1", property_id: "prop-1", status: "in_progress" },
+      { action: "finalize_call", call_session_id: "call-sess-1", property_id: "prop-1", status: "failed" },
+    ]) {
+      const raw = JSON.stringify(payload);
+      const sig = await signVoiceBridgeRequest(raw, BRIDGE_SECRET, nowSec);
+      const res = await handleVoiceSidebandBridgePost(makeSignedReq(raw, sig), {
+        secretsRaw: BRIDGE_SECRET,
+        db,
+        nowSec,
+      });
+      expect(res.status).toBe(409);
+    }
+
+    // Same terminal status is idempotent
+    const sameRaw = JSON.stringify({
+      action: "finalize_call",
+      call_session_id: "call-sess-1",
+      property_id: "prop-1",
+      status: "completed",
+    });
+    const sameSig = await signVoiceBridgeRequest(sameRaw, BRIDGE_SECRET, nowSec);
+    const sameRes = await handleVoiceSidebandBridgePost(makeSignedReq(sameRaw, sameSig), {
+      secretsRaw: BRIDGE_SECRET,
+      db,
+      nowSec,
+    });
+    expect(sameRes.status).toBe(200);
+    expect(await sameRes.json()).toEqual({ ok: true, idempotent: true });
+  });
+
+  it("resolves VOICE_SIDEBAND_BRIDGE_SECRET and URL from process.env when no Worker env exists", () => {
+    const prevSecret = process.env.VOICE_SIDEBAND_BRIDGE_SECRET;
+    const prevUrl = process.env.VOICE_SIDEBAND_BRIDGE_URL;
+    try {
+      process.env.VOICE_SIDEBAND_BRIDGE_SECRET = "proc_secret_123";
+      process.env.VOICE_SIDEBAND_BRIDGE_URL = "https://ops.hotelexcella.in/api/public/voice-sideband-bridge";
+      expect(getVoiceBridgeSecret()).toBe("proc_secret_123");
+      expect(getVoiceBridgeSecret("")).toBe("proc_secret_123");
+      expect(getVoiceBridgeUrl()).toBe("https://ops.hotelexcella.in/api/public/voice-sideband-bridge");
+      expect(getVoiceBridgeUrl("")).toBe("https://ops.hotelexcella.in/api/public/voice-sideband-bridge");
+    } finally {
+      if (prevSecret === undefined) delete process.env.VOICE_SIDEBAND_BRIDGE_SECRET;
+      else process.env.VOICE_SIDEBAND_BRIDGE_SECRET = prevSecret;
+      if (prevUrl === undefined) delete process.env.VOICE_SIDEBAND_BRIDGE_URL;
+      else process.env.VOICE_SIDEBAND_BRIDGE_URL = prevUrl;
+    }
   });
 
   it("VoiceSidebandSessionDO stores no secrets and executes tools + finalize over bridge", async () => {
@@ -355,7 +574,7 @@ describe("Voice Sideband Bridge", () => {
     const fetchMock = vi.fn(async (_url: any, init: any) => {
       const parsed = JSON.parse(String(init?.body ?? "{}"));
       bridgeCalls.push({ action: parsed.action, tool_name: parsed.tool_name });
-      return new Response(JSON.stringify({ ok: true, result: { name: "Hotel Excella" } }), {
+      return new Response(JSON.stringify({ ok: true, result: { propertyName: "Hotel Excella" } }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -404,12 +623,10 @@ describe("Voice Sideband Bridge", () => {
     );
     expect(startRes.status).toBe(200);
 
-    // Ensure zero secrets are ever stored in DO storage
     const serializedStore = JSON.stringify(Array.from(store.entries()));
     expect(serializedStore).not.toContain("sk-test-secret");
     expect(serializedStore).not.toContain(BRIDGE_SECRET);
 
-    // Simulate OpenAI Realtime function call + clean close
     messageListener?.({
       data: JSON.stringify({
         type: "response.function_call_arguments.done",

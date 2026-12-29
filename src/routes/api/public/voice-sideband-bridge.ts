@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
+  consumeVoiceBridgeRequestId,
   handleVoiceSidebandBridgeAction,
   MAX_VOICE_BRIDGE_BODY_BYTES,
   verifyVoiceBridgeRequest,
@@ -37,7 +38,7 @@ export async function handleVoiceSidebandBridgePost(
   }
 
   const auth = await verifyVoiceBridgeRequest(request, rawBody, deps?.secretsRaw, deps?.nowSec);
-  if (!auth.ok) {
+  if (!auth.ok || !auth.requestId || auth.timestamp === undefined) {
     return json({ ok: false, error: auth.reason ?? "unauthorized" }, auth.status);
   }
 
@@ -53,8 +54,15 @@ export async function handleVoiceSidebandBridgePost(
   }
 
   try {
+    const client = deps?.db ?? (await import("@/integrations/supabase/client.server")).supabaseAdmin;
+    const action = String(body.action ?? "").trim();
+    const consumed = await consumeVoiceBridgeRequestId(client, auth.requestId, action, auth.timestamp);
+    if (!consumed.ok) {
+      return json({ ok: false, error: consumed.error }, consumed.status);
+    }
+
     // Bridge executes strictly against the local server DB and never forwards to VOICE_SIDEBAND_BRIDGE_URL.
-    const result = await handleVoiceSidebandBridgeAction(body, deps?.db);
+    const result = await handleVoiceSidebandBridgeAction(body, client);
     return json(result.body, result.status);
   } catch (err: any) {
     return json(
