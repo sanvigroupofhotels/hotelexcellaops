@@ -78,7 +78,7 @@ export const ROOM_TARIFFS: RoomTariff[] = [
     occupancy: { standardAdults: 2, maxAdults: 3, standardChildren: 2, maxChildren: 2 },
   },
   {
-    name: "Mapple Room",
+    name: "Maple Room",
     bed: "King Bed",
     withBreakfast: 3000,
     withoutBreakfast: 3000,
@@ -93,7 +93,8 @@ export const roomTypes = ROOM_TARIFFS.map((r) => ({
 }));
 
 export function getRoomRate(roomName: string, breakfastIncluded: boolean): number {
-  const r = ROOM_TARIFFS.find((x) => x.name === roomName) ?? ROOM_TARIFFS[0];
+  const norm = roomName.trim().toLowerCase().replace(/^mapple\b/, "maple");
+  const r = ROOM_TARIFFS.find((x) => x.name.toLowerCase() === norm) ?? ROOM_TARIFFS[0];
   return breakfastIncluded ? r.withBreakfast : r.withoutBreakfast;
 }
 

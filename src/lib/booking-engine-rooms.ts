@@ -15,7 +15,7 @@ const META: Record<string, RoomMeta> = {
     tagline: "Luxury & Comfort",
     features: ["Max 2 Guests", "1 King Bed", "City View", "Free WiFi", "Breakfast Included"],
   },
-  Mapple: {
+  Maple: {
     mrp: 6500,
     tagline: "Spacious & Elegant",
     features: ["Max 2 Guests", "1 King Bed", "City View", "Free WiFi", "Breakfast Included"],
@@ -30,7 +30,7 @@ const DEFAULT: RoomMeta = {
 
 /** Strip trailing " Room" so we can key by base name. */
 export function roomKey(type: string): string {
-  return type.replace(/\s+Room$/i, "").trim();
+  return type.replace(/\s+Room$/i, "").trim().replace(/^Mapple$/i, "Maple");
 }
 
 export function getRoomMeta(type: string): RoomMeta {

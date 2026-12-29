@@ -5,7 +5,7 @@ vi.mock("@/lib/booking-duplicates-api", () => ({ checkBookingDuplicates: (i: unk
 vi.mock("@/lib/rates-api", () => ({
   listRoomRates: async () => [
     { room_type: "Oak Room", default_rate: 2500, weekday_rate: null, weekend_rate: null, updated_at: "2026-01-01T00:00:00.000Z" },
-    { room_type: "Mapple Room", default_rate: 3000, weekday_rate: null, weekend_rate: null, updated_at: "2026-01-01T00:00:00.000Z" },
+    { room_type: "Maple Room", default_rate: 3000, weekday_rate: null, weekend_rate: null, updated_at: "2026-01-01T00:00:00.000Z" },
   ],
   listRateOverrides: async () => [],
 }));

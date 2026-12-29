@@ -46,7 +46,7 @@ export function leadRoomLines(lead: {
     const line = emptyLine();
     if (match?.[1]) line.room_type = match[1].trim();
     else if (part) line.room_type = part.trim();
-    const key = line.room_type.toLowerCase().replace(/\s*room$/, "").replace("maple", "mapple");
+    const key = line.room_type.toLowerCase().replace(/\s*room$/, "").replace("mapple", "maple");
     const canonical = roomTypes.find((r) => r.name.toLowerCase().replace(/\s*room$/, "") === key);
     if (canonical) line.room_type = canonical.name;
     // Leave rate unset (null) unless an explicit offer exists so the booking form
