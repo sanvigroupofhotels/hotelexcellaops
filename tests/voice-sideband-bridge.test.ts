@@ -27,9 +27,13 @@ function createBridgeDbMock(opts?: {
         eqs[col] = val;
         return builder;
       },
+      in: () => builder,
       is: () => builder,
       limit: () => builder,
       order: () => builder,
+      then: (resolve: (v: any) => void) => {
+        resolve({ data: [], error: null });
+      },
       insert: (values: Record<string, unknown>) => ({
         select: () => ({
           single: async () => ({ data: { id: `${table}-new-1`, ...values }, error: null }),
@@ -68,13 +72,24 @@ function createBridgeDbMock(opts?: {
               agent_id: "agent-1",
               config_id: "cfg-1",
               provider_key: "openai_sip",
+              did_e164: "+914045900415",
               active: true,
             },
             error: null,
           };
         }
         if (table === "voice_agents") {
-          return { data: { id: "agent-1", name: "Excella AI", active: true }, error: null };
+          return {
+            data: {
+              id: "agent-1",
+              name: "Excella AI",
+              property_id: "prop-1",
+              active_config_id: "cfg-1",
+              enabled: true,
+              active: true,
+            },
+            error: null,
+          };
         }
         if (table === "properties") {
           return {
@@ -94,6 +109,8 @@ function createBridgeDbMock(opts?: {
           return {
             data: {
               id: "cfg-1",
+              property_id: "prop-1",
+              agent_id: "agent-1",
               greeting: "Welcome to Hotel Excella",
               voice: "alloy",
               languages: ["en"],
