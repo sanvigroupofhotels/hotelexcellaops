@@ -1,8 +1,35 @@
 import { useState } from "react";
-import { CheckCircle2, Clock, ExternalLink, Loader2, MessageCircle, RefreshCw, Star, UtensilsCrossed, XCircle } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { toast } from "sonner";
+import {
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  Loader2,
+  MessageCircle,
+  RefreshCw,
+  Send,
+  Star,
+  UtensilsCrossed,
+  XCircle,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 import { resolveFeedbackRouting } from "@/components/portal/guest-stay-feedback";
 import { resolveDiningTimelineStep } from "@/lib/food-ordering-core";
+import {
+  getPublicReviewContextFn,
+  submitPublicReviewFeedbackFn,
+} from "@/lib/review-assistant.functions";
+import { DEFAULT_PROPERTY_ID } from "@/lib/property-domain";
+
+const DINING_ISSUE_CHIPS = [
+  "Food Quality",
+  "Delayed Delivery",
+  "Wrong / Missing Item",
+  "Cold Food",
+] as const;
 
 function inr(n: number) {
   return `₹${Math.round(Number(n) || 0).toLocaleString("en-IN")}`;
@@ -33,6 +60,8 @@ const TIMELINE_STEPS = [
 
 export function DiningOrderTracking({
   order,
+  propertyId = DEFAULT_PROPERTY_ID,
+  googleReviewUrl,
   cancelSecsLeft,
   cancelling,
   confirmCancelOpen,
@@ -44,6 +73,8 @@ export function DiningOrderTracking({
   refreshing = false,
 }: {
   order: PlacedFoodOrder;
+  propertyId?: string;
+  googleReviewUrl?: string | null;
   cancelSecsLeft: number;
   cancelling: boolean;
   confirmCancelOpen: boolean;
@@ -55,7 +86,78 @@ export function DiningOrderTracking({
   refreshing?: boolean;
 }) {
   const [diningRating, setDiningRating] = useState<number>(0);
-  const reviewRouting = diningRating > 0 ? resolveFeedbackRouting(diningRating) : null;
+  const [selectedIssues, setSelectedIssues] = useState<string[]>([]);
+  const [feedbackText, setFeedbackText] = useState("");
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  const [submittedPrivate, setSubmittedPrivate] = useState(false);
+  const submitDiningFeedback = useServerFn(submitPublicReviewFeedbackFn);
+  const loadReviewContext = useServerFn(getPublicReviewContextFn);
+  const reviewCtxQ = useQuery({
+    queryKey: ["public-review-context", propertyId],
+    queryFn: () => loadReviewContext({ data: { property: propertyId } }),
+    enabled: googleReviewUrl === undefined,
+    staleTime: 300_000,
+  });
+  const effectiveGoogleUrl =
+    googleReviewUrl !== undefined ? googleReviewUrl : reviewCtxQ.data?.googleReviewUrl;
+
+  const reviewRouting =
+    diningRating > 0
+      ? resolveFeedbackRouting(diningRating, {
+          propertyId,
+          configuredReviewUrl: effectiveGoogleUrl,
+        })
+      : null;
+  const directGoogleUrl =
+    resolveFeedbackRouting(5, {
+      propertyId,
+      configuredReviewUrl: effectiveGoogleUrl,
+    }).googleReviewUrl ?? null;
+
+  const toggleIssue = (issue: string) => {
+    setSelectedIssues((prev) =>
+      prev.includes(issue) ? prev.filter((item) => item !== issue) : [...prev, issue],
+    );
+  };
+
+  const handleDiningFeedbackSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingFeedback) return;
+    const summaryParts = [
+      selectedIssues.length > 0 ? `Issues: ${selectedIssues.join(", ")}` : null,
+      feedbackText.trim() || null,
+    ].filter(Boolean);
+    const combined = summaryParts.join(" — ");
+    if (combined.length < 2) {
+      toast.error("Please select an issue or share a brief comment.");
+      return;
+    }
+    setSubmittingFeedback(true);
+    try {
+      const res = await submitDiningFeedback({
+        data: {
+          propertyId,
+          rating: diningRating,
+          feedbackText: combined,
+          roomNumber: order.room_number,
+          orderReference: order.order_reference,
+          highlights: selectedIssues,
+          source: "dining",
+        },
+      });
+      if (res?.rateLimited) {
+        toast.info("We already received your recent feedback — please call Reception if urgent.");
+        return;
+      }
+      setSubmittedPrivate(true);
+      setFeedbackText("");
+      toast.success("Sent directly to Front Desk — our team is on it right away.");
+    } catch (err: any) {
+      toast.error(err?.message || "Could not send feedback. Please call Reception.");
+    } finally {
+      setSubmittingFeedback(false);
+    }
+  };
   const activeStep = resolveDiningTimelineStep(order.status, order.kot_statuses);
 
   return (
@@ -229,40 +331,118 @@ export function DiningOrderTracking({
 
         {/* 1-Tap Dining / Stay Review Booster */}
         {!order.cancelled && (
-          <div className="rounded-xl border border-[#EAE6DF] bg-[#FBF9F6] p-3.5 space-y-2 text-center">
-            <p className="text-xs font-medium text-[#1E1B19]">
-              {diningRating === 0
-                ? "How was your ordering experience?"
-                : reviewRouting?.mode === "google_review"
-                  ? "Thank you! Tap below to share a quick Google Review."
-                  : "Thank you for your feedback! Our team will review it right away."}
-            </p>
-            <div className="flex items-center justify-center gap-1.5">
-              {[1, 2, 3, 4, 5].map((star) => (
-                <button
-                  key={star}
-                  type="button"
-                  onClick={() => setDiningRating(star)}
-                  aria-label={`Rate ${star} star${star === 1 ? "" : "s"}`}
-                  className="p-1 rounded-md hover:bg-[#EAE6DF]/60 transition"
+          <div className="rounded-xl border border-[#EAE6DF] bg-[#FBF9F6] p-4 space-y-3">
+            <div className="text-center space-y-2">
+              <p className="text-xs sm:text-sm font-medium text-[#1E1B19]">
+                {diningRating === 0
+                  ? "How was your ordering experience?"
+                  : reviewRouting?.mode === "google_review"
+                    ? "Thank you! Tap below to share a quick Google Review."
+                    : reviewRouting?.mode === "internal_appreciation"
+                      ? "Thank you for the great rating! Our kitchen & front desk appreciate it."
+                      : `We're sorry it wasn't 5★ — what can we fix for Order #${order.order_reference}?`}
+              </p>
+              <div className="flex items-center justify-center gap-1.5">
+                {[1, 2, 3, 4, 5].map((star) => (
+                  <button
+                    key={star}
+                    type="button"
+                    onClick={() => {
+                      setDiningRating(star);
+                      if (star >= 4) setSubmittedPrivate(false);
+                    }}
+                    aria-label={`Rate ${star} star${star === 1 ? "" : "s"}`}
+                    className="p-1.5 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-md hover:bg-[#EAE6DF]/60 transition"
+                  >
+                    <Star
+                      className={`h-6 w-6 ${
+                        diningRating >= star ? "fill-[#D0A54E] text-[#D0A54E]" : "text-[#1E1B19]/30"
+                      }`}
+                    />
+                  </button>
+                ))}
+              </div>
+              {reviewRouting?.mode === "google_review" && reviewRouting.googleReviewUrl && (
+                <a
+                  href={reviewRouting.googleReviewUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1E1B19] px-4 py-2.5 text-xs font-semibold text-[#FBF9F6] hover:bg-[#312d2a] transition"
                 >
-                  <Star
-                    className={`h-5 w-5 ${
-                      diningRating >= star ? "fill-[#D0A54E] text-[#D0A54E]" : "text-[#1E1B19]/30"
-                    }`}
-                  />
-                </button>
-              ))}
+                  <ExternalLink className="h-3.5 w-3.5 text-[#D0A54E]" /> Leave a Google Review
+                </a>
+              )}
             </div>
-            {reviewRouting?.mode === "google_review" && reviewRouting.googleReviewUrl && (
-              <a
-                href={reviewRouting.googleReviewUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#1E1B19] px-3.5 py-2 text-xs font-semibold text-[#FBF9F6] hover:bg-[#312d2a] transition"
-              >
-                <ExternalLink className="h-3.5 w-3.5 text-[#D0A54E]" /> Leave a Google Review
-              </a>
+
+            {reviewRouting?.mode === "private_recovery" && (
+              <div className="pt-2 border-t border-[#EAE6DF] space-y-3 text-left">
+                {submittedPrivate ? (
+                  <div className="flex items-start gap-2 rounded-lg border border-emerald-500/40 bg-emerald-50 px-3 py-2.5 text-xs text-emerald-900">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700 mt-0.5" />
+                    <span>
+                      Sent straight to Front Desk — our team is on Order #{order.order_reference} right away.
+                    </span>
+                  </div>
+                ) : (
+                  <form onSubmit={handleDiningFeedbackSubmit} className="space-y-2.5">
+                    <div className="flex flex-wrap gap-1.5">
+                      {DINING_ISSUE_CHIPS.map((issue) => {
+                        const active = selectedIssues.includes(issue);
+                        return (
+                          <button
+                            key={issue}
+                            type="button"
+                            onClick={() => toggleIssue(issue)}
+                            className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${
+                              active
+                                ? "border-[#D0A54E] bg-[#1E1B19] text-[#FBF9F6]"
+                                : "border-[#EAE6DF] bg-white text-[#1E1B19] hover:border-[#D0A54E]"
+                            }`}
+                          >
+                            {issue}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <Textarea
+                      rows={3}
+                      value={feedbackText}
+                      onChange={(e) => setFeedbackText(e.target.value)}
+                      placeholder="Tell us what went wrong so Front Desk & Kitchen can fix it immediately..."
+                      className="text-base sm:text-xs bg-white border-[#EAE6DF]"
+                    />
+                    <Button
+                      type="submit"
+                      disabled={
+                        submittingFeedback ||
+                        (selectedIssues.length === 0 && feedbackText.trim().length < 2)
+                      }
+                      className="w-full min-h-[44px] bg-[#1E1B19] hover:bg-[#312d2a] text-[#FBF9F6] text-xs font-semibold"
+                    >
+                      {submittingFeedback ? (
+                        <Loader2 className="h-4 w-4 animate-spin mr-1.5" />
+                      ) : (
+                        <Send className="h-4 w-4 mr-1.5 text-[#D0A54E]" />
+                      )}
+                      Send Privately to Front Desk
+                    </Button>
+                  </form>
+                )}
+
+                {directGoogleUrl && (
+                  <div className="flex items-center justify-between text-[11px] text-[#1E1B19]/65 pt-1">
+                    <span>Prefer to share publicly?</span>
+                    <a
+                      href={directGoogleUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 underline underline-offset-2 hover:text-[#1E1B19]"
+                    >
+                      Or post directly on Google <ExternalLink className="h-3 w-3" />
+                    </a>
+                  </div>
+                )}
+              </div>
             )}
           </div>
         )}
