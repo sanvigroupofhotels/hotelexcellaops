@@ -11,11 +11,11 @@ import {
 describe("Dynamic inventory rates & complete lead-to-booking conversion", () => {
   it("eliminates hardcoded 2250/2750 tariffs from mock ROOM_TARIFFS", () => {
     const oak = ROOM_TARIFFS.find((r) => r.name === "Oak Room");
-    const mapple = ROOM_TARIFFS.find((r) => r.name === "Mapple Room");
+    const maple = ROOM_TARIFFS.find((r) => r.name === "Maple Room");
     expect(oak?.withBreakfast).toBe(2500);
     expect(oak?.withoutBreakfast).toBe(2500);
-    expect(mapple?.withBreakfast).toBe(3000);
-    expect(mapple?.withoutBreakfast).toBe(3000);
+    expect(maple?.withBreakfast).toBe(3000);
+    expect(maple?.withoutBreakfast).toBe(3000);
 
     const mockSrc = readFileSync(resolve(process.cwd(), "src/lib/mock-data.ts"), "utf8");
     expect(mockSrc).not.toContain("2250");

@@ -39,7 +39,7 @@ describe("OTA Booking Items Persistence & Check-In Fallback", () => {
   });
 
   it("derives Oak category fallback from booking.room_details when booking_items is empty", () => {
-    const categories = ["Mapple", "Oak"];
+    const categories = ["Maple", "Oak"];
     const canonicalize = (raw?: string | null) => {
       const n = normalizeRoomType(raw);
       return categories.find((c) => normalizeRoomType(c) === n) ?? (raw || "").trim();
@@ -57,7 +57,7 @@ describe("OTA Booking Items Persistence & Check-In Fallback", () => {
       roomDetails: "2 Executive Room",
       canonicalize,
     });
-    expect(twoExec).toEqual({ Mapple: 2 });
+    expect(twoExec).toEqual({ Maple: 2 });
 
     const withItems = deriveRequiredMix({
       items: [{ room_type: "Oak Room", rooms: 3 }],
