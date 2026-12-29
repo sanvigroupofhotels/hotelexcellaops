@@ -269,7 +269,7 @@ describe("Voice Sideband Bridge", () => {
     expect(res3.status).toBe(200);
     const json3: any = await res3.json();
     expect(json3.ok).toBe(true);
-    expect(json3.result?.name).toBe("Hotel Excella");
+    expect(json3.result?.propertyName).toBe("Hotel Excella");
   });
 
   it("preserves retryable state on inbound_webhook bridge_defer and supports report_call_state", async () => {
