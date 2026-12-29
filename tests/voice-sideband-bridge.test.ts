@@ -256,7 +256,101 @@ function createBridgeDbMock(opts?: {
     updates,
     eventsStore,
     callRow,
-    db: { from: (table: string) => makeTableBuilder(table) },
+    db: {
+      from: (table: string) => makeTableBuilder(table),
+      rpc: async (fnName: string, params: Record<string, any>) => {
+        if (fnName !== "report_voice_call_state_atomic") {
+          return { data: null, error: { message: `unknown_rpc_${fnName}` } };
+        }
+        const nextStatus = String(params.p_next_status ?? "").toLowerCase();
+        if (!callRow || callRow.id !== params.p_call_session_id || callRow.property_id !== params.p_property_id) {
+          return { data: { ok: false, http_status: 404, error: "voice_call_not_found" }, error: null };
+        }
+        const curStatus = String(callRow.status ?? "").toLowerCase();
+        if (["completed", "failed", "ended"].includes(curStatus)) {
+          return { data: { ok: false, http_status: 409, error: "invalid_state_transition" }, error: null };
+        }
+        if (curStatus !== nextStatus) {
+          const allowed =
+            nextStatus === "in_progress"
+              ? ["initiated", "ringing", "accepted", "sideband_failed"]
+              : ["initiated", "ringing", "accepted"];
+          if (!allowed.includes(curStatus)) {
+            return { data: { ok: false, http_status: 409, error: "invalid_state_transition" }, error: null };
+          }
+        }
+        const evtId = params.p_webhook_event_id ? String(params.p_webhook_event_id) : "";
+        let evt: (typeof eventsStore)[number] | undefined;
+        if (evtId) {
+          evt = eventsStore.find((e) => e.id === evtId);
+          const evtProp = evt?.property_id ? String(evt.property_id) : "";
+          const evtProv = String(evt?.provider_key ?? "").toLowerCase();
+          const callProv = String(callRow.provider_key ?? "").toLowerCase();
+          const evtCallId = String((evt?.payload as any)?.provider_call_id ?? "");
+          const callProvId = String(callRow.provider_call_id ?? "");
+          if (
+            !evt ||
+            !evtProp ||
+            evtProp !== params.p_property_id ||
+            !evtProv ||
+            !callProv ||
+            evtProv !== callProv ||
+            !evtCallId ||
+            !callProvId ||
+            evtCallId !== callProvId
+          ) {
+            return { data: { ok: false, http_status: 403, error: "webhook_event_scope_mismatch" }, error: null };
+          }
+        }
+
+        // Snapshot for ACID transaction rollback on failure
+        const snapStatus = callRow.status;
+        const snapErr = callRow.error_code ?? null;
+        const snapTs = callRow.updated_at ?? null;
+        const nowIso = new Date().toISOString();
+
+        if (curStatus !== nextStatus) {
+          callRow.status = nextStatus;
+          callRow.error_code = nextStatus === "sideband_failed" ? (params.p_error_code ?? null) : null;
+          callRow.updated_at = nowIso;
+          updates.push({
+            table: "voice_calls",
+            values: { status: callRow.status, error_code: callRow.error_code },
+            eqs: { id: callRow.id, property_id: callRow.property_id },
+          });
+        }
+
+        if (evtId) {
+          opts?.onBeforeWebhookUpdate?.();
+          if (opts?.failWebhookUpdate || opts?.zeroWebhookUpdate) {
+            // ACID rollback: restore callRow completely
+            callRow.status = snapStatus;
+            callRow.error_code = snapErr;
+            callRow.updated_at = snapTs;
+            updates.pop();
+            return {
+              data: null,
+              error: {
+                message: opts.zeroWebhookUpdate ? "webhook_event_not_updated" : "db_update_failed",
+              },
+            };
+          }
+          if (nextStatus === "in_progress") {
+            evt!.processed_at = nowIso;
+            evt!.processing_error = null;
+          } else {
+            evt!.processing_error = params.p_error_code ?? "sideband_failed";
+          }
+          updates.push({
+            table: "voice_webhook_events",
+            values: { processed_at: evt!.processed_at, processing_error: evt!.processing_error },
+            eqs: { id: evt!.id, property_id: evt!.property_id },
+          });
+        }
+
+        return { data: { ok: true, http_status: 200 }, error: null };
+      },
+    },
   };
 }
 
@@ -586,13 +680,12 @@ describe("Voice Sideband Bridge", () => {
     expect(await zeroRes.json()).toEqual({
       ok: false,
       error: "webhook_event_not_updated",
-      call_state_reverted: true,
     });
     expect(zeroCallRow.status).toBe("accepted");
     expect(zeroEvents[0].processed_at).toBeNull();
   });
 
-  it("reverts voice_calls and restores prior error_code when voice_webhook_events update fails", async () => {
+  it("rolls back atomically via RPC and restores prior error_code when voice_webhook_events update fails", async () => {
     const failCallRow = {
       id: "call-sess-1",
       property_id: "prop-1",
@@ -634,7 +727,6 @@ describe("Voice Sideband Bridge", () => {
     expect(await res.json()).toEqual({
       ok: false,
       error: "webhook_event_update_failed",
-      call_state_reverted: true,
     });
     expect(failCallRow.status).toBe("sideband_failed");
     expect(failCallRow.error_code).toBe("prior_err_123");
@@ -642,44 +734,23 @@ describe("Voice Sideband Bridge", () => {
     expect(eventsStore[0].processed_at).toBeNull();
   });
 
-  it("preserves concurrent same-status writer update and returns explicit partial_commit error", async () => {
-    const concurrentCallRow = {
-      id: "call-sess-1",
-      property_id: "prop-1",
-      status: "accepted",
-      provider_key: "openai_sip",
-      provider_call_id: "rtc_1",
-      error_code: null as string | null,
-      updated_at: "2026-12-29T00:00:00.000Z",
-    };
-    const concurrentTs = "2099-01-01T00:00:00.000Z";
+  it("fails closed when report_voice_call_state_atomic RPC errors instead of concealing partial state", async () => {
     const { db } = createBridgeDbMock({
-      callRow: concurrentCallRow,
-      webhookEvents: [
-        {
-          id: "evt-1",
-          property_id: "prop-1",
-          provider_key: "openai_sip",
-          provider_event_id: "oai:1",
-          payload: { provider_call_id: "rtc_1" },
-          processed_at: null,
-        },
-      ],
-      failWebhookUpdate: true,
-      onBeforeWebhookUpdate: () => {
-        // Intervening concurrent writer keeps status="in_progress" but advances updated_at + error_code
-        concurrentCallRow.status = "in_progress";
-        concurrentCallRow.error_code = "concurrent_writer_tag";
-        concurrentCallRow.updated_at = concurrentTs;
+      callRow: {
+        id: "call-sess-1",
+        property_id: "prop-1",
+        status: "accepted",
+        provider_key: "openai_sip",
+        provider_call_id: "rtc_1",
       },
     });
+    (db as any).rpc = async () => ({ data: null, error: { message: "voice_call_update_conflict" } });
     const nowSec = Math.floor(Date.now() / 1000);
     const body = JSON.stringify({
       action: "report_call_state",
       call_session_id: "call-sess-1",
       property_id: "prop-1",
       status: "in_progress",
-      webhook_event_id: "evt-1",
     });
     const sig = await signVoiceBridgeRequest(body, BRIDGE_SECRET, nowSec);
     const res = await handleVoiceSidebandBridgePost(makeSignedReq(body, sig), {
@@ -687,16 +758,27 @@ describe("Voice Sideband Bridge", () => {
       db,
       nowSec,
     });
-    expect(res.status).toBe(500);
-    expect(await res.json()).toEqual({
-      ok: false,
-      error: "partial_commit_call_updated_event_failed",
-      call_state_reverted: false,
-    });
-    // Concurrent writer's state MUST be preserved and not overwritten by rollback
-    expect(concurrentCallRow.status).toBe("in_progress");
-    expect(concurrentCallRow.error_code).toBe("concurrent_writer_tag");
-    expect(concurrentCallRow.updated_at).toBe(concurrentTs);
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({ ok: false, error: "voice_call_update_conflict" });
+  });
+
+  it("registers migration 0109 report_voice_call_state_atomic with service_role-only grants", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const sql = readFileSync(
+      resolve(process.cwd(), "drizzle/migrations/0109_voice_bridge_report_call_state_atomic.sql"),
+      "utf8",
+    );
+    const journal = JSON.parse(
+      readFileSync(resolve(process.cwd(), "drizzle/migrations/meta/_journal.json"), "utf8"),
+    );
+    expect(sql).toContain("CREATE OR REPLACE FUNCTION public.report_voice_call_state_atomic");
+    expect(sql).toContain("SECURITY DEFINER");
+    expect(sql).toContain("FOR UPDATE");
+    expect(sql).toContain("REVOKE ALL ON FUNCTION public.report_voice_call_state_atomic");
+    expect(sql).toContain("GRANT EXECUTE ON FUNCTION public.report_voice_call_state_atomic");
+    expect(sql).toContain("TO service_role");
+    expect(journal.entries.some((e: any) => e.idx === 109 && e.tag === "0109_voice_bridge_report_call_state_atomic")).toBe(true);
   });
 
   it("guards against terminal call-state regressions and allows idempotent finalize_call", async () => {
