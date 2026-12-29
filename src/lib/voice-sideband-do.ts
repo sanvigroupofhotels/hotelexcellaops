@@ -3,6 +3,7 @@ import {
   type SidebandSocketLike,
   type SidebandWebSocketFactory,
 } from "@/lib/voice-inbound-server";
+import { createVoiceSidebandBridgeClient, type VoiceSidebandBridgeClient } from "@/lib/voice-bridge-server";
 import type { CfWorkerEnvLike } from "@/lib/cf-execution-context";
 
 export interface DurableObjectStorageLike {
@@ -109,6 +110,25 @@ export class VoiceSidebandSessionDO {
     return String(this.env?.OPENAI_API_KEY ?? process.env.OPENAI_API_KEY ?? "").trim();
   }
 
+  private getBridgeClient(): VoiceSidebandBridgeClient | null {
+    const bridgeUrl = String(
+      (this.env as Record<string, unknown> | undefined)?.VOICE_SIDEBAND_BRIDGE_URL ??
+        process.env.VOICE_SIDEBAND_BRIDGE_URL ??
+        "",
+    ).trim();
+    const bridgeSecret = String(
+      (this.env as Record<string, unknown> | undefined)?.VOICE_SIDEBAND_BRIDGE_SECRET ??
+        process.env.VOICE_SIDEBAND_BRIDGE_SECRET ??
+        "",
+    ).trim();
+    if (!bridgeUrl || !bridgeSecret) return null;
+    return createVoiceSidebandBridgeClient({
+      bridgeUrl,
+      bridgeSecret,
+      fetchFn: this.deps.fetchFn,
+    });
+  }
+
   private async cleanupStorageAndSocket(): Promise<void> {
     if (this.activeSideband) {
       try {
@@ -139,11 +159,23 @@ export class VoiceSidebandSessionDO {
         Math.ceil((session.expiresAtMs - this.now()) / 1000),
       );
 
+      const bridgeClient = this.getBridgeClient();
       const sideband = await connectOpenAiRealtimeSideband({
         callId: session.callId,
         callSessionId: session.callSessionId,
         apiKey,
         db: this.deps.db,
+        ...(bridgeClient
+          ? {
+              toolExecutor: (toolName: string, toolArgs: Record<string, unknown>) =>
+                bridgeClient.executeTool({
+                  callSessionId: session.callSessionId,
+                  propertyId: session.propertyId,
+                  toolName,
+                  toolArgs,
+                }),
+            }
+          : {}),
         fetchFn: this.deps.fetchFn,
         webSocketFactory: this.deps.webSocketFactory,
         maxCallSeconds: remainingSeconds,
@@ -173,6 +205,15 @@ export class VoiceSidebandSessionDO {
         const clean = sideband.wasCleanClose?.() ?? false;
         const nowMs = this.now();
         if (clean || nowMs >= current.expiresAtMs) {
+          if (bridgeClient) {
+            await bridgeClient
+              .finalizeCall({
+                callSessionId: session.callSessionId,
+                propertyId: session.propertyId,
+                status: "completed",
+              })
+              .catch(() => {});
+          }
           await this.ctx.storage.deleteAlarm().catch(() => {});
           await this.ctx.storage.deleteAll().catch(() => {});
         } else if (current.status !== "failed") {

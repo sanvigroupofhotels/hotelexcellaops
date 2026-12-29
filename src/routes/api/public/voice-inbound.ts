@@ -19,6 +19,11 @@ import {
   verifyOpenAiStandardWebhook,
   type WebhookAuthResult,
 } from "@/lib/voice-provider-adapter";
+import {
+  createVoiceSidebandBridgeClient,
+  getVoiceBridgeSecret,
+  getVoiceBridgeUrl,
+} from "@/lib/voice-bridge-server";
 
 export const MAX_VOICE_WEBHOOK_BODY_BYTES = 64 * 1024; // 64 KB ceiling
 
@@ -270,17 +275,205 @@ export async function acceptOpenAiRealtimeCall(opts: {
   return { ok: true, stage: "in_progress", ...(sidebandDone ? { sidebandDone } : {}) };
 }
 
+type VoiceInboundDeps = {
+  handleWebhook?: typeof handleVoiceInboundWebhook;
+  env?: Parameters<typeof verifyPublicVoiceWebhook>[3] & {
+    openaiApiKey?: string;
+    voiceSidebandBridgeUrl?: string;
+    voiceSidebandBridgeSecret?: string;
+  };
+  fetchFn?: typeof fetch;
+  db?: any;
+  webSocketFactory?: SidebandWebSocketFactory;
+  waitUntil?: (p: Promise<unknown>) => void;
+  durableObjectNamespace?: DurableObjectNamespaceLike;
+};
+
+async function executeNormalizedInbound(
+  method: "GET" | "POST",
+  auth: WebhookAuthResult,
+  payload: any,
+  deps?: VoiceInboundDeps,
+): Promise<Response> {
+  const workerEnv = getWorkerEnv();
+  const doNamespace = deps?.durableObjectNamespace ?? workerEnv?.VOICE_SIDEBAND_DO;
+  const durableObjectBound = Boolean(doNamespace);
+  const sidebandRuntime: "durable_object" | "wait_until" | "none" = durableObjectBound
+    ? "durable_object"
+    : deps?.waitUntil || getExecutionWaitUntil()
+      ? "wait_until"
+      : "none";
+
+  const bridgeUrl = !deps?.db && !deps?.handleWebhook ? getVoiceBridgeUrl(deps?.env?.voiceSidebandBridgeUrl) : "";
+  const bridgeMode = Boolean(bridgeUrl);
+
+  console.info(
+    JSON.stringify({
+      event: "voice_inbound_runtime",
+      method,
+      provider: auth.providerKey,
+      durable_object_bound: durableObjectBound,
+      sideband_runtime: sidebandRuntime,
+      bridge_mode: bridgeMode,
+    }),
+  );
+
+  const attachRuntimeMeta = (body: any) =>
+    body && typeof body === "object" && !Array.isArray(body)
+      ? { ...body, durable_object_bound: durableObjectBound, sideband_runtime: sidebandRuntime }
+      : body;
+
+  const normalizedPayload =
+    auth.providerKey === "exotel" || auth.providerKey === "openai_sip"
+      ? normalizeNativeVoicePayload(payload ?? {}, auth.providerKey)
+      : (payload ?? {});
+
+  if (bridgeMode) {
+    const bridgeSecret = getVoiceBridgeSecret(deps?.env?.voiceSidebandBridgeSecret);
+    if (!bridgeSecret) {
+      return json(
+        attachRuntimeMeta({ ok: false, action: "hangup", error: "bridge_secret_not_configured" }),
+        503,
+      );
+    }
+    const bridgeClient = createVoiceSidebandBridgeClient({
+      bridgeUrl,
+      bridgeSecret,
+      fetchFn: deps?.fetchFn,
+    });
+    const bridgeRes = await bridgeClient.inboundWebhook({
+      payload: normalizedPayload,
+      authenticatedProvider: auth.providerKey,
+    });
+    const resBody = bridgeRes.body as Record<string, any>;
+    if (
+      bridgeRes.status === 200 &&
+      resBody?.action === "accept" &&
+      auth.providerKey === "openai_sip" &&
+      (normalizedPayload as any)?.type === "realtime.call.incoming" &&
+      normalizedPayload?.provider_call_id
+    ) {
+      const callSessionId = String(resBody.call_id ?? "").trim();
+      const propertyId = String(resBody.property_id ?? resBody.session_config?.property_id ?? "").trim();
+      const webhookEventId = resBody.webhook_event_id ? String(resBody.webhook_event_id) : undefined;
+      const acceptRes = await acceptOpenAiRealtimeCall({
+        callId: String(normalizedPayload.provider_call_id),
+        callSessionId,
+        propertyId,
+        alreadyAccepted: Boolean(resBody.already_accepted),
+        onAccepted: async () => {
+          await bridgeClient.markAccepted({ callSessionId, propertyId });
+        },
+        instructions:
+          resBody.session_config?.instructions ?? resBody.session_config?.greeting ?? undefined,
+        sessionConfig: resBody.session_config,
+        apiKey: deps?.env?.openaiApiKey,
+        fetchFn: deps?.fetchFn,
+        webSocketFactory: deps?.webSocketFactory,
+        waitUntil: deps?.waitUntil,
+        durableObjectNamespace: doNamespace,
+      });
+      if (!acceptRes.ok) {
+        if (acceptRes.accepted || acceptRes.stage === "sideband_failed") {
+          await bridgeClient
+            .reportCallState({
+              callSessionId,
+              propertyId,
+              status: "sideband_failed",
+              errorCode: acceptRes.error,
+              webhookEventId,
+            })
+            .catch(() => {});
+        }
+        return json(
+          attachRuntimeMeta({
+            ok: false,
+            action: acceptRes.accepted ? "retry_sideband" : "hangup",
+            error: acceptRes.error,
+            call_id: callSessionId,
+            property_id: propertyId,
+          }),
+          acceptRes.status,
+        );
+      }
+      await bridgeClient.reportCallState({
+        callSessionId,
+        propertyId,
+        status: "in_progress",
+        webhookEventId,
+      });
+    }
+    return json(attachRuntimeMeta(resBody), bridgeRes.status);
+  }
+
+  const handler = deps?.handleWebhook ?? handleVoiceInboundWebhook;
+  let acceptedViaHook = false;
+  const res = await handler(normalizedPayload, deps?.db, {
+    authenticatedProvider: auth.providerKey,
+    onBeforeAccept:
+      auth.providerKey === "openai_sip" &&
+      (normalizedPayload as any)?.type === "realtime.call.incoming" &&
+      normalizedPayload?.provider_call_id
+        ? async (accepted) => {
+            acceptedViaHook = true;
+            return acceptOpenAiRealtimeCall({
+              callId: String(normalizedPayload.provider_call_id),
+              callSessionId: accepted.call_id,
+              propertyId: accepted.property_id,
+              alreadyAccepted: accepted.already_accepted,
+              onAccepted: accepted.markAccepted,
+              instructions:
+                accepted.session_config.instructions ??
+                accepted.session_config.greeting ??
+                undefined,
+              sessionConfig: accepted.session_config,
+              apiKey: deps?.env?.openaiApiKey,
+              fetchFn: deps?.fetchFn,
+              db: deps?.db,
+              webSocketFactory: deps?.webSocketFactory,
+              waitUntil: deps?.waitUntil,
+              durableObjectNamespace: doNamespace,
+            });
+          }
+        : undefined,
+  });
+  if (
+    !acceptedViaHook &&
+    auth.providerKey === "openai_sip" &&
+    (normalizedPayload as any)?.type === "realtime.call.incoming" &&
+    res.status === 200 &&
+    (res.body as any)?.action === "accept" &&
+    normalizedPayload?.provider_call_id
+  ) {
+    const acceptRes = await acceptOpenAiRealtimeCall({
+      callId: String(normalizedPayload.provider_call_id),
+      callSessionId: (res.body as any)?.call_id,
+      propertyId: (res.body as any)?.property_id ?? (res.body as any)?.session_config?.property_id,
+      instructions:
+        (res.body as any)?.session_config?.instructions ??
+        (res.body as any)?.greeting ??
+        undefined,
+      sessionConfig: (res.body as any)?.session_config,
+      apiKey: deps?.env?.openaiApiKey,
+      fetchFn: deps?.fetchFn,
+      db: deps?.db,
+      webSocketFactory: deps?.webSocketFactory,
+      waitUntil: deps?.waitUntil,
+      durableObjectNamespace: doNamespace,
+    });
+    if (!acceptRes.ok) {
+      return json(
+        attachRuntimeMeta({ ok: false, action: "hangup", error: acceptRes.error }),
+        acceptRes.status,
+      );
+    }
+  }
+  return json(attachRuntimeMeta(res.body), res.status);
+}
+
 export async function handleVoiceInboundPost(
   request: Request,
-  deps?: {
-    handleWebhook?: typeof handleVoiceInboundWebhook;
-    env?: Parameters<typeof verifyPublicVoiceWebhook>[3] & { openaiApiKey?: string };
-    fetchFn?: typeof fetch;
-    db?: any;
-    webSocketFactory?: SidebandWebSocketFactory;
-    waitUntil?: (p: Promise<unknown>) => void;
-    durableObjectNamespace?: DurableObjectNamespaceLike;
-  },
+  deps?: VoiceInboundDeps,
 ): Promise<Response> {
   const contentLength = Number(request.headers.get("content-length") ?? "0");
   if (Number.isFinite(contentLength) && contentLength > MAX_VOICE_WEBHOOK_BODY_BYTES) {
@@ -328,68 +521,7 @@ export async function handleVoiceInboundPost(
   }
 
   try {
-    const handler = deps?.handleWebhook ?? handleVoiceInboundWebhook;
-    const normalizedPayload =
-      auth.providerKey === "exotel" || auth.providerKey === "openai_sip"
-        ? normalizeNativeVoicePayload(payload ?? {}, auth.providerKey)
-        : (payload ?? {});
-    let acceptedViaHook = false;
-    const res = await handler(normalizedPayload, deps?.db, {
-      authenticatedProvider: auth.providerKey,
-      onBeforeAccept:
-        auth.providerKey === "openai_sip" &&
-        (normalizedPayload as any)?.type === "realtime.call.incoming" &&
-        normalizedPayload?.provider_call_id
-          ? async (accepted) => {
-              acceptedViaHook = true;
-              return acceptOpenAiRealtimeCall({
-                callId: String(normalizedPayload.provider_call_id),
-                callSessionId: accepted.call_id,
-                propertyId: accepted.property_id,
-                alreadyAccepted: accepted.already_accepted,
-                onAccepted: accepted.markAccepted,
-                instructions:
-                  accepted.session_config.instructions ??
-                  accepted.session_config.greeting ??
-                  undefined,
-                sessionConfig: accepted.session_config,
-                apiKey: deps?.env?.openaiApiKey,
-                fetchFn: deps?.fetchFn,
-                db: deps?.db,
-                webSocketFactory: deps?.webSocketFactory,
-                waitUntil: deps?.waitUntil,
-                durableObjectNamespace: deps?.durableObjectNamespace,
-              });
-            }
-          : undefined,
-    });
-    if (
-      !acceptedViaHook &&
-      auth.providerKey === "openai_sip" &&
-      (normalizedPayload as any)?.type === "realtime.call.incoming" &&
-      res.status === 200 &&
-      (res.body as any)?.action === "accept" &&
-      normalizedPayload?.provider_call_id
-    ) {
-      const acceptRes = await acceptOpenAiRealtimeCall({
-        callId: String(normalizedPayload.provider_call_id),
-        callSessionId: (res.body as any)?.call_id,
-        instructions:
-          (res.body as any)?.session_config?.instructions ??
-          (res.body as any)?.greeting ??
-          undefined,
-        sessionConfig: (res.body as any)?.session_config,
-        apiKey: deps?.env?.openaiApiKey,
-        fetchFn: deps?.fetchFn,
-        db: deps?.db,
-        webSocketFactory: deps?.webSocketFactory,
-        waitUntil: deps?.waitUntil,
-      });
-      if (!acceptRes.ok) {
-        return json({ ok: false, action: "hangup", error: acceptRes.error }, acceptRes.status);
-      }
-    }
-    return json(res.body, res.status);
+    return await executeNormalizedInbound("POST", auth, payload, deps);
   } catch (err: any) {
     return json({ ok: false, action: "hangup", error: err?.message || "Webhook error" }, 500);
   }
@@ -397,15 +529,7 @@ export async function handleVoiceInboundPost(
 
 export async function handleVoiceInboundGet(
   request: Request,
-  deps?: {
-    handleWebhook?: typeof handleVoiceInboundWebhook;
-    env?: Parameters<typeof verifyPublicVoiceWebhook>[3] & { openaiApiKey?: string };
-    fetchFn?: typeof fetch;
-    db?: any;
-    webSocketFactory?: SidebandWebSocketFactory;
-    waitUntil?: (p: Promise<unknown>) => void;
-    durableObjectNamespace?: DurableObjectNamespaceLike;
-  },
+  deps?: VoiceInboundDeps,
 ): Promise<Response> {
   const url = new URL(request.url);
   const rawQuery = url.search.startsWith("?") ? url.search.slice(1) : url.search;
@@ -420,68 +544,7 @@ export async function handleVoiceInboundGet(
   }
 
   try {
-    const handler = deps?.handleWebhook ?? handleVoiceInboundWebhook;
-    const normalizedPayload =
-      auth.providerKey === "exotel" || auth.providerKey === "openai_sip"
-        ? normalizeNativeVoicePayload(payload, auth.providerKey)
-        : payload;
-    let acceptedViaHook = false;
-    const res = await handler(normalizedPayload, deps?.db, {
-      authenticatedProvider: auth.providerKey,
-      onBeforeAccept:
-        auth.providerKey === "openai_sip" &&
-        (normalizedPayload as any)?.type === "realtime.call.incoming" &&
-        normalizedPayload?.provider_call_id
-          ? async (accepted) => {
-              acceptedViaHook = true;
-              return acceptOpenAiRealtimeCall({
-                callId: String(normalizedPayload.provider_call_id),
-                callSessionId: accepted.call_id,
-                propertyId: accepted.property_id,
-                alreadyAccepted: accepted.already_accepted,
-                onAccepted: accepted.markAccepted,
-                instructions:
-                  accepted.session_config.instructions ??
-                  accepted.session_config.greeting ??
-                  undefined,
-                sessionConfig: accepted.session_config,
-                apiKey: deps?.env?.openaiApiKey,
-                fetchFn: deps?.fetchFn,
-                db: deps?.db,
-                webSocketFactory: deps?.webSocketFactory,
-                waitUntil: deps?.waitUntil,
-                durableObjectNamespace: deps?.durableObjectNamespace,
-              });
-            }
-          : undefined,
-    });
-    if (
-      !acceptedViaHook &&
-      auth.providerKey === "openai_sip" &&
-      (normalizedPayload as any)?.type === "realtime.call.incoming" &&
-      res.status === 200 &&
-      (res.body as any)?.action === "accept" &&
-      normalizedPayload?.provider_call_id
-    ) {
-      const acceptRes = await acceptOpenAiRealtimeCall({
-        callId: String(normalizedPayload.provider_call_id),
-        callSessionId: (res.body as any)?.call_id,
-        instructions:
-          (res.body as any)?.session_config?.instructions ??
-          (res.body as any)?.greeting ??
-          undefined,
-        sessionConfig: (res.body as any)?.session_config,
-        apiKey: deps?.env?.openaiApiKey,
-        fetchFn: deps?.fetchFn,
-        db: deps?.db,
-        webSocketFactory: deps?.webSocketFactory,
-        waitUntil: deps?.waitUntil,
-      });
-      if (!acceptRes.ok) {
-        return json({ ok: false, action: "hangup", error: acceptRes.error }, acceptRes.status);
-      }
-    }
-    return json(res.body, res.status);
+    return await executeNormalizedInbound("GET", auth, payload, deps);
   } catch (err: any) {
     return json({ ok: false, action: "hangup", error: err?.message || "Webhook error" }, 500);
   }
