@@ -98,8 +98,8 @@ export function normalizeCopilotRoomType(raw?: string | null, availableCategorie
     const targetKey = normKey(s);
     const exact = cats.find((c) => normKey(c) === targetKey || c.toLowerCase() === s);
     if (exact) return exact;
-    if (s.includes("mapple") || s.includes("executive")) {
-      const m = cats.find((c) => /mapple|executive/i.test(c));
+    if (/map+le/i.test(s) || s.includes("executive")) {
+      const m = cats.find((c) => /map+le|executive/i.test(c));
       if (m) return m;
     }
     if (s.includes("single")) {
@@ -118,7 +118,7 @@ export function normalizeCopilotRoomType(raw?: string | null, availableCategorie
   }
 
   if (!s) return "Oak Room";
-  if (s.includes("mapple") || s.includes("executive")) return "Mapple Room";
+  if (/map+le/i.test(s) || s.includes("executive")) return "Maple Room";
   if (s.includes("deluxe single")) return "Deluxe Single";
   if (s.includes("deluxe double")) return "Deluxe Double";
   return "Oak Room";
@@ -504,7 +504,7 @@ export interface CopilotPropertyPromptContext {
 }
 
 export function buildCopilotSystemPrompt(data: CopilotPropertyPromptContext): string {
-  const categories = data.room_categories.length > 0 ? data.room_categories : ["Oak Room", "Mapple Room"];
+  const categories = data.room_categories.length > 0 ? data.room_categories : ["Oak Room", "Maple Room"];
   const defaultCategory = pickDefaultCopilotCategory(categories);
   return `You are HEOS, the front-desk operations assistant for ${data.property_name} (Vizag, property_id: ${data.property_id}). Today is ${data.today} (Asia/Kolkata).
 Room categories at this property: ${categories.join(", ")}.
@@ -763,7 +763,7 @@ export const copilotParse = createServerFn({ method: "POST" })
     const a = d.active && typeof d.active.id === "string" ? { id: d.active.id, label: String(d.active.label).slice(0, 200) } : null;
     const roomCategories = Array.isArray(d.room_categories) && d.room_categories.length > 0
       ? d.room_categories.map((c) => String(c).trim()).filter(Boolean).slice(0, 20)
-      : ["Oak Room", "Mapple Room"];
+      : ["Oak Room", "Maple Room"];
     return {
       turns: sanitizeCopilotTurns(d.turns),
       today: String(d.today),

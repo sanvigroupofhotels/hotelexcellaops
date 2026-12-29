@@ -21,7 +21,7 @@ describe("inbox booking prefill", () => {
     });
     expect(lines.map((l) => [l.room_type, l.rooms])).toEqual([
       ["Oak Room", 1],
-      ["Mapple Room", 1],
+      ["Maple Room", 1],
     ]);
     expect(lines[0]?.rate).toBeNull();
     expect(lines[1]?.rate).toBeNull();

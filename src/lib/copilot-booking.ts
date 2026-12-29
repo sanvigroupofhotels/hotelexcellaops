@@ -243,7 +243,7 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
     const sliceEnd = i + 1 < matches.length ? (matches[i + 1].index ?? text.length) : text.length;
     const segmentText = text.slice(sliceStart, sliceEnd);
 
-    const roomRegex = /(\d+)\s+(deluxe\s+single|deluxe\s+double|oak(?:\s+room)?|mapple(?:\s+room)?|deluxe|executive)(?:\s+(?:rooms?))?(?:\s*(?:for|with)\s+(\d+)\s*(?:people|persons|guests|pax))?/gi;
+    const roomRegex = /(\d+)\s+(deluxe\s+single|deluxe\s+double|oak(?:\s+room)?|map+le(?:\s+room)?|deluxe|executive)(?:\s+(?:rooms?))?(?:\s*(?:for|with)\s+(\d+)\s*(?:people|persons|guests|pax))?/gi;
     const roomMatches = [...segmentText.matchAll(roomRegex)];
     const trailingPartyMatch = segmentText.match(/(?:for|with)\s+(\d+)\s*(?:people|persons|guests|pax)/i);
     const fallbackParty = trailingPartyMatch ? Number(trailingPartyMatch[1]) : 2;
@@ -302,7 +302,7 @@ export function parseBookingText(text: string, opts: { today?: string; roomCateg
   }
 
   const kvRoomMatch = text.match(/room\s*(?:type|category)?\s*[:=-]\s*([^\n]+)/i);
-  const inlineRoomMatch = text.match(/\b(?:ac\s+)?(deluxe\s+single|deluxe\s+double|oak(?:\s+room)?|mapple(?:\s+room)?|deluxe|executive)(?:\s+rooms?)?\b/i);
+  const inlineRoomMatch = text.match(/\b(?:ac\s+)?(deluxe\s+single|deluxe\s+double|oak(?:\s+room)?|map+le(?:\s+room)?|deluxe|executive)(?:\s+rooms?)?\b/i);
   const defaultCategory = opts.roomCategories?.length ? pickDefaultCopilotCategory(opts.roomCategories) : "Oak Room";
   const room_type = legs[0]?.room_type
     ?? (kvRoomMatch
