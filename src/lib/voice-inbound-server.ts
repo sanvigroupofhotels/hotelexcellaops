@@ -1043,6 +1043,11 @@ export async function handleVoiceInboundWebhook(
   } else if (options?.beforeAccept === "bridge_defer") {
     const callStatus = String(createdCall.status ?? "initiated").toLowerCase();
     const alreadyAccepted = callStatus === "accepted" || callStatus === "sideband_failed";
+    await client
+      .from("voice_webhook_events")
+      .update({ property_id: resolved.route.propertyId })
+      .eq("id", webhookEventId)
+      .eq("provider_key", effectiveProviderKey);
     return {
       status: 200,
       body: {

@@ -33,6 +33,7 @@ function createBridgeDbMock(opts?: {
     processing_error?: string | null;
   }>;
   failWebhookUpdate?: boolean;
+  zeroWebhookUpdate?: boolean;
 }) {
   const updates: Array<{ table: string; values: Record<string, unknown>; eqs: Record<string, unknown> }> = [];
   const callRow =
@@ -98,8 +99,26 @@ function createBridgeDbMock(opts?: {
         let wantsSelect = false;
         const applyUpdate = () => {
           updates.push({ table, values, eqs: updEqs });
-          if (table === "voice_webhook_events" && opts?.failWebhookUpdate) {
-            return { data: null, error: { message: "db_update_failed" } };
+          if (table === "voice_webhook_events") {
+            if (opts?.failWebhookUpdate) {
+              return { data: null, error: { message: "db_update_failed" } };
+            }
+            if (opts?.zeroWebhookUpdate) {
+              return { data: null, error: null };
+            }
+            const evt = eventsStore.find(
+              (e) =>
+                (!updEqs.id || e.id === updEqs.id) &&
+                (!updEqs.property_id || e.property_id === updEqs.property_id) &&
+                (!updEqs.provider_key || e.provider_key === updEqs.provider_key),
+            );
+            if (!evt) {
+              return { data: null, error: null };
+            }
+            if (typeof values.property_id === "string") evt.property_id = values.property_id;
+            if ("processed_at" in values) evt.processed_at = values.processed_at as string | null;
+            if ("processing_error" in values) evt.processing_error = values.processing_error as string | null;
+            return { data: { id: evt.id }, error: null };
           }
           if (table === "voice_calls" && callRow) {
             const matchesId = !updEqs.id || updEqs.id === callRow.id;
@@ -424,7 +443,7 @@ describe("Voice Sideband Bridge", () => {
     expect(json1.already_accepted).toBe(true);
     expect(updates.some((u) => u.table === "voice_calls" && u.values.status === "in_progress")).toBe(false);
 
-    // Cross-property webhook_event_id rejected with 403
+    // Cross-property webhook_event_id rejected with 403 and ZERO side effects on voice_calls
     const badEvtBody = JSON.stringify({
       action: "report_call_state",
       call_session_id: "call-sess-1",
@@ -440,6 +459,7 @@ describe("Voice Sideband Bridge", () => {
     });
     expect(resBadEvt.status).toBe(403);
     expect(await resBadEvt.json()).toEqual({ ok: false, error: "webhook_event_scope_mismatch" });
+    expect(updates.some((u) => u.table === "voice_calls")).toBe(false);
 
     // Valid scoped report_call_state succeeds
     const stateBody = JSON.stringify({
@@ -458,6 +478,97 @@ describe("Voice Sideband Bridge", () => {
     expect(res2.status).toBe(200);
     expect(updates.some((u) => u.table === "voice_calls" && u.values.status === "in_progress")).toBe(true);
     expect(updates.some((u) => u.table === "voice_webhook_events" && Boolean(u.values.processed_at))).toBe(true);
+  });
+
+  it("rejects NULL property_id, missing/mismatched provider_call_id, and zero-row webhook updates", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const { db, updates } = createBridgeDbMock({
+      callRow: {
+        id: "call-sess-1",
+        property_id: "prop-1",
+        status: "accepted",
+        provider_key: "openai_sip",
+        provider_call_id: "rtc_1",
+      },
+      webhookEvents: [
+        {
+          id: "evt-null-prop",
+          property_id: null,
+          provider_key: "openai_sip",
+          provider_event_id: "oai:null",
+          payload: { provider_call_id: "rtc_1" },
+        },
+        {
+          id: "evt-missing-call",
+          property_id: "prop-1",
+          provider_key: "openai_sip",
+          provider_event_id: "oai:missing_call",
+          payload: {},
+        },
+        {
+          id: "evt-wrong-call",
+          property_id: "prop-1",
+          provider_key: "openai_sip",
+          provider_event_id: "oai:wrong_call",
+          payload: { provider_call_id: "rtc_other" },
+        },
+      ],
+    });
+
+    for (const evtId of ["evt-null-prop", "evt-missing-call", "evt-wrong-call"]) {
+      const body = JSON.stringify({
+        action: "report_call_state",
+        call_session_id: "call-sess-1",
+        property_id: "prop-1",
+        status: "in_progress",
+        webhook_event_id: evtId,
+      });
+      const sig = await signVoiceBridgeRequest(body, BRIDGE_SECRET, nowSec);
+      const res = await handleVoiceSidebandBridgePost(makeSignedReq(body, sig), {
+        secretsRaw: BRIDGE_SECRET,
+        db,
+        nowSec,
+      });
+      expect(res.status).toBe(403);
+      expect(await res.json()).toEqual({ ok: false, error: "webhook_event_scope_mismatch" });
+      expect(updates.some((u) => u.table === "voice_calls")).toBe(false);
+    }
+
+    // Zero affected rows on voice_webhook_events update => 409 (not 200)
+    const { db: zeroDb } = createBridgeDbMock({
+      callRow: {
+        id: "call-sess-1",
+        property_id: "prop-1",
+        status: "accepted",
+        provider_key: "openai_sip",
+        provider_call_id: "rtc_1",
+      },
+      webhookEvents: [
+        {
+          id: "evt-1",
+          property_id: "prop-1",
+          provider_key: "openai_sip",
+          provider_event_id: "oai:1",
+          payload: { provider_call_id: "rtc_1" },
+        },
+      ],
+      zeroWebhookUpdate: true,
+    });
+    const zeroBody = JSON.stringify({
+      action: "report_call_state",
+      call_session_id: "call-sess-1",
+      property_id: "prop-1",
+      status: "in_progress",
+      webhook_event_id: "evt-1",
+    });
+    const zeroSig = await signVoiceBridgeRequest(zeroBody, BRIDGE_SECRET, nowSec);
+    const zeroRes = await handleVoiceSidebandBridgePost(makeSignedReq(zeroBody, zeroSig), {
+      secretsRaw: BRIDGE_SECRET,
+      db: zeroDb,
+      nowSec,
+    });
+    expect(zeroRes.status).toBe(409);
+    expect(await zeroRes.json()).toEqual({ ok: false, error: "webhook_event_not_updated" });
   });
 
   it("returns 500 when voice_webhook_events update fails in report_call_state", async () => {

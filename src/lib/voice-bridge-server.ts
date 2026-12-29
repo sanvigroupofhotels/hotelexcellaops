@@ -280,15 +280,50 @@ export async function handleVoiceSidebandBridgeAction(
       return { status: 409, body: { ok: false, error: "invalid_state_transition" } };
     }
 
-    const allowedFrom =
-      nextState === "in_progress"
-        ? ["initiated", "ringing", "accepted", "sideband_failed"]
-        : ["initiated", "ringing", "accepted"];
-
     const errorCode =
       nextState === "sideband_failed" && body.error_code
         ? String(body.error_code).slice(0, 120)
         : null;
+
+    // 1. Validate webhook_event_id relationship BEFORE mutating voice_calls (fail-closed, zero side effects).
+    const webhookEventId = String(body.webhook_event_id ?? "").trim();
+    if (webhookEventId) {
+      const { data: evtRow, error: evtLookupErr } = await client
+        .from("voice_webhook_events")
+        .select("id,property_id,provider_key,payload")
+        .eq("id", webhookEventId)
+        .maybeSingle();
+
+      if (evtLookupErr) {
+        return { status: 500, body: { ok: false, error: "webhook_event_lookup_failed" } };
+      }
+
+      const evtProvider = String(evtRow?.provider_key ?? "").trim().toLowerCase();
+      const callProvider = String(scoped.row.provider_key ?? "").trim().toLowerCase();
+      const evtPropertyId = evtRow?.property_id ? String(evtRow.property_id).trim() : "";
+      const evtCallId = String((evtRow?.payload as any)?.provider_call_id ?? "").trim();
+      const callProviderId = String(scoped.row.provider_call_id ?? "").trim();
+
+      if (
+        !evtRow ||
+        !evtPropertyId ||
+        evtPropertyId !== propertyId ||
+        !evtProvider ||
+        !callProvider ||
+        evtProvider !== callProvider ||
+        !evtCallId ||
+        !callProviderId ||
+        evtCallId !== callProviderId
+      ) {
+        return { status: 403, body: { ok: false, error: "webhook_event_scope_mismatch" } };
+      }
+    }
+
+    // 2. Atomically transition voice_calls with explicit allowed-from predicates.
+    const allowedFrom =
+      nextState === "in_progress"
+        ? ["initiated", "ringing", "accepted", "sideband_failed"]
+        : ["initiated", "ringing", "accepted"];
 
     if (currentStatus !== nextState) {
       const { data: updated, error } = await client
@@ -315,33 +350,10 @@ export async function handleVoiceSidebandBridgeAction(
       }
     }
 
-    const webhookEventId = String(body.webhook_event_id ?? "").trim();
+    // 3. Enforce exact scope predicates on voice_webhook_events update and verify 1 row affected.
     if (webhookEventId) {
-      const { data: evtRow, error: evtLookupErr } = await client
-        .from("voice_webhook_events")
-        .select("id,property_id,provider_key,payload")
-        .eq("id", webhookEventId)
-        .maybeSingle();
-
-      if (evtLookupErr) {
-        return { status: 500, body: { ok: false, error: "webhook_event_lookup_failed" } };
-      }
-      const evtProvider = String(evtRow?.provider_key ?? "").toLowerCase();
-      const callProvider = String(scoped.row.provider_key ?? "").toLowerCase();
-      const evtCallId = String((evtRow?.payload as any)?.provider_call_id ?? "").trim();
-      const callProviderId = String(scoped.row.provider_call_id ?? "").trim();
-      const evtPropertyId = evtRow?.property_id ? String(evtRow.property_id) : null;
-
-      if (
-        !evtRow ||
-        (callProvider && evtProvider !== callProvider) ||
-        (evtPropertyId !== null && evtPropertyId !== propertyId) ||
-        (callProviderId && evtCallId && evtCallId !== callProviderId)
-      ) {
-        return { status: 403, body: { ok: false, error: "webhook_event_scope_mismatch" } };
-      }
-
-      let evtQuery = client
+      const callProvider = String(scoped.row.provider_key ?? "").trim().toLowerCase();
+      const { data: evtUpdated, error: evtUpdateErr } = await client
         .from("voice_webhook_events")
         .update(
           nextState === "in_progress"
@@ -349,15 +361,16 @@ export async function handleVoiceSidebandBridgeAction(
             : { processing_error: errorCode ?? "sideband_failed" },
         )
         .eq("id", webhookEventId)
-        .eq("provider_key", evtRow.provider_key);
+        .eq("property_id", propertyId)
+        .eq("provider_key", callProvider)
+        .select("id")
+        .maybeSingle();
 
-      if (evtPropertyId !== null) {
-        evtQuery = evtQuery.eq("property_id", propertyId);
-      }
-
-      const { error: evtUpdateErr } = await evtQuery;
       if (evtUpdateErr) {
         return { status: 500, body: { ok: false, error: "webhook_event_update_failed" } };
+      }
+      if (!evtUpdated) {
+        return { status: 409, body: { ok: false, error: "webhook_event_not_updated" } };
       }
     }
     return { status: 200, body: { ok: true } };
