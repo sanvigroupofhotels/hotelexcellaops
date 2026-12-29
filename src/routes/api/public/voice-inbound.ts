@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { WEBSITE_BRIDGE_CORS_HEADERS } from "@/lib/food-ordering-server";
 import {
   getExecutionWaitUntil,
-  getWorkerEnv,
+  resolveWorkerEnv,
   type DurableObjectNamespaceLike,
 } from "@/lib/cf-execution-context";
 import {
@@ -129,7 +129,7 @@ export async function acceptOpenAiRealtimeCall(opts: {
   waitUntil?: (p: Promise<unknown>) => void;
   durableObjectNamespace?: DurableObjectNamespaceLike;
 }): Promise<VoiceBeforeAcceptResult & { sidebandDone?: Promise<void> }> {
-  const workerEnv = getWorkerEnv();
+  const workerEnv = await resolveWorkerEnv();
   const apiKey = (opts.apiKey ?? workerEnv?.OPENAI_API_KEY ?? process.env.OPENAI_API_KEY ?? "").trim();
   if (!apiKey) {
     return {
@@ -295,7 +295,7 @@ async function executeNormalizedInbound(
   payload: any,
   deps?: VoiceInboundDeps,
 ): Promise<Response> {
-  const workerEnv = getWorkerEnv();
+  const workerEnv = await resolveWorkerEnv();
   const doNamespace = deps?.durableObjectNamespace ?? workerEnv?.VOICE_SIDEBAND_DO;
   const durableObjectBound = Boolean(doNamespace);
   const sidebandRuntime: "durable_object" | "wait_until" | "none" = durableObjectBound
@@ -304,7 +304,15 @@ async function executeNormalizedInbound(
       ? "wait_until"
       : "none";
 
-  const bridgeUrl = !deps?.db && !deps?.handleWebhook ? getVoiceBridgeUrl(deps?.env?.voiceSidebandBridgeUrl) : "";
+  const bridgeUrl =
+    !deps?.db && !deps?.handleWebhook
+      ? getVoiceBridgeUrl(
+          deps?.env?.voiceSidebandBridgeUrl ??
+            (typeof workerEnv?.VOICE_SIDEBAND_BRIDGE_URL === "string"
+              ? workerEnv.VOICE_SIDEBAND_BRIDGE_URL
+              : undefined),
+        )
+      : "";
   const bridgeMode = Boolean(bridgeUrl);
 
   console.info(
@@ -329,7 +337,12 @@ async function executeNormalizedInbound(
       : (payload ?? {});
 
   if (bridgeMode) {
-    const bridgeSecret = getVoiceBridgeSecret(deps?.env?.voiceSidebandBridgeSecret);
+    const bridgeSecret = getVoiceBridgeSecret(
+      deps?.env?.voiceSidebandBridgeSecret ??
+        (typeof workerEnv?.VOICE_SIDEBAND_BRIDGE_SECRET === "string"
+          ? workerEnv.VOICE_SIDEBAND_BRIDGE_SECRET
+          : undefined),
+    );
     if (!bridgeSecret) {
       return json(
         attachRuntimeMeta({ ok: false, action: "hangup", error: "bridge_secret_not_configured" }),
@@ -367,7 +380,9 @@ async function executeNormalizedInbound(
         instructions:
           resBody.session_config?.instructions ?? resBody.session_config?.greeting ?? undefined,
         sessionConfig: resBody.session_config,
-        apiKey: deps?.env?.openaiApiKey,
+        apiKey:
+          deps?.env?.openaiApiKey ??
+          (typeof workerEnv?.OPENAI_API_KEY === "string" ? workerEnv.OPENAI_API_KEY : undefined),
         fetchFn: deps?.fetchFn,
         webSocketFactory: deps?.webSocketFactory,
         waitUntil: deps?.waitUntil,
@@ -427,7 +442,9 @@ async function executeNormalizedInbound(
                 accepted.session_config.greeting ??
                 undefined,
               sessionConfig: accepted.session_config,
-              apiKey: deps?.env?.openaiApiKey,
+              apiKey:
+          deps?.env?.openaiApiKey ??
+          (typeof workerEnv?.OPENAI_API_KEY === "string" ? workerEnv.OPENAI_API_KEY : undefined),
               fetchFn: deps?.fetchFn,
               db: deps?.db,
               webSocketFactory: deps?.webSocketFactory,

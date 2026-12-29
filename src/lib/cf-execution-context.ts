@@ -50,3 +50,15 @@ export function getExecutionWaitUntil(): ((promise: Promise<unknown>) => void) |
 export function getWorkerEnv(): CfWorkerEnvLike | undefined {
   return cfCtxStorage.getStore()?.env;
 }
+
+export async function resolveWorkerEnv(): Promise<CfWorkerEnvLike | undefined> {
+  const fromAls = cfCtxStorage.getStore()?.env;
+  if (fromAls) return fromAls;
+  try {
+    const cfWorkersSpecifier = "cloudflare:workers";
+    const mod = await import(/* @vite-ignore */ cfWorkersSpecifier);
+    return (mod as { env?: CfWorkerEnvLike })?.env;
+  } catch {
+    return undefined;
+  }
+}
