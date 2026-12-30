@@ -132,6 +132,31 @@ export const listCustomerPostStayFollowupsFn = createServerFn({ method: "POST" }
     return (rows ?? []) as PostStayFollowupRow[];
   });
 
+export const listPropertyPostStayFollowupsFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z.object({ propertyId: z.string().min(1) }).parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    const ctxSupabase = (context as any).supabase;
+    const pid = normalizePropertyId(data.propertyId);
+    await assertPropertyAccess(ctxSupabase, pid);
+
+    const { data: rows, error } = await ctxSupabase
+      .from("post_stay_followups")
+      .select("*")
+      .eq("property_id", pid)
+      .in("status", ["Pending Approval", "Approved"])
+      .order("created_at", { ascending: false })
+      .limit(100);
+
+    if (error) {
+      if (isMissingTableError(error)) return [] as PostStayFollowupRow[];
+      throw error;
+    }
+    return (rows ?? []) as PostStayFollowupRow[];
+  });
+
 export const updatePostStayFollowupFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
