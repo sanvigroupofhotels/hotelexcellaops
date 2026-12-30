@@ -1,5 +1,6 @@
 import type { CustomerRow } from "@/lib/customers-api";
 import { normalizeCrmChannel } from "@/lib/crm-analytics";
+import { formatConsentLabel, isManualOutreachAllowed } from "@/lib/marketing-consent";
 import { normalizePropertyId } from "@/lib/property-domain";
 import { toLocalYMD } from "@/lib/utils";
 
@@ -186,13 +187,32 @@ export function computeGuestSegmentProfiles(input: {
   return { profiles, profileByCustomerId, counts };
 }
 
+export function filterSegmentProfilesForManualExport(profiles: GuestSegmentProfile[]): {
+  eligible: GuestSegmentProfile[];
+  excludedOptedOutCount: number;
+} {
+  const eligible: GuestSegmentProfile[] = [];
+  let excludedOptedOutCount = 0;
+  for (const p of profiles) {
+    if (!isManualOutreachAllowed(p.customer.whatsapp_marketing_opt_in)) {
+      excludedOptedOutCount += 1;
+      continue;
+    }
+    eligible.push(p);
+  }
+  return { eligible, excludedOptedOutCount };
+}
+
 export function buildGuestSegmentExportRows(profiles: GuestSegmentProfile[]) {
   const segmentLabels = new Map(GUEST_SEGMENTS.map((s) => [s.id, s.label]));
-  return profiles.map((p) => ({
+  const { eligible } = filterSegmentProfilesForManualExport(profiles);
+  return eligible.map((p) => ({
     Reference: p.customer.customer_reference,
     Name: p.customer.guest_name,
     Phone: p.customer.phone ?? "",
     Email: p.customer.email ?? "",
+    WhatsAppConsent: formatConsentLabel(p.customer.whatsapp_marketing_opt_in),
+    EmailConsent: formatConsentLabel(p.customer.email_marketing_opt_in),
     PropertyStays: p.staysCount,
     PropertyRevenue: Math.round(p.lifetimeSpend),
     DirectStays: p.directStaysCount,
