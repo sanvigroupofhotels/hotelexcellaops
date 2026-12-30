@@ -23,6 +23,10 @@ import {
   listPropertyPostStayFollowupsFn,
   updatePostStayFollowupFn,
 } from "@/lib/post-stay-followups.functions";
+import {
+  listLifecycleFollowupEventsFn,
+  recordLifecycleFollowupEventFn,
+} from "@/lib/lifecycle-followups.functions";
 import { phoneToWaDigits } from "@/lib/phone";
 import { cn } from "@/lib/utils";
 
@@ -41,6 +45,8 @@ function FollowUpQueuePage() {
   const fetchLeads = useServerFn(listLeads);
   const fetchPostStay = useServerFn(listPropertyPostStayFollowupsFn);
   const updatePostStay = useServerFn(updatePostStayFollowupFn);
+  const fetchLifecycleEvents = useServerFn(listLifecycleFollowupEventsFn);
+  const recordLifecycleEvent = useServerFn(recordLifecycleFollowupEventFn);
 
   const [stageFilter, setStageFilter] = useState<LifecycleStageId | "all">("all");
   const [editedMessages, setEditedMessages] = useState<Record<string, string>>({});
@@ -67,6 +73,11 @@ function FollowUpQueuePage() {
     queryFn: () => fetchPostStay({ data: { propertyId: activePropertyId } }),
     enabled: !isAllPropertiesMode,
   });
+  const lifecycleEventsQ = useQuery({
+    queryKey: ["followup-lifecycle-events", activePropertyId],
+    queryFn: () => fetchLifecycleEvents({ data: { propertyId: activePropertyId } }),
+    enabled: !isAllPropertiesMode,
+  });
 
   const queueItems = useMemo(() => {
     if (isAllPropertiesMode) return [];
@@ -81,6 +92,8 @@ function FollowUpQueuePage() {
       leads: (leadsQ.data ?? []) as any[],
       bookings: (bookingsQ.data ?? []) as any[],
       postStayFollowups: postStayQ.data ?? [],
+      persistedEvents: lifecycleEventsQ.data ?? [],
+      customers: customersQ.data ?? [],
       lapsedProfiles,
     }).filter((item) => !dismissedIds[item.id]);
   }, [
@@ -89,6 +102,7 @@ function FollowUpQueuePage() {
     bookingsQ.data,
     leadsQ.data,
     postStayQ.data,
+    lifecycleEventsQ.data,
     activePropertyId,
     dismissedIds,
   ]);
@@ -138,6 +152,21 @@ function FollowUpQueuePage() {
       }
     } else {
       setDismissedIds((prev) => ({ ...prev, [item.id]: true }));
+      if (item.stage !== "post_stay_review") {
+        try {
+          await recordLifecycleEvent({
+            data: {
+              propertyId: item.propertyId,
+              stage: item.stage,
+              entityKey: item.entityKey,
+              status: "sent",
+            },
+          });
+          void qc.invalidateQueries({ queryKey: ["followup-lifecycle-events", activePropertyId] });
+        } catch {
+          // Graceful fallback when migration is pending
+        }
+      }
       toast.success("Opened WhatsApp draft for staff send");
     }
   };
@@ -159,9 +188,29 @@ function FollowUpQueuePage() {
       return;
     }
     setDismissedIds((prev) => ({ ...prev, [item.id]: true }));
+    if (item.stage !== "post_stay_review") {
+      try {
+        await recordLifecycleEvent({
+          data: {
+            propertyId: item.propertyId,
+            stage: item.stage,
+            entityKey: item.entityKey,
+            status: "dismissed",
+          },
+        });
+        void qc.invalidateQueries({ queryKey: ["followup-lifecycle-events", activePropertyId] });
+      } catch {
+        // Graceful fallback when migration is pending
+      }
+    }
   };
 
-  const isLoading = leadsQ.isLoading || bookingsQ.isLoading || customersQ.isLoading || postStayQ.isLoading;
+  const isLoading =
+    leadsQ.isLoading ||
+    bookingsQ.isLoading ||
+    customersQ.isLoading ||
+    postStayQ.isLoading ||
+    lifecycleEventsQ.isLoading;
 
   return (
     <>

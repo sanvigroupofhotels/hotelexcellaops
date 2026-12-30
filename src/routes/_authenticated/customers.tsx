@@ -9,6 +9,7 @@ import { listBookings } from "@/lib/bookings-api";
 import {
   buildGuestSegmentExportRows,
   computeGuestSegmentProfiles,
+  filterSegmentProfilesForManualExport,
   GUEST_SEGMENTS,
   type GuestSegmentId,
 } from "@/lib/guest-segments";
@@ -211,7 +212,7 @@ function CustomersPage() {
           </div>
         )}
 
-        <div className="flex flex-col md:flex-row gap-2">
+        <div className="flex flex-col md:flex-row md:flex-wrap gap-2">
           <div className="flex items-center gap-2 flex-1 px-3 py-2.5 rounded-md bg-card border border-border">
             <Search className="h-4 w-4 text-muted-foreground" />
             <input
@@ -229,13 +230,17 @@ function CustomersPage() {
                 <button
                   type="button"
                   onClick={() => {
-                    const rows = buildGuestSegmentExportRows(
-                      filtered
-                        .map((c) => segmentSummary.profileByCustomerId.get(c.id))
-                        .filter((p): p is NonNullable<typeof p> => Boolean(p)),
-                    );
+                    const matchedProfiles = filtered
+                      .map((c) => segmentSummary.profileByCustomerId.get(c.id))
+                      .filter((p): p is NonNullable<typeof p> => Boolean(p));
+                    const { excludedOptedOutCount } = filterSegmentProfilesForManualExport(matchedProfiles);
+                    const rows = buildGuestSegmentExportRows(matchedProfiles);
                     downloadCSV(`segment-${segmentFilter}-${toLocalYMD()}.csv`, rows);
-                    toast.success(`Exported ${rows.length} segmented guests`);
+                    toast.success(
+                      excludedOptedOutCount > 0
+                        ? `Exported ${rows.length} guests (${excludedOptedOutCount} opted-out excluded)`
+                        : `Exported ${rows.length} segmented guests`,
+                    );
                   }}
                   className="inline-flex items-center justify-center gap-2 rounded-md border border-gold/40 bg-gold-soft px-3.5 py-2 text-sm text-gold hover:bg-gold/15 whitespace-nowrap"
                 >

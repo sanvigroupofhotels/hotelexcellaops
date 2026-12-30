@@ -1,4 +1,7 @@
+import type { CustomerRow } from "@/lib/customers-api";
 import type { GuestSegmentProfile } from "@/lib/guest-segments";
+import type { LifecycleFollowupEventRow } from "@/lib/lifecycle-followups.functions";
+import { isManualOutreachAllowed } from "@/lib/marketing-consent";
 import { buildPostStayFollowupMessage, type PostStayFollowupRow } from "@/lib/post-stay-followups-core";
 import { phoneToWaDigits } from "@/lib/phone";
 import {
@@ -29,6 +32,7 @@ export const LIFECYCLE_STAGES: ReadonlyArray<{
 export interface LifecycleQueueItem {
   id: string;
   stage: LifecycleStageId;
+  entityKey: string;
   propertyId: string;
   propertyName: string;
   guestName: string;
@@ -112,6 +116,8 @@ export function buildLifecycleFollowupQueue(input: {
   leads: any[];
   bookings: any[];
   postStayFollowups?: PostStayFollowupRow[];
+  persistedEvents?: LifecycleFollowupEventRow[];
+  customers?: CustomerRow[];
   lapsedProfiles: GuestSegmentProfile[];
   todayYmd?: string;
 }): LifecycleQueueItem[] {
@@ -122,11 +128,30 @@ export function buildLifecycleFollowupQueue(input: {
   const sevenDaysAgo = addDaysYmd(today, -7);
   const items: LifecycleQueueItem[] = [];
 
+  const customerById = new Map<string, CustomerRow>();
+  for (const c of input.customers ?? []) {
+    if (c?.id) customerById.set(c.id, c);
+  }
+  const isOptedOut = (customerId?: string | null) => {
+    if (!customerId) return false;
+    const cust = customerById.get(customerId);
+    return cust ? !isManualOutreachAllowed(cust.whatsapp_marketing_opt_in) : false;
+  };
+
+  const completedEventKeys = new Set<string>();
+  for (const ev of input.persistedEvents ?? []) {
+    if (normalizePropertyId(ev.property_id) !== pid) continue;
+    completedEventKeys.add(`${ev.stage}:${ev.entity_key}`);
+  }
+
   // 1. Abandoned Enquiries
   for (const l of input.leads ?? []) {
     if (!l || l.status !== "Abandoned") continue;
     const leadPid = normalizePropertyId(l.property_id ?? pid);
     if (leadPid !== pid) continue;
+    if (isOptedOut(l.customer_id)) continue;
+    const entityKey = String(l.id);
+    if (completedEventKeys.has(`abandoned_enquiry:${entityKey}`)) continue;
     const phone = String(l.phone ?? "").trim();
     if (!phoneToWaDigits(phone)) continue;
     const messageText = buildLifecycleFollowupMessages({
@@ -140,6 +165,7 @@ export function buildLifecycleFollowupQueue(input: {
     items.push({
       id: `abandoned:${l.id}`,
       stage: "abandoned_enquiry",
+      entityKey,
       propertyId: pid,
       propertyName: hotelName,
       guestName: l.guest_name ?? "Guest",
@@ -158,6 +184,9 @@ export function buildLifecycleFollowupQueue(input: {
     if (!b || b.deleted_at) continue;
     if (normalizePropertyId(b.property_id) !== pid) continue;
     if (!["Confirmed", "Booked", "Pending"].includes(String(b.status ?? ""))) continue;
+    if (isOptedOut(b.customer_id)) continue;
+    const entityKey = String(b.id);
+    if (completedEventKeys.has(`pre_arrival:${entityKey}`)) continue;
     const ci = String(b.check_in ?? "").slice(0, 10);
     if (!ci || ci < today || ci > inTwoDays) continue;
     const phone = String(b.phone ?? "").trim();
@@ -173,6 +202,7 @@ export function buildLifecycleFollowupQueue(input: {
     items.push({
       id: `pre_arrival:${b.id}`,
       stage: "pre_arrival",
+      entityKey,
       propertyId: pid,
       propertyName: hotelName,
       guestName: b.guest_name ?? "Guest",
@@ -196,6 +226,7 @@ export function buildLifecycleFollowupQueue(input: {
   for (const draft of input.postStayFollowups ?? []) {
     if (normalizePropertyId(draft.property_id) !== pid) continue;
     if (!["Pending Approval", "Approved"].includes(draft.status)) continue;
+    if (isOptedOut(draft.customer_id)) continue;
     const b = draft.booking_id ? bookingById.get(draft.booking_id) : null;
     const phone = String(b?.phone ?? "").trim();
     if (!phoneToWaDigits(phone)) continue;
@@ -203,6 +234,7 @@ export function buildLifecycleFollowupQueue(input: {
     items.push({
       id: `post_stay:${draft.id}`,
       stage: "post_stay_review",
+      entityKey: String(draft.id),
       propertyId: pid,
       propertyName: hotelName,
       guestName: b?.guest_name ?? "Guest",
@@ -221,6 +253,7 @@ export function buildLifecycleFollowupQueue(input: {
     if (!b || b.deleted_at || seenPostStayBookingIds.has(b.id)) continue;
     if (normalizePropertyId(b.property_id) !== pid) continue;
     if (!["Checked-Out", "Stay Completed"].includes(String(b.status ?? ""))) continue;
+    if (isOptedOut(b.customer_id)) continue;
     const co = String(b.check_out ?? "").slice(0, 10);
     if (!co || co < sevenDaysAgo || co > today) continue;
     const phone = String(b.phone ?? "").trim();
@@ -234,6 +267,7 @@ export function buildLifecycleFollowupQueue(input: {
     items.push({
       id: `post_stay_booking:${b.id}`,
       stage: "post_stay_review",
+      entityKey: String(b.id),
       propertyId: pid,
       propertyName: hotelName,
       guestName: b.guest_name ?? "Guest",
@@ -250,6 +284,9 @@ export function buildLifecycleFollowupQueue(input: {
   // 4. 90-Day Win-Back
   for (const profile of input.lapsedProfiles ?? []) {
     if (!profile.segments.has("lapsed_90d")) continue;
+    if (!isManualOutreachAllowed(profile.customer.whatsapp_marketing_opt_in)) continue;
+    const entityKey = String(profile.customer.id);
+    if (completedEventKeys.has(`win_back_90d:${entityKey}`)) continue;
     const phone = String(profile.customer.phone ?? "").trim();
     if (!phoneToWaDigits(phone)) continue;
     const messageText = buildLifecycleFollowupMessages({
@@ -260,6 +297,7 @@ export function buildLifecycleFollowupQueue(input: {
     items.push({
       id: `win_back:${profile.customer.id}`,
       stage: "win_back_90d",
+      entityKey,
       propertyId: pid,
       propertyName: hotelName,
       guestName: profile.customer.guest_name,

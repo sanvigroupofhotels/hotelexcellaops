@@ -20,6 +20,7 @@ import {
 import { CustomerDocumentsCard } from "@/components/customer-documents-card";
 import { CustomerPhonesPanel } from "@/components/customer-phones-panel";
 import { CustomerPostStayFollowups } from "@/components/customer-post-stay-followups";
+import { fromConsentState, toConsentState, type MarketingConsentState } from "@/lib/marketing-consent";
 import { cn, toLocalYMD } from "@/lib/utils";
 import { toast } from "sonner";
 import { phoneToWaDigits } from "@/lib/phone";
@@ -261,6 +262,69 @@ function CustomerDetail() {
               phone={c.phone}
               activePropertyId={activePropertyId}
             />
+
+            <div className="luxe-card rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display text-lg">Marketing Consent</h3>
+                {c.marketing_consent_updated_at && (
+                  <span className="text-[10px] text-muted-foreground">
+                    Updated {new Date(c.marketing_consent_updated_at).toLocaleDateString("en-IN")}
+                    {c.marketing_consent_source ? ` · ${c.marketing_consent_source}` : ""}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                3-state consent per channel. Opted-out guests are excluded from Follow-Up Queue &amp; Segment CSV exports; future automated sends require explicit Opted in.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(
+                  [
+                    { key: "whatsapp_marketing_opt_in", label: "WhatsApp Offers", value: c.whatsapp_marketing_opt_in },
+                    { key: "email_marketing_opt_in", label: "Email Offers", value: c.email_marketing_opt_in },
+                  ] as const
+                ).map((ch) => {
+                  const state = toConsentState(ch.value);
+                  return (
+                    <div key={ch.key} className="space-y-1.5">
+                      <div className="text-xs font-medium">{ch.label}</div>
+                      <div className="flex gap-1">
+                        {(
+                          [
+                            { id: "not_asked", label: "Not asked" },
+                            { id: "opted_in", label: "Opted in" },
+                            { id: "opted_out", label: "Opted out" },
+                          ] as { id: MarketingConsentState; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              save.mutate({
+                                [ch.key]: fromConsentState(opt.id),
+                                marketing_consent_updated_at: new Date().toISOString(),
+                                marketing_consent_source: "staff",
+                              })
+                            }
+                            className={cn(
+                              "px-2.5 py-1 rounded-md text-[11px] border transition",
+                              state === opt.id
+                                ? opt.id === "opted_out"
+                                  ? "border-destructive/50 bg-destructive/10 text-destructive font-medium"
+                                  : opt.id === "opted_in"
+                                    ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-500 font-medium"
+                                    : "border-gold/50 bg-gold-soft text-gold font-medium"
+                                : "border-border bg-card text-muted-foreground hover:border-gold/30",
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
 
             {/* P10 — Stacked order: Internal Notes ↓ Tag ↓ Lead Source */}
             <div className="luxe-card rounded-xl p-5">

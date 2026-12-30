@@ -37,6 +37,10 @@ export interface CustomerRow {
   internal_notes: string | null;
   emergency_contact_name: string | null;
   emergency_contact_phone: string | null;
+  whatsapp_marketing_opt_in?: boolean | null;
+  email_marketing_opt_in?: boolean | null;
+  marketing_consent_updated_at?: string | null;
+  marketing_consent_source?: string | null;
   created_at: string;
   updated_at: string;
 }
