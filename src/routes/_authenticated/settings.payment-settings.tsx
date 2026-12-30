@@ -372,7 +372,11 @@ function LifecycleAutomationCard({
                   saveEmail.mutate({ ...emailSettings, verifiedSenderEmail: val });
                 }
               }}
-              placeholder="Verified sender email (required for Sunrise)"
+              placeholder={
+                propertyId === "hotel-excella"
+                  ? "Custom sender email (optional for Hotel Excella)"
+                  : `Verified sender email (required for ${propertyName})`
+              }
               className="w-full bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs"
             />
           </div>

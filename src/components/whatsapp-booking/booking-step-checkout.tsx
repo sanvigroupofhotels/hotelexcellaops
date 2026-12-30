@@ -28,6 +28,13 @@ export function BookingStepCheckout({
   onWhatsAppQuote,
   consentAnalytics,
   onConsentChange,
+  promoInput = "",
+  promoBusy = false,
+  promoError = "",
+  appliedPromo = null,
+  onChangePromoInput,
+  onApplyPromo,
+  onRemovePromo,
 }: {
   hotelName: string;
   name: string;
@@ -49,6 +56,13 @@ export function BookingStepCheckout({
   onWhatsAppQuote: () => void;
   consentAnalytics?: boolean | null;
   onConsentChange?: (granted: boolean) => void;
+  promoInput?: string;
+  promoBusy?: boolean;
+  promoError?: string;
+  appliedPromo?: { code: string; label: string; discountAmount: number; netTotal: number } | null;
+  onChangePromoInput?: (v: string) => void;
+  onApplyPromo?: () => void;
+  onRemovePromo?: () => void;
 }) {
   const [previewOpen, setPreviewOpen] = useState(false);
   const digits = phone.replace(/\D/g, "");
@@ -186,10 +200,60 @@ export function BookingStepCheckout({
             </div>
           )}
 
+          {appliedPromo && (
+            <div className="flex justify-between gap-2 text-[#0F7A53] font-medium">
+              <span className="break-words">Promo ({appliedPromo.code})</span>
+              <span className="tabular-nums shrink-0">-{fmtINR(appliedPromo.discountAmount)}</span>
+            </div>
+          )}
+
           <div className="pt-2 border-t border-[#e3d7be] flex justify-between gap-2 text-base font-semibold text-[#1C1B18]">
             <span className="break-words">Total payable (incl. GST)</span>
-            <span className="tabular-nums shrink-0">{fmtINR(estimate.pricing.grandTotal)}</span>
+            <span className="tabular-nums shrink-0">
+              {appliedPromo ? fmtINR(appliedPromo.netTotal) : fmtINR(estimate.pricing.grandTotal)}
+            </span>
           </div>
+
+          {onChangePromoInput && onApplyPromo && onRemovePromo && (
+            <div className="lg:hidden pt-1.5 border-t border-[#e3d7be]/70 space-y-1.5">
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={promoInput}
+                  onChange={(e) => onChangePromoInput(e.target.value.toUpperCase())}
+                  placeholder="Promo code"
+                  aria-label="Promo code"
+                  className="flex-1 min-w-0 rounded-lg border border-[#d8d1c5] bg-white px-2.5 py-1.5 text-xs font-mono uppercase text-[#1C1B18]"
+                />
+                {appliedPromo ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onRemovePromo}
+                    className="h-8 px-2.5 text-xs border-[#d8d1c5]"
+                  >
+                    Remove
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={promoBusy || !promoInput.trim()}
+                    onClick={onApplyPromo}
+                    className="h-8 px-3 text-xs border-[#CFA459] text-[#7A5814]"
+                  >
+                    {promoBusy ? "…" : "Apply"}
+                  </Button>
+                )}
+              </div>
+              {promoError && <p className="text-[11px] text-red-700">{promoError}</p>}
+              {appliedPromo && (
+                <p className="text-[11px] text-[#0F7A53]">{appliedPromo.label} applied!</p>
+              )}
+            </div>
+          )}
 
           {/* Reviewable WhatsApp Message Preview */}
           <div className="pt-1">
