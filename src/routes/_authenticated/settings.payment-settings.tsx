@@ -1,9 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Loader2, Plus, Tag, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import { getPaymentSettings, setPaymentSettings, DEFAULT_PAYMENT_SETTINGS, type PaymentSettings } from "@/lib/app-settings-api";
+import {
+  getDirectPromoCodes,
+  getPaymentSettings,
+  setDirectPromoCodes,
+  setPaymentSettings,
+  DEFAULT_PAYMENT_SETTINGS,
+  type PaymentSettings,
+} from "@/lib/app-settings-api";
+import { normalizePromoCode, type PromoCodeRule } from "@/lib/promo-codes";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { AdminOnly } from "@/components/admin-only";
@@ -20,7 +28,7 @@ export const Route = createFileRoute("/_authenticated/settings/payment-settings"
 function PaymentSettingsPage() {
   const qc = useQueryClient();
   const propertyId = useActivePropertyId();
-  const { activeProperty } = useProperty();
+  const { activeProperty, isAllPropertiesMode } = useProperty();
   const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
   const { data, isLoading } = useQuery({
     queryKey: ["app-settings", "payment_settings", propertyId],
@@ -108,6 +116,168 @@ function PaymentSettingsPage() {
           {save.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Save
         </button>
       </div>
+
+      <DirectPromoCodesCard propertyId={propertyId} propertyName={propertyName} isAllProperties={isAllPropertiesMode} />
+    </div>
+  );
+}
+
+function DirectPromoCodesCard({
+  propertyId,
+  propertyName,
+  isAllProperties,
+}: {
+  propertyId: string;
+  propertyName: string;
+  isAllProperties: boolean;
+}) {
+  const qc = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ["app-settings", "direct_promo_codes", propertyId],
+    queryFn: () => getDirectPromoCodes(propertyId),
+    enabled: !isAllProperties,
+  });
+  const [newCode, setNewCode] = useState("");
+  const [newType, setNewType] = useState<"percent" | "fixed">("percent");
+  const [newValue, setNewValue] = useState("5");
+  const [newMin, setNewMin] = useState("");
+
+  const rules = data?.rules ?? [];
+  const persist = useMutation({
+    mutationFn: (nextRules: PromoCodeRule[]) => setDirectPromoCodes({ rules: nextRules }, propertyId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["app-settings", "direct_promo_codes", propertyId] });
+      toast.success(`Promo codes updated for ${propertyName}`);
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Failed to update promo codes"),
+  });
+
+  const handleAdd = () => {
+    const code = normalizePromoCode(newCode);
+    const val = Number(newValue);
+    if (!code) return toast.error("Enter a promo code (e.g. DIRECT5)");
+    if (!Number.isFinite(val) || val <= 0) return toast.error("Enter a positive discount value");
+    if (rules.some((r) => r.code === code)) return toast.error(`${code} already exists for ${propertyName}`);
+    const minAmt = Number(newMin);
+    const next: PromoCodeRule[] = [
+      ...rules,
+      {
+        code,
+        active: true,
+        discountType: newType,
+        discountValue: Math.round(val),
+        ...(Number.isFinite(minAmt) && minAmt > 0 ? { minBookingAmount: Math.round(minAmt) } : {}),
+      },
+    ];
+    persist.mutate(next);
+    setNewCode("");
+    setNewMin("");
+  };
+
+  return (
+    <div className="border-t border-border pt-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h4 className="font-display text-base flex items-center gap-1.5">
+            <Tag className="h-4 w-4 text-gold" /> Direct-Booking Promo Codes ({propertyName})
+          </h4>
+          <p className="text-xs text-muted-foreground">
+            Repeat &amp; win-back promo codes validated on /booknow and suggested in Follow-Up Queue drafts.
+          </p>
+        </div>
+      </div>
+
+      {isAllProperties ? (
+        <p className="text-xs text-muted-foreground italic">
+          Select Hotel Excella or The Sunrise Inn in the property switcher to manage promo codes.
+        </p>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+        <input
+          value={newCode}
+          onChange={(e) => setNewCode(e.target.value.toUpperCase())}
+          placeholder="Code (e.g. DIRECT5)"
+          className="bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs font-mono"
+        />
+        <select
+          value={newType}
+          onChange={(e) => setNewType(e.target.value as "percent" | "fixed")}
+          className="bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs"
+        >
+          <option value="percent">% Off</option>
+          <option value="fixed">₹ Fixed Off</option>
+        </select>
+        <input
+          type="number"
+          min={1}
+          value={newValue}
+          onChange={(e) => setNewValue(e.target.value)}
+          placeholder="Value"
+          className="bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs"
+        />
+        <input
+          type="number"
+          min={0}
+          value={newMin}
+          onChange={(e) => setNewMin(e.target.value)}
+          placeholder="Min ₹ (optional)"
+          className="bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs"
+        />
+        <button
+          type="button"
+          onClick={handleAdd}
+          disabled={persist.isPending}
+          className="inline-flex items-center justify-center gap-1 rounded-md border border-gold/40 bg-gold-soft px-3 py-1.5 text-xs font-medium text-gold hover:bg-gold/15"
+        >
+          <Plus className="h-3.5 w-3.5" /> Add Code
+        </button>
+      </div>
+
+      {rules.length === 0 ? (
+        <p className="text-xs text-muted-foreground italic">No promo codes configured for {propertyName} yet.</p>
+      ) : (
+        <div className="space-y-2">
+          {rules.map((rule) => (
+            <div key={rule.code} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-secondary/20 px-3 py-2 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="font-mono font-semibold text-gold">{rule.code}</span>
+                <span>
+                  {rule.discountType === "percent" ? `${rule.discountValue}% off` : `₹${rule.discountValue} off`}
+                </span>
+                {rule.minBookingAmount && (
+                  <span className="text-muted-foreground">· Min ₹{rule.minBookingAmount.toLocaleString("en-IN")}</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    persist.mutate(rules.map((r) => (r.code === rule.code ? { ...r, active: !r.active } : r)))
+                  }
+                  className={`px-2 py-0.5 rounded border text-[11px] ${
+                    rule.active
+                      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
+                      : "border-border text-muted-foreground"
+                  }`}
+                >
+                  {rule.active ? "Active" : "Paused"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => persist.mutate(rules.filter((r) => r.code !== rule.code))}
+                  className="p-1 text-muted-foreground hover:text-destructive"
+                  title="Remove promo code"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+        </>
+      )}
     </div>
   );
 }

@@ -27,6 +27,8 @@ import {
   listLifecycleFollowupEventsFn,
   recordLifecycleFollowupEventFn,
 } from "@/lib/lifecycle-followups.functions";
+import { getDirectPromoCodes } from "@/lib/app-settings-api";
+import { pickFeaturedPromoCode } from "@/lib/promo-codes";
 import { phoneToWaDigits } from "@/lib/phone";
 import { cn } from "@/lib/utils";
 
@@ -78,6 +80,11 @@ function FollowUpQueuePage() {
     queryFn: () => fetchLifecycleEvents({ data: { propertyId: activePropertyId } }),
     enabled: !isAllPropertiesMode,
   });
+  const promoQ = useQuery({
+    queryKey: ["app-settings", "direct_promo_codes", activePropertyId],
+    queryFn: () => getDirectPromoCodes(activePropertyId),
+    enabled: !isAllPropertiesMode,
+  });
 
   const queueItems = useMemo(() => {
     if (isAllPropertiesMode) return [];
@@ -95,6 +102,7 @@ function FollowUpQueuePage() {
       persistedEvents: lifecycleEventsQ.data ?? [],
       customers: customersQ.data ?? [],
       lapsedProfiles,
+      featuredPromoCode: pickFeaturedPromoCode(promoQ.data?.rules ?? []),
     }).filter((item) => !dismissedIds[item.id]);
   }, [
     isAllPropertiesMode,
@@ -103,6 +111,7 @@ function FollowUpQueuePage() {
     leadsQ.data,
     postStayQ.data,
     lifecycleEventsQ.data,
+    promoQ.data,
     activePropertyId,
     dismissedIds,
   ]);

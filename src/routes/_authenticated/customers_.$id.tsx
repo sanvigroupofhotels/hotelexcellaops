@@ -66,10 +66,20 @@ function CustomerDetail() {
   const createdBy = c?.user_id ? creators[c.user_id] : null;
 
   const [notes, setNotes] = useState("");
+  const [prefRoom, setPrefRoom] = useState("");
+  const [prefFood, setPrefFood] = useState("");
+  const [specialNotes, setSpecialNotes] = useState("");
   const [editOpen, setEditOpen] = useState(false);
   const { values: leadSources } = useMasterData("lead_source", [...LEAD_SOURCES]);
   const { values: tags } = useMasterData("tag", [...DEFAULT_TAGS]);
-  useEffect(() => { if (c) setNotes(c.internal_notes ?? ""); }, [c]);
+  useEffect(() => {
+    if (c) {
+      setNotes(c.internal_notes ?? "");
+      setPrefRoom(c.preferred_room ?? "");
+      setPrefFood(c.preferred_food ?? "");
+      setSpecialNotes(c.special_notes ?? "");
+    }
+  }, [c]);
 
   const save = useMutation({
     mutationFn: (patch: any) => updateCustomer(id, patch),
@@ -323,6 +333,45 @@ function CustomerDetail() {
                     </div>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="luxe-card rounded-xl p-5 space-y-3">
+              <h3 className="font-display text-lg">Guest Preferences</h3>
+              <p className="text-xs text-muted-foreground">
+                Used to personalize Follow-Up Queue drafts for this guest.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs text-muted-foreground">Preferred Room / Style</label>
+                  <input
+                    value={prefRoom}
+                    onChange={(e) => setPrefRoom(e.target.value)}
+                    onBlur={() => prefRoom !== (c.preferred_room ?? "") && save.mutate({ preferred_room: prefRoom.trim() || null })}
+                    placeholder="e.g. Maple Room, High Floor"
+                    className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs text-muted-foreground">Food / Dining Preference</label>
+                  <input
+                    value={prefFood}
+                    onChange={(e) => setPrefFood(e.target.value)}
+                    onBlur={() => prefFood !== (c.preferred_food ?? "") && save.mutate({ preferred_food: prefFood.trim() || null })}
+                    placeholder="e.g. Veg, Early breakfast"
+                    className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs text-muted-foreground">Personalization Notes</label>
+                <input
+                  value={specialNotes}
+                  onChange={(e) => setSpecialNotes(e.target.value)}
+                  onBlur={() => specialNotes !== (c.special_notes ?? "") && save.mutate({ special_notes: specialNotes.trim() || null })}
+                  placeholder="e.g. Prefers late check-out, airport pickup"
+                  className="w-full bg-input/60 border border-border rounded-md px-3 py-2 text-sm"
+                />
               </div>
             </div>
 

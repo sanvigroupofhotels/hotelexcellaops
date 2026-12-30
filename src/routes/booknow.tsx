@@ -28,6 +28,7 @@ import {
   createWhatsAppDraft,
   getAvailability,
   getEngineConfig,
+  validateBookingPromoCodeFn,
 } from "@/lib/booking-engine.functions";
 import { planWhatsAppRooms, type EngineCategory } from "@/lib/whatsapp-booking-selection";
 import { fmtINR } from "@/lib/pricing";
@@ -203,6 +204,7 @@ function WhatsAppBooking() {
   const fetchAvailability = useServerFn(getAvailability);
   const fetchEngineConfig = useServerFn(getEngineConfig);
   const createDraftFn = useServerFn(createWhatsAppDraft);
+  const validatePromoFn = useServerFn(validateBookingPromoCodeFn);
   const createOrderFn = useServerFn(createBookingEngineOrder);
   const confirmPayFn = useServerFn(confirmBookingEnginePayment);
 
@@ -424,6 +426,15 @@ function WhatsAppBooking() {
   const [done, setDone] = useState<{ link: string; enquiryRef: string } | null>(null);
   const captureQueue = useRef<Promise<unknown>>(Promise.resolve());
   const [captureError, setCaptureError] = useState("");
+  const [promoInput, setPromoInput] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
+  const [promoError, setPromoError] = useState("");
+  const [appliedPromo, setAppliedPromo] = useState<{
+    code: string;
+    label: string;
+    discountAmount: number;
+    netTotal: number;
+  } | null>(null);
 
   const [enquirySeed] = useState(() => Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, "X"));
   const enquiryRef = useMemo(
@@ -463,6 +474,41 @@ function WhatsAppBooking() {
       : null;
 
   const showPrice = canShowWhatsAppPrice(phone, roomsReq);
+  const grossTotal = estimate?.pricing.grandTotal ?? 0;
+
+  useEffect(() => {
+    setAppliedPromo(null);
+    setPromoError("");
+  }, [propertyId, grossTotal]);
+
+  const effectiveGrandTotal = appliedPromo ? appliedPromo.netTotal : grossTotal;
+
+  async function handleApplyPromo() {
+    if (!estimate) return;
+    setPromoBusy(true);
+    setPromoError("");
+    try {
+      const res = await validatePromoFn({
+        data: { property_id: propertyId, code: promoInput, gross_total: estimate.pricing.grandTotal },
+      });
+      if (!res.valid) {
+        setAppliedPromo(null);
+        setPromoError(res.reason);
+      } else {
+        setAppliedPromo({
+          code: res.code,
+          label: res.label,
+          discountAmount: res.discountAmount,
+          netTotal: res.netTotal,
+        });
+      }
+    } catch (e: any) {
+      setAppliedPromo(null);
+      setPromoError(e?.message ?? "Could not validate promo code.");
+    } finally {
+      setPromoBusy(false);
+    }
+  }
 
   const whatsappPreviewMessage = estimate
     ? buildWhatsAppQuoteMessage({
@@ -476,7 +522,7 @@ function WhatsAppBooking() {
         adults: effectiveAdults,
         children,
         extraAdults: extraAdultsTotal,
-        grandTotal: estimate.pricing.grandTotal,
+        grandTotal: effectiveGrandTotal,
         checkInTimingLabel: timingLabels.checkIn,
         checkOutTimingLabel: timingLabels.checkOut,
       })
@@ -567,6 +613,7 @@ function WhatsAppBooking() {
           early: earlySlot,
           late: lateSlot,
           property_id: propertyId,
+          promo_code: appliedPromo?.code ?? null,
           attribution: attribution ?? undefined,
         },
       });
@@ -983,14 +1030,64 @@ function WhatsAppBooking() {
                   </div>
 
                   {estimate && showPrice ? (
-                    <div className="rounded-xl border border-[#CFA459]/50 bg-[#fcf8f0] p-3.5 space-y-1.5 text-xs">
+                    <div className="rounded-xl border border-[#CFA459]/50 bg-[#fcf8f0] p-3.5 space-y-2 text-xs">
+                      {appliedPromo && (
+                        <div className="flex justify-between text-[#0F7A53] font-medium">
+                          <span>Promo ({appliedPromo.code})</span>
+                          <span className="tabular-nums">-{fmtINR(appliedPromo.discountAmount)}</span>
+                        </div>
+                      )}
                       <div className="flex justify-between font-semibold text-sm text-[#1C1B18]">
                         <span>Total (incl. GST)</span>
-                        <span className="tabular-nums">{fmtINR(estimate.pricing.grandTotal)}</span>
+                        <span className="tabular-nums">
+                          {appliedPromo ? fmtINR(appliedPromo.netTotal) : fmtINR(estimate.pricing.grandTotal)}
+                        </span>
                       </div>
                       <p className="text-[11px] text-[#7A5814]">
                         Includes {Math.round(estimate.pricing.taxRate * 100)}% GST · Ref {enquiryRef}
                       </p>
+                      <div className="pt-1.5 border-t border-[#CFA459]/30 space-y-1.5">
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={promoInput}
+                            onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                            placeholder="Promo code"
+                            aria-label="Promo code"
+                            className="flex-1 min-w-0 rounded-lg border border-[#d8d1c5] bg-white px-2.5 py-1.5 text-xs font-mono uppercase text-[#1C1B18]"
+                          />
+                          {appliedPromo ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setAppliedPromo(null);
+                                setPromoInput("");
+                                setPromoError("");
+                              }}
+                              className="h-8 px-2.5 text-xs border-[#d8d1c5]"
+                            >
+                              Remove
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={promoBusy || !promoInput.trim()}
+                              onClick={() => void handleApplyPromo()}
+                              className="h-8 px-3 text-xs border-[#CFA459] text-[#7A5814]"
+                            >
+                              {promoBusy ? "…" : "Apply"}
+                            </Button>
+                          )}
+                        </div>
+                        {promoError && <p className="text-[11px] text-red-700">{promoError}</p>}
+                        {appliedPromo && (
+                          <p className="text-[11px] text-[#0F7A53]">{appliedPromo.label} applied!</p>
+                        )}
+                      </div>
                     </div>
                   ) : (
                     <p className="rounded-xl border border-[#eae6df] bg-[#FBF9F6] p-3 text-xs text-[#1C1B18]/70">
