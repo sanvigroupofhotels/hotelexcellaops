@@ -7470,6 +7470,16 @@ export type Database = {
         Args: { p_new_name: string; p_old_name: string; p_property_id: string }
         Returns: Json
       }
+      report_voice_call_state_atomic: {
+        Args: {
+          p_call_session_id: string
+          p_error_code?: string
+          p_next_status: string
+          p_property_id: string
+          p_webhook_event_id?: string
+        }
+        Returns: Json
+      }
       resolve_username_to_email: {
         Args: { _username: string }
         Returns: string
