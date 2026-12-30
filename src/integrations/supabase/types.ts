@@ -1788,6 +1788,7 @@ export type Database = {
           created_at: string
           customer_reference: string
           email: string | null
+          email_marketing_opt_in: boolean | null
           emergency_contact_name: string | null
           emergency_contact_phone: string | null
           first_contact_date: string
@@ -1801,6 +1802,8 @@ export type Database = {
           lead_count: number
           lead_source: string | null
           lost_reason: string | null
+          marketing_consent_source: string | null
+          marketing_consent_updated_at: string | null
           next_action: string | null
           next_followup_date: string | null
           payment_status: string | null
@@ -1816,6 +1819,7 @@ export type Database = {
           total_revenue: number
           updated_at: string
           user_id: string
+          whatsapp_marketing_opt_in: boolean | null
         }
         ComputedFields: never
         Insert: {
@@ -1829,6 +1833,7 @@ export type Database = {
           created_at?: string
           customer_reference?: string
           email?: string | null
+          email_marketing_opt_in?: boolean | null
           emergency_contact_name?: string | null
           emergency_contact_phone?: string | null
           first_contact_date?: string
@@ -1842,6 +1847,8 @@ export type Database = {
           lead_count?: number
           lead_source?: string | null
           lost_reason?: string | null
+          marketing_consent_source?: string | null
+          marketing_consent_updated_at?: string | null
           next_action?: string | null
           next_followup_date?: string | null
           payment_status?: string | null
@@ -1857,6 +1864,7 @@ export type Database = {
           total_revenue?: number
           updated_at?: string
           user_id: string
+          whatsapp_marketing_opt_in?: boolean | null
         }
         Update: {
           anniversary?: string | null
@@ -1869,6 +1877,7 @@ export type Database = {
           created_at?: string
           customer_reference?: string
           email?: string | null
+          email_marketing_opt_in?: boolean | null
           emergency_contact_name?: string | null
           emergency_contact_phone?: string | null
           first_contact_date?: string
@@ -1882,6 +1891,8 @@ export type Database = {
           lead_count?: number
           lead_source?: string | null
           lost_reason?: string | null
+          marketing_consent_source?: string | null
+          marketing_consent_updated_at?: string | null
           next_action?: string | null
           next_followup_date?: string | null
           payment_status?: string | null
@@ -1897,6 +1908,7 @@ export type Database = {
           total_revenue?: number
           updated_at?: string
           user_id?: string
+          whatsapp_marketing_opt_in?: boolean | null
         }
         Relationships: []
       }
@@ -3956,6 +3968,40 @@ export type Database = {
           },
         ]
       }
+      lifecycle_followup_events: {
+        Row: {
+          acted_at: string
+          acted_by: string | null
+          entity_key: string
+          id: string
+          note: string | null
+          property_id: string
+          stage: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          acted_at?: string
+          acted_by?: string | null
+          entity_key: string
+          id?: string
+          note?: string | null
+          property_id: string
+          stage: string
+          status: string
+        }
+        Update: {
+          acted_at?: string
+          acted_by?: string | null
+          entity_key?: string
+          id?: string
+          note?: string | null
+          property_id?: string
+          stage?: string
+          status?: string
+        }
+        Relationships: []
+      }
       linen_types: {
         Row: {
           active: boolean
@@ -4438,6 +4484,73 @@ export type Database = {
             columns: ["property_id"]
             isOneToOne: false
             referencedRelation: "properties"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      outbound_automation_logs: {
+        Row: {
+          booking_id: string | null
+          channel: string
+          created_at: string
+          customer_id: string | null
+          entity_key: string
+          error_message: string | null
+          id: string
+          property_id: string
+          provider: string | null
+          provider_message_id: string | null
+          recipient: string
+          sent_at: string | null
+          stage: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          booking_id?: string | null
+          channel: string
+          created_at?: string
+          customer_id?: string | null
+          entity_key: string
+          error_message?: string | null
+          id?: string
+          property_id: string
+          provider?: string | null
+          provider_message_id?: string | null
+          recipient: string
+          sent_at?: string | null
+          stage: string
+          status: string
+        }
+        Update: {
+          booking_id?: string | null
+          channel?: string
+          created_at?: string
+          customer_id?: string | null
+          entity_key?: string
+          error_message?: string | null
+          id?: string
+          property_id?: string
+          provider?: string | null
+          provider_message_id?: string | null
+          recipient?: string
+          sent_at?: string | null
+          stage?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "outbound_automation_logs_booking_id_fkey"
+            columns: ["booking_id"]
+            isOneToOne: false
+            referencedRelation: "bookings"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "outbound_automation_logs_customer_id_fkey"
+            columns: ["customer_id"]
+            isOneToOne: false
+            referencedRelation: "customers"
             referencedColumns: ["id"]
           },
         ]

@@ -771,6 +771,20 @@
       "when": 1798800000000,
       "tag": "0109_voice_bridge_report_call_state_atomic",
       "breakpoints": true
+    },
+    {
+      "idx": 110,
+      "version": "7",
+      "when": 1798800000001,
+      "tag": "0110_webengage_phase2_consent_and_followups",
+      "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "7",
+      "when": 1798800000002,
+      "tag": "0111_webengage_outbound_automation_logs",
+      "breakpoints": true
     }
   ]
 }
