@@ -11,7 +11,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { normalizeOrThrow } from "@/lib/phone";
 import { isWeekendISO, loadBookingEngineAvailability, nightsBetween, resolveTaxDecimal } from "@/lib/booking-engine-availability-core";
-import { applyTaxes } from "@/lib/pricing";
+import { applyTaxes, computePricing } from "@/lib/pricing";
 import { buildRoomTypeAvailability, normalizeRoomTypeKey } from "@/lib/room-type-availability-core";
 import { buildEngineRoomLines } from "@/lib/whatsapp-booking-timing";
 import { planWhatsAppRooms, roomSelectionsSchema } from "@/lib/whatsapp-booking-selection";
@@ -199,6 +199,8 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
 
     let discountAmount = 0;
     let appliedPromoCode: string | null = null;
+    let finalSubtotal = plan.pricing.subtotal;
+    let finalTaxes = plan.pricing.taxes;
     if (data.promo_code && data.promo_code.trim()) {
       const { data: promoRow } = await supabaseAdmin
         .from("app_settings" as any)
@@ -215,6 +217,12 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
       }
       discountAmount = promoCheck.discountAmount;
       appliedPromoCode = promoCheck.code;
+      const netPricing = computePricing(plan.items as any, discountAmount, plan.pricing.taxRate, {
+        totalOverride: promoCheck.netTotal,
+        taxesIncluded: true,
+      });
+      finalSubtotal = netPricing.subtotal;
+      finalTaxes = netPricing.taxes;
     }
     const finalTotal = Math.max(0, plan.pricing.total - discountAmount);
 
@@ -232,7 +240,7 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
     const booking = {
       user_id: userId, customer_id: customerId, property_id: propertyId, booking_reference: reference, guest_name: data.guest_name, phone,
       check_in: data.check_in, check_out: data.check_out, adults: data.adults, children: data.children, guests: data.adults + data.children,
-      room_details: plan.summary, subtotal: plan.pricing.subtotal, taxes: plan.pricing.taxes, tax_rate: plan.pricing.taxRate,
+      room_details: plan.summary, subtotal: finalSubtotal, taxes: finalTaxes, tax_rate: plan.pricing.taxRate,
       discount: discountAmount, amount: finalTotal,
       status: "Draft", source_channel: SOURCE, lead_source: "WhatsApp", draft_expires_at: expires,
       special_requests: "Via WhatsApp booking form", notes: `Created from WhatsApp booking form${promoNote}`,

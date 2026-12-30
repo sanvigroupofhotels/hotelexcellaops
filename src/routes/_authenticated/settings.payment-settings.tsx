@@ -28,7 +28,7 @@ export const Route = createFileRoute("/_authenticated/settings/payment-settings"
 function PaymentSettingsPage() {
   const qc = useQueryClient();
   const propertyId = useActivePropertyId();
-  const { activeProperty } = useProperty();
+  const { activeProperty, isAllPropertiesMode } = useProperty();
   const propertyName = activeProperty?.name ?? getPropertyDisplayName(propertyId);
   const { data, isLoading } = useQuery({
     queryKey: ["app-settings", "payment_settings", propertyId],
@@ -117,16 +117,25 @@ function PaymentSettingsPage() {
         </button>
       </div>
 
-      <DirectPromoCodesCard propertyId={propertyId} propertyName={propertyName} />
+      <DirectPromoCodesCard propertyId={propertyId} propertyName={propertyName} isAllProperties={isAllPropertiesMode} />
     </div>
   );
 }
 
-function DirectPromoCodesCard({ propertyId, propertyName }: { propertyId: string; propertyName: string }) {
+function DirectPromoCodesCard({
+  propertyId,
+  propertyName,
+  isAllProperties,
+}: {
+  propertyId: string;
+  propertyName: string;
+  isAllProperties: boolean;
+}) {
   const qc = useQueryClient();
   const { data } = useQuery({
     queryKey: ["app-settings", "direct_promo_codes", propertyId],
     queryFn: () => getDirectPromoCodes(propertyId),
+    enabled: !isAllProperties,
   });
   const [newCode, setNewCode] = useState("");
   const [newType, setNewType] = useState<"percent" | "fixed">("percent");
@@ -178,7 +187,13 @@ function DirectPromoCodesCard({ propertyId, propertyName }: { propertyId: string
         </div>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+      {isAllProperties ? (
+        <p className="text-xs text-muted-foreground italic">
+          Select Hotel Excella or The Sunrise Inn in the property switcher to manage promo codes.
+        </p>
+      ) : (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
         <input
           value={newCode}
           onChange={(e) => setNewCode(e.target.value.toUpperCase())}
@@ -260,6 +275,8 @@ function DirectPromoCodesCard({ propertyId, propertyName }: { propertyId: string
             </div>
           ))}
         </div>
+      )}
+        </>
       )}
     </div>
   );

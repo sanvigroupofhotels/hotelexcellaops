@@ -314,7 +314,9 @@ export const setFabHotelsRates = (
  * scoped key so Hotel Excella promo codes never leak to The Sunrise Inn).
  */
 export async function getDirectPromoCodes(propertyId?: string | null): Promise<PromoCodesSettings> {
-  const key = scopedSettingKey(PROMO_CODES_SETTING_KEY, resolvePropertyArg(propertyId));
+  const cleanProp = typeof propertyId === "string" ? propertyId.trim() : "";
+  if (!cleanProp || cleanProp === "all") return DEFAULT_PROMO_CODES;
+  const key = scopedSettingKey(PROMO_CODES_SETTING_KEY, normalizePropertyId(cleanProp));
   const raw = await readSetting<PromoCodesSettings>(key, DEFAULT_PROMO_CODES);
   return { rules: sanitizePromoRules(raw) };
 }
@@ -323,8 +325,12 @@ export async function setDirectPromoCodes(
   value: PromoCodesSettings,
   propertyId?: string | null,
 ): Promise<PromoCodesSettings> {
+  const cleanProp = typeof propertyId === "string" ? propertyId.trim() : "";
+  if (!cleanProp || cleanProp === "all") {
+    throw new Error("Select a specific property to update promo codes.");
+  }
   const clean: PromoCodesSettings = { rules: sanitizePromoRules(value) };
-  await writeSetting(scopedSettingKey(PROMO_CODES_SETTING_KEY, resolvePropertyArg(propertyId)), clean);
+  await writeSetting(scopedSettingKey(PROMO_CODES_SETTING_KEY, normalizePropertyId(cleanProp)), clean);
   return clean;
 }
 

@@ -1039,7 +1039,9 @@ function WhatsAppBooking() {
                       )}
                       <div className="flex justify-between font-semibold text-sm text-[#1C1B18]">
                         <span>Total (incl. GST)</span>
-                        <span className="tabular-nums">{fmtINR(effectiveGrandTotal)}</span>
+                        <span className="tabular-nums">
+                          {appliedPromo ? fmtINR(appliedPromo.netTotal) : fmtINR(estimate.pricing.grandTotal)}
+                        </span>
                       </div>
                       <p className="text-[11px] text-[#7A5814]">
                         Includes {Math.round(estimate.pricing.taxRate * 100)}% GST · Ref {enquiryRef}
