@@ -207,6 +207,7 @@ function WhatsAppBooking() {
   const validatePromoFn = useServerFn(validateBookingPromoCodeFn);
   const createOrderFn = useServerFn(createBookingEngineOrder);
   const confirmPayFn = useServerFn(confirmBookingEnginePayment);
+  const payInFlightRef = useRef(false);
 
   const propertyId = resolution.propertyId ?? DEFAULT_PROPERTY_ID;
   const isDefaultProperty = propertyId === DEFAULT_PROPERTY_ID;
@@ -597,7 +598,9 @@ function WhatsAppBooking() {
   }
 
   async function handlePayOnline() {
+    if (payInFlightRef.current || busyMode !== null) return;
     if (!validateCommonInputs() || !estimate) return;
+    payInFlightRef.current = true;
     setBusyMode("pay");
     try {
       const intl = normalizeOrThrow(phone);
@@ -644,6 +647,7 @@ function WhatsAppBooking() {
       });
 
       if (!window.Razorpay) {
+        payInFlightRef.current = false;
         setBusyMode(null);
         return focusError("Online payment SDK could not load. Please retry or chat on WhatsApp.");
       }
@@ -667,18 +671,24 @@ function WhatsAppBooking() {
                 razorpay_signature: resp.razorpay_signature,
               },
             });
+            payInFlightRef.current = false;
             navigate({ to: "/booking-engine/confirmation/$ref", params: { ref: verified.reference } });
           } catch (err: any) {
+            payInFlightRef.current = false;
             setBusyMode(null);
             focusError(err?.message ?? "Payment verification failed. Please contact Reception.");
           }
         },
         modal: {
-          ondismiss: () => setBusyMode(null),
+          ondismiss: () => {
+            payInFlightRef.current = false;
+            setBusyMode(null);
+          },
         },
       });
       rz.open();
     } catch (e: any) {
+      payInFlightRef.current = false;
       setBusyMode(null);
       focusError(e?.message ?? "Could not initiate online payment. Please try WhatsApp Quote instead.");
     }
