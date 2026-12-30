@@ -93,6 +93,20 @@ export interface ReturningGuestMetric {
   bookings: any[];
 }
 
+export interface RetentionAnalyticsMetric {
+  totalDistinctGuests: number;
+  allTimeRepeatGuestsCount: number;
+  repeatBookingRatePct: number;
+  avgDaysBetweenStays: number | null;
+  medianDaysBetweenStays: number | null;
+  abandonedEnquiriesCount: number;
+  abandonedRecoveredCount: number;
+  abandonedRecoveryRatePct: number;
+  otaFirstGuestsCount: number;
+  otaToDirectRepeatCount: number;
+  otaToDirectRepeatPct: number;
+}
+
 export interface CrmAnalyticsSummary {
   totalInquiries: number;
   activeFollowUps: number;
@@ -105,6 +119,7 @@ export interface CrmAnalyticsSummary {
   repeatGuestCount: number;
   firstTimeGuestCount: number;
   repeatGuestSharePct: number;
+  retention: RetentionAnalyticsMetric;
   funnel: FunnelStageMetric[];
   lostReasons: Array<{ reason: string; count: number }>;
   channels: ChannelMetric[];
@@ -292,6 +307,89 @@ export function computeCrmAnalytics(input: {
     .filter((g) => g.totalStays >= 2 && (input.preset === "all" || activeGuestKeysInWindow.has(g.guestKey)))
     .sort((a, b) => b.totalSpend - a.totalSpend || b.totalStays - a.totalStays);
 
+  // Retention & Recovery Intelligence
+  const totalDistinctGuests = guestHistory.size;
+  const allTimeRepeatGuests = Array.from(guestHistory.values()).filter((g) => g.totalStays >= 2);
+  const repeatBookingRatePct =
+    totalDistinctGuests > 0
+      ? Math.round((allTimeRepeatGuests.length / totalDistinctGuests) * 1000) / 10
+      : 0;
+
+  const stayGaps: number[] = [];
+  const DIRECT_SET = new Set(["Direct", "Walk-In", "Dileep", "Shobhan"]);
+  let otaFirstGuestsCount = 0;
+  let otaToDirectRepeatCount = 0;
+
+  for (const guest of guestHistory.values()) {
+    const sorted = [...guest.bookings].sort((a, b) =>
+      toYmdSlice(a.check_in ?? a.created_at).localeCompare(toYmdSlice(b.check_in ?? b.created_at)),
+    );
+    if (sorted.length > 0) {
+      const firstChannel = normalizeCrmChannel(sorted[0].lead_source).channel;
+      if (!DIRECT_SET.has(firstChannel)) {
+        otaFirstGuestsCount += 1;
+        const hasLaterDirect = sorted.slice(1).some((b) => DIRECT_SET.has(normalizeCrmChannel(b.lead_source).channel));
+        if (hasLaterDirect) otaToDirectRepeatCount += 1;
+      }
+    }
+    for (let i = 1; i < sorted.length; i += 1) {
+      const prevDate = toYmdSlice(sorted[i - 1].check_in ?? sorted[i - 1].created_at);
+      const currDate = toYmdSlice(sorted[i].check_in ?? sorted[i].created_at);
+      if (prevDate && currDate) {
+        const diff = Math.round(
+          (Date.parse(`${currDate}T00:00:00Z`) - Date.parse(`${prevDate}T00:00:00Z`)) / 86_400_000,
+        );
+        if (Number.isFinite(diff) && diff >= 0) stayGaps.push(diff);
+      }
+    }
+  }
+
+  stayGaps.sort((a, b) => a - b);
+  const avgDaysBetweenStays =
+    stayGaps.length > 0
+      ? Math.round((stayGaps.reduce((s, d) => s + d, 0) / stayGaps.length) * 10) / 10
+      : null;
+  const medianDaysBetweenStays =
+    stayGaps.length > 0
+      ? stayGaps.length % 2 === 1
+        ? stayGaps[(stayGaps.length - 1) / 2]
+        : Math.round(((stayGaps[stayGaps.length / 2 - 1] + stayGaps[stayGaps.length / 2]) / 2) * 10) / 10
+      : null;
+
+  const otaToDirectRepeatPct =
+    otaFirstGuestsCount > 0
+      ? Math.round((otaToDirectRepeatCount / otaFirstGuestsCount) * 1000) / 10
+      : 0;
+
+  // Abandoned enquiry recovery: abandoned leads that have booking_id / Converted or matched a booking on/after lead date
+  const bookingsByPhone = new Map<string, string[]>();
+  for (const b of liveBookingsAll) {
+    const p10 = String(b.phone ?? "").replace(/\D/g, "").slice(-10);
+    if (p10.length === 10) {
+      const arr = bookingsByPhone.get(p10) ?? [];
+      arr.push(toYmdSlice(b.created_at ?? b.check_in));
+      bookingsByPhone.set(p10, arr);
+    }
+  }
+  const abandonedLeads = filteredLeads.filter(
+    (l) =>
+      String(l.status ?? "") === "Abandoned" ||
+      /abandoned/i.test(String(l.lost_reason ?? "")) ||
+      /abandoned/i.test(String(l.source ?? "")) ||
+      Boolean(l.abandoned_at),
+  );
+  const abandonedRecoveredCount = abandonedLeads.filter((l) => {
+    if (isLeadConverted(l)) return true;
+    const leadDate = toYmdSlice(l.created_at ?? l.last_activity_at);
+    const p10 = String(l.phone ?? "").replace(/\D/g, "").slice(-10);
+    if (p10.length < 10 || !leadDate) return false;
+    return (bookingsByPhone.get(p10) ?? []).some((bDate) => bDate >= leadDate);
+  }).length;
+  const abandonedRecoveryRatePct =
+    abandonedLeads.length > 0
+      ? Math.round((abandonedRecoveredCount / abandonedLeads.length) * 1000) / 10
+      : 0;
+
   return {
     totalInquiries,
     activeFollowUps: followUpList.length,
@@ -304,6 +402,19 @@ export function computeCrmAnalytics(input: {
     repeatGuestCount,
     firstTimeGuestCount,
     repeatGuestSharePct,
+    retention: {
+      totalDistinctGuests,
+      allTimeRepeatGuestsCount: allTimeRepeatGuests.length,
+      repeatBookingRatePct,
+      avgDaysBetweenStays,
+      medianDaysBetweenStays,
+      abandonedEnquiriesCount: abandonedLeads.length,
+      abandonedRecoveredCount,
+      abandonedRecoveryRatePct,
+      otaFirstGuestsCount,
+      otaToDirectRepeatCount,
+      otaToDirectRepeatPct,
+    },
     funnel,
     lostReasons,
     channels,

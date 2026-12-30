@@ -32,6 +32,7 @@ import { Route as AuthenticatedComplaintsRouteImport } from './routes/_authentic
 import { Route as AuthenticatedCustomersRouteImport } from './routes/_authenticated/customers'
 import { Route as AuthenticatedDuesRouteImport } from './routes/_authenticated/dues'
 import { Route as AuthenticatedFinanceRouteImport } from './routes/_authenticated/finance'
+import { Route as AuthenticatedFollowUpQueueRouteImport } from './routes/_authenticated/follow-up-queue'
 import { Route as AuthenticatedFollowUpsRouteImport } from './routes/_authenticated/follow-ups'
 import { Route as AuthenticatedGenerateRouteImport } from './routes/_authenticated/generate'
 import { Route as AuthenticatedGroupDashboardRouteImport } from './routes/_authenticated/group-dashboard'
@@ -268,6 +269,12 @@ const AuthenticatedFinanceRoute = AuthenticatedFinanceRouteImport.update({
   path: '/finance',
   getParentRoute: () => AuthenticatedRoute,
 } as any)
+const AuthenticatedFollowUpQueueRoute =
+  AuthenticatedFollowUpQueueRouteImport.update({
+    id: '/follow-up-queue',
+    path: '/follow-up-queue',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
 const AuthenticatedFollowUpsRoute = AuthenticatedFollowUpsRouteImport.update({
   id: '/follow-ups',
   path: '/follow-ups',
@@ -960,6 +967,7 @@ export interface FileRoutesByFullPath {
   '/customers': typeof AuthenticatedCustomersRoute
   '/dues': typeof AuthenticatedDuesRoute
   '/finance': typeof AuthenticatedFinanceRouteWithChildren
+  '/follow-up-queue': typeof AuthenticatedFollowUpQueueRoute
   '/follow-ups': typeof AuthenticatedFollowUpsRoute
   '/generate': typeof AuthenticatedGenerateRoute
   '/group-dashboard': typeof AuthenticatedGroupDashboardRoute
@@ -1099,6 +1107,7 @@ export interface FileRoutesByTo {
   '/customers': typeof AuthenticatedCustomersRoute
   '/dues': typeof AuthenticatedDuesRoute
   '/finance': typeof AuthenticatedFinanceRouteWithChildren
+  '/follow-up-queue': typeof AuthenticatedFollowUpQueueRoute
   '/follow-ups': typeof AuthenticatedFollowUpsRoute
   '/generate': typeof AuthenticatedGenerateRoute
   '/group-dashboard': typeof AuthenticatedGroupDashboardRoute
@@ -1240,6 +1249,7 @@ export interface FileRoutesById {
   '/_authenticated/customers': typeof AuthenticatedCustomersRoute
   '/_authenticated/dues': typeof AuthenticatedDuesRoute
   '/_authenticated/finance': typeof AuthenticatedFinanceRouteWithChildren
+  '/_authenticated/follow-up-queue': typeof AuthenticatedFollowUpQueueRoute
   '/_authenticated/follow-ups': typeof AuthenticatedFollowUpsRoute
   '/_authenticated/generate': typeof AuthenticatedGenerateRoute
   '/_authenticated/group-dashboard': typeof AuthenticatedGroupDashboardRoute
@@ -1385,6 +1395,7 @@ export interface FileRouteTypes {
     | '/customers'
     | '/dues'
     | '/finance'
+    | '/follow-up-queue'
     | '/follow-ups'
     | '/generate'
     | '/group-dashboard'
@@ -1490,6 +1501,7 @@ export interface FileRouteTypes {
     | '/api/public/push-dispatch'
     | '/api/public/razorpay-webhook'
     | '/api/public/voice-inbound'
+    | '/api/public/voice-sideband-bridge'
     | '/api/public/website-enquiry'
     | '/booking-engine/confirmation/$ref'
     | '/night-audit/'
@@ -1523,6 +1535,7 @@ export interface FileRouteTypes {
     | '/customers'
     | '/dues'
     | '/finance'
+    | '/follow-up-queue'
     | '/follow-ups'
     | '/generate'
     | '/group-dashboard'
@@ -1626,6 +1639,7 @@ export interface FileRouteTypes {
     | '/api/public/push-dispatch'
     | '/api/public/razorpay-webhook'
     | '/api/public/voice-inbound'
+    | '/api/public/voice-sideband-bridge'
     | '/api/public/website-enquiry'
     | '/booking-engine/confirmation/$ref'
     | '/night-audit'
@@ -1662,6 +1676,7 @@ export interface FileRouteTypes {
     | '/_authenticated/customers'
     | '/_authenticated/dues'
     | '/_authenticated/finance'
+    | '/_authenticated/follow-up-queue'
     | '/_authenticated/follow-ups'
     | '/_authenticated/generate'
     | '/_authenticated/group-dashboard'
@@ -1768,6 +1783,7 @@ export interface FileRouteTypes {
     | '/api/public/push-dispatch'
     | '/api/public/razorpay-webhook'
     | '/api/public/voice-inbound'
+    | '/api/public/voice-sideband-bridge'
     | '/api/public/website-enquiry'
     | '/booking-engine/confirmation/$ref'
     | '/_authenticated/night-audit/'
@@ -1980,6 +1996,13 @@ declare module '@tanstack/react-router' {
       path: '/finance'
       fullPath: '/finance'
       preLoaderRoute: typeof AuthenticatedFinanceRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
+    '/_authenticated/follow-up-queue': {
+      id: '/_authenticated/follow-up-queue'
+      path: '/follow-up-queue'
+      fullPath: '/follow-up-queue'
+      preLoaderRoute: typeof AuthenticatedFollowUpQueueRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
     '/_authenticated/follow-ups': {
@@ -3006,6 +3029,7 @@ interface AuthenticatedRouteChildren {
   AuthenticatedCustomersRoute: typeof AuthenticatedCustomersRoute
   AuthenticatedDuesRoute: typeof AuthenticatedDuesRoute
   AuthenticatedFinanceRoute: typeof AuthenticatedFinanceRouteWithChildren
+  AuthenticatedFollowUpQueueRoute: typeof AuthenticatedFollowUpQueueRoute
   AuthenticatedFollowUpsRoute: typeof AuthenticatedFollowUpsRoute
   AuthenticatedGenerateRoute: typeof AuthenticatedGenerateRoute
   AuthenticatedGroupDashboardRoute: typeof AuthenticatedGroupDashboardRoute
@@ -3065,6 +3089,7 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedCustomersRoute: AuthenticatedCustomersRoute,
   AuthenticatedDuesRoute: AuthenticatedDuesRoute,
   AuthenticatedFinanceRoute: AuthenticatedFinanceRouteWithChildren,
+  AuthenticatedFollowUpQueueRoute: AuthenticatedFollowUpQueueRoute,
   AuthenticatedFollowUpsRoute: AuthenticatedFollowUpsRoute,
   AuthenticatedGenerateRoute: AuthenticatedGenerateRoute,
   AuthenticatedGroupDashboardRoute: AuthenticatedGroupDashboardRoute,
@@ -3215,13 +3240,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

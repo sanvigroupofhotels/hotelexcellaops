@@ -151,12 +151,20 @@ function WhatsAppInbox() {
     <div>
       <Topbar title="WhatsApp Inbox" subtitle={`Guest booking enquiries · ${propertyName}`} />
       <div className="px-4 md:px-8 py-6 max-w-[1400px] space-y-4">
-        <div className="flex gap-2">
-          {(["live", "history"] as const).map((t) => (
-            <Button key={t} size="sm" variant={tab === t ? "default" : "outline"} onClick={() => { setTab(t); setSelId(null); }}>
-              {t === "live" ? `Live Requests (${liveCount})` : `History (${historyCount})`}
-            </Button>
-          ))}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex gap-2">
+            {(["live", "history"] as const).map((t) => (
+              <Button key={t} size="sm" variant={tab === t ? "default" : "outline"} onClick={() => { setTab(t); setSelId(null); }}>
+                {t === "live" ? `Live Requests (${liveCount})` : `History (${historyCount})`}
+              </Button>
+            ))}
+          </div>
+          <Link
+            to="/follow-up-queue"
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-3 py-1.5 text-xs hover:border-gold/40"
+          >
+            <MessageSquareText className="h-3.5 w-3.5 text-gold" /> Lifecycle Follow-Up Queue
+          </Link>
         </div>
         <div className="grid md:grid-cols-[360px_1fr] gap-4">
           <div className="luxe-card rounded-xl divide-y divide-border md:max-h-[70vh] md:overflow-auto">

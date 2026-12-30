@@ -324,6 +324,53 @@ export function Analytics() {
               </button>
             </div>
 
+            {/* Retention & Recovery Intelligence */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+              <div className="luxe-card rounded-xl p-4">
+                <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1.5">
+                  Repeat-Booking Rate
+                </div>
+                <div className="text-2xl font-display tabular-nums">{analytics.retention.repeatBookingRatePct}%</div>
+                <div className="text-[11px] text-muted-foreground mt-1 tabular-nums">
+                  {analytics.retention.allTimeRepeatGuestsCount} of {analytics.retention.totalDistinctGuests} distinct guests
+                </div>
+              </div>
+
+              <div className="luxe-card rounded-xl p-4">
+                <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1.5">
+                  Avg. Days Between Stays
+                </div>
+                <div className="text-2xl font-display tabular-nums">
+                  {analytics.retention.avgDaysBetweenStays !== null ? `${analytics.retention.avgDaysBetweenStays}d` : "—"}
+                </div>
+                <div className="text-[11px] text-muted-foreground mt-1 tabular-nums">
+                  {analytics.retention.medianDaysBetweenStays !== null
+                    ? `Median gap ${analytics.retention.medianDaysBetweenStays} days`
+                    : "Needs ≥ 2 stays"}
+                </div>
+              </div>
+
+              <div className="luxe-card rounded-xl p-4">
+                <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1.5">
+                  Abandoned Recovery
+                </div>
+                <div className="text-2xl font-display tabular-nums">{analytics.retention.abandonedRecoveryRatePct}%</div>
+                <div className="text-[11px] text-muted-foreground mt-1 tabular-nums">
+                  {analytics.retention.abandonedRecoveredCount} of {analytics.retention.abandonedEnquiriesCount} abandoned
+                </div>
+              </div>
+
+              <div className="luxe-card rounded-xl p-4">
+                <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1.5">
+                  OTA → Direct Repeat
+                </div>
+                <div className="text-2xl font-display tabular-nums">{analytics.retention.otaToDirectRepeatCount}</div>
+                <div className="text-[11px] text-muted-foreground mt-1 tabular-nums">
+                  {analytics.retention.otaToDirectRepeatPct}% of {analytics.retention.otaFirstGuestsCount} OTA-first guests
+                </div>
+              </div>
+            </div>
+
             {/* Lead Funnel + Channel Performance */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               {/* Visual Lead Funnel */}

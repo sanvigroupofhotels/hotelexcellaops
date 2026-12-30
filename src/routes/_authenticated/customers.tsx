@@ -5,6 +5,13 @@ import { useServerFn } from "@tanstack/react-start";
 import { motion } from "framer-motion";
 import { Topbar } from "@/components/topbar";
 import { listCustomers, deleteCustomer } from "@/lib/customers-api";
+import { listBookings } from "@/lib/bookings-api";
+import {
+  buildGuestSegmentExportRows,
+  computeGuestSegmentProfiles,
+  GUEST_SEGMENTS,
+  type GuestSegmentId,
+} from "@/lib/guest-segments";
 import { listQuotes } from "@/lib/quotes-api";
 import { listLeads, markLeadLost, reopenLead } from "@/lib/leads.functions";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
@@ -40,6 +47,10 @@ function CustomersPage() {
   const { activePropertyId } = useProperty();
   useRealtimeInvalidate(["customers", "quotes", "leads"], ["customers", "quotes", "leads"], "customers");
   const { data: customers = [], isLoading } = useQuery({ queryKey: ["customers"], queryFn: listCustomers });
+  const { data: bookings = [] } = useQuery({
+    queryKey: ["customers-bookings", activePropertyId],
+    queryFn: () => listBookings(activePropertyId),
+  });
   const { data: quotes = [] } = useQuery({
     queryKey: ["quotes", activePropertyId],
     queryFn: () => listQuotes(activePropertyId),
@@ -53,6 +64,7 @@ function CustomersPage() {
   const reopen = useServerFn(reopenLead);
   const [q, setQ] = useState("");
   const [tab, setTab] = useState<Tab>("all");
+  const [segmentFilter, setSegmentFilter] = useState<GuestSegmentId | "all">("all");
   const [newOpen, setNewOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [lostDialog, setLostDialog] = useState<{ id: string; name: string } | null>(null);
@@ -86,12 +98,33 @@ function CustomersPage() {
     );
   }), [customers, q, customerIdsByQuoteRef]);
 
+  const segmentSummary = useMemo(
+    () =>
+      computeGuestSegmentProfiles({
+        customers,
+        bookings: bookings as any[],
+        propertyId: activePropertyId,
+      }),
+    [customers, bookings, activePropertyId],
+  );
+
   const filtered = useMemo(() => {
     let list = filteredAllCustomers;
-    if (tab === "customers") list = list.filter((c) => (c.total_bookings ?? 0) >= 1 && (c.total_bookings ?? 0) < 2);
-    if (tab === "repeat")    list = list.filter((c) => (c.total_bookings ?? 0) >= 2);
+    if (tab === "customers") {
+      list = list.filter((c) => {
+        const p = segmentSummary.profileByCustomerId.get(c.id);
+        const stays = p?.staysCount ?? 0;
+        return stays >= 1 && stays < 2;
+      });
+    }
+    if (tab === "repeat") {
+      list = list.filter((c) => (segmentSummary.profileByCustomerId.get(c.id)?.staysCount ?? 0) >= 2);
+    }
+    if (segmentFilter !== "all") {
+      list = list.filter((c) => segmentSummary.profileByCustomerId.get(c.id)?.segments.has(segmentFilter));
+    }
     return list;
-  }, [filteredAllCustomers, tab]);
+  }, [filteredAllCustomers, tab, segmentFilter, segmentSummary]);
 
   // Lead views
   const filteredLeads = useMemo(() => {
@@ -109,8 +142,11 @@ function CustomersPage() {
   const counts = useMemo(() => ({
     all: filteredAllCustomers.length,
     leads: (leads as any[]).filter((l) => ["Interested", "Abandoned"].includes(l.status)).length,
-    customers: customers.filter((c) => (c.total_bookings ?? 0) >= 1 && (c.total_bookings ?? 0) < 2).length,
-    repeat: customers.filter((c) => (c.total_bookings ?? 0) >= 2).length,
+    customers: customers.filter((c) => {
+      const stays = segmentSummary.profileByCustomerId.get(c.id)?.staysCount ?? 0;
+      return stays >= 1 && stays < 2;
+    }).length,
+    repeat: customers.filter((c) => (segmentSummary.profileByCustomerId.get(c.id)?.staysCount ?? 0) >= 2).length,
     lost: (leads as any[]).filter((l) => l.status === "Lost").length,
   }), [filteredAllCustomers, leads, customers]);
 
@@ -141,6 +177,40 @@ function CustomersPage() {
           ))}
         </div>
 
+        {/* Smart Guest Segments */}
+        {!showingLeads && (
+          <div className="flex gap-1.5 overflow-x-auto -mx-1 px-1 pb-0.5">
+            <button
+              type="button"
+              onClick={() => setSegmentFilter("all")}
+              className={cn(
+                "px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap border transition",
+                segmentFilter === "all"
+                  ? "bg-secondary border-gold/40 text-foreground font-medium"
+                  : "border-border/70 bg-card/60 text-muted-foreground hover:border-gold/30",
+              )}
+            >
+              All Segments
+            </button>
+            {GUEST_SEGMENTS.map((seg) => (
+              <button
+                key={seg.id}
+                type="button"
+                title={seg.description}
+                onClick={() => setSegmentFilter(segmentFilter === seg.id ? "all" : seg.id)}
+                className={cn(
+                  "px-2.5 py-1 rounded-full text-[11px] whitespace-nowrap border transition",
+                  segmentFilter === seg.id
+                    ? "bg-gold-soft border-gold/40 text-gold font-medium"
+                    : "border-border/70 bg-card/60 text-muted-foreground hover:border-gold/30",
+                )}
+              >
+                {seg.label} <span className="ml-1 tabular-nums opacity-80">{segmentSummary.counts[seg.id]}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="flex flex-col md:flex-row gap-2">
           <div className="flex items-center gap-2 flex-1 px-3 py-2.5 rounded-md bg-card border border-border">
             <Search className="h-4 w-4 text-muted-foreground" />
@@ -150,12 +220,34 @@ function CustomersPage() {
               className="bg-transparent text-sm outline-none flex-1 placeholder:text-muted-foreground/60"
             />
           </div>
+          <Link to="/follow-up-queue" className="inline-flex items-center justify-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm hover:border-gold/40 whitespace-nowrap">
+            <MessageCircle className="h-4 w-4 text-gold" /> Follow-Up Queue
+          </Link>
           {!showingLeads && (
-            <button onClick={() => setExportOpen(true)} className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm hover:border-gold/40">
-              <Download className="h-4 w-4 text-gold" /> Export
-            </button>
+            <>
+              {segmentFilter !== "all" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rows = buildGuestSegmentExportRows(
+                      filtered
+                        .map((c) => segmentSummary.profileByCustomerId.get(c.id))
+                        .filter((p): p is NonNullable<typeof p> => Boolean(p)),
+                    );
+                    downloadCSV(`segment-${segmentFilter}-${toLocalYMD()}.csv`, rows);
+                    toast.success(`Exported ${rows.length} segmented guests`);
+                  }}
+                  className="inline-flex items-center justify-center gap-2 rounded-md border border-gold/40 bg-gold-soft px-3.5 py-2 text-sm text-gold hover:bg-gold/15 whitespace-nowrap"
+                >
+                  <Download className="h-4 w-4" /> Export Segment CSV
+                </button>
+              )}
+              <button onClick={() => setExportOpen(true)} className="inline-flex items-center justify-center gap-2 rounded-md border border-border bg-card px-4 py-2 text-sm hover:border-gold/40">
+                <Download className="h-4 w-4 text-gold" /> Export
+              </button>
+            </>
           )}
-          <button onClick={() => setNewOpen(true)} className="inline-flex items-center gap-2 rounded-md gold-gradient px-4 py-2 text-sm font-medium text-charcoal">
+          <button onClick={() => setNewOpen(true)} className="inline-flex items-center justify-center gap-2 rounded-md gold-gradient px-4 py-2 text-sm font-medium text-charcoal">
             <Plus className="h-4 w-4" /> New Customer
           </button>
         </div>
@@ -251,6 +343,16 @@ function CustomersPage() {
                     {c.phone && (
                       <div className="text-[11px] text-muted-foreground mt-0.5 font-mono">{c.phone}</div>
                     )}
+                    {(() => {
+                      const profile = segmentSummary.profileByCustomerId.get(c.id);
+                      if (!profile || profile.staysCount === 0) return null;
+                      return (
+                        <div className="text-[11px] text-muted-foreground mt-0.5 tabular-nums">
+                          {profile.staysCount} stay{profile.staysCount === 1 ? "" : "s"} · ₹{Math.round(profile.lifetimeSpend).toLocaleString("en-IN")}
+                          {profile.lastStayDate ? ` · Last ${profile.lastStayDate}` : ""}
+                        </div>
+                      );
+                    })()}
                   </Link>
 
 
