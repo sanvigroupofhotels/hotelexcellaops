@@ -18,6 +18,7 @@ import {
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
 import { listBookingItemActivities, type BookingItemActivityRow } from "@/lib/booking-item-operations-api";
+import { pickLastStayedAssignment } from "@/lib/booking-room-assignments-api";
 
 const ACTION_LABEL: Record<string, string> = {
   item_room_assigned: "Room assigned",
@@ -50,11 +51,13 @@ export function BookingItemTimeline({
   bookingId,
   items,
   rooms,
+  assignments = [],
   defaultOpen = false,
 }: {
   bookingId: string;
   items: any[];
   rooms: any[];
+  assignments?: any[];
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
@@ -115,7 +118,11 @@ export function BookingItemTimeline({
             <div className="space-y-4">
               {grouped.map(({ item, events }, idx) => {
                 if (events.length === 0) return null;
-                const currentRoom = roomLabel(item.assigned_room_id);
+                const stayedAssignment =
+                  !item.assigned_room_id && item.item_status === "Checked-Out"
+                    ? pickLastStayedAssignment(assignments.filter((a) => a.item_id === item.id))
+                    : null;
+                const currentRoom = roomLabel(item.assigned_room_id ?? stayedAssignment?.room_id);
                 const title = displayNameForItem(item, idx);
                 return (
                   <div key={item.id} className="rounded-md border border-border/60 bg-muted/10">
