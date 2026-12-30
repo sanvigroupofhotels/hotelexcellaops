@@ -30,13 +30,108 @@ import {
 } from "@/lib/food-ordering-api";
 import { cn } from "@/lib/utils";
 
-type FolioLinkBookingOption = {
+export type FolioLinkBookingOption = {
+  key: string;
   id: string;
+  item_id: string | null;
   booking_reference: string;
   guest_name: string;
   status: string;
   room_number: string | null;
 };
+
+const EXCLUDED_FOLIO_ITEM_STATUSES = new Set([
+  "Removed",
+  "Cancelled",
+  "No-Show",
+  "Checked-Out",
+  "Stay Completed",
+]);
+
+/**
+ * Expand active Checked-In / Confirmed bookings into one selectable option per
+ * assigned room (for multi-room stays, all rooms are listed so staff can link
+ * a food order to the exact ordering room's folio).
+ */
+export function buildFolioLinkRoomOptions(
+  bkRows: ReadonlyArray<any>,
+  itemRows: ReadonlyArray<any>,
+  assignmentRows: ReadonlyArray<any>,
+  roomRows: ReadonlyArray<any>,
+): FolioLinkBookingOption[] {
+  const roomById = new Map<string, string>(
+    roomRows.map((r) => [r.id, String(r.room_number)]),
+  );
+  const openAssignmentRoomByItem = new Map<string, string>();
+  const openAssignmentRoomsByBooking = new Map<string, Array<{ itemId: string; roomId: string }>>();
+
+  for (const a of assignmentRows) {
+    if (!a?.room_id || a.ended_reason) continue;
+    if (a.item_id) openAssignmentRoomByItem.set(a.item_id, a.room_id);
+    const list = openAssignmentRoomsByBooking.get(a.booking_id) ?? [];
+    list.push({ itemId: a.item_id ?? a.id, roomId: a.room_id });
+    openAssignmentRoomsByBooking.set(a.booking_id, list);
+  }
+
+  const roomsByBooking = new Map<string, Array<{ itemId: string; roomNumber: string }>>();
+  for (const it of itemRows) {
+    if (!it?.booking_id) continue;
+    if (EXCLUDED_FOLIO_ITEM_STATUSES.has(String(it.item_status ?? ""))) continue;
+    const roomId = openAssignmentRoomByItem.get(it.id) ?? it.assigned_room_id;
+    const roomNumber = roomId ? roomById.get(roomId) : undefined;
+    if (!roomNumber) continue;
+    const arr = roomsByBooking.get(it.booking_id) ?? [];
+    if (!arr.some((x) => x.itemId === it.id)) {
+      arr.push({ itemId: it.id, roomNumber });
+      roomsByBooking.set(it.booking_id, arr);
+    }
+  }
+
+  for (const [bookingId, pairs] of openAssignmentRoomsByBooking.entries()) {
+    const arr = roomsByBooking.get(bookingId) ?? [];
+    for (const pair of pairs) {
+      const roomNumber = roomById.get(pair.roomId);
+      if (!roomNumber) continue;
+      if (!arr.some((x) => x.roomNumber === roomNumber)) {
+        arr.push({ itemId: pair.itemId, roomNumber });
+      }
+    }
+    roomsByBooking.set(bookingId, arr);
+  }
+
+  const out: FolioLinkBookingOption[] = [];
+  for (const b of bkRows) {
+    const ref = b.booking_reference ?? String(b.id).slice(0, 8);
+    const guestName = b.guest_name ?? "Guest";
+    const assigned = (roomsByBooking.get(b.id) ?? []).sort((a, c) =>
+      a.roomNumber.localeCompare(c.roomNumber, undefined, { numeric: true }),
+    );
+    if (assigned.length === 0) {
+      out.push({
+        key: `${b.id}:unassigned`,
+        id: b.id,
+        item_id: null,
+        booking_reference: ref,
+        guest_name: guestName,
+        status: b.status,
+        room_number: null,
+      });
+    } else {
+      for (const r of assigned) {
+        out.push({
+          key: `${b.id}:${r.itemId}`,
+          id: b.id,
+          item_id: r.itemId,
+          booking_reference: ref,
+          guest_name: guestName,
+          status: b.status,
+          room_number: r.roomNumber,
+        });
+      }
+    }
+  }
+  return out;
+}
 
 export function FoodOrderNotificationActions({
   orderId,
@@ -55,7 +150,7 @@ export function FoodOrderNotificationActions({
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
   const [linkDialogMode, setLinkDialogMode] = useState<"link" | "transfer">("link");
   const [bookingFilter, setBookingFilter] = useState("");
-  const [selectedBookingId, setSelectedBookingId] = useState("");
+  const [selectedOptionKey, setSelectedOptionKey] = useState("");
 
   const orderQ = useQuery({
     queryKey: ["food-order-detail", orderId],
@@ -80,7 +175,7 @@ export function FoodOrderNotificationActions({
     enabled: linkDialogOpen && !isKitchen,
     queryFn: async (): Promise<FolioLinkBookingOption[]> => {
       const pid = orderQ.data?.property_id || propertyId || "hotel-excella";
-      const [{ data: bkRows }, { data: itemRows }, { data: roomRows }] = await Promise.all([
+      const [{ data: bkRows }, { data: roomRows }] = await Promise.all([
         supabase
           .from("bookings" as any)
           .select("id,booking_reference,guest_name,status")
@@ -89,28 +184,28 @@ export function FoodOrderNotificationActions({
           .is("deleted_at", null)
           .order("check_in", { ascending: false })
           .limit(50),
-        supabase
-          .from("booking_items" as any)
-          .select("booking_id,assigned_room_id")
-          .in("item_status", ["Checked-In", "Confirmed"]),
         supabase.from("rooms" as any).select("id,room_number").eq("property_id", pid),
       ]);
-      const roomById = new Map<string, string>(
-        ((roomRows ?? []) as any[]).map((r) => [r.id, String(r.room_number)]),
+      const bookings = (bkRows ?? []) as any[];
+      const bookingIds = bookings.map((b) => b.id);
+      if (bookingIds.length === 0) return [];
+      const [{ data: itemRows }, { data: assignmentRows }] = await Promise.all([
+        supabase
+          .from("booking_items" as any)
+          .select("id,booking_id,assigned_room_id,item_status")
+          .in("booking_id", bookingIds),
+        supabase
+          .from("booking_room_assignments" as any)
+          .select("id,booking_id,item_id,room_id,ended_reason")
+          .in("booking_id", bookingIds)
+          .is("ended_reason", null),
+      ]);
+      return buildFolioLinkRoomOptions(
+        bookings,
+        (itemRows ?? []) as any[],
+        (assignmentRows ?? []) as any[],
+        (roomRows ?? []) as any[],
       );
-      const roomByBooking = new Map<string, string>();
-      for (const it of (itemRows ?? []) as any[]) {
-        if (!it.assigned_room_id) continue;
-        const rn = roomById.get(it.assigned_room_id);
-        if (rn && !roomByBooking.has(it.booking_id)) roomByBooking.set(it.booking_id, rn);
-      }
-      return ((bkRows ?? []) as any[]).map((b) => ({
-        id: b.id,
-        booking_reference: b.booking_reference ?? b.id.slice(0, 8),
-        guest_name: b.guest_name ?? "Guest",
-        status: b.status,
-        room_number: roomByBooking.get(b.id) ?? null,
-      }));
     },
   });
 
@@ -185,14 +280,14 @@ export function FoodOrderNotificationActions({
     }
   }
 
-  async function handlePostFolio(e: React.MouseEvent, bookingIdOverride?: string) {
+  async function handlePostFolio(e: React.MouseEvent, selectedOpt?: FolioLinkBookingOption | null) {
     e.preventDefault();
     e.stopPropagation();
-    const targetBooking = bookingIdOverride || order.booking_id;
+    const targetBooking = selectedOpt?.id || order.booking_id;
     if (!targetBooking) {
       setLinkDialogMode("link");
       setBookingFilter(order.room_number ?? "");
-      setSelectedBookingId("");
+      setSelectedOptionKey("");
       setLinkDialogOpen(true);
       return;
     }
@@ -202,6 +297,8 @@ export function FoodOrderNotificationActions({
         await transferFoodOrderFolio({
           orderId: order.id,
           newBookingId: targetBooking,
+          newItemId: selectedOpt?.item_id ?? null,
+          newRoomNumber: selectedOpt?.room_number ?? null,
           transferredBy: actorName,
         });
         toast.success(`Transferred #${order.order_reference} (₹${Math.round(order.total)}) to new folio`);
@@ -209,6 +306,8 @@ export function FoodOrderNotificationActions({
         await postFoodOrderToFolio({
           orderId: order.id,
           bookingId: targetBooking,
+          itemId: selectedOpt?.item_id ?? null,
+          roomNumber: selectedOpt?.room_number ?? null,
           addedBy: actorName,
         });
         toast.success(`Posted #${order.order_reference} (₹${Math.round(order.total)}) to room folio`);
@@ -337,7 +436,7 @@ export function FoodOrderNotificationActions({
                 e.stopPropagation();
                 setLinkDialogMode("transfer");
                 setBookingFilter("");
-                setSelectedBookingId("");
+                setSelectedOptionKey("");
                 setLinkDialogOpen(true);
               }}
               className="inline-flex items-center gap-1 rounded border border-border bg-card px-2 py-1 text-[10px] font-medium text-foreground hover:border-gold/50 hover:text-gold disabled:opacity-50"
@@ -424,14 +523,14 @@ export function FoodOrderNotificationActions({
                 <div className="p-6 text-center text-muted-foreground">No matching Checked-In or Confirmed stays found.</div>
               ) : (
                 filteredBookings.map((b) => {
-                  const selected = selectedBookingId === b.id;
+                  const selected = selectedOptionKey === b.key;
                   return (
                     <button
-                      key={b.id}
+                      key={b.key}
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setSelectedBookingId(b.id);
+                        setSelectedOptionKey(b.key);
                       }}
                       className={cn(
                         "w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 transition",
@@ -473,8 +572,11 @@ export function FoodOrderNotificationActions({
                 </button>
                 <button
                   type="button"
-                  disabled={!selectedBookingId || postingFolio}
-                  onClick={(e) => handlePostFolio(e, selectedBookingId)}
+                  disabled={!selectedOptionKey || postingFolio}
+                  onClick={(e) => {
+                    const opt = (activeBookingsQ.data ?? []).find((x) => x.key === selectedOptionKey);
+                    if (opt) void handlePostFolio(e, opt);
+                  }}
                   className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-3.5 py-2 text-xs font-semibold text-charcoal disabled:opacity-50"
                 >
                   {postingFolio && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

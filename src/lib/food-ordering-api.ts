@@ -633,6 +633,7 @@ export async function postFoodOrderToFolio(opts: {
   orderId: string;
   bookingId?: string | null;
   itemId?: string | null;
+  roomNumber?: string | null;
   addedBy?: string | null;
 }): Promise<{ chargeId: string; order: FoodOrderRow }> {
   const { data: orderData, error: oErr } = await supabase
@@ -700,10 +701,12 @@ export async function postFoodOrderToFolio(opts: {
   });
 
   const nowIso = new Date().toISOString();
+  const nextRoomNumber = opts.roomNumber?.trim() || order.room_number || null;
   const { data: updated, error: uErr } = await supabase
     .from("food_orders" as any)
     .update({
       booking_id: targetBookingId,
+      room_number: nextRoomNumber,
       folio_charge_id: charge.id,
       folio_posted_at: nowIso,
       updated_at: nowIso,
@@ -731,6 +734,8 @@ export async function postFoodOrderToFolio(opts: {
 export async function transferFoodOrderFolio(opts: {
   orderId: string;
   newBookingId: string;
+  newItemId?: string | null;
+  newRoomNumber?: string | null;
   reason?: string | null;
   transferredBy?: string | null;
 }): Promise<{ chargeId: string; order: FoodOrderRow }> {
@@ -747,7 +752,7 @@ export async function transferFoodOrderFolio(opts: {
   if (!opts.newBookingId) {
     throw new Error("Select a destination booking to transfer the folio charge.");
   }
-  if (order.booking_id === opts.newBookingId && order.folio_charge_id) {
+  if (order.booking_id === opts.newBookingId && !opts.newItemId && order.folio_charge_id) {
     return { chargeId: order.folio_charge_id, order };
   }
 
@@ -784,6 +789,7 @@ export async function transferFoodOrderFolio(opts: {
     .from("food_orders" as any)
     .update({
       booking_id: opts.newBookingId,
+      room_number: opts.newRoomNumber?.trim() || order.room_number || null,
       folio_charge_id: null,
       folio_posted_at: null,
       notes: nextNotes,
@@ -795,6 +801,8 @@ export async function transferFoodOrderFolio(opts: {
   const res = await postFoodOrderToFolio({
     orderId: order.id,
     bookingId: opts.newBookingId,
+    itemId: opts.newItemId ?? null,
+    roomNumber: opts.newRoomNumber ?? null,
     addedBy: actor,
   });
 
