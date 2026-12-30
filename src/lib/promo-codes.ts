@@ -1,6 +1,7 @@
 export interface PromoCodeRule {
   code: string;
   active: boolean;
+  isPublic?: boolean;
   discountType: "percent" | "fixed";
   discountValue: number;
   minBookingAmount?: number;
@@ -49,6 +50,7 @@ export function sanitizePromoRules(raw: unknown): PromoCodeRule[] {
     out.push({
       code,
       active: Boolean((item as any).active ?? true),
+      isPublic: Boolean((item as any).isPublic ?? false),
       discountType,
       discountValue,
       ...(minBookingAmount ? { minBookingAmount } : {}),
@@ -120,4 +122,8 @@ export function validatePromoCode(input: {
 
 export function pickFeaturedPromoCode(rules: PromoCodeRule[]): PromoCodeRule | null {
   return (rules ?? []).find((r) => r.active) ?? null;
+}
+
+export function getPublicPromoCodes(rules: PromoCodeRule[]): PromoCodeRule[] {
+  return (rules ?? []).filter((r) => r.active && Boolean(r.isPublic));
 }

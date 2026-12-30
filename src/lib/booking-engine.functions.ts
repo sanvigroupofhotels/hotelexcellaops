@@ -31,7 +31,7 @@ import {
   normalizePropertyId,
   scopedSettingKey,
 } from "@/lib/property-domain";
-import { PROMO_CODES_SETTING_KEY, sanitizePromoRules, validatePromoCode } from "@/lib/promo-codes";
+import { getPublicPromoCodes, PROMO_CODES_SETTING_KEY, sanitizePromoRules, validatePromoCode } from "@/lib/promo-codes";
 
 const DRAFT_TTL_MIN = 15;
 const SOURCE = "BookingEngine";
@@ -303,6 +303,22 @@ export const validateBookingPromoCodeFn = createServerFn({ method: "POST" })
       rules: sanitizePromoRules((promoRow as any)?.value),
       grossTotal: data.gross_total,
     });
+  });
+
+export const getPublicBookingPromoCodesFn = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) =>
+    z.object({ property_id: z.string().trim().min(1) }).parse(input),
+  )
+  .handler(async ({ data }) => {
+    const propertyId = normalizePropertyId(data.property_id);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: promoRow, error } = await supabaseAdmin
+      .from("app_settings" as any)
+      .select("value")
+      .eq("key", scopedSettingKey(PROMO_CODES_SETTING_KEY, propertyId))
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return getPublicPromoCodes(sanitizePromoRules((promoRow as any)?.value));
   });
 
 // ----------------------------------------------------------------------------

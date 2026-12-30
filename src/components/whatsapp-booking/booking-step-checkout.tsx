@@ -32,6 +32,7 @@ export function BookingStepCheckout({
   promoBusy = false,
   promoError = "",
   appliedPromo = null,
+  publicPromos = [],
   onChangePromoInput,
   onApplyPromo,
   onRemovePromo,
@@ -60,8 +61,9 @@ export function BookingStepCheckout({
   promoBusy?: boolean;
   promoError?: string;
   appliedPromo?: { code: string; label: string; discountAmount: number; netTotal: number } | null;
+  publicPromos?: Array<{ code: string; discountType: "percent" | "fixed"; discountValue: number }>;
   onChangePromoInput?: (v: string) => void;
-  onApplyPromo?: () => void;
+  onApplyPromo?: (code?: string) => void;
   onRemovePromo?: () => void;
 }) {
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -241,7 +243,7 @@ export function BookingStepCheckout({
                     size="sm"
                     variant="outline"
                     disabled={promoBusy || !promoInput.trim()}
-                    onClick={onApplyPromo}
+                    onClick={() => onApplyPromo()}
                     className="h-8 px-3 text-xs border-[#CFA459] text-[#7A5814]"
                   >
                     {promoBusy ? "…" : "Apply"}
@@ -251,6 +253,24 @@ export function BookingStepCheckout({
               {promoError && <p className="text-[11px] text-red-700">{promoError}</p>}
               {appliedPromo && (
                 <p className="text-[11px] text-[#0F7A53]">{appliedPromo.label} applied!</p>
+              )}
+              {!appliedPromo && publicPromos.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  {publicPromos.map((p) => (
+                    <button
+                      key={p.code}
+                      type="button"
+                      disabled={promoBusy}
+                      onClick={() => onApplyPromo(p.code)}
+                      className="inline-flex items-center gap-1 rounded-full border border-[#CFA459]/60 bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#7A5814] hover:bg-[#fcf8f0]"
+                    >
+                      <span className="font-mono font-semibold">{p.code}</span>
+                      <span>
+                        · {p.discountType === "percent" ? `${p.discountValue}% off` : `₹${p.discountValue} off`}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
           )}
