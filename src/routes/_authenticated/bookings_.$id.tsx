@@ -85,7 +85,7 @@ import { computePricing, discountPercentage, aggregateGuests, formatGuestParty }
 import { listRooms } from "@/lib/rooms-api";
 import { listBookingCharges, chargesTotal as sumCharges } from "@/lib/booking-charges-api";
 import {
-  listAssignments, removeAssignment, requiredRoomCount,
+  listAssignments, removeAssignment, requiredRoomCount, resolveItemRoomDisplay,
 } from "@/lib/booking-room-assignments-api";
 import {
   addBookingItemDuringStay,
@@ -1105,7 +1105,12 @@ function BookingDetail() {
 
 
 
-            <BookingItemTimeline bookingId={id} items={items as any[]} rooms={rooms as any[]} />
+            <BookingItemTimeline
+              bookingId={id}
+              items={items as any[]}
+              rooms={rooms as any[]}
+              assignments={assignments as any[]}
+            />
 
 
             <div className="luxe-card rounded-xl p-5">
@@ -2193,14 +2198,24 @@ function RoomManagementGrid({
         {groupedItems.map(({ item, group, groupCount }, index) => {
           const active = activeAssignments.find((a) => a.item_id === item.id)
             ?? activeAssignments.find((a) => a.room_id === item.assigned_room_id);
-          const room = rooms.find((r) => r.id === (active?.room_id ?? item.assigned_room_id));
-          const history = assignments.filter((a) => a.item_id === item.id || (item.assigned_room_id && a.room_id === item.assigned_room_id));
           const status = statusOfItem(item);
+          const {
+            history,
+            hasRoom,
+            displayRoom,
+            hasDisplayRoom,
+            isStayedHistoryRoom,
+            showUnassignedWarning,
+          } = resolveItemRoomDisplay({
+            item,
+            activeAssignment: active,
+            assignments,
+            rooms,
+          });
 
-          const hasRoom = !!active?.id;
           const itemCanOperate = canEditRooms && status !== "Checked-Out" && status !== "Cancelled" && status !== "No-Show";
           const isExpanded = !!expandedItems[item.id];
-          const guestTitle = displayNameForItem(item, index, hasRoom);
+          const guestTitle = displayNameForItem(item, index, hasDisplayRoom);
           const dateLine = `${new Date(item.check_in).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })} → ${new Date(item.check_out).toLocaleDateString("en-IN", { day: "2-digit", month: "short" })}`;
 
           return (
@@ -2237,14 +2252,19 @@ function RoomManagementGrid({
 
                   {/* Room hierarchy: single canonical line. */}
                   <div className="text-[12px] text-muted-foreground">
-                    {room ? (
-                      <>Room <span className="font-medium text-foreground">{room.room_number}</span> · {room.room_type}</>
+                    {displayRoom ? (
+                      <>
+                        {isStayedHistoryRoom ? "Stayed in Room " : "Room "}
+                        <span className="font-medium text-foreground">{displayRoom.room_number}</span>
+                        {" · "}
+                        {displayRoom.room_type}
+                      </>
                     ) : (
                       <>{item.room_type}</>
                     )}
                   </div>
                   <div className="text-[11px] text-muted-foreground">{dateLine}</div>
-                  {!hasRoom && (
+                  {showUnassignedWarning && (
                     <div className="text-[11px] text-warning mt-0.5">Unassigned</div>
                   )}
                   {item.primary_phone && (

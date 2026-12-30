@@ -23,9 +23,100 @@ export interface BookingRoomAssignmentRow {
   item_id: string | null;
   user_id: string;
   created_at: string;
+  updated_at?: string | null;
   start_date: string; // inclusive YYYY-MM-DD
   end_date: string;   // exclusive YYYY-MM-DD
   ended_reason: string | null;
+}
+
+const CHECKOUT_ENDED_REASONS = new Set(["item_check_out", "booking_check_out"]);
+
+/**
+ * Pick the last room segment a checked-out item actually stayed in.
+ * Prefers segments ended by checkout (`item_check_out`, `booking_check_out`)
+ * over mid-stay moves (`room_change`), ordered by latest `end_date`, then
+ * `updated_at`, then `created_at`. Falls back to the latest segment if none
+ * carry a checkout reason, or `null` when there is no segment history.
+ */
+export function pickLastStayedAssignment<
+  T extends {
+    room_id?: string | null;
+    ended_reason?: string | null;
+    end_date?: string | null;
+    updated_at?: string | null;
+    created_at?: string | null;
+  },
+>(itemAssignments: ReadonlyArray<T>): T | null {
+  const withRoom = (itemAssignments ?? []).filter((a) => Boolean(a?.room_id));
+  if (withRoom.length === 0) return null;
+
+  const checkoutSegments = withRoom.filter(
+    (a) => a.ended_reason && CHECKOUT_ENDED_REASONS.has(a.ended_reason),
+  );
+  const pool = checkoutSegments.length > 0 ? checkoutSegments : withRoom;
+
+  const sorted = pool.slice().sort((a, b) => {
+    const endCmp = String(b.end_date ?? "").localeCompare(String(a.end_date ?? ""));
+    if (endCmp !== 0) return endCmp;
+    const updCmp = String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? ""));
+    if (updCmp !== 0) return updCmp;
+    return String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
+  });
+  return sorted[0] ?? null;
+}
+
+/**
+ * Resolve View Booking room display for an operational booking item without
+ * altering live `hasRoom` action eligibility.
+ */
+export function resolveItemRoomDisplay<
+  TRoom extends { id: string; room_number?: string; room_type?: string },
+  TAssign extends {
+    id?: string;
+    item_id?: string | null;
+    room_id?: string | null;
+    ended_reason?: string | null;
+    end_date?: string | null;
+    updated_at?: string | null;
+    created_at?: string | null;
+  },
+>(params: {
+  item: any;
+  activeAssignment?: TAssign | null;
+  assignments: ReadonlyArray<TAssign>;
+  rooms: ReadonlyArray<TRoom>;
+}): {
+  history: TAssign[];
+  hasRoom: boolean;
+  displayRoom: TRoom | null;
+  hasDisplayRoom: boolean;
+  isStayedHistoryRoom: boolean;
+  showUnassignedWarning: boolean;
+} {
+  const { item, activeAssignment, assignments, rooms } = params;
+  const status = String(item?.item_status ?? "Confirmed");
+  const history = assignments.filter(
+    (a) => a.item_id === item?.id || (item?.assigned_room_id && a.room_id === item.assigned_room_id),
+  );
+  const hasRoom = Boolean(activeAssignment?.id);
+  const stayedAssignment =
+    !activeAssignment && status === "Checked-Out" ? pickLastStayedAssignment(history) : null;
+  const displayRoomId =
+    activeAssignment?.room_id ?? item?.assigned_room_id ?? stayedAssignment?.room_id ?? null;
+  const displayRoom = displayRoomId ? rooms.find((r) => r.id === displayRoomId) ?? null : null;
+  const hasDisplayRoom = hasRoom || Boolean(displayRoom);
+  const isStayedHistoryRoom = !hasRoom && status === "Checked-Out" && Boolean(displayRoom);
+  const showUnassignedWarning =
+    !hasRoom && status !== "Checked-Out" && status !== "Cancelled" && status !== "No-Show";
+
+  return {
+    history,
+    hasRoom,
+    displayRoom,
+    hasDisplayRoom,
+    isStayedHistoryRoom,
+    showUnassignedWarning,
+  };
 }
 
 const SEG_COLS = "id,booking_id,room_id,item_id,user_id,created_at,start_date,end_date,ended_reason";
