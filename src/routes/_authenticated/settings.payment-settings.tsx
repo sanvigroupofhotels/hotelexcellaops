@@ -148,6 +148,7 @@ function DirectPromoCodesCard({
   const [newType, setNewType] = useState<"percent" | "fixed">("percent");
   const [newValue, setNewValue] = useState("5");
   const [newMin, setNewMin] = useState("");
+  const [newIsPublic, setNewIsPublic] = useState(false);
 
   const rules = data?.rules ?? [];
   const persist = useMutation({
@@ -171,6 +172,7 @@ function DirectPromoCodesCard({
       {
         code,
         active: true,
+        isPublic: newIsPublic,
         discountType: newType,
         discountValue: Math.round(val),
         ...(Number.isFinite(minAmt) && minAmt > 0 ? { minBookingAmount: Math.round(minAmt) } : {}),
@@ -179,6 +181,7 @@ function DirectPromoCodesCard({
     persist.mutate(next);
     setNewCode("");
     setNewMin("");
+    setNewIsPublic(false);
   };
 
   return (
@@ -200,7 +203,7 @@ function DirectPromoCodesCard({
         </p>
       ) : (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
         <input
           value={newCode}
           onChange={(e) => setNewCode(e.target.value.toUpperCase())}
@@ -231,6 +234,15 @@ function DirectPromoCodesCard({
           placeholder="Min ₹ (optional)"
           className="bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs"
         />
+        <select
+          value={newIsPublic ? "public" : "private"}
+          onChange={(e) => setNewIsPublic(e.target.value === "public")}
+          aria-label="Promo visibility"
+          className="bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs"
+        >
+          <option value="private">Private (Share-only)</option>
+          <option value="public">Public (On /booknow)</option>
+        </select>
         <button
           type="button"
           onClick={handleAdd}
@@ -257,6 +269,20 @@ function DirectPromoCodesCard({
                 )}
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    persist.mutate(rules.map((r) => (r.code === rule.code ? { ...r, isPublic: !r.isPublic } : r)))
+                  }
+                  className={`px-2 py-0.5 rounded border text-[11px] ${
+                    rule.isPublic
+                      ? "border-gold/50 bg-gold-soft text-gold"
+                      : "border-border text-muted-foreground"
+                  }`}
+                  title={rule.isPublic ? "Listed as 1-tap chip on /booknow" : "Hidden from /booknow; share manually"}
+                >
+                  {rule.isPublic ? "Public" : "Private"}
+                </button>
                 <button
                   type="button"
                   onClick={() =>

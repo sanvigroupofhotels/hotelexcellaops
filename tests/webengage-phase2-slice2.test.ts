@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  getPublicPromoCodes,
   normalizePromoCode,
   pickFeaturedPromoCode,
   sanitizePromoRules,
@@ -55,6 +56,17 @@ describe("WebEngage Phase 2 Slice 2 — Direct Promo Codes & Guest Preferences",
 
     expect(pickFeaturedPromoCode(rules)?.code).toBe("DIRECT5");
     expect(pickFeaturedPromoCode([rules[2]])).toBeNull();
+  });
+
+  it("defaults promo rules to Private (isPublic=false) and exposes only active Public codes on /booknow", () => {
+    const sanitized = sanitizePromoRules([
+      { code: "DIRECT5", active: true, isPublic: true, discountType: "percent", discountValue: 5 },
+      { code: "VIP10", active: true, discountType: "percent", discountValue: 10 }, // defaults private
+      { code: "PAUSED_PUB", active: false, isPublic: true, discountType: "percent", discountValue: 15 },
+    ]);
+    expect(sanitized[0].isPublic).toBe(true);
+    expect(sanitized[1].isPublic).toBe(false);
+    expect(getPublicPromoCodes(sanitized).map((r) => r.code)).toEqual(["DIRECT5"]);
   });
 
   it("personalizes follow-up drafts with preferredRoom and property promo code without cross-property bleed", () => {

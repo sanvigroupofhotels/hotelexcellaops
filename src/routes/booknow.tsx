@@ -28,6 +28,7 @@ import {
   createWhatsAppDraft,
   getAvailability,
   getEngineConfig,
+  getPublicBookingPromoCodesFn,
   validateBookingPromoCodeFn,
 } from "@/lib/booking-engine.functions";
 import { planWhatsAppRooms, type EngineCategory } from "@/lib/whatsapp-booking-selection";
@@ -205,6 +206,7 @@ function WhatsAppBooking() {
   const fetchEngineConfig = useServerFn(getEngineConfig);
   const createDraftFn = useServerFn(createWhatsAppDraft);
   const validatePromoFn = useServerFn(validateBookingPromoCodeFn);
+  const fetchPublicPromosFn = useServerFn(getPublicBookingPromoCodesFn);
   const createOrderFn = useServerFn(createBookingEngineOrder);
   const confirmPayFn = useServerFn(confirmBookingEnginePayment);
   const payInFlightRef = useRef(false);
@@ -484,13 +486,22 @@ function WhatsAppBooking() {
 
   const effectiveGrandTotal = appliedPromo ? appliedPromo.netTotal : grossTotal;
 
-  async function handleApplyPromo() {
+  const publicPromosQ = useQuery({
+    queryKey: ["be-public-promos", propertyId],
+    queryFn: () => fetchPublicPromosFn({ data: { property_id: propertyId } }),
+    staleTime: 60_000,
+  });
+  const publicPromos = publicPromosQ.data ?? [];
+
+  async function handleApplyPromo(overrideCode?: string) {
     if (!estimate) return;
+    const codeToTry = overrideCode ?? promoInput;
+    if (overrideCode) setPromoInput(overrideCode);
     setPromoBusy(true);
     setPromoError("");
     try {
       const res = await validatePromoFn({
-        data: { property_id: propertyId, code: promoInput, gross_total: estimate.pricing.grandTotal },
+        data: { property_id: propertyId, code: codeToTry, gross_total: estimate.pricing.grandTotal },
       });
       if (!res.valid) {
         setAppliedPromo(null);
@@ -995,8 +1006,9 @@ function WhatsAppBooking() {
                       promoBusy={promoBusy}
                       promoError={promoError}
                       appliedPromo={appliedPromo}
+                      publicPromos={publicPromos}
                       onChangePromoInput={setPromoInput}
-                      onApplyPromo={() => void handleApplyPromo()}
+                      onApplyPromo={(code) => void handleApplyPromo(code)}
                       onRemovePromo={() => {
                         setAppliedPromo(null);
                         setPromoInput("");
@@ -1107,6 +1119,24 @@ function WhatsAppBooking() {
                         {promoError && <p className="text-[11px] text-red-700">{promoError}</p>}
                         {appliedPromo && (
                           <p className="text-[11px] text-[#0F7A53]">{appliedPromo.label} applied!</p>
+                        )}
+                        {!appliedPromo && publicPromos.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-0.5">
+                            {publicPromos.map((p) => (
+                              <button
+                                key={p.code}
+                                type="button"
+                                disabled={promoBusy}
+                                onClick={() => void handleApplyPromo(p.code)}
+                                className="inline-flex items-center gap-1 rounded-full border border-[#CFA459]/60 bg-white px-2.5 py-0.5 text-[11px] font-medium text-[#7A5814] hover:bg-[#fcf8f0]"
+                              >
+                                <span className="font-mono font-semibold">{p.code}</span>
+                                <span>
+                                  · {p.discountType === "percent" ? `${p.discountValue}% off` : `₹${p.discountValue} off`}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
                         )}
                       </div>
                     </div>
