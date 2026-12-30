@@ -981,6 +981,17 @@ function WhatsAppBooking() {
                       onChangePhone={setPhone}
                       consentAnalytics={attribution?.consent_analytics ?? null}
                       onConsentChange={handleConsentChange}
+                      promoInput={promoInput}
+                      promoBusy={promoBusy}
+                      promoError={promoError}
+                      appliedPromo={appliedPromo}
+                      onChangePromoInput={setPromoInput}
+                      onApplyPromo={() => void handleApplyPromo()}
+                      onRemovePromo={() => {
+                        setAppliedPromo(null);
+                        setPromoInput("");
+                        setPromoError("");
+                      }}
                       onPayOnline={() => void handlePayOnline()}
                       onWhatsAppQuote={() => void handleWhatsAppQuote()}
                     />
@@ -1187,7 +1198,7 @@ function WhatsAppBooking() {
           nights={nights}
           roomsReq={roomsReq}
           showPrice={showPrice}
-          grandTotal={estimate?.pricing.grandTotal}
+          grandTotal={appliedPromo ? appliedPromo.netTotal : estimate?.pricing.grandTotal}
           primaryLabel={mobileDockLabel}
           primaryDisabled={busy || (currentStep === 2 && roomsReq < 1) || (currentStep === 3 && (!estimate || loading))}
           onPrimaryClick={handleMobileDockAction}
