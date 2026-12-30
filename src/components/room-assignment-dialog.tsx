@@ -18,6 +18,9 @@ import {
 import { logBookingActivity } from "@/lib/booking-activities-api";
 import { resolveOtaRooms } from "@/lib/ota-import-rules";
 
+const EMPTY_ARRAY: any[] = [];
+const EMPTY_SET: ReadonlySet<string> = new Set();
+
 /**
  * Derive required room counts per canonical category label from `booking_items`,
  * falling back to `booking.room_details` (e.g. `"1 Deluxe Room"`) when `items` is empty.
@@ -291,23 +294,23 @@ export function RoomAssignmentDialog({
     },
     enabled: open,
   });
-  const { data: items = [] } = useQuery({
+  const { data: items = EMPTY_ARRAY } = useQuery({
     queryKey: ["booking-items", bookingId],
     queryFn: () => listBookingItems(bookingId),
     enabled: open,
   });
-  const { data: assignments = [] } = useQuery({
+  const { data: assignments = EMPTY_ARRAY } = useQuery({
     queryKey: ["booking-room-assignments", bookingId],
     queryFn: () => listAssignments(bookingId),
     enabled: open,
   });
   const bookingPropertyId = (booking?.property_id as string | undefined) || undefined;
-  const { data: rooms = [] } = useQuery({
+  const { data: rooms = EMPTY_ARRAY } = useQuery({
     queryKey: ["rooms", "active", bookingPropertyId ?? "all"],
     queryFn: () => listRooms(true, bookingPropertyId),
     enabled: open && !!bookingPropertyId,
   });
-  const { data: blocks = [] } = useQuery({
+  const { data: blocks = EMPTY_ARRAY } = useQuery({
     queryKey: ["blocks", "active", bookingPropertyId ?? "all"],
     queryFn: () => listActiveBlocks(bookingPropertyId),
     enabled: open && !!bookingPropertyId,
@@ -332,7 +335,7 @@ export function RoomAssignmentDialog({
     return ci;
   }, [targetItem?.check_in, booking?.check_in, booking?.status, businessDate]);
 
-  const { data: occupiedRoomIds = new Set<string>() } = useQuery({
+  const { data: occupiedRoomIds = EMPTY_SET } = useQuery({
     queryKey: ["rooms-occupied", availabilityStart, effectiveCheckOut, bookingId],
     queryFn: () => listOccupiedRoomIds(availabilityStart, effectiveCheckOut, bookingId),
     enabled: open && !!(availabilityStart && effectiveCheckOut),

@@ -23,6 +23,51 @@ import {
 } from "@/lib/booking-item-bulk";
 import { logBookingActivity } from "@/lib/booking-activities-api";
 
+const EMPTY_ARRAY: any[] = [];
+const EMPTY_SET: ReadonlySet<string> = new Set();
+
+export function mergeBulkCheckInDrafts<TDraft extends {
+  itemId: string;
+  roomId: string;
+  occupantName: string;
+  phone: string;
+  notes: string;
+}>(
+  prev: Record<string, TDraft>,
+  operationalItems: any[],
+  assignments: any[],
+  defaultGuest: string,
+  availabilityStart: string,
+  checkOut?: string | null,
+): Record<string, TDraft> {
+  const next: Record<string, TDraft> = {};
+  let hasChange = false;
+  for (const it of operationalItems) {
+    const existing = prev[it.id];
+    if (existing) {
+      next[it.id] = existing;
+      continue;
+    }
+    hasChange = true;
+    const linkedAssignment = assignments.find(
+      (a) =>
+        a.item_id === it.id &&
+        (!availabilityStart || !checkOut || (a.start_date < checkOut && availabilityStart < a.end_date)),
+    );
+    next[it.id] = {
+      itemId: it.id,
+      roomId: it.assigned_room_id ?? linkedAssignment?.room_id ?? "",
+      occupantName: (it.primary_occupant_name ?? "").trim() || defaultGuest,
+      phone: (it.primary_phone ?? "").trim(),
+      notes: (it.operational_notes ?? "").trim(),
+    } as TDraft;
+  }
+  if (!hasChange && Object.keys(prev).length === operationalItems.length) {
+    return prev;
+  }
+  return next;
+}
+
 export interface BulkCheckInDialogProps {
   bookingId: string;
   open: boolean;
@@ -97,13 +142,13 @@ export function BulkCheckInDialog({
     enabled: open,
   });
 
-  const { data: items = [], isLoading: itemsLoading } = useQuery({
+  const { data: items = EMPTY_ARRAY, isLoading: itemsLoading } = useQuery({
     queryKey: ["booking-items", bookingId],
     queryFn: () => listBookingItems(bookingId),
     enabled: open,
   });
 
-  const { data: assignments = [] } = useQuery({
+  const { data: assignments = EMPTY_ARRAY } = useQuery({
     queryKey: ["booking-room-assignments", bookingId],
     queryFn: () => listAssignments(bookingId),
     enabled: open,
@@ -111,13 +156,13 @@ export function BulkCheckInDialog({
 
   const bookingPropertyId = (booking?.property_id as string | undefined) || undefined;
 
-  const { data: rooms = [] } = useQuery({
+  const { data: rooms = EMPTY_ARRAY } = useQuery({
     queryKey: ["rooms", "active", bookingPropertyId ?? "all"],
     queryFn: () => listRooms(true, bookingPropertyId),
     enabled: open && !!bookingPropertyId,
   });
 
-  const { data: blocks = [] } = useQuery({
+  const { data: blocks = EMPTY_ARRAY } = useQuery({
     queryKey: ["blocks", "active", bookingPropertyId ?? "all"],
     queryFn: () => listActiveBlocks(bookingPropertyId),
     enabled: open && !!bookingPropertyId,
@@ -139,7 +184,7 @@ export function BulkCheckInDialog({
     return ci;
   }, [booking?.check_in, booking?.status, businessDate]);
 
-  const { data: occupiedRoomIds = new Set<string>() } = useQuery({
+  const { data: occupiedRoomIds = EMPTY_SET } = useQuery({
     queryKey: ["rooms-occupied", availabilityStart, booking?.check_out, bookingId],
     queryFn: () => listOccupiedRoomIds(availabilityStart, booking!.check_out, bookingId),
     enabled: open && !!(availabilityStart && booking?.check_out),
@@ -158,27 +203,16 @@ export function BulkCheckInDialog({
   useEffect(() => {
     if (!open || operationalItems.length === 0) return;
     const defaultGuest = String(booking?.guest_name ?? "").trim();
-    setDrafts((prev) => {
-      const next: Record<string, RowDraft> = {};
-      for (const it of operationalItems) {
-        const existing = prev[it.id];
-        if (existing) {
-          next[it.id] = existing;
-          continue;
-        }
-        const linkedAssignment = (assignments as any[]).find(
-          (a) => a.item_id === it.id && (!availabilityStart || !booking?.check_out || (a.start_date < booking.check_out && availabilityStart < a.end_date)),
-        );
-        next[it.id] = {
-          itemId: it.id,
-          roomId: it.assigned_room_id ?? linkedAssignment?.room_id ?? "",
-          occupantName: (it.primary_occupant_name ?? "").trim() || defaultGuest,
-          phone: (it.primary_phone ?? "").trim(),
-          notes: (it.operational_notes ?? "").trim(),
-        };
-      }
-      return next;
-    });
+    setDrafts((prev) =>
+      mergeBulkCheckInDrafts(
+        prev,
+        operationalItems,
+        assignments as any[],
+        defaultGuest,
+        availabilityStart,
+        booking?.check_out,
+      ),
+    );
     setSelectedIds((prev) => {
       if (prev.size > 0) return prev;
       const pending = operationalItems.filter((it) => it.item_status !== "Checked-In");
