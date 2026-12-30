@@ -259,6 +259,23 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
         .update({ property_id: propertyId } as any)
         .eq("booking_id", String(bookingId));
     }
+    const linkedLeadId = await linkMatchingEnquiryToDraft(supabaseAdmin, {
+      bookingId: String(bookingId),
+      propertyId,
+      phone,
+    });
+    await logOnlineDraftAudit(supabaseAdmin, {
+      bookingId: String(bookingId),
+      bookingReference: reference,
+      propertyId,
+      guestName: data.guest_name,
+      guestPhone: phone,
+      amount: finalTotal,
+      sourceChannel: SOURCE,
+      isWhatsApp: true,
+      reused: false,
+      leadId: linkedLeadId,
+    });
     return { booking_id: String(bookingId), reference, total: finalTotal, discount: discountAmount, promo_code: appliedPromoCode, property_id: propertyId };
   });
 
@@ -533,6 +550,24 @@ export const createDraftBooking = createServerFn({ method: "POST" })
         .single();
       if (uErr) throw uErr;
       await holdRooms((upd as any).id, roomSubtotal, nights);
+      const linkedLeadId = await linkMatchingEnquiryToDraft(supabaseAdmin, {
+        bookingId: (upd as any).id,
+        propertyId,
+        phone,
+      });
+      await logOnlineDraftAudit(supabaseAdmin, {
+        bookingId: (upd as any).id,
+        bookingReference: (upd as any).booking_reference,
+        propertyId,
+        guestName: data.guest_name,
+        guestPhone: phone,
+        amount: total,
+        sourceChannel: SOURCE,
+        isWhatsApp: false,
+        reused: true,
+        attribution: resolvedDraftAttribution,
+        leadId: linkedLeadId,
+      });
       return {
         booking_id: (upd as any).id,
         reference: (upd as any).booking_reference,
@@ -582,6 +617,24 @@ export const createDraftBooking = createServerFn({ method: "POST" })
     } as any).select("id, booking_reference").single();
     if (bErr) throw bErr;
     await holdRooms((ins as any).id, roomSubtotal, nights);
+    const linkedLeadId = await linkMatchingEnquiryToDraft(supabaseAdmin, {
+      bookingId: (ins as any).id,
+      propertyId,
+      phone,
+    });
+    await logOnlineDraftAudit(supabaseAdmin, {
+      bookingId: (ins as any).id,
+      bookingReference: (ins as any).booking_reference,
+      propertyId,
+      guestName: data.guest_name,
+      guestPhone: phone,
+      amount: total,
+      sourceChannel: SOURCE,
+      isWhatsApp: false,
+      reused: false,
+      attribution: resolvedDraftAttribution,
+      leadId: linkedLeadId,
+    });
 
     return {
       booking_id: (ins as any).id,
@@ -730,6 +783,26 @@ export const createBookingEngineOrder = createServerFn({ method: "POST" })
       console.error("booking-engine gateway_order_id bind failed:", bindErr);
       throw new Error("Could not bind payment order to booking. Please try again.");
     }
+
+    await recordBookingEngineRazorpayOrder(supabaseAdmin, {
+      bookingId: (b as any).id,
+      bookingReference: (b as any).booking_reference,
+      propertyId: orderPropId,
+      orderId: order.id,
+      amountPaise: order.amount,
+      currency: order.currency,
+      intent: data.intent,
+      receipt: `be_${(b as any).booking_reference}`.slice(0, 40),
+    });
+
+    await logOnlinePaymentOrderAudit(supabaseAdmin, {
+      bookingId: (b as any).id,
+      bookingReference: (b as any).booking_reference,
+      propertyId: orderPropId,
+      orderId: order.id,
+      intent: data.intent,
+      amount,
+    });
 
     return {
       keyId,
@@ -887,6 +960,230 @@ export const confirmBookingEnginePayment = createServerFn({ method: "POST" })
 
     return { reference: (b as any).booking_reference, token };
   });
+
+export async function linkMatchingEnquiryToDraft(
+  supabaseAdmin: any,
+  p: {
+    bookingId: string;
+    propertyId: string;
+    phone: string;
+  },
+): Promise<string | null> {
+  const propId = String(p.propertyId ?? "").trim();
+  const cleanPhone = String(p.phone ?? "").trim();
+  if (!propId || propId === "all" || !cleanPhone || !p.bookingId) return null;
+
+  try {
+    const cutoffIso = new Date(Date.now() - 14 * 86400_000).toISOString();
+    const { data: lead, error: findErr } = await supabaseAdmin
+      .from("leads")
+      .select("id,property_id,status")
+      .eq("property_id", propId)
+      .eq("phone", cleanPhone)
+      .is("booking_id", null)
+      .in("status", ["New", "Interested", "Quoted"])
+      .gte("created_at", cutoffIso)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (findErr) {
+      console.warn("[linkMatchingEnquiryToDraft] lookup failed:", findErr.message);
+      return null;
+    }
+    if (!lead?.id) return null;
+
+    const { error: bUpdErr } = await supabaseAdmin
+      .from("bookings")
+      .update({ lead_id: lead.id } as any)
+      .eq("id", p.bookingId)
+      .eq("property_id", propId)
+      .is("lead_id", null);
+    if (bUpdErr) {
+      console.warn("[linkMatchingEnquiryToDraft] booking link failed:", bUpdErr.message);
+    }
+
+    // Link booking_id on the lead without marking it Converted (conversion happens only on payment/Pay-at-Hotel).
+    const { error: lUpdErr } = await supabaseAdmin
+      .from("leads")
+      .update({ booking_id: p.bookingId } as any)
+      .eq("id", lead.id)
+      .eq("property_id", propId)
+      .is("booking_id", null);
+    if (lUpdErr) {
+      console.warn("[linkMatchingEnquiryToDraft] lead link failed:", lUpdErr.message);
+    }
+
+    return String(lead.id);
+  } catch (e: any) {
+    console.warn("[linkMatchingEnquiryToDraft]", e?.message ?? e);
+    return null;
+  }
+}
+
+export async function recordBookingEngineRazorpayOrder(
+  supabaseAdmin: any,
+  p: {
+    bookingId: string;
+    bookingReference: string;
+    propertyId: string;
+    orderId: string;
+    amountPaise: number;
+    currency: string;
+    intent: "full" | "part";
+    receipt: string;
+  },
+): Promise<void> {
+  try {
+    const { error } = await supabaseAdmin.from("razorpay_orders").insert({
+      booking_id: p.bookingId,
+      token: `be_${p.orderId}`,
+      intent: p.intent,
+      order_id: p.orderId,
+      amount_paise: p.amountPaise,
+      currency: p.currency || "INR",
+      receipt: p.receipt,
+      status: "created",
+      notes: {
+        booking_id: p.bookingId,
+        booking_reference: p.bookingReference,
+        property_id: p.propertyId,
+        source: SOURCE,
+      },
+    } as any);
+    if (error) console.warn("[razorpay_orders booking-engine]", error.message);
+  } catch (e: any) {
+    console.warn("[razorpay_orders booking-engine]", e?.message ?? e);
+  }
+}
+
+export async function logOnlineDraftAudit(
+  supabaseAdmin: any,
+  p: {
+    bookingId: string;
+    bookingReference: string;
+    propertyId: string;
+    guestName: string | null;
+    guestPhone: string | null;
+    amount: number;
+    sourceChannel: string;
+    isWhatsApp: boolean;
+    reused?: boolean;
+    attribution?: AttributionPayload | null;
+    leadId?: string | null;
+  },
+): Promise<void> {
+  const propId = String(p.propertyId ?? "").trim();
+  if (!propId || propId === "all") return;
+  const actorName = p.isWhatsApp ? "Guest (WhatsApp Booking)" : "Guest (Booking Engine)";
+  const channelLabel = p.isWhatsApp ? "WhatsApp" : "Booking Engine";
+  try {
+    const { error: baErr } = await supabaseAdmin.from("booking_activities").insert({
+      booking_id: p.bookingId,
+      actor_name: actorName,
+      actor_role: "guest",
+      action: "draft_created",
+      from_status: null,
+      to_status: "Draft",
+      notes: p.reused
+        ? `Draft hold refreshed via ${channelLabel}`
+        : `Draft hold created via ${channelLabel}`,
+      metadata: {
+        property_id: propId,
+        channel: channelLabel,
+        source_channel: p.sourceChannel,
+        lead_id: p.leadId ?? null,
+      },
+    } as any);
+    if (baErr) console.warn("[booking_activities draft audit]", baErr.message);
+  } catch (e: any) {
+    console.warn("[booking_activities draft audit]", e?.message ?? e);
+  }
+  try {
+    const { error: alErr } = await supabaseAdmin.from("activity_log").insert({
+      action: "draft_created",
+      page: p.isWhatsApp ? "WhatsApp Booking" : "Booking Engine",
+      source: "guest_portal",
+      entity_type: "booking",
+      entity_id: p.bookingId,
+      entity_reference: p.bookingReference,
+      property_key: propId,
+      actor_name: actorName,
+      actor_role: "guest",
+      summary: `Draft Created · ${channelLabel} (${p.bookingReference}) · ${p.guestName || "Guest"}`,
+      metadata: {
+        property_id: propId,
+        channel: channelLabel,
+        guest_name: p.guestName,
+        guest_phone: p.guestPhone,
+        amount: p.amount,
+        lead_id: p.leadId ?? null,
+        attribution: p.attribution ?? null,
+      },
+    } as any);
+    if (alErr) console.warn("[activity_log draft audit]", alErr.message);
+  } catch (e: any) {
+    console.warn("[activity_log draft audit]", e?.message ?? e);
+  }
+}
+
+export async function logOnlinePaymentOrderAudit(
+  supabaseAdmin: any,
+  p: {
+    bookingId: string;
+    bookingReference: string;
+    propertyId: string;
+    orderId: string;
+    intent: "full" | "part";
+    amount: number;
+  },
+): Promise<void> {
+  const propId = String(p.propertyId ?? "").trim();
+  if (!propId || propId === "all") return;
+  try {
+    const { error: baErr } = await supabaseAdmin.from("booking_activities").insert({
+      booking_id: p.bookingId,
+      actor_name: "Guest (Booking Engine)",
+      actor_role: "guest",
+      action: "payment_order_created",
+      from_status: "Draft",
+      to_status: "Draft",
+      notes: `Razorpay order ${p.orderId} created (${p.intent})`,
+      metadata: {
+        property_id: propId,
+        order_id: p.orderId,
+        intent: p.intent,
+        amount: p.amount,
+      },
+    } as any);
+    if (baErr) console.warn("[booking_activities order audit]", baErr.message);
+  } catch (e: any) {
+    console.warn("[booking_activities order audit]", e?.message ?? e);
+  }
+  try {
+    const { error: alErr } = await supabaseAdmin.from("activity_log").insert({
+      action: "payment_order_created",
+      page: "Booking Engine",
+      source: "guest_portal",
+      entity_type: "booking",
+      entity_id: p.bookingId,
+      entity_reference: p.bookingReference,
+      property_key: propId,
+      actor_name: "Guest (Booking Engine)",
+      actor_role: "guest",
+      summary: `Payment Order Created · ${p.bookingReference} (${p.orderId})`,
+      metadata: {
+        property_id: propId,
+        order_id: p.orderId,
+        intent: p.intent,
+        amount: p.amount,
+      },
+    } as any);
+    if (alErr) console.warn("[activity_log order audit]", alErr.message);
+  } catch (e: any) {
+    console.warn("[activity_log order audit]", e?.message ?? e);
+  }
+}
 
 async function logOnlineBookingAudit(
   supabaseAdmin: any,
