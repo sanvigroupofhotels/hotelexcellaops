@@ -5,13 +5,19 @@ import { Loader2, Plus, Tag, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import {
   getDirectPromoCodes,
+  getEmailAutomationSettings,
   getPaymentSettings,
+  getWabaSettings,
   setDirectPromoCodes,
+  setEmailAutomationSettings,
   setPaymentSettings,
+  setWabaSettings,
   DEFAULT_PAYMENT_SETTINGS,
   type PaymentSettings,
 } from "@/lib/app-settings-api";
 import { normalizePromoCode, type PromoCodeRule } from "@/lib/promo-codes";
+import { DEFAULT_EMAIL_AUTOMATION_SETTINGS } from "@/lib/lifecycle-email-automation";
+import { DEFAULT_WABA_SETTINGS, type WabaProviderId } from "@/lib/waba-provider";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { AdminOnly } from "@/components/admin-only";
@@ -118,6 +124,7 @@ function PaymentSettingsPage() {
       </div>
 
       <DirectPromoCodesCard propertyId={propertyId} propertyName={propertyName} isAllProperties={isAllPropertiesMode} />
+      <LifecycleAutomationCard propertyId={propertyId} propertyName={propertyName} isAllProperties={isAllPropertiesMode} />
     </div>
   );
 }
@@ -277,6 +284,149 @@ function DirectPromoCodesCard({
         </div>
       )}
         </>
+      )}
+    </div>
+  );
+}
+
+function LifecycleAutomationCard({
+  propertyId,
+  propertyName,
+  isAllProperties,
+}: {
+  propertyId: string;
+  propertyName: string;
+  isAllProperties: boolean;
+}) {
+  const qc = useQueryClient();
+  const emailQ = useQuery({
+    queryKey: ["app-settings", "lifecycle_email_automation", propertyId],
+    queryFn: () => getEmailAutomationSettings(propertyId),
+    enabled: !isAllProperties,
+  });
+  const wabaQ = useQuery({
+    queryKey: ["app-settings", "waba_settings", propertyId],
+    queryFn: () => getWabaSettings(propertyId),
+    enabled: !isAllProperties,
+  });
+
+  const emailSettings = emailQ.data ?? DEFAULT_EMAIL_AUTOMATION_SETTINGS;
+  const wabaSettings = wabaQ.data ?? DEFAULT_WABA_SETTINGS;
+
+  const saveEmail = useMutation({
+    mutationFn: (next: typeof emailSettings) => setEmailAutomationSettings(next, propertyId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["app-settings", "lifecycle_email_automation", propertyId] });
+      toast.success(`Email automation saved for ${propertyName}`);
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Save failed"),
+  });
+
+  const saveWaba = useMutation({
+    mutationFn: (next: typeof wabaSettings) => setWabaSettings(next, propertyId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["app-settings", "waba_settings", propertyId] });
+      toast.success(`WhatsApp API settings saved for ${propertyName}`);
+    },
+    onError: (e: any) => toast.error(e?.message ?? "Save failed"),
+  });
+
+  return (
+    <div className="border-t border-border pt-5 space-y-4">
+      <div>
+        <h4 className="font-display text-base">Lifecycle Automation &amp; WhatsApp API ({propertyName})</h4>
+        <p className="text-xs text-muted-foreground">
+          Phase 2 automated emails and Phase 3 WhatsApp Business API templates (stays disabled until enabled and WABA_API_KEY is configured).
+        </p>
+      </div>
+      {isAllProperties ? (
+        <p className="text-xs text-muted-foreground italic">
+          Select Hotel Excella or The Sunrise Inn in the property switcher to configure automation.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="rounded-lg border border-border/70 p-3.5 space-y-2.5">
+            <div className="text-xs font-semibold uppercase tracking-wider text-gold">Automated Emails (Phase 2)</div>
+            <ToggleRow
+              label="Enable Automated Lifecycle Emails"
+              sub="Sends only to guests who haven't opted out of Email"
+              checked={emailSettings.enabled}
+              onChange={(v) => saveEmail.mutate({ ...emailSettings, enabled: v })}
+            />
+            <ToggleRow
+              label="Pre-Arrival Reminder"
+              checked={emailSettings.preArrivalEnabled}
+              onChange={(v) => saveEmail.mutate({ ...emailSettings, preArrivalEnabled: v })}
+            />
+            <ToggleRow
+              label="Post-Stay Review Invite"
+              checked={emailSettings.postStayReviewEnabled}
+              onChange={(v) => saveEmail.mutate({ ...emailSettings, postStayReviewEnabled: v })}
+            />
+            <input
+              defaultValue={emailSettings.verifiedSenderEmail ?? ""}
+              key={`sender-${propertyId}-${emailSettings.verifiedSenderEmail ?? ""}`}
+              onBlur={(e) => {
+                const val = e.target.value.trim();
+                if (val !== (emailSettings.verifiedSenderEmail ?? "")) {
+                  saveEmail.mutate({ ...emailSettings, verifiedSenderEmail: val });
+                }
+              }}
+              placeholder="Verified sender email (required for Sunrise)"
+              className="w-full bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs"
+            />
+          </div>
+
+          <div className="rounded-lg border border-border/70 p-3.5 space-y-2.5">
+            <div className="text-xs font-semibold uppercase tracking-wider text-gold">WhatsApp Business API (Phase 3)</div>
+            <ToggleRow
+              label="Enable WABA Auto-Send"
+              sub="Strictly sends only to WhatsApp Opted-in (TRUE) guests"
+              checked={wabaSettings.enabled}
+              onChange={(v) => saveWaba.mutate({ ...wabaSettings, enabled: v })}
+            />
+            <select
+              value={wabaSettings.provider}
+              onChange={(e) => saveWaba.mutate({ ...wabaSettings, provider: e.target.value as WabaProviderId })}
+              className="w-full bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs"
+            >
+              <option value="aisensy">AiSensy</option>
+              <option value="interakt">Interakt</option>
+              <option value="wati">Wati</option>
+              <option value="meta_cloud">Meta Cloud API</option>
+            </select>
+            <input
+              defaultValue={wabaSettings.templates.pre_arrival}
+              key={`pre-${propertyId}-${wabaSettings.templates.pre_arrival}`}
+              onBlur={(e) => {
+                const val = e.target.value.trim();
+                if (val !== wabaSettings.templates.pre_arrival) {
+                  saveWaba.mutate({
+                    ...wabaSettings,
+                    templates: { ...wabaSettings.templates, pre_arrival: val },
+                  });
+                }
+              }}
+              placeholder="Pre-Arrival template name"
+              className="w-full bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs font-mono"
+            />
+            <input
+              defaultValue={wabaSettings.templates.post_stay_review}
+              key={`post-${propertyId}-${wabaSettings.templates.post_stay_review}`}
+              onBlur={(e) => {
+                const val = e.target.value.trim();
+                if (val !== wabaSettings.templates.post_stay_review) {
+                  saveWaba.mutate({
+                    ...wabaSettings,
+                    templates: { ...wabaSettings.templates, post_stay_review: val },
+                  });
+                }
+              }}
+              placeholder="Post-Stay Review template name"
+              className="w-full bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs font-mono"
+            />
+          </div>
+        </div>
       )}
     </div>
   );

@@ -16,6 +16,18 @@ import {
   sanitizePromoRules,
   type PromoCodesSettings,
 } from "@/lib/promo-codes";
+import {
+  DEFAULT_EMAIL_AUTOMATION_SETTINGS,
+  EMAIL_AUTOMATION_SETTINGS_KEY,
+  sanitizeEmailAutomationSettings,
+  type EmailAutomationSettings,
+} from "@/lib/lifecycle-email-automation";
+import {
+  DEFAULT_WABA_SETTINGS,
+  sanitizeWabaSettings,
+  WABA_SETTINGS_KEY,
+  type WabaSettings,
+} from "@/lib/waba-provider";
 export { DEFAULT_HOTEL, DEFAULT_BRANDING };
 export type { BrandingSettings };
 
@@ -331,6 +343,48 @@ export async function setDirectPromoCodes(
   }
   const clean: PromoCodesSettings = { rules: sanitizePromoRules(value) };
   await writeSetting(scopedSettingKey(PROMO_CODES_SETTING_KEY, normalizePropertyId(cleanProp)), clean);
+  return clean;
+}
+
+export async function getEmailAutomationSettings(propertyId?: string | null): Promise<EmailAutomationSettings> {
+  const cleanProp = typeof propertyId === "string" ? propertyId.trim() : "";
+  if (!cleanProp || cleanProp === "all") return DEFAULT_EMAIL_AUTOMATION_SETTINGS;
+  const key = scopedSettingKey(EMAIL_AUTOMATION_SETTINGS_KEY, normalizePropertyId(cleanProp));
+  const raw = await readSetting<EmailAutomationSettings>(key, DEFAULT_EMAIL_AUTOMATION_SETTINGS);
+  return sanitizeEmailAutomationSettings(raw);
+}
+
+export async function setEmailAutomationSettings(
+  value: EmailAutomationSettings,
+  propertyId?: string | null,
+): Promise<EmailAutomationSettings> {
+  const cleanProp = typeof propertyId === "string" ? propertyId.trim() : "";
+  if (!cleanProp || cleanProp === "all") {
+    throw new Error("Select a specific property to update email automation settings.");
+  }
+  const clean = sanitizeEmailAutomationSettings(value);
+  await writeSetting(scopedSettingKey(EMAIL_AUTOMATION_SETTINGS_KEY, normalizePropertyId(cleanProp)), clean);
+  return clean;
+}
+
+export async function getWabaSettings(propertyId?: string | null): Promise<WabaSettings> {
+  const cleanProp = typeof propertyId === "string" ? propertyId.trim() : "";
+  if (!cleanProp || cleanProp === "all") return DEFAULT_WABA_SETTINGS;
+  const key = scopedSettingKey(WABA_SETTINGS_KEY, normalizePropertyId(cleanProp));
+  const raw = await readSetting<WabaSettings>(key, DEFAULT_WABA_SETTINGS);
+  return sanitizeWabaSettings(raw);
+}
+
+export async function setWabaSettings(
+  value: WabaSettings,
+  propertyId?: string | null,
+): Promise<WabaSettings> {
+  const cleanProp = typeof propertyId === "string" ? propertyId.trim() : "";
+  if (!cleanProp || cleanProp === "all") {
+    throw new Error("Select a specific property to update WhatsApp API settings.");
+  }
+  const clean = sanitizeWabaSettings(value);
+  await writeSetting(scopedSettingKey(WABA_SETTINGS_KEY, normalizePropertyId(cleanProp)), clean);
   return clean;
 }
 

@@ -135,6 +135,7 @@ import { Route as ApiPublicCleanupGuestDocumentsRouteImport } from './routes/api
 import { Route as ApiPublicConversionOutboxDispatchRouteImport } from './routes/api/public/conversion-outbox-dispatch'
 import { Route as ApiPublicFoodMenuRouteImport } from './routes/api/public/food-menu'
 import { Route as ApiPublicFoodOrdersRouteImport } from './routes/api/public/food-orders'
+import { Route as ApiPublicLifecycleAutomationDispatchRouteImport } from './routes/api/public/lifecycle-automation-dispatch'
 import { Route as ApiPublicNightAuditRouteImport } from './routes/api/public/night-audit'
 import { Route as ApiPublicNightAuditRunRouteImport } from './routes/api/public/night-audit-run'
 import { Route as ApiPublicNotificationEmailDispatchRouteImport } from './routes/api/public/notification-email-dispatch'
@@ -851,6 +852,12 @@ const ApiPublicFoodOrdersRoute = ApiPublicFoodOrdersRouteImport.update({
   path: '/api/public/food-orders',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPublicLifecycleAutomationDispatchRoute =
+  ApiPublicLifecycleAutomationDispatchRouteImport.update({
+    id: '/api/public/lifecycle-automation-dispatch',
+    path: '/api/public/lifecycle-automation-dispatch',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicNightAuditRoute = ApiPublicNightAuditRouteImport.update({
   id: '/api/public/night-audit',
   path: '/api/public/night-audit',
@@ -1066,6 +1073,7 @@ export interface FileRoutesByFullPath {
   '/api/public/conversion-outbox-dispatch': typeof ApiPublicConversionOutboxDispatchRoute
   '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
   '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
+  '/api/public/lifecycle-automation-dispatch': typeof ApiPublicLifecycleAutomationDispatchRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
   '/api/public/notification-email-dispatch': typeof ApiPublicNotificationEmailDispatchRoute
@@ -1204,6 +1212,7 @@ export interface FileRoutesByTo {
   '/api/public/conversion-outbox-dispatch': typeof ApiPublicConversionOutboxDispatchRoute
   '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
   '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
+  '/api/public/lifecycle-automation-dispatch': typeof ApiPublicLifecycleAutomationDispatchRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
   '/api/public/notification-email-dispatch': typeof ApiPublicNotificationEmailDispatchRoute
@@ -1349,6 +1358,7 @@ export interface FileRoutesById {
   '/api/public/conversion-outbox-dispatch': typeof ApiPublicConversionOutboxDispatchRoute
   '/api/public/food-menu': typeof ApiPublicFoodMenuRoute
   '/api/public/food-orders': typeof ApiPublicFoodOrdersRoute
+  '/api/public/lifecycle-automation-dispatch': typeof ApiPublicLifecycleAutomationDispatchRoute
   '/api/public/night-audit': typeof ApiPublicNightAuditRoute
   '/api/public/night-audit-run': typeof ApiPublicNightAuditRunRoute
   '/api/public/notification-email-dispatch': typeof ApiPublicNotificationEmailDispatchRoute
@@ -1494,6 +1504,7 @@ export interface FileRouteTypes {
     | '/api/public/conversion-outbox-dispatch'
     | '/api/public/food-menu'
     | '/api/public/food-orders'
+    | '/api/public/lifecycle-automation-dispatch'
     | '/api/public/night-audit'
     | '/api/public/night-audit-run'
     | '/api/public/notification-email-dispatch'
@@ -1632,6 +1643,7 @@ export interface FileRouteTypes {
     | '/api/public/conversion-outbox-dispatch'
     | '/api/public/food-menu'
     | '/api/public/food-orders'
+    | '/api/public/lifecycle-automation-dispatch'
     | '/api/public/night-audit'
     | '/api/public/night-audit-run'
     | '/api/public/notification-email-dispatch'
@@ -1776,6 +1788,7 @@ export interface FileRouteTypes {
     | '/api/public/conversion-outbox-dispatch'
     | '/api/public/food-menu'
     | '/api/public/food-orders'
+    | '/api/public/lifecycle-automation-dispatch'
     | '/api/public/night-audit'
     | '/api/public/night-audit-run'
     | '/api/public/notification-email-dispatch'
@@ -1822,6 +1835,7 @@ export interface RootRouteChildren {
   ApiPublicConversionOutboxDispatchRoute: typeof ApiPublicConversionOutboxDispatchRoute
   ApiPublicFoodMenuRoute: typeof ApiPublicFoodMenuRoute
   ApiPublicFoodOrdersRoute: typeof ApiPublicFoodOrdersRoute
+  ApiPublicLifecycleAutomationDispatchRoute: typeof ApiPublicLifecycleAutomationDispatchRoute
   ApiPublicNightAuditRoute: typeof ApiPublicNightAuditRoute
   ApiPublicNightAuditRunRoute: typeof ApiPublicNightAuditRunRoute
   ApiPublicNotificationEmailDispatchRoute: typeof ApiPublicNotificationEmailDispatchRoute
@@ -2719,6 +2733,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicFoodOrdersRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/lifecycle-automation-dispatch': {
+      id: '/api/public/lifecycle-automation-dispatch'
+      path: '/api/public/lifecycle-automation-dispatch'
+      fullPath: '/api/public/lifecycle-automation-dispatch'
+      preLoaderRoute: typeof ApiPublicLifecycleAutomationDispatchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/night-audit': {
       id: '/api/public/night-audit'
       path: '/api/public/night-audit'
@@ -3223,6 +3244,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiPublicConversionOutboxDispatchRoute,
   ApiPublicFoodMenuRoute: ApiPublicFoodMenuRoute,
   ApiPublicFoodOrdersRoute: ApiPublicFoodOrdersRoute,
+  ApiPublicLifecycleAutomationDispatchRoute:
+    ApiPublicLifecycleAutomationDispatchRoute,
   ApiPublicNightAuditRoute: ApiPublicNightAuditRoute,
   ApiPublicNightAuditRunRoute: ApiPublicNightAuditRunRoute,
   ApiPublicNotificationEmailDispatchRoute:
