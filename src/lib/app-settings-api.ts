@@ -10,6 +10,12 @@ import {
 import { saveBranding } from "@/lib/branding.functions";
 import { mergePropertyBranding, type PropertyBrandingRecord } from "@/lib/invoice-data";
 import { DEFAULT_PROPERTY_ID, normalizePropertyId, scopedSettingKey } from "@/lib/property-domain";
+import {
+  DEFAULT_PROMO_CODES,
+  PROMO_CODES_SETTING_KEY,
+  sanitizePromoRules,
+  type PromoCodesSettings,
+} from "@/lib/promo-codes";
 export { DEFAULT_HOTEL, DEFAULT_BRANDING };
 export type { BrandingSettings };
 
@@ -302,6 +308,25 @@ export const setFabHotelsRates = (
   propertyId?: string,
 ): Promise<void> =>
   writeSetting(scopedSettingKey("fabhotels_rates", resolvePropertyArg(propertyId)), { rules });
+
+/**
+ * Per-property direct-booking promo codes (stored strictly under the property's
+ * scoped key so Hotel Excella promo codes never leak to The Sunrise Inn).
+ */
+export async function getDirectPromoCodes(propertyId?: string | null): Promise<PromoCodesSettings> {
+  const key = scopedSettingKey(PROMO_CODES_SETTING_KEY, resolvePropertyArg(propertyId));
+  const raw = await readSetting<PromoCodesSettings>(key, DEFAULT_PROMO_CODES);
+  return { rules: sanitizePromoRules(raw) };
+}
+
+export async function setDirectPromoCodes(
+  value: PromoCodesSettings,
+  propertyId?: string | null,
+): Promise<PromoCodesSettings> {
+  const clean: PromoCodesSettings = { rules: sanitizePromoRules(value) };
+  await writeSetting(scopedSettingKey(PROMO_CODES_SETTING_KEY, resolvePropertyArg(propertyId)), clean);
+  return clean;
+}
 
 export function kitchenWaGroupSettingKey(kitchenId: string): string {
   const cleanId = (kitchenId ?? "").trim();

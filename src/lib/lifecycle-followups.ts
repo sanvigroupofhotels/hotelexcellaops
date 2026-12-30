@@ -3,6 +3,7 @@ import type { GuestSegmentProfile } from "@/lib/guest-segments";
 import type { LifecycleFollowupEventRow } from "@/lib/lifecycle-followups.functions";
 import { isManualOutreachAllowed } from "@/lib/marketing-consent";
 import { buildPostStayFollowupMessage, type PostStayFollowupRow } from "@/lib/post-stay-followups-core";
+import type { PromoCodeRule } from "@/lib/promo-codes";
 import { phoneToWaDigits } from "@/lib/phone";
 import {
   getPublicBookingUrl,
@@ -61,20 +62,31 @@ export function buildLifecycleFollowupMessages(params: {
   checkIn?: string | null;
   checkOut?: string | null;
   roomType?: string | null;
+  preferredRoom?: string | null;
+  promoCode?: PromoCodeRule | null;
 }): string {
   const pid = normalizePropertyId(params.propertyId);
   const hotelName = getPropertyDisplayName(pid);
   const cleanName = (params.guestName ?? "").trim();
   const greeting = cleanName ? `Dear ${cleanName},` : "Dear Guest,";
   const bookingUrl = getPublicBookingUrl(pid);
+  const prefRoom = (params.preferredRoom ?? "").trim();
+  const promoLine = params.promoCode
+    ? `Use direct code ${params.promoCode.code} (${params.promoCode.discountType === "percent" ? `${params.promoCode.discountValue}% off` : `₹${params.promoCode.discountValue} off`}) when booking online.`
+    : null;
 
   if (params.stage === "abandoned_enquiry") {
     const stayInfo = params.checkIn && params.checkOut ? ` (${params.checkIn} to ${params.checkOut})` : "";
-    const roomInfo = params.roomType ? ` for ${params.roomType}` : "";
+    const roomInfo = params.roomType ? ` for ${params.roomType}` : prefRoom ? ` (including ${prefRoom})` : "";
     return [
       greeting,
       `We noticed your recent room enquiry${roomInfo}${stayInfo} at ${hotelName}.`,
-      `Would you like us to share our best direct tariff or hold a room for you? You can also check live availability directly here: ${bookingUrl}`,
+      [
+        `Would you like us to share our best direct tariff or hold a room for you? You can also check live availability directly here: ${bookingUrl}`,
+        promoLine,
+      ]
+        .filter(Boolean)
+        .join(" "),
       `Warm regards,\n${hotelName} Reception`,
     ].join("\n\n");
   }
@@ -98,10 +110,16 @@ export function buildLifecycleFollowupMessages(params: {
     });
   }
 
+  const prefSentence = prefRoom ? ` Your preferred ${prefRoom} awaits!` : "";
   return [
     greeting,
-    `It has been a while since your last stay with ${hotelName}. We would love to welcome you back!`,
-    `Book directly on ${bookingUrl} for our best available direct rates and priority room support.`,
+    `It has been a while since your last stay with ${hotelName}. We would love to welcome you back!${prefSentence}`,
+    [
+      `Book directly on ${bookingUrl} for our best available direct rates and priority room support.`,
+      promoLine,
+    ]
+      .filter(Boolean)
+      .join(" "),
     `Warm regards,\n${hotelName}`,
   ].join("\n\n");
 }
@@ -119,6 +137,7 @@ export function buildLifecycleFollowupQueue(input: {
   persistedEvents?: LifecycleFollowupEventRow[];
   customers?: CustomerRow[];
   lapsedProfiles: GuestSegmentProfile[];
+  featuredPromoCode?: PromoCodeRule | null;
   todayYmd?: string;
 }): LifecycleQueueItem[] {
   const pid = normalizePropertyId(input.propertyId);
@@ -154,6 +173,7 @@ export function buildLifecycleFollowupQueue(input: {
     if (completedEventKeys.has(`abandoned_enquiry:${entityKey}`)) continue;
     const phone = String(l.phone ?? "").trim();
     if (!phoneToWaDigits(phone)) continue;
+    const cust = l.customer_id ? customerById.get(l.customer_id) : undefined;
     const messageText = buildLifecycleFollowupMessages({
       stage: "abandoned_enquiry",
       propertyId: pid,
@@ -161,6 +181,8 @@ export function buildLifecycleFollowupQueue(input: {
       checkIn: l.check_in,
       checkOut: l.check_out,
       roomType: l.room_type_name,
+      preferredRoom: cust?.preferred_room,
+      promoCode: input.featuredPromoCode ?? null,
     });
     items.push({
       id: `abandoned:${l.id}`,
@@ -293,6 +315,8 @@ export function buildLifecycleFollowupQueue(input: {
       stage: "win_back_90d",
       propertyId: pid,
       guestName: profile.customer.guest_name,
+      preferredRoom: profile.customer.preferred_room,
+      promoCode: input.featuredPromoCode ?? null,
     });
     items.push({
       id: `win_back:${profile.customer.id}`,

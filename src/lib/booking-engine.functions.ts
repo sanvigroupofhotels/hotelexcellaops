@@ -28,8 +28,10 @@ import {
   DEFAULT_PROPERTY_ID,
   DEFAULT_RECEPTION_PHONE,
   getPropertyDisplayName,
+  normalizePropertyId,
   scopedSettingKey,
 } from "@/lib/property-domain";
+import { PROMO_CODES_SETTING_KEY, sanitizePromoRules, validatePromoCode } from "@/lib/promo-codes";
 
 const DRAFT_TTL_MIN = 15;
 const SOURCE = "BookingEngine";
@@ -182,9 +184,10 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
     early: z.enum(["10-1", "10-13", "8-10", "6-8", "before-6"]).nullable(),
     late: z.enum(["upto-2pm", "2-4pm", "after-4pm"]).nullable(),
     property_id: z.string().optional().default(DEFAULT_PROPERTY_ID),
+    promo_code: z.string().trim().max(32).optional().nullable(),
   }).parse(input))
   .handler(async ({ data }) => {
-    const propertyId = data.property_id || DEFAULT_PROPERTY_ID;
+    const propertyId = normalizePropertyId(data.property_id || DEFAULT_PROPERTY_ID);
     const normalizedEarly = data.early === "10-1" ? "10-13" : data.early;
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
     if (data.check_in < today || data.check_out <= data.check_in || nightsBetween(data.check_in, data.check_out) > 365) throw new Error("Please choose valid stay dates.");
@@ -193,6 +196,28 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
     const phone = normalizeOrThrow(data.phone);
     const userId = await getSystemUserId();
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+    let discountAmount = 0;
+    let appliedPromoCode: string | null = null;
+    if (data.promo_code && data.promo_code.trim()) {
+      const { data: promoRow } = await supabaseAdmin
+        .from("app_settings" as any)
+        .select("value")
+        .eq("key", scopedSettingKey(PROMO_CODES_SETTING_KEY, propertyId))
+        .maybeSingle();
+      const promoCheck = validatePromoCode({
+        code: data.promo_code,
+        rules: sanitizePromoRules((promoRow as any)?.value),
+        grossTotal: plan.pricing.total,
+      });
+      if (!promoCheck.valid) {
+        throw new Error(promoCheck.reason);
+      }
+      discountAmount = promoCheck.discountAmount;
+      appliedPromoCode = promoCheck.code;
+    }
+    const finalTotal = Math.max(0, plan.pricing.total - discountAmount);
+
     const { data: customer, error: customerError } = await supabaseAdmin.from("customers").select("id").eq("phone", phone).limit(1).maybeSingle();
     if (customerError) throw customerError;
     let customerId = customer?.id;
@@ -203,19 +228,21 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
     }
     const reference = genReference(availability.property?.booking_prefix, propertyId);
     const expires = new Date(Date.now() + DRAFT_TTL_MIN * 60000).toISOString();
+    const promoNote = appliedPromoCode ? ` [Promo: ${appliedPromoCode} (-₹${discountAmount})]` : "";
     const booking = {
       user_id: userId, customer_id: customerId, property_id: propertyId, booking_reference: reference, guest_name: data.guest_name, phone,
       check_in: data.check_in, check_out: data.check_out, adults: data.adults, children: data.children, guests: data.adults + data.children,
-      room_details: plan.summary, subtotal: plan.pricing.subtotal, taxes: plan.pricing.taxes, tax_rate: plan.pricing.taxRate, amount: plan.pricing.total,
+      room_details: plan.summary, subtotal: plan.pricing.subtotal, taxes: plan.pricing.taxes, tax_rate: plan.pricing.taxRate,
+      discount: discountAmount, amount: finalTotal,
       status: "Draft", source_channel: SOURCE, lead_source: "WhatsApp", draft_expires_at: expires,
-      special_requests: "Via WhatsApp booking form", notes: "Created from WhatsApp booking form",
+      special_requests: "Via WhatsApp booking form", notes: `Created from WhatsApp booking form${promoNote}`,
     };
     // One transaction locks inventory, validates every night and writes all room rows.
     const { data: bookingId, error } = await supabaseAdmin.rpc("create_whatsapp_room_draft" as any, { p_booking: booking, p_items: plan.items } as any);
     if (error) throw new Error(error.message);
     const { error: grossError } = await supabaseAdmin
       .from("bookings")
-      .update({ total_override: plan.pricing.total, taxes_included: true, property_id: propertyId } as any)
+      .update({ total_override: finalTotal, taxes_included: true, property_id: propertyId } as any)
       .eq("id", String(bookingId));
     if (grossError) throw new Error(grossError.message);
     if (propertyId !== DEFAULT_PROPERTY_ID) {
@@ -224,7 +251,33 @@ export const createWhatsAppDraft = createServerFn({ method: "POST" })
         .update({ property_id: propertyId } as any)
         .eq("booking_id", String(bookingId));
     }
-    return { booking_id: String(bookingId), reference, total: plan.pricing.total, property_id: propertyId };
+    return { booking_id: String(bookingId), reference, total: finalTotal, discount: discountAmount, promo_code: appliedPromoCode, property_id: propertyId };
+  });
+
+export const validateBookingPromoCodeFn = createServerFn({ method: "POST" })
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        property_id: z.string().trim().min(1),
+        code: z.string().trim().max(32),
+        gross_total: z.number().min(0),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data }) => {
+    const propertyId = normalizePropertyId(data.property_id);
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: promoRow, error } = await supabaseAdmin
+      .from("app_settings" as any)
+      .select("value")
+      .eq("key", scopedSettingKey(PROMO_CODES_SETTING_KEY, propertyId))
+      .maybeSingle();
+    if (error) throw new Error(error.message);
+    return validatePromoCode({
+      code: data.code,
+      rules: sanitizePromoRules((promoRow as any)?.value),
+      grossTotal: data.gross_total,
+    });
   });
 
 // ----------------------------------------------------------------------------
