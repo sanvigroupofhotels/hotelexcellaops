@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
   AlertTriangle,
+  ArrowRightLeft,
   Camera,
   Check,
   ChefHat,
@@ -62,6 +63,8 @@ import {
 } from "@/lib/food-ordering-core";
 import { getKitchenWaGroupUrl, setKitchenWaGroupUrl } from "@/lib/app-settings-api";
 import { cloneMenuFromPropertyFn } from "@/lib/food-ordering.functions";
+import { reassignMenuItemsKitchenFn } from "@/lib/menu-reassignment.functions";
+import { saveDishWithOptionalReassignment } from "@/lib/menu-reassignment";
 import { emitMenuPriceChangedAlert } from "@/lib/notification-engine";
 import {
   approveMenuItemsBulk,
@@ -195,6 +198,25 @@ function MenuMasterPage() {
     qc.invalidateQueries({ queryKey: ["kitchens"] });
     qc.invalidateQueries({ queryKey: ["public-food-menu"] });
   };
+
+  const canReassignKitchen = isAdmin && !isKitchen;
+  const reassignFn = useServerFn(reassignMenuItemsKitchenFn);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [moveModalOpen, setMoveModalOpen] = useState(false);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [activeKitchenId, effectivePropertyId]);
+
+  const otherKitchens = useMemo(
+    () => kitchens.filter((k) => k.id !== activeKitchenId),
+    [kitchens, activeKitchenId],
+  );
+
+  const selectedItems = useMemo(
+    () => items.filter((it) => selectedIds.has(it.id)),
+    [items, selectedIds],
+  );
 
   const stockMut = useMutation({
     mutationFn: ({ id, next }: { id: string; next: boolean }) => toggleMenuItemStock(id, next),
@@ -778,6 +800,50 @@ function MenuMasterPage() {
           </div>
         </div>
 
+        {/* Bulk Reassignment Toolbar (Hotel Admins only, when >1 kitchen exists) */}
+        {canReassignKitchen && activeKitchen && otherKitchens.length > 0 && filteredItems.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/80 px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-muted-foreground">
+                {selectedIds.size > 0
+                  ? `${selectedIds.size} item${selectedIds.size === 1 ? "" : "s"} selected`
+                  : "Select dishes to move to another kitchen"}
+              </span>
+              {catFilter !== "All" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = new Set(selectedIds);
+                    filteredItems.forEach((it) => next.add(it.id));
+                    setSelectedIds(next);
+                  }}
+                  className="rounded-md border border-gold/40 bg-gold-soft px-2.5 py-1 text-[11px] font-medium text-gold hover:bg-gold/20"
+                >
+                  Select all "{catFilter}" ({filteredItems.length})
+                </button>
+              )}
+              {selectedIds.size > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds(new Set())}
+                  className="text-[11px] text-muted-foreground hover:text-foreground underline"
+                >
+                  Clear selection
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={selectedIds.size === 0}
+              onClick={() => setMoveModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-gold/50 bg-gold-soft px-3 py-1.5 text-xs font-semibold text-gold hover:bg-gold/20 disabled:opacity-40"
+            >
+              <ArrowRightLeft className="h-3.5 w-3.5" />
+              Move Selected to Kitchen…
+            </button>
+          </div>
+        )}
+
         {/* Dish Table */}
         <div className="luxe-card rounded-xl overflow-hidden">
           {itemsQ.isError || kitchensQ.isError ? (
@@ -810,6 +876,28 @@ function MenuMasterPage() {
               <table className="w-full text-xs">
                 <thead className="border-b border-border bg-muted/20 text-[10px] uppercase tracking-wider text-muted-foreground">
                   <tr>
+                    {canReassignKitchen && otherKitchens.length > 0 && (
+                      <th className="w-9 px-3 py-3 text-center">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all visible dishes"
+                          checked={
+                            filteredItems.length > 0 &&
+                            filteredItems.every((it) => selectedIds.has(it.id))
+                          }
+                          onChange={(e) => {
+                            const next = new Set(selectedIds);
+                            if (e.target.checked) {
+                              filteredItems.forEach((it) => next.add(it.id));
+                            } else {
+                              filteredItems.forEach((it) => next.delete(it.id));
+                            }
+                            setSelectedIds(next);
+                          }}
+                          className="h-3.5 w-3.5 accent-gold"
+                        />
+                      </th>
+                    )}
                     <th className="text-left px-4 py-3">Dish</th>
                     <th className="text-left px-3 py-3">Category</th>
                     <th className="text-right px-3 py-3">
@@ -839,6 +927,22 @@ function MenuMasterPage() {
 
                     return (
                       <tr key={it.id} className="hover:bg-muted/20">
+                        {canReassignKitchen && otherKitchens.length > 0 && (
+                          <td className="px-3 py-2.5 text-center">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${it.name}`}
+                              checked={selectedIds.has(it.id)}
+                              onChange={(e) => {
+                                const next = new Set(selectedIds);
+                                if (e.target.checked) next.add(it.id);
+                                else next.delete(it.id);
+                                setSelectedIds(next);
+                              }}
+                              className="h-3.5 w-3.5 accent-gold"
+                            />
+                          </td>
+                        )}
                         <td className="px-4 py-2.5">
                           <div className="flex items-center gap-2.5">
                             {imgSrc ? (
@@ -949,13 +1053,56 @@ function MenuMasterPage() {
         <DishModal
           propertyId={effectivePropertyId}
           kitchen={activeKitchen}
+          allKitchens={kitchens}
+          canReassignKitchen={canReassignKitchen}
           initial={editingDish}
           isKitchenUser={isKitchen}
+          onReassign={async (itemId, destKitchenId) => {
+            const res = await reassignFn({
+              data: {
+                propertyId: effectivePropertyId,
+                destinationKitchenId: destKitchenId,
+                itemIds: [itemId],
+              },
+            });
+            return res;
+          }}
           onClose={() => setDishModalOpen(false)}
           onSaved={() => {
             invalidateAll();
             setDishModalOpen(false);
           }}
+        />
+      )}
+
+      {moveModalOpen && activeKitchen && canReassignKitchen && otherKitchens.length > 0 && (
+        <BulkMoveKitchenModal
+          propertyId={effectivePropertyId}
+          sourceKitchen={activeKitchen}
+          destinationKitchens={otherKitchens}
+          items={selectedItems}
+          onConfirm={async (destKitchenId) => {
+            const res = await reassignFn({
+              data: {
+                propertyId: effectivePropertyId,
+                destinationKitchenId: destKitchenId,
+                itemIds: selectedItems.map((i) => i.id),
+              },
+            });
+            invalidateAll();
+            setSelectedIds(new Set());
+            setMoveModalOpen(false);
+            if (res.failedIds.length > 0) {
+              toast.warning(
+                `Moved ${res.movedCount} item(s) to ${res.destinationKitchenName}; ${res.failedIds.length} failed.`,
+              );
+            } else {
+              toast.success(
+                `Moved ${res.movedCount} item(s) from ${activeKitchen.name} to ${res.destinationKitchenName}`,
+              );
+            }
+          }}
+          onClose={() => setMoveModalOpen(false)}
         />
       )}
 
@@ -1337,19 +1484,26 @@ function KitchenModal({
 function DishModal({
   propertyId,
   kitchen,
+  allKitchens,
+  canReassignKitchen,
   initial,
   isKitchenUser,
+  onReassign,
   onClose,
   onSaved,
 }: {
   propertyId: string;
   kitchen: KitchenRow;
+  allKitchens: KitchenRow[];
+  canReassignKitchen: boolean;
   initial: MenuItemRow | null;
   isKitchenUser: boolean;
+  onReassign: (itemId: string, destKitchenId: string) => Promise<{ movedCount: number; destinationKitchenName: string }>;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
+  const [targetKitchenId, setTargetKitchenId] = useState(initial?.kitchen_id ?? kitchen.id);
   const [category, setCategory] = useState(initial?.category ?? "Starters");
   const [dietary, setDietary] = useState(initial?.dietary_type ?? "Veg");
   const [mealSection, setMealSection] = useState<MealSection | "">(initial?.meal_section ?? "");
@@ -1375,33 +1529,72 @@ function DishModal({
     try {
       const vp = Math.max(0, Number(vendorPrice) || 0);
       const isThirdPartyEditor = isKitchenUser && kitchen.kitchen_type === "third_party";
-      await upsertMenuItem({
-        id: initial?.id,
-        property_id: propertyId,
-        kitchen_id: kitchen.id,
-        kitchen_name: kitchen.name,
-        name,
-        category,
-        dietary_type: dietary,
-        meal_section: mealSection || null,
-        description: desc,
-        image_url: imageUrl,
-        in_stock: inStock,
-        vendor_price: vp,
-        guest_price: isThirdPartyEditor
-          ? undefined
-          : kitchen.kitchen_type === "in_house" && isKitchenUser
-            ? vp
-            : Math.max(0, Number(guestPrice) || vp),
-        pricing_status: isThirdPartyEditor ? "pending_review" : "approved",
-      });
-      toast.success(
-        isThirdPartyEditor
-          ? "Saved — guest menu will publish after Admin approves markup"
-          : initial
-            ? "Dish updated"
-            : "Dish added",
+      const kitchenChanged = Boolean(
+        initial?.id && canReassignKitchen && targetKitchenId && targetKitchenId !== kitchen.id,
       );
+      const computedGuestPrice = isThirdPartyEditor
+        ? undefined
+        : kitchen.kitchen_type === "in_house" && isKitchenUser
+          ? vp
+          : Math.max(0, Number(guestPrice) || vp);
+      const fieldsChanged =
+        !initial ||
+        name !== initial.name ||
+        category !== initial.category ||
+        dietary !== initial.dietary_type ||
+        (mealSection || null) !== (initial.meal_section ?? null) ||
+        desc !== (initial.description ?? "") ||
+        imageUrl !== (initial.image_url ?? "") ||
+        inStock !== initial.in_stock ||
+        vp !== Number(initial.vendor_price ?? 0) ||
+        (computedGuestPrice !== undefined &&
+          computedGuestPrice !== Number(initial.guest_price ?? initial.vendor_price ?? 0));
+
+      const result = await saveDishWithOptionalReassignment({
+        itemId: initial?.id,
+        currentKitchenId: kitchen.id,
+        currentKitchenName: kitchen.name,
+        targetKitchenId,
+        canReassignKitchen,
+        fieldsChanged,
+        onReassign,
+        upsertDish: async (destKitchenId, destKitchenName) => {
+          await upsertMenuItem({
+            id: initial?.id,
+            property_id: propertyId,
+            kitchen_id: destKitchenId,
+            kitchen_name: destKitchenName,
+            name,
+            category,
+            dietary_type: dietary,
+            meal_section: mealSection || null,
+            description: desc,
+            image_url: imageUrl,
+            in_stock: inStock,
+            vendor_price: vp,
+            guest_price: computedGuestPrice,
+            pricing_status: isThirdPartyEditor ? "pending_review" : "approved",
+          });
+        },
+      });
+
+      if (result.outcome === "moved_only") {
+        toast.success(`Moved dish to ${result.destinationKitchenName}`);
+      } else if (result.outcome === "moved_and_saved") {
+        toast.success(`Dish updated and moved to ${result.destinationKitchenName}`);
+      } else if (result.outcome === "partial_moved_save_failed") {
+        toast.error(
+          `Moved dish to ${result.destinationKitchenName}, but saving dish details failed: ${result.saveErrorMessage}. Open the dish under ${result.destinationKitchenName} to retry.`,
+        );
+      } else {
+        toast.success(
+          isThirdPartyEditor
+            ? "Saved — guest menu will publish after Admin approves markup"
+            : initial
+              ? "Dish updated"
+              : "Dish added",
+        );
+      }
       onSaved();
     } catch (err: any) {
       toast.error(err?.message || "Could not save dish");
@@ -1419,6 +1612,22 @@ function DishModal({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {initial && canReassignKitchen && allKitchens.length > 1 && (
+            <label className="block space-y-1 sm:col-span-2">
+              <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Kitchen Assignment</span>
+              <select
+                value={targetKitchenId}
+                onChange={(e) => setTargetKitchenId(e.target.value)}
+                className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+              >
+                {allKitchens.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.name} ({k.kitchen_type === "in_house" ? "In-House" : "3rd-Party"})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="block space-y-1 sm:col-span-2">
             <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Dish Name *</span>
             <input required value={name} onChange={(e) => setName(e.target.value)} className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm" />
@@ -1904,6 +2113,104 @@ function MenuPhotoReviewModal({
               Import {selectedRows.length} Selected Item{selectedRows.length === 1 ? "" : "s"}
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function BulkMoveKitchenModal({
+  sourceKitchen,
+  destinationKitchens,
+  items,
+  onConfirm,
+  onClose,
+}: {
+  propertyId: string;
+  sourceKitchen: KitchenRow;
+  destinationKitchens: KitchenRow[];
+  items: MenuItemRow[];
+  onConfirm: (destinationKitchenId: string) => Promise<void>;
+  onClose: () => void;
+}) {
+  const [destId, setDestId] = useState(destinationKitchens[0]?.id ?? "");
+  const [saving, setSaving] = useState(false);
+  const destKitchen = destinationKitchens.find((k) => k.id === destId) ?? destinationKitchens[0];
+
+  async function handleConfirm() {
+    if (!destId) return;
+    setSaving(true);
+    try {
+      await onConfirm(destId);
+    } catch (e: any) {
+      toast.error(e?.message || "Failed to move selected items");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+      <div className="luxe-card rounded-xl w-full max-w-md p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-display text-lg flex items-center gap-2">
+            <ArrowRightLeft className="h-4 w-4 text-gold" /> Move Menu Items to Kitchen
+          </h3>
+          <button type="button" onClick={onClose} aria-label="Close"><X className="h-4 w-4" /></button>
+        </div>
+
+        <div className="rounded-lg border border-border bg-secondary/20 p-3 space-y-1.5 text-xs">
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Source Kitchen</span>
+            <span className="font-medium">{sourceKitchen.name}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="text-muted-foreground">Affected Items</span>
+            <span className="font-semibold text-gold">{items.length} dish{items.length === 1 ? "" : "es"}</span>
+          </div>
+        </div>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Destination Kitchen *</span>
+          <select
+            value={destId}
+            onChange={(e) => setDestId(e.target.value)}
+            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+          >
+            {destinationKitchens.map((k) => (
+              <option key={k.id} value={k.id}>
+                {k.name} ({k.kitchen_type === "in_house" ? "In-House" : "3rd-Party"})
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="max-h-36 overflow-y-auto rounded-md border border-border/70 divide-y divide-border/50 text-xs">
+          {items.map((it) => (
+            <div key={it.id} className="px-3 py-1.5 flex items-center justify-between gap-2">
+              <span className="truncate">{it.name}</span>
+              <span className="text-[11px] text-muted-foreground shrink-0">{it.category}</span>
+            </div>
+          ))}
+        </div>
+
+        <p className="text-[11px] text-muted-foreground">
+          Updates kitchen routing for future orders only. Guest selling prices, approval status, photos, and historical KOTs/settlements remain untouched.
+        </p>
+
+        <div className="flex justify-end gap-2 pt-1">
+          <button type="button" onClick={onClose} className="rounded-md border border-border px-3 py-2 text-xs">
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!destKitchen || saving}
+            onClick={() => void handleConfirm()}
+            className="inline-flex items-center gap-1.5 rounded-md gold-gradient px-4 py-2 text-xs font-semibold text-charcoal disabled:opacity-50"
+          >
+            {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            Confirm Move ({items.length})
+          </button>
         </div>
       </div>
     </div>
