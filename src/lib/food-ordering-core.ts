@@ -39,11 +39,14 @@ export interface KitchenServiceHours {
   mode: "all_day" | "slots";
   slots?: KitchenServiceSlot[];
   manual_closed?: boolean;
+  manual_closed_reason?: string;
+  manual_closed_by?: string;
+  manual_closed_at?: string;
 }
 
 export interface KitchenAvailabilityStatus {
   isOpen: boolean;
-  reason: "open" | "global_closed" | "manual_closed" | "outside_slots";
+  reason: "open" | "global_closed" | "manual_closed" | "inactive" | "outside_slots" | "invalid_schedule";
   currentSlotLabel: string | null;
   nextOpenLabel: string | null;
   closedMessage: string;
@@ -163,11 +166,28 @@ export function validateKitchenServiceHours(
 ): { valid: boolean; error?: string; normalized: KitchenServiceHours | null } {
   if (!hours) return { valid: true, normalized: null };
   const manualClosed = Boolean(hours.manual_closed);
+  const manualMeta = manualClosed
+    ? {
+        manual_closed: true,
+        ...(hours.manual_closed_reason?.trim()
+          ? { manual_closed_reason: hours.manual_closed_reason.trim() }
+          : {}),
+        ...(hours.manual_closed_by?.trim()
+          ? { manual_closed_by: hours.manual_closed_by.trim() }
+          : {}),
+        ...(hours.manual_closed_at?.trim()
+          ? { manual_closed_at: hours.manual_closed_at.trim() }
+          : {}),
+      }
+    : {};
   if (hours.mode === "all_day") {
     return {
       valid: true,
-      normalized: { mode: "all_day", ...(manualClosed ? { manual_closed: true } : {}) },
+      normalized: { mode: "all_day", ...manualMeta },
     };
+  }
+  if (hours.mode !== "slots") {
+    return { valid: false, error: "Invalid kitchen schedule mode.", normalized: null };
   }
   const rawSlots = Array.isArray(hours.slots) ? hours.slots : [];
   if (rawSlots.length === 0) {
@@ -190,12 +210,23 @@ export function validateKitchenServiceHours(
     });
   }
   cleaned.sort((a, b) => (parseHhMmMinutes(a.start) ?? 0) - (parseHhMmMinutes(b.start) ?? 0));
+  for (let i = 1; i < cleaned.length; i++) {
+    const prevEnd = parseHhMmMinutes(cleaned[i - 1].end) ?? 0;
+    const currStart = parseHhMmMinutes(cleaned[i].start) ?? 0;
+    if (prevEnd > currStart) {
+      return {
+        valid: false,
+        error: `Time slots cannot overlap (${cleaned[i - 1].start}-${cleaned[i - 1].end} and ${cleaned[i].start}-${cleaned[i].end}).`,
+        normalized: null,
+      };
+    }
+  }
   return {
     valid: true,
     normalized: {
       mode: "slots",
       slots: cleaned,
-      ...(manualClosed ? { manual_closed: true } : {}),
+      ...manualMeta,
     },
   };
 }
@@ -208,13 +239,36 @@ export function getKitchenAvailabilityStatus(
   const istMinutes = globalWin.istMinutes;
   const hours = kitchen.service_hours ?? null;
 
-  if (!kitchen.active || hours?.manual_closed) {
+  if (!kitchen.active) {
+    return {
+      isOpen: false,
+      reason: "inactive",
+      currentSlotLabel: null,
+      nextOpenLabel: null,
+      closedMessage: `${kitchen.name} is currently inactive.`,
+    };
+  }
+
+  if (hours !== null && (typeof hours !== "object" || (hours.mode !== "all_day" && hours.mode !== "slots"))) {
+    return {
+      isOpen: false,
+      reason: "invalid_schedule",
+      currentSlotLabel: null,
+      nextOpenLabel: null,
+      closedMessage: `${kitchen.name} schedule is currently unavailable.`,
+    };
+  }
+
+  if (hours?.manual_closed) {
+    const reasonSuffix = hours.manual_closed_reason?.trim()
+      ? ` (${hours.manual_closed_reason.trim()})`
+      : "";
     return {
       isOpen: false,
       reason: "manual_closed",
       currentSlotLabel: null,
       nextOpenLabel: null,
-      closedMessage: `${kitchen.name} is temporarily closed right now.`,
+      closedMessage: `${kitchen.name} is temporarily closed right now${reasonSuffix}.`,
     };
   }
 
@@ -264,11 +318,11 @@ export function getKitchenAvailabilityStatus(
 
   if (parsedSlots.length === 0) {
     return {
-      isOpen: true,
-      reason: "open",
-      currentSlotLabel: "Open until 10:25 PM IST",
+      isOpen: false,
+      reason: "invalid_schedule",
+      currentSlotLabel: null,
       nextOpenLabel: null,
-      closedMessage: "",
+      closedMessage: `${kitchen.name} schedule is currently unavailable.`,
     };
   }
 

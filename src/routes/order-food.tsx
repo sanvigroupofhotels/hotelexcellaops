@@ -393,14 +393,21 @@ function PublicOrderFoodPage() {
       const entries = Object.entries(prev);
       if (entries.length === 0) return prev;
       let changed = false;
+      const closedRemovedNames: string[] = [];
       const removedNames: string[] = [];
       const repricedNames: string[] = [];
+      const statusMap = new Map(kitchenStatuses.map((ks) => [ks.kitchen.id, ks]));
       const next: typeof prev = {};
       for (const [id, entry] of entries) {
         const live = liveMap.get(id);
         if (!live || !live.in_stock) {
           changed = true;
-          removedNames.push(entry.item.name);
+          const kInfo = statusMap.get(entry.item.kitchen_id);
+          if (kInfo && !kInfo.status.isOpen) {
+            closedRemovedNames.push(`${entry.item.name} (${kInfo.kitchen.name})`);
+          } else {
+            removedNames.push(entry.item.name);
+          }
           continue;
         }
         if (Number(live.guest_price ?? 0) !== Number(entry.item.guest_price ?? 0)) {
@@ -411,6 +418,9 @@ function PublicOrderFoodPage() {
       }
       if (!changed) return prev;
       const msgs: string[] = [];
+      if (closedRemovedNames.length > 0) {
+        msgs.push(`Removed closed-kitchen item(s): ${closedRemovedNames.join(", ")}`);
+      }
       if (removedNames.length > 0) msgs.push(`Removed unavailable item(s): ${removedNames.join(", ")}`);
       if (repricedNames.length > 0) msgs.push(`Updated price(s): ${repricedNames.join(", ")}`);
       const summary = msgs.join(" · ");

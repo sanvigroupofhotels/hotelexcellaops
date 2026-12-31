@@ -49,6 +49,7 @@ import {
   resolveMenuImageUrl,
   MEAL_SECTIONS,
   MEAL_SECTION_LABELS,
+  resolveItemMealSection,
   suggestGuestPrice,
   validateKitchenServiceHours,
   validateKitchenWaGroupUrl,
@@ -1027,6 +1028,9 @@ function KitchenModal({
   const [manualClosed, setManualClosed] = useState(
     Boolean(initial?.service_hours?.manual_closed),
   );
+  const [manualClosedReason, setManualClosedReason] = useState(
+    initial?.service_hours?.manual_closed_reason ?? "",
+  );
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -1060,10 +1064,20 @@ function KitchenModal({
       toast.error(urlCheck.error || "Enter a valid https://chat.whatsapp.com/... link or leave blank");
       return;
     }
+    const manualMeta = manualClosed
+      ? {
+          manual_closed: true,
+          ...(manualClosedReason.trim() ? { manual_closed_reason: manualClosedReason.trim() } : {}),
+          manual_closed_at:
+            initial?.service_hours?.manual_closed && initial?.service_hours?.manual_closed_at
+              ? initial.service_hours.manual_closed_at
+              : new Date().toISOString(),
+        }
+      : { manual_closed: false };
     const serviceHours: KitchenServiceHours =
       timingMode === "all_day"
-        ? { mode: "all_day", manual_closed: manualClosed }
-        : { mode: "slots", slots, manual_closed: manualClosed };
+        ? { mode: "all_day", ...manualMeta }
+        : { mode: "slots", slots, ...manualMeta };
     const hoursCheck = validateKitchenServiceHours(serviceHours);
     if (!hoursCheck.valid) {
       toast.error(hoursCheck.error || "Please check kitchen timing slots");
@@ -1259,6 +1273,15 @@ function KitchenModal({
             />
             Temporarily Closed (pause orders from this kitchen)
           </label>
+          {manualClosed && (
+            <input
+              type="text"
+              value={manualClosedReason}
+              onChange={(e) => setManualClosedReason(e.target.value)}
+              placeholder="Optional reason (e.g. Equipment maintenance)"
+              className="w-full rounded-md border border-border bg-input/60 px-2.5 py-1.5 text-xs"
+            />
+          )}
         </div>
 
         {type === "third_party" && (
@@ -1429,6 +1452,14 @@ function DishModal({
                 </option>
               ))}
             </select>
+            <p className="text-[10px] text-muted-foreground">
+              Guests will see this under:{" "}
+              <span className="font-medium text-foreground">
+                {MEAL_SECTION_LABELS[
+                  resolveItemMealSection({ category, meal_section: mealSection || null }, kitchen)
+                ]}
+              </span>
+            </p>
           </label>
           <label className="block space-y-1">
             <span className="text-[11px] uppercase tracking-wider text-muted-foreground">

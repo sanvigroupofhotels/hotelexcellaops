@@ -46,6 +46,16 @@ describe("validateKitchenServiceHours", () => {
       }).valid,
     ).toBe(false);
 
+    expect(
+      validateKitchenServiceHours({
+        mode: "slots",
+        slots: [
+          { start: "07:00", end: "12:00" },
+          { start: "11:30", end: "15:00" },
+        ],
+      }).valid,
+    ).toBe(false);
+
     const ok = validateKitchenServiceHours({
       mode: "slots",
       slots: [
@@ -123,7 +133,7 @@ describe("getKitchenAvailabilityStatus (IST)", () => {
     expect(atCutoff.reason).toBe("global_closed");
   });
 
-  it("shows temporarily closed without promising a next open time when manual_closed is true", () => {
+  it("shows temporarily closed (with optional reason) and distinguishes inactive / invalid JSON", () => {
     const paused = {
       name: "Kafi Dosa",
       active: true,
@@ -131,6 +141,7 @@ describe("getKitchenAvailabilityStatus (IST)", () => {
         mode: "slots" as const,
         slots: [{ start: "07:00", end: "11:30" }],
         manual_closed: true,
+        manual_closed_reason: "Equipment maintenance",
       },
     };
     const res = getKitchenAvailabilityStatus(paused, istDate("08:30"));
@@ -138,6 +149,28 @@ describe("getKitchenAvailabilityStatus (IST)", () => {
     expect(res.reason).toBe("manual_closed");
     expect(res.nextOpenLabel).toBeNull();
     expect(res.closedMessage.toLowerCase()).toContain("temporarily closed");
+    expect(res.closedMessage).toContain("Equipment maintenance");
+
+    const inactive = getKitchenAvailabilityStatus(
+      { name: "Old Kitchen", active: false, service_hours: null },
+      istDate("09:00"),
+    );
+    expect(inactive.isOpen).toBe(false);
+    expect(inactive.reason).toBe("inactive");
+
+    const invalidJson = getKitchenAvailabilityStatus(
+      { name: "Broken Kitchen", active: true, service_hours: { mode: "bad" } as any },
+      istDate("09:00"),
+    );
+    expect(invalidJson.isOpen).toBe(false);
+    expect(invalidJson.reason).toBe("invalid_schedule");
+
+    const emptySlots = getKitchenAvailabilityStatus(
+      { name: "Empty Slots", active: true, service_hours: { mode: "slots", slots: [] } },
+      istDate("09:00"),
+    );
+    expect(emptySlots.isOpen).toBe(false);
+    expect(emptySlots.reason).toBe("invalid_schedule");
   });
 });
 
@@ -182,6 +215,14 @@ describe("assertOrderKitchensOpen", () => {
         istDate("13:00"),
       ),
     ).toThrow(/closed/i);
+
+    expect(() =>
+      assertOrderKitchensOpen(
+        [{ menuItem: { kitchen_id: "k-other-property", name: "Foreign Dish" } }],
+        kitchensById,
+        istDate("13:00"),
+      ),
+    ).toThrow(/unavailable/i);
   });
 });
 

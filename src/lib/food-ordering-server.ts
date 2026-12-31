@@ -94,7 +94,9 @@ export function assertOrderKitchensOpen(
     if (checked.has(kid)) continue;
     checked.add(kid);
     const kitchen = kitchensById.get(kid);
-    if (!kitchen) continue;
+    if (!kitchen) {
+      throw new Error(`Kitchen for "${line.menuItem.name}" is unavailable for this property.`);
+    }
     const status = getKitchenAvailabilityStatus(kitchen, nowDate);
     if (!status.isOpen) {
       throw new Error(status.closedMessage);
