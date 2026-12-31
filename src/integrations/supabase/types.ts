@@ -3494,10 +3494,12 @@ export type Database = {
           active: boolean
           created_at: string
           default_margin_percent: number
+          default_meal_section: string | null
           id: string
           kitchen_type: string
           name: string
           property_id: string
+          service_hours: Json | null
           updated_at: string
           vendor_tax_included: boolean
           vendor_tax_percent: number
@@ -3508,10 +3510,12 @@ export type Database = {
           active?: boolean
           created_at?: string
           default_margin_percent?: number
+          default_meal_section?: string | null
           id?: string
           kitchen_type?: string
           name: string
           property_id?: string
+          service_hours?: Json | null
           updated_at?: string
           vendor_tax_included?: boolean
           vendor_tax_percent?: number
@@ -3521,10 +3525,12 @@ export type Database = {
           active?: boolean
           created_at?: string
           default_margin_percent?: number
+          default_meal_section?: string | null
           id?: string
           kitchen_type?: string
           name?: string
           property_id?: string
+          service_hours?: Json | null
           updated_at?: string
           vendor_tax_included?: boolean
           vendor_tax_percent?: number
@@ -4189,6 +4195,7 @@ export type Database = {
           image_url: string
           in_stock: boolean
           kitchen_id: string
+          meal_section: string | null
           name: string
           pricing_status: string
           property_id: string
@@ -4207,6 +4214,7 @@ export type Database = {
           image_url?: string
           in_stock?: boolean
           kitchen_id: string
+          meal_section?: string | null
           name: string
           pricing_status?: string
           property_id?: string
@@ -4224,6 +4232,7 @@ export type Database = {
           image_url?: string
           in_stock?: boolean
           kitchen_id?: string
+          meal_section?: string | null
           name?: string
           pricing_status?: string
           property_id?: string
