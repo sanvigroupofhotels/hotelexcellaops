@@ -146,3 +146,61 @@ export function buildMenuReassignmentPlan(input: {
     },
   };
 }
+
+export type DishSaveWithReassignmentResult =
+  | { outcome: "saved" }
+  | { outcome: "moved_only"; destinationKitchenName: string }
+  | { outcome: "moved_and_saved"; destinationKitchenName: string }
+  | {
+      outcome: "partial_moved_save_failed";
+      destinationKitchenId: string;
+      destinationKitchenName: string;
+      saveErrorMessage: string;
+    };
+
+export async function saveDishWithOptionalReassignment(input: {
+  itemId?: string;
+  currentKitchenId: string;
+  currentKitchenName: string;
+  targetKitchenId?: string;
+  canReassignKitchen: boolean;
+  fieldsChanged: boolean;
+  onReassign: (itemId: string, destKitchenId: string) => Promise<{ destinationKitchenName: string }>;
+  upsertDish: (kitchenId: string, kitchenName: string) => Promise<void>;
+}): Promise<DishSaveWithReassignmentResult> {
+  const kitchenChanged = Boolean(
+    input.itemId &&
+      input.canReassignKitchen &&
+      input.targetKitchenId &&
+      input.targetKitchenId !== input.currentKitchenId,
+  );
+
+  if (!kitchenChanged) {
+    await input.upsertDish(input.currentKitchenId, input.currentKitchenName);
+    return { outcome: "saved" };
+  }
+
+  const targetKitchenId = input.targetKitchenId!;
+  const reassignRes = await input.onReassign(input.itemId!, targetKitchenId);
+  if (!input.fieldsChanged) {
+    return {
+      outcome: "moved_only",
+      destinationKitchenName: reassignRes.destinationKitchenName,
+    };
+  }
+
+  try {
+    await input.upsertDish(targetKitchenId, reassignRes.destinationKitchenName);
+    return {
+      outcome: "moved_and_saved",
+      destinationKitchenName: reassignRes.destinationKitchenName,
+    };
+  } catch (err: any) {
+    return {
+      outcome: "partial_moved_save_failed",
+      destinationKitchenId: targetKitchenId,
+      destinationKitchenName: reassignRes.destinationKitchenName,
+      saveErrorMessage: err?.message || "Could not save dish details",
+    };
+  }
+}

@@ -159,7 +159,7 @@ export async function executeMenuReassignmentServer(input: {
       const rollbackFailedIds: string[] = [];
       let rolledBackCount = 0;
       for (const moved of movedItems) {
-        const { error: rbErr } = await input.supabaseAdmin
+        const { data: rbRow, error: rbErr } = await input.supabaseAdmin
           .from("menu_items")
           .update({
             kitchen_id: moved.kitchen_id,
@@ -167,8 +167,10 @@ export async function executeMenuReassignmentServer(input: {
           })
           .eq("id", moved.id)
           .eq("property_id", cleanPropertyId)
-          .eq("kitchen_id", plan.destinationKitchen.id);
-        if (rbErr) {
+          .eq("kitchen_id", plan.destinationKitchen.id)
+          .select("id")
+          .maybeSingle();
+        if (rbErr || !rbRow) {
           rollbackFailedIds.push(moved.id);
         } else {
           rolledBackCount += 1;

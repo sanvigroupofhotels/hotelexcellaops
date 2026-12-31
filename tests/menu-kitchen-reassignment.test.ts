@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildMenuReassignmentPlan, isAuthorizedMenuReassignRole } from "@/lib/menu-reassignment";
+import {
+  buildMenuReassignmentPlan,
+  isAuthorizedMenuReassignRole,
+  saveDishWithOptionalReassignment,
+} from "@/lib/menu-reassignment";
 import { executeMenuReassignmentServer } from "@/lib/menu-reassignment.functions";
 
 describe("Menu Kitchen Reassignment", () => {
@@ -370,5 +374,113 @@ describe("Menu Kitchen Reassignment", () => {
     expect(auditInserts[0].metadata.moved_items).toEqual([
       { id: "it-water", name: "Water Bottle", from_kitchen_id: "k-fm" },
     ]);
+  });
+
+  it("counts zero affected rows during rollback as a rollback failure rather than success", async () => {
+    const itemKitchens: Record<string, string> = {
+      "it-water": "k-fm",
+      "it-tea": "k-fm",
+    };
+
+    const supabaseAdmin = {
+      from: (table: string) => {
+        if (table === "user_roles") {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [{ role: "admin" }], error: null }),
+            }),
+          };
+        }
+        if (table === "kitchens") {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [kFoodMagic, kStore], error: null }),
+            }),
+          };
+        }
+        if (table === "menu_items") {
+          return {
+            select: () => ({
+              in: async () => ({ data: [waterItem, teaItem], error: null }),
+            }),
+            update: (patch: any) => ({
+              eq: (_col1: string, id: string) => ({
+                eq: () => ({
+                  eq: (_col3: string, expectedKitchenId: string) => {
+                    // Simulate another process moving it-tea away before rollback runs
+                    const isRollbackForTea =
+                      patch.kitchen_id === "k-fm" && id === "it-tea";
+                    const matched = !isRollbackForTea && itemKitchens[id] === expectedKitchenId;
+                    if (matched) {
+                      itemKitchens[id] = patch.kitchen_id;
+                    }
+                    const p = Promise.resolve({
+                      data: matched ? { id } : null,
+                      error: null,
+                    });
+                    return Object.assign(p, {
+                      select: () => ({
+                        maybeSingle: () => p,
+                      }),
+                    });
+                  },
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "activity_logs") {
+          return {
+            insert: async () => ({ error: { message: "audit insert failed" } }),
+          };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+
+    const callerSupabase = {
+      rpc: vi.fn().mockResolvedValue({ data: true, error: null }),
+    };
+
+    await expect(
+      executeMenuReassignmentServer({
+        callerSupabase,
+        supabaseAdmin,
+        userId: "u-adm",
+        actorLabel: "admin@hotelexcella.in",
+        propertyId: "hotel-excella",
+        destinationKitchenId: "k-store",
+        itemIds: ["it-water", "it-tea"],
+      }),
+    ).rejects.toThrow(/rolled back 1\/2 moved item\(s\)\. Rollback failed for it-tea\./);
+
+    expect(itemKitchens["it-water"]).toBe("k-fm");
+  });
+
+  it("reports explicit partial-success outcome when kitchen move succeeds but dish update fails", async () => {
+    const onReassign = vi.fn().mockResolvedValue({
+      destinationKitchenName: "Hotel Excella Store & Pantry",
+    });
+    const upsertDish = vi.fn().mockRejectedValue(new Error("duplicate dish name"));
+
+    const res = await saveDishWithOptionalReassignment({
+      itemId: "it-water",
+      currentKitchenId: "k-fm",
+      currentKitchenName: "Food Magic",
+      targetKitchenId: "k-store",
+      canReassignKitchen: true,
+      fieldsChanged: true,
+      onReassign,
+      upsertDish,
+    });
+
+    expect(onReassign).toHaveBeenCalledWith("it-water", "k-store");
+    expect(upsertDish).toHaveBeenCalledWith("k-store", "Hotel Excella Store & Pantry");
+    expect(res).toEqual({
+      outcome: "partial_moved_save_failed",
+      destinationKitchenId: "k-store",
+      destinationKitchenName: "Hotel Excella Store & Pantry",
+      saveErrorMessage: "duplicate dish name",
+    });
   });
 });

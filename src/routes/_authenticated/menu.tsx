@@ -64,6 +64,7 @@ import {
 import { getKitchenWaGroupUrl, setKitchenWaGroupUrl } from "@/lib/app-settings-api";
 import { cloneMenuFromPropertyFn } from "@/lib/food-ordering.functions";
 import { reassignMenuItemsKitchenFn } from "@/lib/menu-reassignment.functions";
+import { saveDishWithOptionalReassignment } from "@/lib/menu-reassignment";
 import { emitMenuPriceChangedAlert } from "@/lib/notification-engine";
 import {
   approveMenuItemsBulk,
@@ -1549,14 +1550,20 @@ function DishModal({
         (computedGuestPrice !== undefined &&
           computedGuestPrice !== Number(initial.guest_price ?? initial.vendor_price ?? 0));
 
-      if (kitchenChanged) {
-        const res = await onReassign(initial!.id, targetKitchenId);
-        if (fieldsChanged) {
+      const result = await saveDishWithOptionalReassignment({
+        itemId: initial?.id,
+        currentKitchenId: kitchen.id,
+        currentKitchenName: kitchen.name,
+        targetKitchenId,
+        canReassignKitchen,
+        fieldsChanged,
+        onReassign,
+        upsertDish: async (destKitchenId, destKitchenName) => {
           await upsertMenuItem({
             id: initial?.id,
             property_id: propertyId,
-            kitchen_id: targetKitchenId,
-            kitchen_name: res.destinationKitchenName,
+            kitchen_id: destKitchenId,
+            kitchen_name: destKitchenName,
             name,
             category,
             dietary_type: dietary,
@@ -1568,27 +1575,18 @@ function DishModal({
             guest_price: computedGuestPrice,
             pricing_status: isThirdPartyEditor ? "pending_review" : "approved",
           });
-          toast.success(`Dish updated and moved to ${res.destinationKitchenName}`);
-        } else {
-          toast.success(`Moved dish to ${res.destinationKitchenName}`);
-        }
+        },
+      });
+
+      if (result.outcome === "moved_only") {
+        toast.success(`Moved dish to ${result.destinationKitchenName}`);
+      } else if (result.outcome === "moved_and_saved") {
+        toast.success(`Dish updated and moved to ${result.destinationKitchenName}`);
+      } else if (result.outcome === "partial_moved_save_failed") {
+        toast.error(
+          `Moved dish to ${result.destinationKitchenName}, but saving dish details failed: ${result.saveErrorMessage}. Open the dish under ${result.destinationKitchenName} to retry.`,
+        );
       } else {
-        await upsertMenuItem({
-          id: initial?.id,
-          property_id: propertyId,
-          kitchen_id: kitchen.id,
-          kitchen_name: kitchen.name,
-          name,
-          category,
-          dietary_type: dietary,
-          meal_section: mealSection || null,
-          description: desc,
-          image_url: imageUrl,
-          in_stock: inStock,
-          vendor_price: vp,
-          guest_price: computedGuestPrice,
-          pricing_status: isThirdPartyEditor ? "pending_review" : "approved",
-        });
         toast.success(
           isThirdPartyEditor
             ? "Saved — guest menu will publish after Admin approves markup"
