@@ -166,7 +166,7 @@ describe("Menu Kitchen Reassignment", () => {
             }),
           };
         }
-        if (table === "activity_logs") {
+        if (table === "activity_log") {
           return {
             insert: async (payload: any) => {
               auditInserts.push(payload);
@@ -199,6 +199,10 @@ describe("Menu Kitchen Reassignment", () => {
     expect(res.failedIds).toEqual(["it-tea"]);
     expect(res.failedReasons[0]).toContain("simulated row lock");
     expect(auditInserts).toHaveLength(1);
+    expect(auditInserts[0].page).toBe("/menu");
+    expect(auditInserts[0].actor_id).toBe("u-adm");
+    expect(auditInserts[0].property_key).toBe("hotel-excella");
+    expect(auditInserts[0].summary).toContain("Hotel Excella Store & Pantry");
     expect(auditInserts[0].metadata.moved_count).toBe(1);
     expect(auditInserts[0].metadata.moved_items).toEqual([
       { id: "it-water", name: "Water Bottle", from_kitchen_id: "k-fm" },
@@ -272,7 +276,7 @@ describe("Menu Kitchen Reassignment", () => {
             }),
           };
         }
-        if (table === "activity_logs") {
+        if (table === "activity_log") {
           return {
             insert: async () => ({ error: { message: "audit table unavailable" } }),
           };
@@ -344,7 +348,7 @@ describe("Menu Kitchen Reassignment", () => {
             }),
           };
         }
-        if (table === "activity_logs") {
+        if (table === "activity_log") {
           return {
             insert: async (payload: any) => {
               auditInserts.push(payload);
@@ -432,7 +436,7 @@ describe("Menu Kitchen Reassignment", () => {
             }),
           };
         }
-        if (table === "activity_logs") {
+        if (table === "activity_log") {
           return {
             insert: async () => ({ error: { message: "audit insert failed" } }),
           };
