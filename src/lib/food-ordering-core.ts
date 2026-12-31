@@ -164,19 +164,35 @@ export function formatMinutes12h(minutes: number): string {
 export function validateKitchenServiceHours(
   hours: KitchenServiceHours | null | undefined,
 ): { valid: boolean; error?: string; normalized: KitchenServiceHours | null } {
-  if (!hours) return { valid: true, normalized: null };
+  if (hours === null || hours === undefined) return { valid: true, normalized: null };
+  if (typeof hours !== "object" || Array.isArray(hours)) {
+    return { valid: false, error: "Invalid kitchen schedule format.", normalized: null };
+  }
+  if (hours.manual_closed !== undefined && typeof hours.manual_closed !== "boolean") {
+    return { valid: false, error: "Invalid manual_closed flag.", normalized: null };
+  }
+  const rawReason = (hours as any).manual_closed_reason;
+  const rawBy = (hours as any).manual_closed_by;
+  const rawAt = (hours as any).manual_closed_at;
+  if (
+    (rawReason !== undefined && rawReason !== null && typeof rawReason !== "string") ||
+    (rawBy !== undefined && rawBy !== null && typeof rawBy !== "string") ||
+    (rawAt !== undefined && rawAt !== null && typeof rawAt !== "string")
+  ) {
+    return { valid: false, error: "Invalid manual closure metadata.", normalized: null };
+  }
   const manualClosed = Boolean(hours.manual_closed);
   const manualMeta = manualClosed
     ? {
         manual_closed: true,
-        ...(hours.manual_closed_reason?.trim()
-          ? { manual_closed_reason: hours.manual_closed_reason.trim() }
+        ...(typeof rawReason === "string" && rawReason.trim()
+          ? { manual_closed_reason: rawReason.trim() }
           : {}),
-        ...(hours.manual_closed_by?.trim()
-          ? { manual_closed_by: hours.manual_closed_by.trim() }
+        ...(typeof rawBy === "string" && rawBy.trim()
+          ? { manual_closed_by: rawBy.trim() }
           : {}),
-        ...(hours.manual_closed_at?.trim()
-          ? { manual_closed_at: hours.manual_closed_at.trim() }
+        ...(typeof rawAt === "string" && rawAt.trim()
+          ? { manual_closed_at: rawAt.trim() }
           : {}),
       }
     : {};
@@ -251,20 +267,10 @@ export function getKitchenAvailabilityStatus(
     };
   }
 
-  if (hours !== null && (typeof hours !== "object" || (hours.mode !== "all_day" && hours.mode !== "slots"))) {
-    return {
-      isOpen: false,
-      reason: "invalid_schedule",
-      currentSlotLabel: null,
-      nextOpenLabel: null,
-      closedMessage: "These items are currently unavailable.",
-    };
-  }
-
-  let normalizedHours: KitchenServiceHours | null = hours;
-  if (hours?.mode === "slots") {
+  let normalizedHours: KitchenServiceHours | null = null;
+  if (hours !== null && hours !== undefined) {
     const validated = validateKitchenServiceHours(hours);
-    if (!validated.valid || !validated.normalized || validated.normalized.mode !== "slots") {
+    if (!validated.valid || !validated.normalized) {
       return {
         isOpen: false,
         reason: "invalid_schedule",

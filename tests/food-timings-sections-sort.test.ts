@@ -269,6 +269,77 @@ describe("getKitchenAvailabilityStatus (IST)", () => {
     );
     expect(overlappingSlots.isOpen).toBe(false);
     expect(overlappingSlots.reason).toBe("invalid_schedule");
+
+    // Non-string manual-closure metadata must fail safely without throwing TypeError
+    const badReasonSlots = getKitchenAvailabilityStatus(
+      {
+        name: "Bad Reason",
+        active: true,
+        service_hours: {
+          mode: "slots",
+          slots: [{ start: "07:00", end: "11:30" }],
+          manual_closed: true,
+          manual_closed_reason: 123 as any,
+        },
+      },
+      istDate("09:00"),
+    );
+    expect(badReasonSlots.isOpen).toBe(false);
+    expect(badReasonSlots.reason).toBe("invalid_schedule");
+
+    const badBySlots = getKitchenAvailabilityStatus(
+      {
+        name: "Bad By",
+        active: true,
+        service_hours: {
+          mode: "slots",
+          slots: [{ start: "07:00", end: "11:30" }],
+          manual_closed: true,
+          manual_closed_by: { id: 1 } as any,
+        },
+      },
+      istDate("09:00"),
+    );
+    expect(badBySlots.isOpen).toBe(false);
+    expect(badBySlots.reason).toBe("invalid_schedule");
+
+    const badAtAllDay = getKitchenAvailabilityStatus(
+      {
+        name: "Bad At",
+        active: true,
+        service_hours: {
+          mode: "all_day",
+          manual_closed: true,
+          manual_closed_at: 999999 as any,
+        },
+      },
+      istDate("09:00"),
+    );
+    expect(badAtAllDay.isOpen).toBe(false);
+    expect(badAtAllDay.reason).toBe("invalid_schedule");
+
+    expect(
+      validateKitchenServiceHours({
+        mode: "slots",
+        slots: [{ start: "07:00", end: "11:30" }],
+        manual_closed: true,
+        manual_closed_reason: 123 as any,
+      }).valid,
+    ).toBe(false);
+    expect(
+      validateKitchenServiceHours({
+        mode: "all_day",
+        manual_closed: true,
+        manual_closed_by: true as any,
+      }).valid,
+    ).toBe(false);
+    expect(
+      validateKitchenServiceHours({
+        mode: "all_day",
+        manual_closed: true,
+        manual_closed_at: ["2026-12-31"] as any,
+      }).valid,
+    ).toBe(false);
   });
 });
 
