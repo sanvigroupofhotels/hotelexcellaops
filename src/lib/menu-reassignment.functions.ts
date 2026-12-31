@@ -149,7 +149,7 @@ export async function executeMenuReassignmentServer(input: {
     const { error: auditErr } = await input.supabaseAdmin.from("activity_log").insert({
       action: plan.auditEntry.action,
       page: "/menu",
-      source: "staff_portal",
+      source: "manual",
       entity_type: plan.auditEntry.entity_type,
       entity_id: movedItems.length === 1 ? movedItems[0].id : null,
       property_key: plan.auditEntry.property_id,
