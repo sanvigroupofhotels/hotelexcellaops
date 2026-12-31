@@ -192,6 +192,9 @@ describe("Menu Kitchen Reassignment", () => {
       itemIds: ["it-water", "it-tea"],
     });
 
+    expect(callerSupabase.rpc).toHaveBeenCalledWith("has_property_access", {
+      p_property_id: "hotel-excella",
+    });
     expect(res.movedCount).toBe(1);
     expect(res.failedIds).toEqual(["it-tea"]);
     expect(res.failedReasons[0]).toContain("simulated row lock");
