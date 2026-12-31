@@ -1,6 +1,10 @@
 import { classifyMenuItemDiet } from "@/lib/food-ordering-core";
 
 export const DINING_CATEGORY_ORDER = [
+  "Idli, Vada & Bonda",
+  "Andhra Pesarattu",
+  "Dosa Classics",
+  "Traditional Tiffins",
   "Soups",
   "Starters",
   "Tandoor Starters",
@@ -20,7 +24,7 @@ export type SpiceLevel = (typeof SPICE_LEVELS)[number];
 function categoryRank(cat: string): number {
   const norm = cat.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
   const idx = DINING_CATEGORY_ORDER.findIndex((c) => {
-    const target = c.toLowerCase();
+    const target = c.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
     if (norm === target) return true;
     if (target === "sea food" && (norm === "seafood" || norm.includes("sea food"))) return true;
     if (target === "tandoor starters" && norm.includes("tandoor")) return true;

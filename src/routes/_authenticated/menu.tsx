@@ -47,10 +47,17 @@ import {
   computeVendorLandedCost,
   exportMenuCsv,
   resolveMenuImageUrl,
+  MEAL_SECTIONS,
+  MEAL_SECTION_LABELS,
+  resolveItemMealSection,
   suggestGuestPrice,
+  validateKitchenServiceHours,
   validateKitchenWaGroupUrl,
   type KitchenRow,
+  type KitchenServiceHours,
+  type KitchenServiceSlot,
   type KitchenType,
+  type MealSection,
   type MenuItemRow,
 } from "@/lib/food-ordering-core";
 import { getKitchenWaGroupUrl, setKitchenWaGroupUrl } from "@/lib/app-settings-api";
@@ -1007,6 +1014,23 @@ function KitchenModal({
   const [vendorTax, setVendorTax] = useState(String(initial?.vendor_tax_percent ?? 5));
   const [taxIncluded, setTaxIncluded] = useState(initial?.vendor_tax_included ?? true);
   const [margin, setMargin] = useState(String(initial?.default_margin_percent ?? 25));
+  const [defaultMealSection, setDefaultMealSection] = useState<MealSection | "">(
+    initial?.default_meal_section ?? "",
+  );
+  const [timingMode, setTimingMode] = useState<"all_day" | "slots">(
+    initial?.service_hours?.mode === "slots" ? "slots" : "all_day",
+  );
+  const [slots, setSlots] = useState<KitchenServiceSlot[]>(
+    initial?.service_hours?.slots?.length
+      ? initial.service_hours.slots
+      : [{ start: "07:00", end: "11:30", label: "Morning" }],
+  );
+  const [manualClosed, setManualClosed] = useState(
+    Boolean(initial?.service_hours?.manual_closed),
+  );
+  const [manualClosedReason, setManualClosedReason] = useState(
+    initial?.service_hours?.manual_closed_reason ?? "",
+  );
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -1040,6 +1064,25 @@ function KitchenModal({
       toast.error(urlCheck.error || "Enter a valid https://chat.whatsapp.com/... link or leave blank");
       return;
     }
+    const manualMeta = manualClosed
+      ? {
+          manual_closed: true,
+          ...(manualClosedReason.trim() ? { manual_closed_reason: manualClosedReason.trim() } : {}),
+          manual_closed_at:
+            initial?.service_hours?.manual_closed && initial?.service_hours?.manual_closed_at
+              ? initial.service_hours.manual_closed_at
+              : new Date().toISOString(),
+        }
+      : { manual_closed: false };
+    const serviceHours: KitchenServiceHours =
+      timingMode === "all_day"
+        ? { mode: "all_day", ...manualMeta }
+        : { mode: "slots", slots, ...manualMeta };
+    const hoursCheck = validateKitchenServiceHours(serviceHours);
+    if (!hoursCheck.valid) {
+      toast.error(hoursCheck.error || "Please check kitchen timing slots");
+      return;
+    }
     setSaving(true);
     try {
       const savedKitchen = await upsertKitchen({
@@ -1052,6 +1095,8 @@ function KitchenModal({
         vendor_tax_included: taxIncluded,
         default_margin_percent: Number(margin) || 0,
         active: true,
+        service_hours: serviceHours,
+        default_meal_section: defaultMealSection || null,
       });
       if (urlCheck.normalized || initial?.id) {
         await setKitchenWaGroupUrl(savedKitchen.id, urlCheck.normalized);
@@ -1068,7 +1113,7 @@ function KitchenModal({
 
   return (
     <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-      <form onSubmit={save} className="luxe-card rounded-xl w-full max-w-md p-5 space-y-3">
+      <form onSubmit={save} className="luxe-card rounded-xl w-full max-w-md p-5 space-y-3 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between">
           <h3 className="font-display text-lg">{initial ? "Edit Kitchen" : "Add Kitchen"}</h3>
           <button type="button" onClick={onClose}><X className="h-4 w-4" /></button>
@@ -1105,6 +1150,139 @@ function KitchenModal({
             Staff-only. When set, staff can copy the KOT and open this kitchen&apos;s WhatsApp group directly; leave blank to use the WhatsApp chat picker.
           </p>
         </label>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Default Meal Section</span>
+          <select
+            value={defaultMealSection}
+            onChange={(e) => setDefaultMealSection(e.target.value as MealSection | "")}
+            className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+          >
+            <option value="">Auto (from dish category)</option>
+            {MEAL_SECTIONS.map((sec) => (
+              <option key={sec} value={sec}>
+                {MEAL_SECTION_LABELS[sec]}
+              </option>
+            ))}
+          </select>
+          <p className="text-[10px] text-muted-foreground">
+            Sets the guest menu section (e.g. Tiffins for Kafi Dosa) unless overridden on a dish.
+          </p>
+        </label>
+
+        <div className="space-y-2 rounded-lg border border-border/70 bg-muted/20 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Kitchen Timings (IST)</span>
+            <span className="text-[10px] text-muted-foreground">Global cutoff 10:25 PM–7:00 AM</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setTimingMode("all_day")}
+              className={cn(
+                "rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
+                timingMode === "all_day"
+                  ? "border-primary bg-primary/15 text-foreground"
+                  : "border-border bg-background/40 text-muted-foreground hover:text-foreground",
+              )}
+            >
+              All Day (7 AM–10:25 PM)
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTimingMode("slots");
+                if (slots.length === 0) {
+                  setSlots([{ start: "07:00", end: "11:30", label: "Morning" }]);
+                }
+              }}
+              className={cn(
+                "rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors",
+                timingMode === "slots"
+                  ? "border-primary bg-primary/15 text-foreground"
+                  : "border-border bg-background/40 text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Split Time Slots
+            </button>
+          </div>
+
+          {timingMode === "slots" && (
+            <div className="space-y-2 pt-1">
+              {slots.map((slot, idx) => (
+                <div key={idx} className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={slot.label ?? ""}
+                    onChange={(e) => {
+                      const next = [...slots];
+                      next[idx] = { ...next[idx], label: e.target.value };
+                      setSlots(next);
+                    }}
+                    placeholder="Slot label (e.g. Morning)"
+                    className="min-w-0 rounded-md border border-border bg-input/60 px-2 py-1.5 text-xs"
+                  />
+                  <input
+                    type="time"
+                    value={slot.start}
+                    onChange={(e) => {
+                      const next = [...slots];
+                      next[idx] = { ...next[idx], start: e.target.value };
+                      setSlots(next);
+                    }}
+                    aria-label={`Slot ${idx + 1} start time`}
+                    className="rounded-md border border-border bg-input/60 px-1.5 py-1.5 text-xs"
+                  />
+                  <input
+                    type="time"
+                    value={slot.end}
+                    onChange={(e) => {
+                      const next = [...slots];
+                      next[idx] = { ...next[idx], end: e.target.value };
+                      setSlots(next);
+                    }}
+                    aria-label={`Slot ${idx + 1} end time`}
+                    className="rounded-md border border-border bg-input/60 px-1.5 py-1.5 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSlots(slots.filter((_, i) => i !== idx))}
+                    disabled={slots.length <= 1}
+                    aria-label="Remove time slot"
+                    className="rounded-md border border-border px-2 py-1.5 text-xs text-muted-foreground hover:text-destructive disabled:opacity-40"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+              <button
+                type="button"
+                onClick={() => setSlots([...slots, { start: "12:00", end: "15:30", label: "" }])}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                + Add Time Slot
+              </button>
+            </div>
+          )}
+
+          <label className="flex items-center gap-2 pt-1 text-xs">
+            <input
+              type="checkbox"
+              checked={manualClosed}
+              onChange={(e) => setManualClosed(e.target.checked)}
+            />
+            Temporarily Closed (pause orders from this kitchen)
+          </label>
+          {manualClosed && (
+            <input
+              type="text"
+              value={manualClosedReason}
+              onChange={(e) => setManualClosedReason(e.target.value)}
+              placeholder="Optional reason (e.g. Equipment maintenance)"
+              className="w-full rounded-md border border-border bg-input/60 px-2.5 py-1.5 text-xs"
+            />
+          )}
+        </div>
 
         {type === "third_party" && (
           <div className="grid grid-cols-2 gap-3 pt-1">
@@ -1174,6 +1352,7 @@ function DishModal({
   const [name, setName] = useState(initial?.name ?? "");
   const [category, setCategory] = useState(initial?.category ?? "Starters");
   const [dietary, setDietary] = useState(initial?.dietary_type ?? "Veg");
+  const [mealSection, setMealSection] = useState<MealSection | "">(initial?.meal_section ?? "");
   const [desc, setDesc] = useState(initial?.description ?? "");
   const [imageUrl, setImageUrl] = useState(initial?.image_url ?? "");
   const [vendorPrice, setVendorPrice] = useState(String(initial?.vendor_price ?? 150));
@@ -1204,6 +1383,7 @@ function DishModal({
         name,
         category,
         dietary_type: dietary,
+        meal_section: mealSection || null,
         description: desc,
         image_url: imageUrl,
         in_stock: inStock,
@@ -1255,6 +1435,31 @@ function DishModal({
               <option value="Egg">Egg</option>
               <option value="Beverage">Beverage</option>
             </select>
+          </label>
+          <label className="block space-y-1 sm:col-span-2">
+            <span className="text-[11px] uppercase tracking-wider text-muted-foreground">Meal Section Override</span>
+            <select
+              value={mealSection}
+              onChange={(e) => setMealSection(e.target.value as MealSection | "")}
+              className="w-full rounded-md border border-border bg-input/60 px-3 py-2 text-sm"
+            >
+              <option value="">
+                Auto ({kitchen.default_meal_section ? `Kitchen: ${MEAL_SECTION_LABELS[kitchen.default_meal_section]}` : "from category"})
+              </option>
+              {MEAL_SECTIONS.map((sec) => (
+                <option key={sec} value={sec}>
+                  {MEAL_SECTION_LABELS[sec]}
+                </option>
+              ))}
+            </select>
+            <p className="text-[10px] text-muted-foreground">
+              Guests will see this under:{" "}
+              <span className="font-medium text-foreground">
+                {MEAL_SECTION_LABELS[
+                  resolveItemMealSection({ category, meal_section: mealSection || null }, kitchen)
+                ]}
+              </span>
+            </p>
           </label>
           <label className="block space-y-1">
             <span className="text-[11px] uppercase tracking-wider text-muted-foreground">

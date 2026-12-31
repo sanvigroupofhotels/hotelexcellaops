@@ -11,6 +11,47 @@ export type MenuPricingStatus = "approved" | "pending_review";
 export type KotStatus = "new" | "sent_to_kitchen" | "preparing" | "ready" | "delivered" | "cancelled";
 export type VendorPayoutMode = "Cash" | "UPI" | "Bank Transfer";
 
+export const MEAL_SECTIONS = [
+  "tiffins",
+  "lunch_dinner",
+  "beverages",
+  "snacks",
+  "desserts",
+] as const;
+
+export type MealSection = (typeof MEAL_SECTIONS)[number];
+
+export const MEAL_SECTION_LABELS: Record<MealSection, string> = {
+  tiffins: "Tiffins",
+  lunch_dinner: "Lunch & Dinner",
+  beverages: "Beverages",
+  snacks: "Snacks",
+  desserts: "Desserts",
+};
+
+export interface KitchenServiceSlot {
+  start: string; // HH:mm (24h IST)
+  end: string;   // HH:mm (24h IST)
+  label?: string;
+}
+
+export interface KitchenServiceHours {
+  mode: "all_day" | "slots";
+  slots?: KitchenServiceSlot[];
+  manual_closed?: boolean;
+  manual_closed_reason?: string;
+  manual_closed_by?: string;
+  manual_closed_at?: string;
+}
+
+export interface KitchenAvailabilityStatus {
+  isOpen: boolean;
+  reason: "open" | "global_closed" | "manual_closed" | "inactive" | "outside_slots" | "invalid_schedule";
+  currentSlotLabel: string | null;
+  nextOpenLabel: string | null;
+  closedMessage: string;
+}
+
 export const FOOD_SAC_CODE = "996331";
 export const DEFAULT_FOOD_GST_PERCENT = 5;
 export const DEFAULT_FOOD_GST_RATE = 0.05;
@@ -64,6 +105,8 @@ export interface KitchenRow {
   vendor_tax_included: boolean;
   default_margin_percent: number;
   active: boolean;
+  service_hours?: KitchenServiceHours | null;
+  default_meal_section?: MealSection | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -75,6 +118,7 @@ export interface MenuItemRow {
   sort_order: number;
   dietary_type: string;
   category: string;
+  meal_section?: MealSection | null;
   name: string;
   description: string;
   image_url: string;
@@ -84,6 +128,293 @@ export interface MenuItemRow {
   pricing_status: MenuPricingStatus;
   created_at?: string;
   updated_at?: string;
+}
+
+export function sortMenuItemsByPriceAsc<
+  T extends { guest_price?: number | null; name: string },
+>(items: ReadonlyArray<T>): T[] {
+  return [...items].sort((a, b) => {
+    const pa = a.guest_price == null ? Number.POSITIVE_INFINITY : Number(a.guest_price);
+    const pb = b.guest_price == null ? Number.POSITIVE_INFINITY : Number(b.guest_price);
+    if (pa !== pb) return pa - pb;
+    return String(a.name ?? "").localeCompare(String(b.name ?? ""));
+  });
+}
+
+export function parseHhMmMinutes(hhmm: string): number | null {
+  const m = /^(\d{2}):(\d{2})$/.exec((hhmm ?? "").trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isInteger(h) || !Number.isInteger(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return null;
+  }
+  return h * 60 + min;
+}
+
+export function formatMinutes12h(minutes: number): string {
+  const wrapped = ((minutes % 1440) + 1440) % 1440;
+  const h24 = Math.floor(wrapped / 60);
+  const min = wrapped % 60;
+  const period = h24 >= 12 ? "PM" : "AM";
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${String(min).padStart(2, "0")} ${period}`;
+}
+
+export function validateKitchenServiceHours(
+  hours: KitchenServiceHours | null | undefined,
+): { valid: boolean; error?: string; normalized: KitchenServiceHours | null } {
+  if (hours === null || hours === undefined) return { valid: true, normalized: null };
+  if (typeof hours !== "object" || Array.isArray(hours)) {
+    return { valid: false, error: "Invalid kitchen schedule format.", normalized: null };
+  }
+  if (hours.manual_closed !== undefined && typeof hours.manual_closed !== "boolean") {
+    return { valid: false, error: "Invalid manual_closed flag.", normalized: null };
+  }
+  const rawReason = (hours as any).manual_closed_reason;
+  const rawBy = (hours as any).manual_closed_by;
+  const rawAt = (hours as any).manual_closed_at;
+  if (
+    (rawReason !== undefined && rawReason !== null && typeof rawReason !== "string") ||
+    (rawBy !== undefined && rawBy !== null && typeof rawBy !== "string") ||
+    (rawAt !== undefined && rawAt !== null && typeof rawAt !== "string")
+  ) {
+    return { valid: false, error: "Invalid manual closure metadata.", normalized: null };
+  }
+  const manualClosed = Boolean(hours.manual_closed);
+  const manualMeta = manualClosed
+    ? {
+        manual_closed: true,
+        ...(typeof rawReason === "string" && rawReason.trim()
+          ? { manual_closed_reason: rawReason.trim() }
+          : {}),
+        ...(typeof rawBy === "string" && rawBy.trim()
+          ? { manual_closed_by: rawBy.trim() }
+          : {}),
+        ...(typeof rawAt === "string" && rawAt.trim()
+          ? { manual_closed_at: rawAt.trim() }
+          : {}),
+      }
+    : {};
+  if (hours.mode === "all_day") {
+    return {
+      valid: true,
+      normalized: { mode: "all_day", ...manualMeta },
+    };
+  }
+  if (hours.mode !== "slots") {
+    return { valid: false, error: "Invalid kitchen schedule mode.", normalized: null };
+  }
+  if (!Array.isArray(hours.slots) || hours.slots.length === 0) {
+    return { valid: false, error: "Add at least one time slot or choose All Day.", normalized: null };
+  }
+  const cleaned: KitchenServiceSlot[] = [];
+  for (const s of hours.slots) {
+    if (!s || typeof s !== "object" || typeof s.start !== "string" || typeof s.end !== "string") {
+      return { valid: false, error: "All time slots must be valid objects.", normalized: null };
+    }
+    const startMin = parseHhMmMinutes(s.start);
+    const endMin = parseHhMmMinutes(s.end);
+    if (startMin === null || endMin === null) {
+      return { valid: false, error: "All time slots must use valid HH:MM times.", normalized: null };
+    }
+    if (startMin >= endMin) {
+      return { valid: false, error: `Slot end time (${s.end}) must be after start time (${s.start}).`, normalized: null };
+    }
+    cleaned.push({
+      start: s.start.trim(),
+      end: s.end.trim(),
+      ...(typeof s.label === "string" && s.label.trim() ? { label: s.label.trim() } : {}),
+    });
+  }
+  cleaned.sort((a, b) => (parseHhMmMinutes(a.start) ?? 0) - (parseHhMmMinutes(b.start) ?? 0));
+  for (let i = 1; i < cleaned.length; i++) {
+    const prevEnd = parseHhMmMinutes(cleaned[i - 1].end) ?? 0;
+    const currStart = parseHhMmMinutes(cleaned[i].start) ?? 0;
+    if (prevEnd > currStart) {
+      return {
+        valid: false,
+        error: `Time slots cannot overlap (${cleaned[i - 1].start}-${cleaned[i - 1].end} and ${cleaned[i].start}-${cleaned[i].end}).`,
+        normalized: null,
+      };
+    }
+  }
+  return {
+    valid: true,
+    normalized: {
+      mode: "slots",
+      slots: cleaned,
+      ...manualMeta,
+    },
+  };
+}
+
+export function getKitchenAvailabilityStatus(
+  kitchen: Pick<KitchenRow, "name" | "active" | "service_hours">,
+  nowDate: Date = new Date(),
+): KitchenAvailabilityStatus {
+  const globalWin = getFoodOrderingWindowStatus(nowDate);
+  const istMinutes = globalWin.istMinutes;
+  const hours = kitchen.service_hours ?? null;
+
+  if (!kitchen.active) {
+    return {
+      isOpen: false,
+      reason: "inactive",
+      currentSlotLabel: null,
+      nextOpenLabel: null,
+      closedMessage: "These items are currently unavailable.",
+    };
+  }
+
+  let normalizedHours: KitchenServiceHours | null = null;
+  if (hours !== null && hours !== undefined) {
+    const validated = validateKitchenServiceHours(hours);
+    if (!validated.valid || !validated.normalized) {
+      return {
+        isOpen: false,
+        reason: "invalid_schedule",
+        currentSlotLabel: null,
+        nextOpenLabel: null,
+        closedMessage: "These items are currently unavailable.",
+      };
+    }
+    normalizedHours = validated.normalized;
+  }
+
+  if (normalizedHours?.manual_closed) {
+    return {
+      isOpen: false,
+      reason: "manual_closed",
+      currentSlotLabel: null,
+      nextOpenLabel: null,
+      closedMessage: "These items are temporarily unavailable right now.",
+    };
+  }
+
+  if (!globalWin.isOpen) {
+    const isEveningAfterCutoff = istMinutes >= FOOD_ORDER_CUTOFF_MINUTES;
+    const daySuffix = isEveningAfterCutoff ? " tomorrow" : "";
+    let nextLabel: string | null = `${globalWin.reopenLabel} IST${daySuffix}`;
+    if (normalizedHours?.mode === "slots") {
+      const parsed = (normalizedHours.slots ?? [])
+        .map((s) => ({ start: parseHhMmMinutes(s.start)!, end: parseHhMmMinutes(s.end)! }))
+        .filter((s) => s.end > FOOD_ORDER_REOPEN_MINUTES && s.start < FOOD_ORDER_CUTOFF_MINUTES)
+        .sort((a, b) => a.start - b.start);
+      if (parsed.length === 0) {
+        return {
+          isOpen: false,
+          reason: "outside_slots",
+          currentSlotLabel: null,
+          nextOpenLabel: null,
+          closedMessage: "These items are currently unavailable.",
+        };
+      }
+      const effectiveStart = Math.max(parsed[0].start, FOOD_ORDER_REOPEN_MINUTES);
+      nextLabel = `${formatMinutes12h(effectiveStart)} IST${daySuffix}`;
+    }
+    return {
+      isOpen: false,
+      reason: "global_closed",
+      currentSlotLabel: null,
+      nextOpenLabel: nextLabel,
+      closedMessage: globalWin.closedMessage,
+    };
+  }
+
+  if (!normalizedHours || normalizedHours.mode === "all_day") {
+    return {
+      isOpen: true,
+      reason: "open",
+      currentSlotLabel: "Open until 10:25 PM IST",
+      nextOpenLabel: null,
+      closedMessage: "",
+    };
+  }
+
+  const parsedSlots = (normalizedHours.slots ?? []).map((s) => ({
+    start: parseHhMmMinutes(s.start)!,
+    end: parseHhMmMinutes(s.end)!,
+    label: s.label?.trim() || null,
+  }));
+
+  const activeSlots = parsedSlots.filter((s) => istMinutes >= s.start && istMinutes < s.end);
+  if (activeSlots.length > 0) {
+    const maxEnd = Math.min(
+      Math.max(...activeSlots.map((s) => s.end)),
+      FOOD_ORDER_CUTOFF_MINUTES,
+    );
+    const labelPrefix = activeSlots[0].label ? `${activeSlots[0].label} · ` : "";
+    return {
+      isOpen: true,
+      reason: "open",
+      currentSlotLabel: `${labelPrefix}Open until ${formatMinutes12h(maxEnd)} IST`,
+      nextOpenLabel: null,
+      closedMessage: "",
+    };
+  }
+
+  // Closed right now inside global window — find next slot today (before cutoff) or tomorrow
+  const nextToday = parsedSlots.find(
+    (s) => s.start > istMinutes && s.start < FOOD_ORDER_CUTOFF_MINUTES,
+  );
+  if (nextToday) {
+    const nextLabel = `${formatMinutes12h(nextToday.start)} IST`;
+    return {
+      isOpen: false,
+      reason: "outside_slots",
+      currentSlotLabel: null,
+      nextOpenLabel: nextLabel,
+      closedMessage: `Some menu items are currently unavailable — next available at ${nextLabel}.`,
+    };
+  }
+
+  const validTomorrow = parsedSlots.filter(
+    (s) => s.end > FOOD_ORDER_REOPEN_MINUTES && s.start < FOOD_ORDER_CUTOFF_MINUTES,
+  );
+  if (validTomorrow.length === 0) {
+    return {
+      isOpen: false,
+      reason: "outside_slots",
+      currentSlotLabel: null,
+      nextOpenLabel: null,
+      closedMessage: "These items are currently unavailable.",
+    };
+  }
+  const tomorrowStart = Math.max(validTomorrow[0].start, FOOD_ORDER_REOPEN_MINUTES);
+  const tomorrowLabel = `${formatMinutes12h(tomorrowStart)} IST tomorrow`;
+  return {
+    isOpen: false,
+    reason: "outside_slots",
+    currentSlotLabel: null,
+    nextOpenLabel: tomorrowLabel,
+    closedMessage: `Some menu items are currently unavailable — next available at ${tomorrowLabel}.`,
+  };
+}
+
+export function resolveItemMealSection(
+  item: Pick<MenuItemRow, "category" | "meal_section">,
+  kitchen?: Pick<KitchenRow, "name" | "default_meal_section"> | null,
+): MealSection {
+  const explicit = item.meal_section;
+  if (explicit && MEAL_SECTIONS.includes(explicit)) return explicit;
+
+  const catNorm = (item.category ?? "").trim().toLowerCase();
+  if (/\bbeverage\b|\bbeverages\b|\btea\b|\bcoffee\b|\bjuice\b|\bshake\b|\bdrink\b/.test(catNorm)) {
+    return "beverages";
+  }
+  if (/tiffin|dosa|idli|vada|bonda|pesarattu|upma|pongal|uttapam|puri|poori/.test(catNorm)) {
+    return "tiffins";
+  }
+
+  const kDefault = kitchen?.default_meal_section;
+  if (kDefault && MEAL_SECTIONS.includes(kDefault)) return kDefault;
+
+  if (/kaapi\s*dosa|kafi\s*dosa/i.test(kitchen?.name ?? "")) {
+    return "tiffins";
+  }
+
+  return "lunch_dinner";
 }
 
 export interface FoodOrderRow {
