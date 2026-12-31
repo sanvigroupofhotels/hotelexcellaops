@@ -146,13 +146,17 @@ export async function executeMenuReassignmentServer(input: {
         from_kitchen_id: m.kitchen_id,
       })),
     };
-    const { error: auditErr } = await input.supabaseAdmin.from("activity_logs").insert({
+    const { error: auditErr } = await input.supabaseAdmin.from("activity_log").insert({
       action: plan.auditEntry.action,
+      page: "/menu",
+      source: "staff_portal",
       entity_type: plan.auditEntry.entity_type,
       entity_id: movedItems.length === 1 ? movedItems[0].id : null,
       property_id: plan.auditEntry.property_id,
-      user_id: plan.auditEntry.user_id,
-      notes: `Moved ${movedItems.length} menu item${movedItems.length === 1 ? "" : "s"} from ${plan.sourceKitchenNames.join(", ")} to ${plan.destinationKitchen.name} by ${input.actorLabel}`,
+      property_key: plan.auditEntry.property_id,
+      actor_id: plan.auditEntry.user_id,
+      actor_name: input.actorLabel,
+      summary: `Moved ${movedItems.length} menu item${movedItems.length === 1 ? "" : "s"} from ${plan.sourceKitchenNames.join(", ")} to ${plan.destinationKitchen.name} by ${input.actorLabel}`,
       metadata: auditMetadata,
     });
     if (auditErr) {
