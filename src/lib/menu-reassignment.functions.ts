@@ -38,7 +38,7 @@ export async function executeMenuReassignmentServer(input: {
         .select("role")
         .eq("user_id", input.userId),
       input.callerSupabase.rpc("has_property_access", {
-        _property_id: cleanPropertyId,
+        p_property_id: cleanPropertyId,
       }),
     ]);
 
