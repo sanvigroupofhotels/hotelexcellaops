@@ -393,21 +393,14 @@ function PublicOrderFoodPage() {
       const entries = Object.entries(prev);
       if (entries.length === 0) return prev;
       let changed = false;
-      const closedRemovedNames: string[] = [];
       const removedNames: string[] = [];
       const repricedNames: string[] = [];
-      const statusMap = new Map(kitchenStatuses.map((ks) => [ks.kitchen.id, ks]));
       const next: typeof prev = {};
       for (const [id, entry] of entries) {
         const live = liveMap.get(id);
         if (!live || !live.in_stock) {
           changed = true;
-          const kInfo = statusMap.get(entry.item.kitchen_id);
-          if (kInfo && !kInfo.status.isOpen) {
-            closedRemovedNames.push(`${entry.item.name} (${kInfo.kitchen.name})`);
-          } else {
-            removedNames.push(entry.item.name);
-          }
+          removedNames.push(entry.item.name);
           continue;
         }
         if (Number(live.guest_price ?? 0) !== Number(entry.item.guest_price ?? 0)) {
@@ -418,9 +411,6 @@ function PublicOrderFoodPage() {
       }
       if (!changed) return prev;
       const msgs: string[] = [];
-      if (closedRemovedNames.length > 0) {
-        msgs.push(`Removed closed-kitchen item(s): ${closedRemovedNames.join(", ")}`);
-      }
       if (removedNames.length > 0) msgs.push(`Removed unavailable item(s): ${removedNames.join(", ")}`);
       if (repricedNames.length > 0) msgs.push(`Updated price(s): ${repricedNames.join(", ")}`);
       const summary = msgs.join(" · ");
@@ -813,12 +803,18 @@ function PublicOrderFoodPage() {
               >
                 <Clock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
                 <div className="space-y-1">
-                  <p className="font-semibold">All kitchens are closed right now</p>
-                  <div className="text-amber-900/85 space-y-0.5">
-                    {closedKitchenStatuses.map(({ kitchen, status }) => (
-                      <p key={kitchen.id}>{status.closedMessage}</p>
-                    ))}
-                  </div>
+                  <p className="font-semibold">Menu items are not available right now</p>
+                  <p className="text-amber-900/85">
+                    {(() => {
+                      const nextOpens = closedKitchenStatuses
+                        .map((x) => x.status.nextOpenLabel)
+                        .filter((v): v is string => Boolean(v));
+                      if (nextOpens.length > 0) {
+                        return `Next available at ${nextOpens[0]}.`;
+                      }
+                      return "All items are temporarily unavailable right now.";
+                    })()}
+                  </p>
                 </div>
               </div>
             ) : closedKitchenStatuses.length > 0 ? (
@@ -828,9 +824,18 @@ function PublicOrderFoodPage() {
               >
                 <Clock className="h-4 w-4 text-[#7B5802] shrink-0 mt-0.5" />
                 <div className="space-y-0.5">
-                  {closedKitchenStatuses.map(({ kitchen, status }) => (
-                    <p key={kitchen.id}>{status.closedMessage}</p>
-                  ))}
+                  {closedKitchenStatuses.map(({ kitchen, status }) => {
+                    const secLabel = kitchen.default_meal_section
+                      ? `${MEAL_SECTION_LABELS[kitchen.default_meal_section]} items`
+                      : "Some menu items";
+                    return (
+                      <p key={kitchen.id}>
+                        {status.nextOpenLabel
+                          ? `${secLabel} are not available right now — next available at ${status.nextOpenLabel}.`
+                          : `${secLabel} are temporarily unavailable right now.`}
+                      </p>
+                    );
+                  })}
                 </div>
               </div>
             ) : null}

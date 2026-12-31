@@ -148,8 +148,9 @@ describe("getKitchenAvailabilityStatus (IST)", () => {
     expect(res.isOpen).toBe(false);
     expect(res.reason).toBe("manual_closed");
     expect(res.nextOpenLabel).toBeNull();
-    expect(res.closedMessage.toLowerCase()).toContain("temporarily closed");
-    expect(res.closedMessage).toContain("Equipment maintenance");
+    expect(res.closedMessage.toLowerCase()).toContain("temporarily");
+    expect(res.closedMessage).not.toContain("Kafi Dosa");
+    expect(res.closedMessage).not.toContain("Equipment maintenance");
 
     const inactive = getKitchenAvailabilityStatus(
       { name: "Old Kitchen", active: false, service_hours: null },
@@ -214,7 +215,7 @@ describe("assertOrderKitchensOpen", () => {
         kitchensById,
         istDate("13:00"),
       ),
-    ).toThrow(/closed/i);
+    ).toThrow(/unavailable/i);
 
     expect(() =>
       assertOrderKitchensOpen(

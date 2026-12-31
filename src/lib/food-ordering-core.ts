@@ -245,7 +245,7 @@ export function getKitchenAvailabilityStatus(
       reason: "inactive",
       currentSlotLabel: null,
       nextOpenLabel: null,
-      closedMessage: `${kitchen.name} is currently inactive.`,
+      closedMessage: "These items are currently unavailable.",
     };
   }
 
@@ -255,20 +255,17 @@ export function getKitchenAvailabilityStatus(
       reason: "invalid_schedule",
       currentSlotLabel: null,
       nextOpenLabel: null,
-      closedMessage: `${kitchen.name} schedule is currently unavailable.`,
+      closedMessage: "These items are currently unavailable.",
     };
   }
 
   if (hours?.manual_closed) {
-    const reasonSuffix = hours.manual_closed_reason?.trim()
-      ? ` (${hours.manual_closed_reason.trim()})`
-      : "";
     return {
       isOpen: false,
       reason: "manual_closed",
       currentSlotLabel: null,
       nextOpenLabel: null,
-      closedMessage: `${kitchen.name} is temporarily closed right now${reasonSuffix}.`,
+      closedMessage: "These items are temporarily unavailable right now.",
     };
   }
 
@@ -322,7 +319,7 @@ export function getKitchenAvailabilityStatus(
       reason: "invalid_schedule",
       currentSlotLabel: null,
       nextOpenLabel: null,
-      closedMessage: `${kitchen.name} schedule is currently unavailable.`,
+      closedMessage: "These items are currently unavailable.",
     };
   }
 
@@ -353,7 +350,7 @@ export function getKitchenAvailabilityStatus(
       reason: "outside_slots",
       currentSlotLabel: null,
       nextOpenLabel: nextLabel,
-      closedMessage: `${kitchen.name} is closed right now — opens at ${nextLabel}.`,
+      closedMessage: `Some menu items are currently unavailable — next available at ${nextLabel}.`,
     };
   }
 
@@ -370,7 +367,7 @@ export function getKitchenAvailabilityStatus(
     reason: "outside_slots",
     currentSlotLabel: null,
     nextOpenLabel: tomorrowLabel,
-    closedMessage: `${kitchen.name} is closed right now — opens at ${tomorrowLabel}.`,
+    closedMessage: `Some menu items are currently unavailable — next available at ${tomorrowLabel}.`,
   };
 }
 
