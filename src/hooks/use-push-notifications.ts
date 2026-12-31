@@ -56,6 +56,23 @@ const initialDiag = (): PushDiagnostics => ({
   lastUpdated: new Date().toISOString(),
 });
 
+const AUTO_REGISTER_GUARD_KEY = "heos_push_auto_attempted";
+
+export function formatPushError(err: unknown): string {
+  if (!err || typeof err !== "object") return String(err ?? "Unknown push error");
+  const e = err as { name?: string; message?: string };
+  const name = (e.name ?? "").trim();
+  const msg = (e.message ?? "").trim();
+  if (name && msg) return `${name}: ${msg}`;
+  return msg || name || String(err);
+}
+
+export function isInvalidStatePushError(err: unknown): boolean {
+  const e = err as { name?: string; message?: string } | null;
+  if (e?.name === "InvalidStateError") return true;
+  return /invalid state|already subscribed/i.test(String(e?.message ?? ""));
+}
+
 function detectCapabilities(): Partial<PushDiagnostics> {
   if (typeof window === "undefined") {
     return { status: "checking" };
@@ -186,10 +203,9 @@ export function usePushNotifications(options: { autoRegister?: boolean } = {}) {
         sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: ab });
       }
     } catch (e: any) {
-      const msg = e?.message ?? String(e);
-      console.error("[push] subscribe failed", e);
+      const detail = formatPushError(e);
       // InvalidStateError tends to mean an existing subscription has different keys → unsubscribe + retry once
-      if (/invalid state|already subscribed/i.test(msg)) {
+      if (isInvalidStatePushError(e)) {
         try {
           const existing = await reg.pushManager.getSubscription();
           await existing?.unsubscribe();
@@ -197,12 +213,15 @@ export function usePushNotifications(options: { autoRegister?: boolean } = {}) {
           const ab = new ArrayBuffer(keyBytes.byteLength);
           new Uint8Array(ab).set(keyBytes);
           sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: ab });
-        } catch {
-          update({ status: "subscribe_failed", errorDetail: msg });
+        } catch (retryErr: any) {
+          const retryDetail = formatPushError(retryErr);
+          console.warn("[push] subscribe retry failed:", retryDetail);
+          update({ status: "subscribe_failed", errorDetail: retryDetail });
           return "subscribe_failed";
         }
       } else {
-        update({ status: "subscribe_failed", errorDetail: msg });
+        console.warn("[push] subscribe failed:", detail);
+        update({ status: "subscribe_failed", errorDetail: detail });
         return "subscribe_failed";
       }
     }
@@ -252,10 +271,16 @@ export function usePushNotifications(options: { autoRegister?: boolean } = {}) {
     return () => { document.removeEventListener("visibilitychange", resume); window.removeEventListener("online", resume); };
   }, [probe]);
 
-  // Optional auto-resync when caller explicitly opts in (e.g. layout-level)
+  // Optional auto-resync when caller explicitly opts in (at most once per browser session)
   useEffect(() => {
     if (!options.autoRegister) return;
     if (diag.status === "permission_default" && diag.permission === "granted") {
+      try {
+        if (sessionStorage.getItem(AUTO_REGISTER_GUARD_KEY) === "1") return;
+        sessionStorage.setItem(AUTO_REGISTER_GUARD_KEY, "1");
+      } catch {
+        // ignore storage errors
+      }
       void enable();
     }
   }, [options.autoRegister, diag.status, diag.permission, enable]);
