@@ -93,8 +93,10 @@ export function buildMenuReassignmentPlan(input: {
       throw new Error(`Forbidden: menu item "${item.name}" belongs to a different property.`);
     }
     const srcKitchen = input.kitchensById.get(item.kitchen_id);
-    if (srcKitchen && srcKitchen.property_id !== propertyId) {
-      throw new Error(`Forbidden: source kitchen for "${item.name}" belongs to a different property.`);
+    if (!srcKitchen || srcKitchen.property_id !== propertyId) {
+      throw new Error(
+        `Forbidden: source kitchen for "${item.name}" is missing or belongs to a different property.`,
+      );
     }
     if (item.kitchen_id === dest.id) {
       skippedSameKitchenIds.push(item.id);

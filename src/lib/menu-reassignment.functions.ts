@@ -115,15 +115,21 @@ export async function executeMenuReassignmentServer(input: {
   const failedReasons: string[] = [];
 
   for (const item of plan.movableItems) {
-    const { error: updErr } = await input.supabaseAdmin
+    const { data: updatedRow, error: updErr } = await input.supabaseAdmin
       .from("menu_items")
       .update(plan.updatePayload)
       .eq("id", item.id)
-      .eq("property_id", cleanPropertyId);
+      .eq("property_id", cleanPropertyId)
+      .eq("kitchen_id", item.kitchen_id)
+      .select("id")
+      .maybeSingle();
 
     if (updErr) {
       failedIds.push(item.id);
       failedReasons.push(`${item.name}: ${updErr.message}`);
+    } else if (!updatedRow) {
+      failedIds.push(item.id);
+      failedReasons.push(`${item.name}: Modified concurrently by another user.`);
     } else {
       movedItems.push(item);
     }
@@ -150,7 +156,31 @@ export async function executeMenuReassignmentServer(input: {
       metadata: auditMetadata,
     });
     if (auditErr) {
-      console.warn("[menu-reassignment] activity_logs insert failed:", auditErr.message);
+      const rollbackFailedIds: string[] = [];
+      let rolledBackCount = 0;
+      for (const moved of movedItems) {
+        const { error: rbErr } = await input.supabaseAdmin
+          .from("menu_items")
+          .update({
+            kitchen_id: moved.kitchen_id,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", moved.id)
+          .eq("property_id", cleanPropertyId)
+          .eq("kitchen_id", plan.destinationKitchen.id);
+        if (rbErr) {
+          rollbackFailedIds.push(moved.id);
+        } else {
+          rolledBackCount += 1;
+        }
+      }
+      const rbSuffix =
+        rollbackFailedIds.length > 0
+          ? ` Rollback failed for ${rollbackFailedIds.join(", ")}.`
+          : "";
+      throw new Error(
+        `Audit log failed (${auditErr.message}); rolled back ${rolledBackCount}/${movedItems.length} moved item(s).${rbSuffix}`,
+      );
     }
   }
 

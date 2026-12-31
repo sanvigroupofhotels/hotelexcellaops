@@ -1528,30 +1528,67 @@ function DishModal({
     try {
       const vp = Math.max(0, Number(vendorPrice) || 0);
       const isThirdPartyEditor = isKitchenUser && kitchen.kitchen_type === "third_party";
-      await upsertMenuItem({
-        id: initial?.id,
-        property_id: propertyId,
-        kitchen_id: kitchen.id,
-        kitchen_name: kitchen.name,
-        name,
-        category,
-        dietary_type: dietary,
-        meal_section: mealSection || null,
-        description: desc,
-        image_url: imageUrl,
-        in_stock: inStock,
-        vendor_price: vp,
-        guest_price: isThirdPartyEditor
-          ? undefined
-          : kitchen.kitchen_type === "in_house" && isKitchenUser
-            ? vp
-            : Math.max(0, Number(guestPrice) || vp),
-        pricing_status: isThirdPartyEditor ? "pending_review" : "approved",
-      });
-      if (initial?.id && canReassignKitchen && targetKitchenId && targetKitchenId !== kitchen.id) {
-        const res = await onReassign(initial.id, targetKitchenId);
-        toast.success(`Dish updated and moved to ${res.destinationKitchenName}`);
+      const kitchenChanged = Boolean(
+        initial?.id && canReassignKitchen && targetKitchenId && targetKitchenId !== kitchen.id,
+      );
+      const computedGuestPrice = isThirdPartyEditor
+        ? undefined
+        : kitchen.kitchen_type === "in_house" && isKitchenUser
+          ? vp
+          : Math.max(0, Number(guestPrice) || vp);
+      const fieldsChanged =
+        !initial ||
+        name !== initial.name ||
+        category !== initial.category ||
+        dietary !== initial.dietary_type ||
+        (mealSection || null) !== (initial.meal_section ?? null) ||
+        desc !== (initial.description ?? "") ||
+        imageUrl !== (initial.image_url ?? "") ||
+        inStock !== initial.in_stock ||
+        vp !== Number(initial.vendor_price ?? 0) ||
+        (computedGuestPrice !== undefined &&
+          computedGuestPrice !== Number(initial.guest_price ?? initial.vendor_price ?? 0));
+
+      if (kitchenChanged) {
+        const res = await onReassign(initial!.id, targetKitchenId);
+        if (fieldsChanged) {
+          await upsertMenuItem({
+            id: initial?.id,
+            property_id: propertyId,
+            kitchen_id: targetKitchenId,
+            kitchen_name: res.destinationKitchenName,
+            name,
+            category,
+            dietary_type: dietary,
+            meal_section: mealSection || null,
+            description: desc,
+            image_url: imageUrl,
+            in_stock: inStock,
+            vendor_price: vp,
+            guest_price: computedGuestPrice,
+            pricing_status: isThirdPartyEditor ? "pending_review" : "approved",
+          });
+          toast.success(`Dish updated and moved to ${res.destinationKitchenName}`);
+        } else {
+          toast.success(`Moved dish to ${res.destinationKitchenName}`);
+        }
       } else {
+        await upsertMenuItem({
+          id: initial?.id,
+          property_id: propertyId,
+          kitchen_id: kitchen.id,
+          kitchen_name: kitchen.name,
+          name,
+          category,
+          dietary_type: dietary,
+          meal_section: mealSection || null,
+          description: desc,
+          image_url: imageUrl,
+          in_stock: inStock,
+          vendor_price: vp,
+          guest_price: computedGuestPrice,
+          pricing_status: isThirdPartyEditor ? "pending_review" : "approved",
+        });
         toast.success(
           isThirdPartyEditor
             ? "Saved — guest menu will publish after Admin approves markup"

@@ -144,10 +144,20 @@ describe("Menu Kitchen Reassignment", () => {
             }),
             update: (_patch: any) => ({
               eq: (_col: string, id: string) => ({
-                eq: async () =>
-                  id === "it-tea"
-                    ? { error: { message: "simulated row lock" } }
-                    : { error: null },
+                eq: () => ({
+                  eq: () => {
+                    const p = Promise.resolve(
+                      id === "it-tea"
+                        ? { data: null, error: { message: "simulated row lock" } }
+                        : { data: { id }, error: null },
+                    );
+                    return Object.assign(p, {
+                      select: () => ({
+                        maybeSingle: () => p,
+                      }),
+                    });
+                  },
+                }),
               }),
             }),
           };
@@ -188,5 +198,177 @@ describe("Menu Kitchen Reassignment", () => {
     ]);
     expect(touchedTables).not.toContain("food_order_kots");
     expect(touchedTables).not.toContain("food_orders");
+  });
+
+  it("rejects items whose source kitchen is missing from the property lookup", () => {
+    expect(() =>
+      buildMenuReassignmentPlan({
+        propertyId: "hotel-excella",
+        actorId: "u-adm",
+        actorLabel: "admin@hotelexcella.in",
+        actorRole: "admin",
+        hasPropertyAccess: true,
+        destinationKitchen: kStore,
+        kitchensById,
+        items: [{ ...waterItem, kitchen_id: "k-missing-unknown" }],
+      }),
+    ).toThrow(/missing or belongs to a different property/);
+  });
+
+  it("rolls back moved items and throws if activity_logs insert fails", async () => {
+    const itemKitchens: Record<string, string> = {
+      "it-water": "k-fm",
+      "it-tea": "k-fm",
+    };
+
+    const supabaseAdmin = {
+      from: (table: string) => {
+        if (table === "user_roles") {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [{ role: "admin" }], error: null }),
+            }),
+          };
+        }
+        if (table === "kitchens") {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [kFoodMagic, kStore], error: null }),
+            }),
+          };
+        }
+        if (table === "menu_items") {
+          return {
+            select: () => ({
+              in: async () => ({ data: [waterItem, teaItem], error: null }),
+            }),
+            update: (patch: any) => ({
+              eq: (_col1: string, id: string) => ({
+                eq: () => ({
+                  eq: (_col3: string, expectedKitchenId: string) => {
+                    const matched = itemKitchens[id] === expectedKitchenId;
+                    if (matched) {
+                      itemKitchens[id] = patch.kitchen_id;
+                    }
+                    const p = Promise.resolve({
+                      data: matched ? { id } : null,
+                      error: null,
+                    });
+                    return Object.assign(p, {
+                      select: () => ({
+                        maybeSingle: () => p,
+                      }),
+                    });
+                  },
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "activity_logs") {
+          return {
+            insert: async () => ({ error: { message: "audit table unavailable" } }),
+          };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+
+    const callerSupabase = {
+      rpc: vi.fn().mockResolvedValue({ data: true, error: null }),
+    };
+
+    await expect(
+      executeMenuReassignmentServer({
+        callerSupabase,
+        supabaseAdmin,
+        userId: "u-adm",
+        actorLabel: "admin@hotelexcella.in",
+        propertyId: "hotel-excella",
+        destinationKitchenId: "k-store",
+        itemIds: ["it-water", "it-tea"],
+      }),
+    ).rejects.toThrow(/Audit log failed.*rolled back 2\/2/);
+
+    expect(itemKitchens["it-water"]).toBe("k-fm");
+    expect(itemKitchens["it-tea"]).toBe("k-fm");
+  });
+
+  it("treats zero affected rows from concurrent kitchen_id changes as a failure", async () => {
+    const auditInserts: any[] = [];
+    const supabaseAdmin = {
+      from: (table: string) => {
+        if (table === "user_roles") {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [{ role: "admin" }], error: null }),
+            }),
+          };
+        }
+        if (table === "kitchens") {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [kFoodMagic, kStore], error: null }),
+            }),
+          };
+        }
+        if (table === "menu_items") {
+          return {
+            select: () => ({
+              in: async () => ({ data: [waterItem, teaItem], error: null }),
+            }),
+            update: () => ({
+              eq: (_col1: string, id: string) => ({
+                eq: () => ({
+                  eq: () => {
+                    const p = Promise.resolve(
+                      id === "it-tea"
+                        ? { data: null, error: null }
+                        : { data: { id }, error: null },
+                    );
+                    return Object.assign(p, {
+                      select: () => ({
+                        maybeSingle: () => p,
+                      }),
+                    });
+                  },
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "activity_logs") {
+          return {
+            insert: async (payload: any) => {
+              auditInserts.push(payload);
+              return { error: null };
+            },
+          };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    };
+
+    const callerSupabase = {
+      rpc: vi.fn().mockResolvedValue({ data: true, error: null }),
+    };
+
+    const res = await executeMenuReassignmentServer({
+      callerSupabase,
+      supabaseAdmin,
+      userId: "u-adm",
+      actorLabel: "admin@hotelexcella.in",
+      propertyId: "hotel-excella",
+      destinationKitchenId: "k-store",
+      itemIds: ["it-water", "it-tea"],
+    });
+
+    expect(res.movedCount).toBe(1);
+    expect(res.failedIds).toEqual(["it-tea"]);
+    expect(res.failedReasons[0]).toContain("Modified concurrently");
+    expect(auditInserts).toHaveLength(1);
+    expect(auditInserts[0].metadata.moved_items).toEqual([
+      { id: "it-water", name: "Water Bottle", from_kitchen_id: "k-fm" },
+    ]);
   });
 });
