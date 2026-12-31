@@ -393,14 +393,14 @@ function PublicOrderFoodPage() {
       const entries = Object.entries(prev);
       if (entries.length === 0) return prev;
       let changed = false;
-      const removedNames: string[] = [];
+      let removedAny = false;
       const repricedNames: string[] = [];
       const next: typeof prev = {};
       for (const [id, entry] of entries) {
         const live = liveMap.get(id);
         if (!live || !live.in_stock) {
           changed = true;
-          removedNames.push(entry.item.name);
+          removedAny = true;
           continue;
         }
         if (Number(live.guest_price ?? 0) !== Number(entry.item.guest_price ?? 0)) {
@@ -411,7 +411,11 @@ function PublicOrderFoodPage() {
       }
       if (!changed) return prev;
       const msgs: string[] = [];
-      if (removedNames.length > 0) msgs.push(`Removed unavailable item(s): ${removedNames.join(", ")}`);
+      if (removedAny) {
+        msgs.push(
+          "Some items were removed from your cart because their availability changed. Please review your cart before continuing.",
+        );
+      }
       if (repricedNames.length > 0) msgs.push(`Updated price(s): ${repricedNames.join(", ")}`);
       const summary = msgs.join(" · ");
       setReconcileNotice(summary);
@@ -824,24 +828,47 @@ function PublicOrderFoodPage() {
               >
                 <Clock className="h-4 w-4 text-[#7B5802] shrink-0 mt-0.5" />
                 <div className="space-y-0.5">
-                  {closedKitchenStatuses.map(({ kitchen, status }) => {
-                    const secKey = kitchen.default_meal_section as MealSection | null | undefined;
-                    const hasOpenInSection =
-                      secKey != null && mealSectionTabs.some((t) => t.key === secKey);
-                    const secLabel =
-                      secKey && secKey in MEAL_SECTION_LABELS
+                  {(() => {
+                    const grouped = new Map<string, { section: MealSection | null; nextOpen: string | null }>();
+                    for (const { kitchen, status } of closedKitchenStatuses) {
+                      const kitchenItems = rawItems.filter((it: any) => it.kitchen_id === kitchen.id);
+                      const sections = new Set<MealSection>();
+                      for (const it of kitchenItems) {
+                        sections.add(getItemSection(it));
+                      }
+                      if (sections.size === 0) {
+                        const secKey = kitchen.default_meal_section as MealSection | null | undefined;
+                        if (secKey && secKey in MEAL_SECTION_LABELS) {
+                          sections.add(secKey);
+                        }
+                      }
+                      if (sections.size === 0) {
+                        const key = `none|${status.nextOpenLabel ?? ""}`;
+                        if (!grouped.has(key)) grouped.set(key, { section: null, nextOpen: status.nextOpenLabel });
+                      } else {
+                        for (const sec of sections) {
+                          const key = `${sec}|${status.nextOpenLabel ?? ""}`;
+                          if (!grouped.has(key)) grouped.set(key, { section: sec, nextOpen: status.nextOpenLabel });
+                        }
+                      }
+                    }
+                    return Array.from(grouped.entries()).map(([key, info]) => {
+                      const hasOpenInSection =
+                        info.section != null && mealSectionTabs.some((t) => t.key === info.section);
+                      const secLabel = info.section
                         ? hasOpenInSection
-                          ? `Some ${MEAL_SECTION_LABELS[secKey]} items`
-                          : `${MEAL_SECTION_LABELS[secKey]} items`
+                          ? `Some ${MEAL_SECTION_LABELS[info.section]} items`
+                          : `${MEAL_SECTION_LABELS[info.section]} items`
                         : "Some menu items";
-                    return (
-                      <p key={kitchen.id}>
-                        {status.nextOpenLabel
-                          ? `${secLabel} are not available right now — next available at ${status.nextOpenLabel}.`
-                          : `${secLabel} are temporarily unavailable right now.`}
-                      </p>
-                    );
-                  })}
+                      return (
+                        <p key={key}>
+                          {info.nextOpen
+                            ? `${secLabel} are not available right now — next available at ${info.nextOpen}.`
+                            : `${secLabel} are temporarily unavailable right now.`}
+                        </p>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
             ) : null}

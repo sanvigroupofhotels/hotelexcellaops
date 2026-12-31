@@ -67,6 +67,14 @@ export async function listKitchens(
   return (data ?? []) as unknown as KitchenRow[];
 }
 
+function isMissingMigrationColumnError(err: any): boolean {
+  if (!err) return false;
+  const code = String(err.code ?? "");
+  if (code === "42703" || code === "PGRST204") return true;
+  const msg = String(err.message ?? err.details ?? "").toLowerCase();
+  return msg.includes("column") && (msg.includes("does not exist") || msg.includes("could not find"));
+}
+
 export async function upsertKitchen(input: {
   id?: string;
   property_id?: string | null;
@@ -108,8 +116,16 @@ export async function upsertKitchen(input: {
   };
   const { data, error } = await runWrite(row);
   if (error) {
-    const msg = String(error.message ?? "").toLowerCase();
-    if ((String((error as any).code ?? "") === "42703" || msg.includes("column")) && ("service_hours" in row || "default_meal_section" in row)) {
+    if (isMissingMigrationColumnError(error) && ("service_hours" in row || "default_meal_section" in row)) {
+      const hasCustomSettings =
+        row.service_hours?.mode === "slots" ||
+        Boolean(row.service_hours?.manual_closed) ||
+        Boolean(row.default_meal_section);
+      if (hasCustomSettings) {
+        throw new Error(
+          "Pending database migration: kitchen timings and default meal section cannot be saved until the latest migration is applied.",
+        );
+      }
       const { service_hours: _sh, default_meal_section: _dms, ...fallbackRow } = row;
       const retry = await runWrite(fallbackRow);
       if (retry.error) throw retry.error;
@@ -190,8 +206,12 @@ export async function upsertMenuItem(input: {
   let saved: MenuItemRow;
   const writeRes = await runItemWrite(row);
   if (writeRes.error) {
-    const msg = String(writeRes.error.message ?? "").toLowerCase();
-    if ((String((writeRes.error as any).code ?? "") === "42703" || msg.includes("column")) && "meal_section" in row) {
+    if (isMissingMigrationColumnError(writeRes.error) && "meal_section" in row) {
+      if (row.meal_section) {
+        throw new Error(
+          "Pending database migration: dish meal section override cannot be saved until the latest migration is applied.",
+        );
+      }
       const { meal_section: _ms, ...fallbackRow } = row;
       const retry = await runItemWrite(fallbackRow);
       if (retry.error) throw retry.error;

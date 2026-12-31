@@ -270,17 +270,26 @@ export function getKitchenAvailabilityStatus(
   }
 
   if (!globalWin.isOpen) {
-    let nextLabel = `${globalWin.reopenLabel} IST`;
-    if (hours?.mode === "slots" && Array.isArray(hours.slots) && hours.slots.length > 0) {
-      const parsed = hours.slots
+    const isEveningAfterCutoff = istMinutes >= FOOD_ORDER_CUTOFF_MINUTES;
+    const daySuffix = isEveningAfterCutoff ? " tomorrow" : "";
+    let nextLabel: string | null = `${globalWin.reopenLabel} IST${daySuffix}`;
+    if (hours?.mode === "slots") {
+      const parsed = (Array.isArray(hours.slots) ? hours.slots : [])
         .map((s) => ({ start: parseHhMmMinutes(s.start), end: parseHhMmMinutes(s.end) }))
         .filter((s): s is { start: number; end: number } => s.start !== null && s.end !== null && s.start < s.end)
         .filter((s) => s.end > FOOD_ORDER_REOPEN_MINUTES && s.start < FOOD_ORDER_CUTOFF_MINUTES)
         .sort((a, b) => a.start - b.start);
-      if (parsed.length > 0) {
-        const effectiveStart = Math.max(parsed[0].start, FOOD_ORDER_REOPEN_MINUTES);
-        nextLabel = `${formatMinutes12h(effectiveStart)} IST`;
+      if (parsed.length === 0) {
+        return {
+          isOpen: false,
+          reason: "outside_slots",
+          currentSlotLabel: null,
+          nextOpenLabel: null,
+          closedMessage: "These items are currently unavailable.",
+        };
       }
+      const effectiveStart = Math.max(parsed[0].start, FOOD_ORDER_REOPEN_MINUTES);
+      nextLabel = `${formatMinutes12h(effectiveStart)} IST${daySuffix}`;
     }
     return {
       isOpen: false,
@@ -357,10 +366,16 @@ export function getKitchenAvailabilityStatus(
   const validTomorrow = parsedSlots.filter(
     (s) => s.end > FOOD_ORDER_REOPEN_MINUTES && s.start < FOOD_ORDER_CUTOFF_MINUTES,
   );
-  const tomorrowStart =
-    validTomorrow.length > 0
-      ? Math.max(validTomorrow[0].start, FOOD_ORDER_REOPEN_MINUTES)
-      : FOOD_ORDER_REOPEN_MINUTES;
+  if (validTomorrow.length === 0) {
+    return {
+      isOpen: false,
+      reason: "outside_slots",
+      currentSlotLabel: null,
+      nextOpenLabel: null,
+      closedMessage: "These items are currently unavailable.",
+    };
+  }
+  const tomorrowStart = Math.max(validTomorrow[0].start, FOOD_ORDER_REOPEN_MINUTES);
   const tomorrowLabel = `${formatMinutes12h(tomorrowStart)} IST tomorrow`;
   return {
     isOpen: false,

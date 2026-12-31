@@ -8,8 +8,10 @@ import {
 import { sortDiningCategories } from "../src/lib/food-ordering-dining";
 import {
   assertOrderKitchensOpen,
+  createCanonicalFoodOrderServer,
   fetchPublicFoodMenuServer,
 } from "../src/lib/food-ordering-server";
+import { upsertKitchen, upsertMenuItem } from "../src/lib/food-ordering-api";
 
 function istDate(hhmm: string): Date {
   return new Date(`2026-12-31T${hhmm}:00+05:30`);
@@ -131,6 +133,51 @@ describe("getKitchenAvailabilityStatus (IST)", () => {
     const atCutoff = getKitchenAvailabilityStatus(lateSlotKitchen, istDate("22:25"));
     expect(atCutoff.isOpen).toBe(false);
     expect(atCutoff.reason).toBe("global_closed");
+
+    // Next-day reopening during evening global shutdown (11:00 PM IST with 6:00 PM - 9:30 PM slot)
+    const eveningShutdown = getKitchenAvailabilityStatus(
+      {
+        name: "Evening Kitchen",
+        active: true,
+        service_hours: {
+          mode: "slots",
+          slots: [{ start: "18:00", end: "21:30" }],
+        },
+      },
+      istDate("23:00"),
+    );
+    expect(eveningShutdown.isOpen).toBe(false);
+    expect(eveningShutdown.nextOpenLabel).toBe("6:00 PM IST tomorrow");
+
+    // Early-morning global shutdown (2:00 AM IST with 6:00 PM - 9:30 PM slot -> opens today)
+    const morningShutdown = getKitchenAvailabilityStatus(
+      {
+        name: "Evening Kitchen",
+        active: true,
+        service_hours: {
+          mode: "slots",
+          slots: [{ start: "18:00", end: "21:30" }],
+        },
+      },
+      istDate("02:00"),
+    );
+    expect(morningShutdown.isOpen).toBe(false);
+    expect(morningShutdown.nextOpenLabel).toBe("6:00 PM IST");
+
+    // Schedule that never intersects global 7:00 AM - 10:25 PM window
+    const nonIntersecting = getKitchenAvailabilityStatus(
+      {
+        name: "Night Only",
+        active: true,
+        service_hours: {
+          mode: "slots",
+          slots: [{ start: "23:00", end: "23:30" }],
+        },
+      },
+      istDate("23:00"),
+    );
+    expect(nonIntersecting.isOpen).toBe(false);
+    expect(nonIntersecting.nextOpenLabel).toBeNull();
   });
 
   it("shows temporarily closed (with optional reason) and distinguishes inactive / invalid JSON", () => {
@@ -383,5 +430,144 @@ describe("fetchPublicFoodMenuServer pre-migration fallback & property scoping", 
       seenEqs.some((e) => e.table === "menu_items" && e.col === "property_id" && e.val === "hotel-the-sunrise-inn"),
     ).toBe(true);
     vi.doUnmock("@/integrations/supabase/client.server");
+  });
+});
+
+describe("createCanonicalFoodOrderServer authoritative kitchen enforcement", () => {
+  it("rejects closed-kitchen orders before inserting into food_orders", async () => {
+    let foodOrderInserted = false;
+    const mockDb: any = {
+      from: (table: string) => {
+        const b: any = {
+          select: () => b,
+          eq: () => b,
+          in: () => b,
+          ilike: () => b,
+          order: () => b,
+          limit: () => b,
+          insert: () => {
+            if (table === "food_orders") foodOrderInserted = true;
+            return b;
+          },
+          single: async () => ({ data: null, error: null }),
+          maybeSingle: async () => ({ data: null, error: null }),
+          then: (resolve: (v: any) => void) => {
+            if (table === "kitchens") {
+              return resolve({
+                data: [
+                  {
+                    id: "k-closed",
+                    property_id: "hotel-excella",
+                    name: "Kafi Dosa",
+                    kitchen_type: "in_house",
+                    whatsapp_phone: "",
+                    vendor_tax_percent: 5,
+                    vendor_tax_included: true,
+                    default_margin_percent: 0,
+                    active: true,
+                    service_hours: {
+                      mode: "slots",
+                      slots: [{ start: "07:00", end: "11:30" }],
+                    },
+                  },
+                ],
+                error: null,
+              });
+            }
+            if (table === "menu_items") {
+              return resolve({
+                data: [
+                  {
+                    id: "11111111-1111-4111-8111-111111111111",
+                    property_id: "hotel-excella",
+                    kitchen_id: "k-closed",
+                    sort_order: 1,
+                    dietary_type: "Veg",
+                    category: "Dosa Classics",
+                    name: "Masala Dosa",
+                    description: "",
+                    image_url: "",
+                    in_stock: true,
+                    vendor_price: 90,
+                    guest_price: 120,
+                    pricing_status: "approved",
+                  },
+                ],
+                error: null,
+              });
+            }
+            return resolve({ data: [], error: null });
+          },
+        };
+        return b;
+      },
+    };
+
+    await expect(
+      createCanonicalFoodOrderServer(
+        {
+          property_id: "hotel-excella",
+          guest_name: "Test Guest",
+          phone: "9876543210",
+          walk_in: true,
+          items: [{ menu_item_id: "11111111-1111-4111-8111-111111111111", quantity: 1 }],
+        },
+        {
+          dbClient: mockDb,
+          enforceOrderingHours: true,
+          now: istDate("14:00"),
+          todayYmd: "2026-12-31",
+        },
+      ),
+    ).rejects.toThrow(/next available at 7:00 AM IST tomorrow|unavailable/i);
+    expect(foodOrderInserted).toBe(false);
+  });
+});
+
+describe("pre-migration write fallback in food-ordering-api", () => {
+  it("throws migration-pending error instead of silently dropping custom kitchen timings", async () => {
+    vi.resetModules();
+    vi.doMock("@/integrations/supabase/client", () => ({
+      supabase: {
+        from: () => ({
+          insert: () => ({
+            select: () => ({
+              single: async () => ({
+                data: null,
+                error: { code: "42703", message: 'column "service_hours" of relation "kitchens" does not exist' },
+              }),
+            }),
+          }),
+        }),
+      },
+    }));
+
+    const api = await import("../src/lib/food-ordering-api");
+    await expect(
+      api.upsertKitchen({
+        property_id: "hotel-excella",
+        name: "Kafi Dosa",
+        kitchen_type: "in_house",
+        whatsapp_phone: "",
+        service_hours: { mode: "slots", slots: [{ start: "07:00", end: "11:30" }] },
+        default_meal_section: "tiffins",
+      }),
+    ).rejects.toThrow(/Pending database migration/i);
+
+    await expect(
+      api.upsertMenuItem({
+        property_id: "hotel-excella",
+        kitchen_id: "k1",
+        category: "Beverages",
+        meal_section: "beverages",
+        name: "Filter Coffee",
+        vendor_price: 40,
+        guest_price: 60,
+      }),
+    ).rejects.toThrow(/Pending database migration/i);
+
+    expect(typeof upsertKitchen).toBe("function");
+    expect(typeof upsertMenuItem).toBe("function");
+    vi.doUnmock("@/integrations/supabase/client");
   });
 });

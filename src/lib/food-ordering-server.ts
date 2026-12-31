@@ -772,9 +772,6 @@ export async function createCanonicalFoodOrderServer(
   });
 
   const split = splitOrderByKitchen(cart, kitchensById, foodTaxRate);
-  if (opts?.enforceOrderingHours) {
-    assertOrderKitchensOpen(cart, kitchensById, opts.now);
-  }
 
   // Smart Room + Mobile Booking Lookup Hierarchy
   const match = await resolveFoodOrderBookingMatchServer(supabaseAdmin, {
@@ -792,6 +789,11 @@ export async function createCanonicalFoodOrderServer(
   const matchedBookingUserId = match.bookingUserId;
   const matchedBookingStatus = match.bookingStatus;
   const matchedBookingItemId = match.bookingItemId;
+
+  // Authoritative availability check immediately before order insert
+  if (opts?.enforceOrderingHours) {
+    assertOrderKitchensOpen(cart, kitchensById, opts.now ?? new Date());
+  }
 
   const orderReference = genOrderRef((propRow as any)?.booking_prefix, propertyId);
   const { data: createdOrder, error: orderErr } = await supabaseAdmin
