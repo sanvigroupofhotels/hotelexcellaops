@@ -189,12 +189,14 @@ export function validateKitchenServiceHours(
   if (hours.mode !== "slots") {
     return { valid: false, error: "Invalid kitchen schedule mode.", normalized: null };
   }
-  const rawSlots = Array.isArray(hours.slots) ? hours.slots : [];
-  if (rawSlots.length === 0) {
+  if (!Array.isArray(hours.slots) || hours.slots.length === 0) {
     return { valid: false, error: "Add at least one time slot or choose All Day.", normalized: null };
   }
   const cleaned: KitchenServiceSlot[] = [];
-  for (const s of rawSlots) {
+  for (const s of hours.slots) {
+    if (!s || typeof s !== "object" || typeof s.start !== "string" || typeof s.end !== "string") {
+      return { valid: false, error: "All time slots must be valid objects.", normalized: null };
+    }
     const startMin = parseHhMmMinutes(s.start);
     const endMin = parseHhMmMinutes(s.end);
     if (startMin === null || endMin === null) {
@@ -206,7 +208,7 @@ export function validateKitchenServiceHours(
     cleaned.push({
       start: s.start.trim(),
       end: s.end.trim(),
-      ...(s.label?.trim() ? { label: s.label.trim() } : {}),
+      ...(typeof s.label === "string" && s.label.trim() ? { label: s.label.trim() } : {}),
     });
   }
   cleaned.sort((a, b) => (parseHhMmMinutes(a.start) ?? 0) - (parseHhMmMinutes(b.start) ?? 0));
@@ -259,7 +261,22 @@ export function getKitchenAvailabilityStatus(
     };
   }
 
-  if (hours?.manual_closed) {
+  let normalizedHours: KitchenServiceHours | null = hours;
+  if (hours?.mode === "slots") {
+    const validated = validateKitchenServiceHours(hours);
+    if (!validated.valid || !validated.normalized || validated.normalized.mode !== "slots") {
+      return {
+        isOpen: false,
+        reason: "invalid_schedule",
+        currentSlotLabel: null,
+        nextOpenLabel: null,
+        closedMessage: "These items are currently unavailable.",
+      };
+    }
+    normalizedHours = validated.normalized;
+  }
+
+  if (normalizedHours?.manual_closed) {
     return {
       isOpen: false,
       reason: "manual_closed",
@@ -273,10 +290,9 @@ export function getKitchenAvailabilityStatus(
     const isEveningAfterCutoff = istMinutes >= FOOD_ORDER_CUTOFF_MINUTES;
     const daySuffix = isEveningAfterCutoff ? " tomorrow" : "";
     let nextLabel: string | null = `${globalWin.reopenLabel} IST${daySuffix}`;
-    if (hours?.mode === "slots") {
-      const parsed = (Array.isArray(hours.slots) ? hours.slots : [])
-        .map((s) => ({ start: parseHhMmMinutes(s.start), end: parseHhMmMinutes(s.end) }))
-        .filter((s): s is { start: number; end: number } => s.start !== null && s.end !== null && s.start < s.end)
+    if (normalizedHours?.mode === "slots") {
+      const parsed = (normalizedHours.slots ?? [])
+        .map((s) => ({ start: parseHhMmMinutes(s.start)!, end: parseHhMmMinutes(s.end)! }))
         .filter((s) => s.end > FOOD_ORDER_REOPEN_MINUTES && s.start < FOOD_ORDER_CUTOFF_MINUTES)
         .sort((a, b) => a.start - b.start);
       if (parsed.length === 0) {
@@ -300,7 +316,7 @@ export function getKitchenAvailabilityStatus(
     };
   }
 
-  if (!hours || hours.mode === "all_day") {
+  if (!normalizedHours || normalizedHours.mode === "all_day") {
     return {
       isOpen: true,
       reason: "open",
@@ -310,27 +326,11 @@ export function getKitchenAvailabilityStatus(
     };
   }
 
-  const parsedSlots = (hours.slots ?? [])
-    .map((s) => ({
-      start: parseHhMmMinutes(s.start),
-      end: parseHhMmMinutes(s.end),
-      label: s.label?.trim() || null,
-    }))
-    .filter(
-      (s): s is { start: number; end: number; label: string | null } =>
-        s.start !== null && s.end !== null && s.start < s.end,
-    )
-    .sort((a, b) => a.start - b.start);
-
-  if (parsedSlots.length === 0) {
-    return {
-      isOpen: false,
-      reason: "invalid_schedule",
-      currentSlotLabel: null,
-      nextOpenLabel: null,
-      closedMessage: "These items are currently unavailable.",
-    };
-  }
+  const parsedSlots = (normalizedHours.slots ?? []).map((s) => ({
+    start: parseHhMmMinutes(s.start)!,
+    end: parseHhMmMinutes(s.end)!,
+    label: s.label?.trim() || null,
+  }));
 
   const activeSlots = parsedSlots.filter((s) => istMinutes >= s.start && istMinutes < s.end);
   if (activeSlots.length > 0) {

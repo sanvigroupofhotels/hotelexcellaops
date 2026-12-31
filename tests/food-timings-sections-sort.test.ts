@@ -219,6 +219,56 @@ describe("getKitchenAvailabilityStatus (IST)", () => {
     );
     expect(emptySlots.isOpen).toBe(false);
     expect(emptySlots.reason).toBe("invalid_schedule");
+
+    const nullSlotEntry = getKitchenAvailabilityStatus(
+      {
+        name: "Null Slot Entry",
+        active: true,
+        service_hours: { mode: "slots", slots: [{ start: "07:00", end: "11:30" }, null as any] },
+      },
+      istDate("09:00"),
+    );
+    expect(nullSlotEntry.isOpen).toBe(false);
+    expect(nullSlotEntry.reason).toBe("invalid_schedule");
+
+    const nonArraySlots = getKitchenAvailabilityStatus(
+      {
+        name: "Non-Array Slots",
+        active: true,
+        service_hours: { mode: "slots", slots: "bad" as any },
+      },
+      istDate("09:00"),
+    );
+    expect(nonArraySlots.isOpen).toBe(false);
+    expect(nonArraySlots.reason).toBe("invalid_schedule");
+
+    const malformedTime = getKitchenAvailabilityStatus(
+      {
+        name: "Malformed Time",
+        active: true,
+        service_hours: { mode: "slots", slots: [{ start: "07:00", end: "11:30" }, { start: "bad", end: "21:00" }] },
+      },
+      istDate("09:00"),
+    );
+    expect(malformedTime.isOpen).toBe(false);
+    expect(malformedTime.reason).toBe("invalid_schedule");
+
+    const overlappingSlots = getKitchenAvailabilityStatus(
+      {
+        name: "Overlapping Slots",
+        active: true,
+        service_hours: {
+          mode: "slots",
+          slots: [
+            { start: "07:00", end: "12:00" },
+            { start: "11:30", end: "15:00" },
+          ],
+        },
+      },
+      istDate("09:00"),
+    );
+    expect(overlappingSlots.isOpen).toBe(false);
+    expect(overlappingSlots.reason).toBe("invalid_schedule");
   });
 });
 
