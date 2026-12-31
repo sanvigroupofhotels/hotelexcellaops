@@ -152,7 +152,6 @@ export async function executeMenuReassignmentServer(input: {
       source: "staff_portal",
       entity_type: plan.auditEntry.entity_type,
       entity_id: movedItems.length === 1 ? movedItems[0].id : null,
-      property_id: plan.auditEntry.property_id,
       property_key: plan.auditEntry.property_id,
       actor_id: plan.auditEntry.user_id,
       actor_name: input.actorLabel,

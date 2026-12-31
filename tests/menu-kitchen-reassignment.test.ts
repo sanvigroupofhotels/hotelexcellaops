@@ -201,6 +201,7 @@ describe("Menu Kitchen Reassignment", () => {
     expect(auditInserts).toHaveLength(1);
     expect(auditInserts[0].page).toBe("/menu");
     expect(auditInserts[0].actor_id).toBe("u-adm");
+    expect(auditInserts[0].property_id).toBeUndefined();
     expect(auditInserts[0].property_key).toBe("hotel-excella");
     expect(auditInserts[0].summary).toContain("Hotel Excella Store & Pantry");
     expect(auditInserts[0].metadata.moved_count).toBe(1);
