@@ -200,6 +200,7 @@ describe("Menu Kitchen Reassignment", () => {
     expect(res.failedReasons[0]).toContain("simulated row lock");
     expect(auditInserts).toHaveLength(1);
     expect(auditInserts[0].page).toBe("/menu");
+    expect(auditInserts[0].source).toBe("manual");
     expect(auditInserts[0].actor_id).toBe("u-adm");
     expect(auditInserts[0].property_id).toBeUndefined();
     expect(auditInserts[0].property_key).toBe("hotel-excella");
