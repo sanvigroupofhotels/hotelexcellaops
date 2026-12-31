@@ -73,7 +73,7 @@ type StatusFilter = (typeof STATUS_FILTERS)[number] | "Rate Discrepancy" | "Recy
 
 function BookingsPage() {
   const activePropertyId = useActivePropertyId();
-  useRealtimeInvalidate(["bookings", "customers", "booking_charges"], ["bookings", "bookings-recycle-bin", "customers", "all-charge-totals"], "bookings-list", activePropertyId);
+  useRealtimeInvalidate(["bookings", "customers", "booking_charges", "food_orders"], ["bookings", "bookings-recycle-bin", "customers", "all-charge-totals"], "bookings-list", activePropertyId);
   const qc = useQueryClient();
   const { canManage, isAdmin, isOwner } = useUserRole();
   const { has } = usePermissions();

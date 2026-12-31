@@ -319,6 +319,8 @@ export function FoodOrderNotificationActions({
         qc.invalidateQueries({ queryKey: ["booking-charges"] }),
         qc.invalidateQueries({ queryKey: ["booking"] }),
         qc.invalidateQueries({ queryKey: ["bookings"] }),
+        qc.invalidateQueries({ queryKey: ["booking-activities"] }),
+        qc.invalidateQueries({ queryKey: ["all-charge-totals"] }),
       ]);
     } catch (err: any) {
       toast.error(err?.message || "Could not post order to room folio");
@@ -341,6 +343,8 @@ export function FoodOrderNotificationActions({
         qc.invalidateQueries({ queryKey: ["booking-charges"] }),
         qc.invalidateQueries({ queryKey: ["booking"] }),
         qc.invalidateQueries({ queryKey: ["bookings"] }),
+        qc.invalidateQueries({ queryKey: ["booking-activities"] }),
+        qc.invalidateQueries({ queryKey: ["all-charge-totals"] }),
       ]);
     } catch (err: any) {
       toast.error(err?.message || "Could not detach from folio");

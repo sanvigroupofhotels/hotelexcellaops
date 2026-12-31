@@ -72,7 +72,7 @@ function overdueLabel(dueDate: string, businessDate: string): string {
 function DuesPage() {
   const activePropertyId = useActivePropertyId();
   useRealtimeInvalidate(
-    ["bookings", "booking_charges", "booking_payments"],
+    ["bookings", "booking_charges", "food_orders", "booking_payments"],
     ["bookings", "all-charge-totals"],
     "dues-page",
     activePropertyId,

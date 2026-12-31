@@ -252,6 +252,12 @@ function FoodOrdersOperationsPage() {
       qc.invalidateQueries({ queryKey: ["food-orders"] });
       qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
       qc.invalidateQueries({ queryKey: ["bookings"] });
+      if (vars.nextStatus === "delivered" && vars.order?.booking_id) {
+        qc.invalidateQueries({ queryKey: ["booking", vars.order.booking_id] });
+        qc.invalidateQueries({ queryKey: ["booking-charges", vars.order.booking_id] });
+        qc.invalidateQueries({ queryKey: ["booking-activities", vars.order.booking_id] });
+        qc.invalidateQueries({ queryKey: ["all-charge-totals"] });
+      }
       const label =
         vars.nextStatus === "preparing"
           ? "Order marked Preparing"
@@ -280,6 +286,13 @@ function FoodOrdersOperationsPage() {
           }
           qc.invalidateQueries({ queryKey: ["food-orders"] });
           qc.invalidateQueries({ queryKey: ["vendor-settlements"] });
+          qc.invalidateQueries({ queryKey: ["bookings"] });
+          qc.invalidateQueries({ queryKey: ["all-charge-totals"] });
+          if (rec?.booking_id) {
+            qc.invalidateQueries({ queryKey: ["booking", rec.booking_id] });
+            qc.invalidateQueries({ queryKey: ["booking-charges", rec.booking_id] });
+            qc.invalidateQueries({ queryKey: ["booking-activities", rec.booking_id] });
+          }
         },
       )
       .on(
@@ -1151,12 +1164,19 @@ function FoodOrdersOperationsPage() {
           order={cancelTarget}
           onClose={() => setCancelTarget(null)}
           onCancelled={() => {
+            const cancelledOrder = cancelTarget;
             setCancelTarget(null);
             qc.invalidateQueries({ queryKey: ["food-orders"] });
             qc.invalidateQueries({ queryKey: ["kitchen-kots"] });
             qc.invalidateQueries({ queryKey: ["vendor-settlements"] });
             qc.invalidateQueries({ queryKey: ["bookings"] });
-            qc.invalidateQueries({ queryKey: ["food-order-detail", cancelTarget.id] });
+            qc.invalidateQueries({ queryKey: ["all-charge-totals"] });
+            qc.invalidateQueries({ queryKey: ["food-order-detail", cancelledOrder.id] });
+            if (cancelledOrder.booking_id) {
+              qc.invalidateQueries({ queryKey: ["booking", cancelledOrder.booking_id] });
+              qc.invalidateQueries({ queryKey: ["booking-charges", cancelledOrder.booking_id] });
+              qc.invalidateQueries({ queryKey: ["booking-activities", cancelledOrder.booking_id] });
+            }
           }}
         />
       )}

@@ -195,7 +195,18 @@ function BookingDetail() {
   // UAT-028: Payment Mode dropdowns everywhere read from the same shared
   // hook (Master Data → Finance → Payment Modes).
   const { modes: paymentModes } = usePaymentModes({ purpose: "collection" });
-  useRealtimeInvalidate(["bookings"], [["booking", id], "bookings"], `booking-${id}`);
+  useRealtimeInvalidate(
+    ["bookings", "food_orders"],
+    [
+      ["booking", id],
+      ["booking-charges", id],
+      ["booking-activities", id],
+      "bookings",
+      "all-charge-totals",
+    ],
+    `booking-${id}`,
+    activePropertyId,
+  );
 
   const { data: b, isLoading } = useQuery({ queryKey: ["booking", id], queryFn: () => getBooking(id) });
   const propertyMismatch = Boolean(b?.property_id && activePropertyId !== "all" && b.property_id !== activePropertyId);

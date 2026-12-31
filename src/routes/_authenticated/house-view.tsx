@@ -490,7 +490,7 @@ function HouseView() {
     });
   }, []);
   const queryWindow = operationalWindow(dateKey(anchor), dayCount);
-  useRealtimeInvalidate(["bookings", "booking_items", "booking_room_assignments", "booking_charges", "booking_payments"], ["bookings"], "house-view-window", activePropertyId);
+  useRealtimeInvalidate(["bookings", "booking_items", "booking_room_assignments", "booking_charges", "food_orders", "booking_payments"], ["bookings"], "house-view-window", activePropertyId);
   const { data: cohort, isLoading: lb, error: windowError } = useQuery({
     queryKey: ["bookings", "house-view", queryWindow.start, queryWindow.end, activePropertyId],
     queryFn: () => loadOperationalWindow(queryWindow.start, queryWindow.end, activePropertyId),

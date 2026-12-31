@@ -77,5 +77,5 @@ export function useRealtimeInvalidate(
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tables.join("|"), channelName]);
+  }, [tables.join("|"), channelName, propertyId]);
 }
