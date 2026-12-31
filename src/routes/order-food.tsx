@@ -825,9 +825,11 @@ function PublicOrderFoodPage() {
                 <Clock className="h-4 w-4 text-[#7B5802] shrink-0 mt-0.5" />
                 <div className="space-y-0.5">
                   {closedKitchenStatuses.map(({ kitchen, status }) => {
-                    const secLabel = kitchen.default_meal_section
-                      ? `${MEAL_SECTION_LABELS[kitchen.default_meal_section]} items`
-                      : "Some menu items";
+                    const secKey = kitchen.default_meal_section as MealSection | null | undefined;
+                    const secLabel =
+                      secKey && secKey in MEAL_SECTION_LABELS
+                        ? `${MEAL_SECTION_LABELS[secKey]} items`
+                        : "Some menu items";
                     return (
                       <p key={kitchen.id}>
                         {status.nextOpenLabel
