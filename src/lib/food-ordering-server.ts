@@ -25,8 +25,11 @@ import {
   DEFAULT_FOOD_GST_RATE,
   FOOD_SAC_CODE,
   getFoodOrderingWindowStatus,
+  getKitchenAvailabilityStatus,
   recalculateKotAndOrderTotals,
+  resolveItemMealSection,
   resolveMenuImageUrl,
+  sortMenuItemsByPriceAsc,
   splitOrderByKitchen,
   validateFoodOrderCancellation,
   type FoodOrderItemRow,
@@ -73,6 +76,32 @@ function genOrderRef(prefix?: string | null, propertyId?: string | null): string
   return `FO-${propTag}${tag}${rnd}`;
 }
 
+function isMissingColumnError(err: any): boolean {
+  if (!err) return false;
+  if (String(err.code ?? "") === "42703") return true;
+  const msg = String(err.message ?? err.details ?? "").toLowerCase();
+  return msg.includes("column") && (msg.includes("does not exist") || msg.includes("could not find"));
+}
+
+export function assertOrderKitchensOpen(
+  cart: ReadonlyArray<{ menuItem: Pick<MenuItemRow, "kitchen_id" | "name"> }>,
+  kitchensById: ReadonlyMap<string, Pick<KitchenRow, "id" | "name" | "active" | "service_hours">>,
+  nowDate: Date = new Date(),
+): void {
+  const checked = new Set<string>();
+  for (const line of cart) {
+    const kid = line.menuItem.kitchen_id;
+    if (checked.has(kid)) continue;
+    checked.add(kid);
+    const kitchen = kitchensById.get(kid);
+    if (!kitchen) continue;
+    const status = getKitchenAvailabilityStatus(kitchen, nowDate);
+    if (!status.isOpen) {
+      throw new Error(status.closedMessage);
+    }
+  }
+}
+
 export async function fetchPublicFoodMenuServer(propertyIdInput?: string | null) {
   const propertyId = (propertyIdInput || "").trim() || DEFAULT_PROPERTY_ID;
   const isSecondary = propertyId !== DEFAULT_PROPERTY_ID;
@@ -82,26 +111,54 @@ export async function fetchPublicFoodMenuServer(propertyIdInput?: string | null)
     ? [scopedSettingKey("branding", propertyId), scopedSettingKey("ops", propertyId)]
     : ["hotel", "branding", "ops"];
 
-  const [{ data: propRow }, { data: settingsRows }, { data: kitchens }, { data: items }] =
+  const loadKitchens = async () => {
+    const q1 = await supabaseAdmin
+      .from("kitchens" as any)
+      .select("id,property_id,name,kitchen_type,active,service_hours,default_meal_section")
+      .eq("property_id", propertyId)
+      .eq("active", true)
+      .order("created_at", { ascending: true });
+    if (!q1.error || !isMissingColumnError(q1.error)) return q1.data;
+    const q2 = await supabaseAdmin
+      .from("kitchens" as any)
+      .select("id,property_id,name,kitchen_type,active")
+      .eq("property_id", propertyId)
+      .eq("active", true)
+      .order("created_at", { ascending: true });
+    return q2.data;
+  };
+
+  const loadItems = async () => {
+    const q1 = await supabaseAdmin
+      .from("menu_items" as any)
+      .select("id,property_id,kitchen_id,sort_order,dietary_type,category,meal_section,name,description,image_url,in_stock,guest_price,pricing_status")
+      .eq("property_id", propertyId)
+      .eq("in_stock", true)
+      .eq("pricing_status", "approved")
+      .not("guest_price", "is", null)
+      .order("sort_order", { ascending: true })
+      .order("category", { ascending: true })
+      .order("name", { ascending: true });
+    if (!q1.error || !isMissingColumnError(q1.error)) return q1.data;
+    const q2 = await supabaseAdmin
+      .from("menu_items" as any)
+      .select("id,property_id,kitchen_id,sort_order,dietary_type,category,name,description,image_url,in_stock,guest_price,pricing_status")
+      .eq("property_id", propertyId)
+      .eq("in_stock", true)
+      .eq("pricing_status", "approved")
+      .not("guest_price", "is", null)
+      .order("sort_order", { ascending: true })
+      .order("category", { ascending: true })
+      .order("name", { ascending: true });
+    return q2.data;
+  };
+
+  const [{ data: propRow }, { data: settingsRows }, kitchens, items] =
     await Promise.all([
       supabaseAdmin.from("properties" as any).select("*").eq("id", propertyId).maybeSingle(),
       supabaseAdmin.from("app_settings" as any).select("key,value").in("key", settingKeys),
-      supabaseAdmin
-        .from("kitchens" as any)
-        .select("id,property_id,name,kitchen_type,active")
-        .eq("property_id", propertyId)
-        .eq("active", true)
-        .order("created_at", { ascending: true }),
-      supabaseAdmin
-        .from("menu_items" as any)
-        .select("id,property_id,kitchen_id,sort_order,dietary_type,category,name,description,image_url,in_stock,guest_price,pricing_status")
-        .eq("property_id", propertyId)
-        .eq("in_stock", true)
-        .eq("pricing_status", "approved")
-        .not("guest_price", "is", null)
-        .order("sort_order", { ascending: true })
-        .order("category", { ascending: true })
-        .order("name", { ascending: true }),
+      loadKitchens(),
+      loadItems(),
     ]);
 
   const settings: Record<string, any> = {};
@@ -120,13 +177,24 @@ export async function fetchPublicFoodMenuServer(propertyIdInput?: string | null)
       ? foodTaxPctRaw
       : DEFAULT_FOOD_GST_PERCENT;
 
-  const activeKitchenIds = new Set(((kitchens ?? []) as unknown as Array<{ id: string }>).map((k) => k.id));
-  const catalogItems = ((items ?? []) as unknown as Array<Omit<MenuItemRow, "vendor_price">>)
-    .filter((it) => activeKitchenIds.has(it.kitchen_id))
-    .map((it) => ({
-      ...it,
-      resolved_image_url: resolveMenuImageUrl(it.image_url),
-    }));
+  const now = new Date();
+  const publicKitchens = ((kitchens ?? []) as unknown as Array<
+    Pick<KitchenRow, "id" | "property_id" | "name" | "kitchen_type" | "active" | "service_hours" | "default_meal_section">
+  >).map((k) => ({
+    ...k,
+    availability: getKitchenAvailabilityStatus(k, now),
+  }));
+  const kitchenById = new Map(publicKitchens.map((k) => [k.id, k]));
+
+  const catalogItems = sortMenuItemsByPriceAsc(
+    ((items ?? []) as unknown as Array<Omit<MenuItemRow, "vendor_price">>)
+      .filter((it) => kitchenById.has(it.kitchen_id))
+      .map((it) => ({
+        ...it,
+        resolved_meal_section: resolveItemMealSection(it, kitchenById.get(it.kitchen_id)),
+        resolved_image_url: resolveMenuImageUrl(it.image_url),
+      })),
+  );
 
   return {
     property: {
@@ -137,7 +205,7 @@ export async function fetchPublicFoodMenuServer(propertyIdInput?: string | null)
       foodTaxPercent,
       foodTaxRate: foodTaxPercent / 100,
     },
-    kitchens: (kitchens ?? []) as unknown as Array<Pick<KitchenRow, "id" | "property_id" | "name" | "kitchen_type" | "active">>,
+    kitchens: publicKitchens,
     items: catalogItems,
   };
 }
@@ -702,6 +770,9 @@ export async function createCanonicalFoodOrderServer(
   });
 
   const split = splitOrderByKitchen(cart, kitchensById, foodTaxRate);
+  if (opts?.enforceOrderingHours) {
+    assertOrderKitchensOpen(cart, kitchensById, opts.now);
+  }
 
   // Smart Room + Mobile Booking Lookup Hierarchy
   const match = await resolveFoodOrderBookingMatchServer(supabaseAdmin, {

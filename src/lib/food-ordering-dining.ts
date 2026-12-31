@@ -1,6 +1,10 @@
 import { classifyMenuItemDiet } from "@/lib/food-ordering-core";
 
 export const DINING_CATEGORY_ORDER = [
+  "Idli, Vada & Bonda",
+  "Andhra Pesarattu",
+  "Dosa Classics",
+  "Traditional Tiffins",
   "Soups",
   "Starters",
   "Tandoor Starters",

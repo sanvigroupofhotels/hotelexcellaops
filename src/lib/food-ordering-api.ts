@@ -17,12 +17,15 @@ import {
   parseMenuCsv,
   planMenuCsvUpsert,
   suggestGuestPrice,
+  validateKitchenServiceHours,
   type FoodOrderItemRow,
   type FoodOrderKotRow,
   type FoodOrderRow,
   type KitchenRow,
+  type KitchenServiceHours,
   type KitchenType,
   type KotStatus,
+  type MealSection,
   type MenuItemRow,
   type MenuPricingStatus,
   type VendorPayoutMode,
@@ -74,6 +77,8 @@ export async function upsertKitchen(input: {
   vendor_tax_included?: boolean;
   default_margin_percent?: number;
   active?: boolean;
+  service_hours?: KitchenServiceHours | null;
+  default_meal_section?: MealSection | null;
 }): Promise<KitchenRow> {
   const pid = resolveConcretePropertyId(input.property_id);
   const row: any = {
@@ -87,18 +92,31 @@ export async function upsertKitchen(input: {
     active: input.active ?? true,
     updated_at: new Date().toISOString(),
   };
-  if (input.id) {
-    const { data, error } = await supabase
-      .from("kitchens" as any)
-      .update(row)
-      .eq("id", input.id)
-      .select()
-      .single();
-    if (error) throw error;
-    return data as unknown as KitchenRow;
+  if (input.service_hours !== undefined) {
+    const check = validateKitchenServiceHours(input.service_hours);
+    if (!check.valid) throw new Error(check.error || "Invalid kitchen timings.");
+    row.service_hours = check.normalized;
   }
-  const { data, error } = await supabase.from("kitchens" as any).insert(row).select().single();
-  if (error) throw error;
+  if (input.default_meal_section !== undefined) {
+    row.default_meal_section = input.default_meal_section || null;
+  }
+  const runWrite = async (payload: any) => {
+    if (input.id) {
+      return supabase.from("kitchens" as any).update(payload).eq("id", input.id).select().single();
+    }
+    return supabase.from("kitchens" as any).insert(payload).select().single();
+  };
+  const { data, error } = await runWrite(row);
+  if (error) {
+    const msg = String(error.message ?? "").toLowerCase();
+    if ((String((error as any).code ?? "") === "42703" || msg.includes("column")) && ("service_hours" in row || "default_meal_section" in row)) {
+      const { service_hours: _sh, default_meal_section: _dms, ...fallbackRow } = row;
+      const retry = await runWrite(fallbackRow);
+      if (retry.error) throw retry.error;
+      return retry.data as unknown as KitchenRow;
+    }
+    throw error;
+  }
   return data as unknown as KitchenRow;
 }
 
@@ -134,6 +152,7 @@ export async function upsertMenuItem(input: {
   sort_order?: number;
   dietary_type?: string;
   category: string;
+  meal_section?: MealSection | null;
   name: string;
   description?: string;
   image_url?: string;
@@ -151,6 +170,7 @@ export async function upsertMenuItem(input: {
     sort_order: Math.max(1, Math.round(Number(input.sort_order) || 1)),
     dietary_type: (input.dietary_type || "General").trim(),
     category: input.category.trim(),
+    ...(input.meal_section !== undefined ? { meal_section: input.meal_section || null } : {}),
     name: input.name.trim(),
     description: (input.description || "").trim(),
     image_url: (input.image_url || "").trim(),
@@ -161,20 +181,26 @@ export async function upsertMenuItem(input: {
     updated_at: new Date().toISOString(),
   };
   if (row.guest_price === undefined) delete row.guest_price;
+  const runItemWrite = async (payload: any) => {
+    if (input.id) {
+      return supabase.from("menu_items" as any).update(payload).eq("id", input.id).select().single();
+    }
+    return supabase.from("menu_items" as any).insert(payload).select().single();
+  };
   let saved: MenuItemRow;
-  if (input.id) {
-    const { data, error } = await supabase
-      .from("menu_items" as any)
-      .update(row)
-      .eq("id", input.id)
-      .select()
-      .single();
-    if (error) throw error;
-    saved = data as unknown as MenuItemRow;
+  const writeRes = await runItemWrite(row);
+  if (writeRes.error) {
+    const msg = String(writeRes.error.message ?? "").toLowerCase();
+    if ((String((writeRes.error as any).code ?? "") === "42703" || msg.includes("column")) && "meal_section" in row) {
+      const { meal_section: _ms, ...fallbackRow } = row;
+      const retry = await runItemWrite(fallbackRow);
+      if (retry.error) throw retry.error;
+      saved = retry.data as unknown as MenuItemRow;
+    } else {
+      throw writeRes.error;
+    }
   } else {
-    const { data, error } = await supabase.from("menu_items" as any).insert(row).select().single();
-    if (error) throw error;
-    saved = data as unknown as MenuItemRow;
+    saved = writeRes.data as unknown as MenuItemRow;
   }
 
   if (saved.pricing_status === "pending_review" && !input.suppressPriceAlert) {

@@ -1,0 +1,345 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  getKitchenAvailabilityStatus,
+  resolveItemMealSection,
+  sortMenuItemsByPriceAsc,
+  validateKitchenServiceHours,
+} from "../src/lib/food-ordering-core";
+import { sortDiningCategories } from "../src/lib/food-ordering-dining";
+import {
+  assertOrderKitchensOpen,
+  fetchPublicFoodMenuServer,
+} from "../src/lib/food-ordering-server";
+
+function istDate(hhmm: string): Date {
+  return new Date(`2026-12-31T${hhmm}:00+05:30`);
+}
+
+describe("sortMenuItemsByPriceAsc", () => {
+  it("sorts items ascending by guest_price, ties by name, and puts null prices last", () => {
+    const input = [
+      { id: "1", name: "Zesty Pasta", guest_price: 240 },
+      { id: "2", name: "Masala Dosa", guest_price: 120 },
+      { id: "3", name: "Idli Plate", guest_price: 120 },
+      { id: "4", name: "Filter Coffee", guest_price: 59.5 },
+      { id: "5", name: "Unpriced Special", guest_price: null },
+    ];
+    const sorted = sortMenuItemsByPriceAsc(input);
+    expect(sorted.map((x) => x.name)).toEqual([
+      "Filter Coffee",
+      "Idli Plate",
+      "Masala Dosa",
+      "Zesty Pasta",
+      "Unpriced Special",
+    ]);
+  });
+});
+
+describe("validateKitchenServiceHours", () => {
+  it("validates all_day and split slots, rejecting invalid ranges", () => {
+    expect(validateKitchenServiceHours({ mode: "all_day" }).valid).toBe(true);
+    expect(validateKitchenServiceHours({ mode: "slots", slots: [] }).valid).toBe(false);
+    expect(
+      validateKitchenServiceHours({
+        mode: "slots",
+        slots: [{ start: "11:30", end: "07:00" }],
+      }).valid,
+    ).toBe(false);
+
+    const ok = validateKitchenServiceHours({
+      mode: "slots",
+      slots: [
+        { start: "16:00", end: "21:30", label: "Evening" },
+        { start: "07:00", end: "11:30", label: "Morning" },
+      ],
+    });
+    expect(ok.valid).toBe(true);
+    expect(ok.normalized).toEqual({
+      mode: "slots",
+      slots: [
+        { start: "07:00", end: "11:30", label: "Morning" },
+        { start: "16:00", end: "21:30", label: "Evening" },
+      ],
+    });
+  });
+});
+
+describe("getKitchenAvailabilityStatus (IST)", () => {
+  const kafiDosa = {
+    name: "Kafi Dosa",
+    active: true,
+    service_hours: {
+      mode: "slots" as const,
+      slots: [
+        { start: "07:00", end: "11:30", label: "Morning Tiffins" },
+        { start: "16:00", end: "21:30", label: "Evening Tiffins" },
+      ],
+    },
+  };
+
+  it("enforces global 10:25 PM - 7:00 AM IST window even for all_day kitchens", () => {
+    const allDay = { name: "Food Magic", active: true, service_hours: null };
+    expect(getKitchenAvailabilityStatus(allDay, istDate("07:00")).isOpen).toBe(true);
+    expect(getKitchenAvailabilityStatus(allDay, istDate("22:24")).isOpen).toBe(true);
+
+    const closedNight = getKitchenAvailabilityStatus(allDay, istDate("22:25"));
+    expect(closedNight.isOpen).toBe(false);
+    expect(closedNight.reason).toBe("global_closed");
+
+    const closedMorning = getKitchenAvailabilityStatus(allDay, istDate("06:59"));
+    expect(closedMorning.isOpen).toBe(false);
+    expect(closedMorning.reason).toBe("global_closed");
+  });
+
+  it("handles multiple split slots and boundary minutes accurately", () => {
+    const morningOpen = getKitchenAvailabilityStatus(kafiDosa, istDate("07:00"));
+    expect(morningOpen.isOpen).toBe(true);
+    expect(morningOpen.currentSlotLabel).toContain("Morning Tiffins");
+
+    const middayClosed = getKitchenAvailabilityStatus(kafiDosa, istDate("11:30"));
+    expect(middayClosed.isOpen).toBe(false);
+    expect(middayClosed.reason).toBe("outside_slots");
+    expect(middayClosed.nextOpenLabel).toBe("4:00 PM IST");
+
+    expect(getKitchenAvailabilityStatus(kafiDosa, istDate("16:00")).isOpen).toBe(true);
+
+    const nightClosed = getKitchenAvailabilityStatus(kafiDosa, istDate("21:30"));
+    expect(nightClosed.isOpen).toBe(false);
+    expect(nightClosed.reason).toBe("outside_slots");
+  });
+
+  it("caps slot availability at global 10:25 PM cutoff", () => {
+    const lateSlotKitchen = {
+      name: "Late Kitchen",
+      active: true,
+      service_hours: {
+        mode: "slots" as const,
+        slots: [{ start: "18:00", end: "23:30", label: "Dinner" }],
+      },
+    };
+    expect(getKitchenAvailabilityStatus(lateSlotKitchen, istDate("22:24")).isOpen).toBe(true);
+    const atCutoff = getKitchenAvailabilityStatus(lateSlotKitchen, istDate("22:25"));
+    expect(atCutoff.isOpen).toBe(false);
+    expect(atCutoff.reason).toBe("global_closed");
+  });
+
+  it("shows temporarily closed without promising a next open time when manual_closed is true", () => {
+    const paused = {
+      name: "Kafi Dosa",
+      active: true,
+      service_hours: {
+        mode: "slots" as const,
+        slots: [{ start: "07:00", end: "11:30" }],
+        manual_closed: true,
+      },
+    };
+    const res = getKitchenAvailabilityStatus(paused, istDate("08:30"));
+    expect(res.isOpen).toBe(false);
+    expect(res.reason).toBe("manual_closed");
+    expect(res.nextOpenLabel).toBeNull();
+    expect(res.closedMessage.toLowerCase()).toContain("temporarily closed");
+  });
+});
+
+describe("assertOrderKitchensOpen", () => {
+  it("rejects orders containing items from closed kitchens and allows open ones", () => {
+    const kitchensById = new Map([
+      [
+        "k-open",
+        {
+          id: "k-open",
+          name: "Food Magic",
+          active: true,
+          service_hours: { mode: "all_day" as const },
+        },
+      ],
+      [
+        "k-closed",
+        {
+          id: "k-closed",
+          name: "Kafi Dosa",
+          active: true,
+          service_hours: {
+            mode: "slots" as const,
+            slots: [{ start: "07:00", end: "11:30" }],
+          },
+        },
+      ],
+    ]);
+
+    expect(() =>
+      assertOrderKitchensOpen(
+        [{ menuItem: { kitchen_id: "k-open", name: "Veg Biryani" } }],
+        kitchensById,
+        istDate("13:00"),
+      ),
+    ).not.toThrow();
+
+    expect(() =>
+      assertOrderKitchensOpen(
+        [{ menuItem: { kitchen_id: "k-closed", name: "Masala Dosa" } }],
+        kitchensById,
+        istDate("13:00"),
+      ),
+    ).toThrow(/closed/i);
+  });
+});
+
+describe("resolveItemMealSection and sortDiningCategories", () => {
+  it("respects dish override -> kitchen default -> category heuristic", () => {
+    const tiffinKitchen = { default_meal_section: "tiffins" as const };
+    const neutralKitchen = { default_meal_section: null };
+
+    expect(
+      resolveItemMealSection(
+        { category: "Biryani", meal_section: "beverages" },
+        tiffinKitchen,
+      ),
+    ).toBe("beverages");
+
+    expect(
+      resolveItemMealSection(
+        { category: "Specials", meal_section: null },
+        tiffinKitchen,
+      ),
+    ).toBe("tiffins");
+
+    expect(
+      resolveItemMealSection(
+        { category: "Dosa Classics", meal_section: null },
+        neutralKitchen,
+      ),
+    ).toBe("tiffins");
+
+    expect(
+      resolveItemMealSection(
+        { category: "Main Course", meal_section: null },
+        neutralKitchen,
+      ),
+    ).toBe("lunch_dinner");
+  });
+
+  it("ranks Tiffin categories ahead of Soups and Starters", () => {
+    const ordered = sortDiningCategories([
+      "Soups",
+      "Dosa Classics",
+      "Idli, Vada & Bonda",
+      "Starters",
+    ]);
+    expect(ordered).toEqual([
+      "Idli, Vada & Bonda",
+      "Dosa Classics",
+      "Soups",
+      "Starters",
+    ]);
+  });
+});
+
+describe("fetchPublicFoodMenuServer pre-migration fallback & property scoping", () => {
+  it("falls back cleanly when new columns do not exist yet and scopes by property_id", async () => {
+    const seenEqs: Array<{ table: string; col: string; val: unknown }> = [];
+
+    vi.resetModules();
+    vi.doMock("@/integrations/supabase/client.server", () => ({
+      supabaseAdmin: {
+        from: (table: string) => {
+          const state: { selectCols?: string } = {};
+          const builder: any = {
+            select: (cols: string) => {
+              state.selectCols = cols;
+              return builder;
+            },
+            eq: (col: string, val: unknown) => {
+              seenEqs.push({ table, col, val });
+              return builder;
+            },
+            in: () => builder,
+            not: () => builder,
+            order: () => builder,
+            maybeSingle: async () => ({
+              data: { id: "hotel-the-sunrise-inn", name: "The Sunrise Inn" },
+              error: null,
+            }),
+            then: (resolve: (val: any) => void) => {
+              if (
+                table === "kitchens" &&
+                state.selectCols?.includes("service_hours")
+              ) {
+                return resolve({
+                  data: null,
+                  error: { code: "42703", message: 'column kitchens.service_hours does not exist' },
+                });
+              }
+              if (
+                table === "menu_items" &&
+                state.selectCols?.includes("meal_section")
+              ) {
+                return resolve({
+                  data: null,
+                  error: { code: "42703", message: 'column menu_items.meal_section does not exist' },
+                });
+              }
+              if (table === "kitchens") {
+                return resolve({
+                  data: [
+                    {
+                      id: "k1",
+                      property_id: "hotel-the-sunrise-inn",
+                      name: "Sunrise Kitchen",
+                      kitchen_type: "in_house",
+                      active: true,
+                    },
+                  ],
+                  error: null,
+                });
+              }
+              if (table === "menu_items") {
+                return resolve({
+                  data: [
+                    {
+                      id: "m1",
+                      property_id: "hotel-the-sunrise-inn",
+                      kitchen_id: "k1",
+                      name: "Plain Dosa",
+                      category: "Dosa Classics",
+                      dietary_type: "Veg",
+                      description: "",
+                      image_url: "",
+                      in_stock: true,
+                      guest_price: 90,
+                      pricing_status: "approved",
+                    },
+                    {
+                      id: "m2",
+                      property_id: "hotel-the-sunrise-inn",
+                      kitchen_id: "k1",
+                      name: "Tea",
+                      category: "Beverages",
+                      dietary_type: "Veg",
+                      description: "",
+                      image_url: "",
+                      in_stock: true,
+                      guest_price: 30,
+                      pricing_status: "approved",
+                    },
+                  ],
+                  error: null,
+                });
+              }
+              return resolve({ data: [], error: null });
+            },
+          };
+          return builder;
+        },
+      },
+    }));
+
+    const res = await fetchPublicFoodMenuServer("hotel-the-sunrise-inn");
+    expect(res.property.id).toBe("hotel-the-sunrise-inn");
+    expect(res.items.map((i: any) => i.name)).toEqual(["Tea", "Plain Dosa"]);
+    expect(
+      seenEqs.some((e) => e.table === "menu_items" && e.col === "property_id" && e.val === "hotel-the-sunrise-inn"),
+    ).toBe(true);
+    vi.doUnmock("@/integrations/supabase/client.server");
+  });
+});

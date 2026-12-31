@@ -11,8 +11,15 @@ import {
   DEFAULT_FOOD_GST_PERCENT,
   getFoodOrderingWindowStatus,
   getGuestCancelRemainingSeconds,
+  getKitchenAvailabilityStatus,
   matchesDietFilter,
+  MEAL_SECTION_LABELS,
+  MEAL_SECTIONS,
   resolveDiningTimelineStep,
+  resolveItemMealSection,
+  sortMenuItemsByPriceAsc,
+  type KitchenAvailabilityStatus,
+  type MealSection,
 } from "@/lib/food-ordering-core";
 import {
   cancelFoodOrderFn,
@@ -131,6 +138,7 @@ function PublicOrderFoodPage() {
   });
 
   const [queryText, setQueryText] = useState("");
+  const [mealSection, setMealSection] = useState<"all" | MealSection>("all");
   const [dietFilter, setDietFilter] = useState<"all" | "veg" | "non_veg">("all");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const [detailItem, setDetailItem] = useState<PublicMenuItem | null>(null);
@@ -319,10 +327,67 @@ function PublicOrderFoodPage() {
     }
   }, [menuQ.data?.property, propertyId]);
 
-  const items = useMemo(() => (menuQ.data?.items ?? []) as PublicMenuItem[], [menuQ.data?.items]);
+  const rawItems = useMemo(() => (menuQ.data?.items ?? []) as PublicMenuItem[], [menuQ.data?.items]);
+  const kitchens = useMemo(() => (menuQ.data?.kitchens ?? []) as any[], [menuQ.data?.kitchens]);
+  const kitchenMap = useMemo(() => new Map(kitchens.map((k) => [k.id, k])), [kitchens]);
+
+  const kitchenStatuses = useMemo(() => {
+    const now = new Date(clockTickMs);
+    return kitchens.map((k) => ({
+      kitchen: k,
+      status: getKitchenAvailabilityStatus(k, now) as KitchenAvailabilityStatus,
+    }));
+  }, [kitchens, clockTickMs]);
+
+  const openKitchenIds = useMemo(
+    () => new Set(kitchenStatuses.filter((x) => x.status.isOpen).map((x) => x.kitchen.id)),
+    [kitchenStatuses],
+  );
+  const closedKitchenStatuses = useMemo(
+    () => kitchenStatuses.filter((x) => !x.status.isOpen),
+    [kitchenStatuses],
+  );
+  const allKitchensClosed = kitchens.length > 0 && openKitchenIds.size === 0;
+
+  const items = useMemo(() => {
+    if (kitchens.length === 0) return sortMenuItemsByPriceAsc(rawItems);
+    return sortMenuItemsByPriceAsc(rawItems.filter((it) => openKitchenIds.has(it.kitchen_id)));
+  }, [rawItems, kitchens.length, openKitchenIds]);
+
+  const getItemSection = (it: any): MealSection =>
+    it.resolved_meal_section ?? resolveItemMealSection(it, kitchenMap.get(it.kitchen_id));
+
+  const mealSectionTabs = useMemo(() => {
+    if (items.length === 0) return [];
+    const counts = new Map<MealSection, number>();
+    for (const it of items) {
+      const sec = getItemSection(it);
+      counts.set(sec, (counts.get(sec) ?? 0) + 1);
+    }
+    const tabs: Array<{ key: "all" | MealSection; label: string; count: number }> = [
+      { key: "all", label: "All", count: items.length },
+    ];
+    for (const sec of MEAL_SECTIONS) {
+      const count = counts.get(sec) ?? 0;
+      if (count > 0) {
+        tabs.push({ key: sec, label: MEAL_SECTION_LABELS[sec], count });
+      }
+    }
+    return tabs;
+  }, [items, kitchenMap]);
+
+  useEffect(() => {
+    if (mealSection !== "all" && !mealSectionTabs.some((t) => t.key === mealSection)) {
+      setMealSection("all");
+    }
+  }, [mealSection, mealSectionTabs]);
+
+  const sectionItems = useMemo(() => {
+    if (mealSection === "all") return items;
+    return items.filter((it) => getItemSection(it) === mealSection);
+  }, [items, mealSection, kitchenMap]);
 
   const reconcileCartWithLiveMenu = (liveItems: PublicMenuItem[]) => {
-    if (liveItems.length === 0) return;
     const liveMap = new Map(liveItems.map((it) => [it.id, it]));
     setCart((prev) => {
       const entries = Object.entries(prev);
@@ -346,7 +411,7 @@ function PublicOrderFoodPage() {
       }
       if (!changed) return prev;
       const msgs: string[] = [];
-      if (removedNames.length > 0) msgs.push(`Removed out-of-stock item(s): ${removedNames.join(", ")}`);
+      if (removedNames.length > 0) msgs.push(`Removed unavailable item(s): ${removedNames.join(", ")}`);
       if (repricedNames.length > 0) msgs.push(`Updated price(s): ${repricedNames.join(", ")}`);
       const summary = msgs.join(" · ");
       setReconcileNotice(summary);
@@ -356,19 +421,19 @@ function PublicOrderFoodPage() {
   };
 
   useEffect(() => {
-    if (items.length > 0) {
+    if (menuQ.data) {
       reconcileCartWithLiveMenu(items);
     }
-  }, [items]);
+  }, [items, menuQ.data]);
 
   const categories = useMemo(() => {
     const seen = new Set<string>();
-    for (const it of items) {
+    for (const it of sectionItems) {
       if (!matchesDietFilter(dietFilter, it.dietary_type, it.name)) continue;
       seen.add(it.category);
     }
     return ["All", ...sortDiningCategories(Array.from(seen))];
-  }, [items, dietFilter]);
+  }, [sectionItems, dietFilter]);
 
   useEffect(() => {
     if (selectedCategory !== "All" && !categories.includes(selectedCategory)) {
@@ -378,7 +443,7 @@ function PublicOrderFoodPage() {
 
   const filteredItems = useMemo(() => {
     const q = queryText.trim().toLowerCase();
-    return items.filter((it) => {
+    const list = sectionItems.filter((it) => {
       if (!matchesDietFilter(dietFilter, it.dietary_type, it.name)) return false;
       if (q) {
         const hay = `${it.name} ${it.category} ${it.description}`.toLowerCase();
@@ -386,7 +451,8 @@ function PublicOrderFoodPage() {
       }
       return true;
     });
-  }, [items, dietFilter, queryText]);
+    return sortMenuItemsByPriceAsc(list);
+  }, [sectionItems, dietFilter, queryText]);
 
   const groupedByCategory = useMemo(() => {
     const map = new Map<string, PublicMenuItem[]>();
@@ -400,7 +466,7 @@ function PublicOrderFoodPage() {
     const orderedKeys = sortDiningCategories(
       Array.from(map.keys()).filter((cat) => cat && cat.trim() !== "" && (map.get(cat)?.length ?? 0) > 0),
     );
-    return orderedKeys.map((cat) => [cat, map.get(cat) ?? []] as const);
+    return orderedKeys.map((cat) => [cat, sortMenuItemsByPriceAsc(map.get(cat) ?? [])] as const);
   }, [filteredItems]);
 
   const slugCategory = (cat: string) => `cat-${cat.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
@@ -439,12 +505,12 @@ function PublicOrderFoodPage() {
     [cartLines, foodTaxRate],
   );
   const vegCount = useMemo(
-    () => items.filter((i) => matchesDietFilter("veg", i.dietary_type, i.name)).length,
-    [items],
+    () => sectionItems.filter((i) => matchesDietFilter("veg", i.dietary_type, i.name)).length,
+    [sectionItems],
   );
   const nonVegCount = useMemo(
-    () => items.filter((i) => matchesDietFilter("non_veg", i.dietary_type, i.name)).length,
-    [items],
+    () => sectionItems.filter((i) => matchesDietFilter("non_veg", i.dietary_type, i.name)).length,
+    [sectionItems],
   );
   const upsellItems = useMemo(
     () => suggestCartPairings(cartLines.map((c) => c.item), items, 3),
@@ -694,8 +760,11 @@ function PublicOrderFoodPage() {
           <DiningCategoryNav
             categories={categories}
             selectedCategory={selectedCategory}
+            mealSection={mealSection}
+            mealSectionTabs={mealSectionTabs}
+            onChangeMealSection={setMealSection}
             dietFilter={dietFilter}
-            totalItemsCount={items.length}
+            totalItemsCount={sectionItems.length}
             vegCount={vegCount}
             nonVegCount={nonVegCount}
             queryText={queryText}
@@ -712,7 +781,7 @@ function PublicOrderFoodPage() {
           />
 
           <main className="mx-auto max-w-6xl px-4 md:px-6 py-6">
-            {!orderingWindow.isOpen && (
+            {!orderingWindow.isOpen ? (
               <div
                 role="status"
                 className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-400/70 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-950"
@@ -727,7 +796,34 @@ function PublicOrderFoodPage() {
                   </p>
                 </div>
               </div>
-            )}
+            ) : allKitchensClosed ? (
+              <div
+                role="status"
+                className="mb-4 flex items-start gap-2.5 rounded-xl border border-amber-400/70 bg-amber-50 px-4 py-3 text-xs sm:text-sm text-amber-950"
+              >
+                <Clock className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="font-semibold">All kitchens are closed right now</p>
+                  <div className="text-amber-900/85 space-y-0.5">
+                    {closedKitchenStatuses.map(({ kitchen, status }) => (
+                      <p key={kitchen.id}>{status.closedMessage}</p>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : closedKitchenStatuses.length > 0 ? (
+              <div
+                role="status"
+                className="mb-4 flex items-start gap-2.5 rounded-xl border border-[#EAE6DF] bg-white px-4 py-2.5 text-xs text-[#1E1B19]/80"
+              >
+                <Clock className="h-4 w-4 text-[#7B5802] shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  {closedKitchenStatuses.map(({ kitchen, status }) => (
+                    <p key={kitchen.id}>{status.closedMessage}</p>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             {reconcileNotice && (
               <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
@@ -759,13 +855,16 @@ function PublicOrderFoodPage() {
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
               <div className="lg:col-span-8 space-y-8">
                 {groupedByCategory.length === 0 ? (
-                  <DiningEmptySearchState
-                    onClearFilters={() => {
-                      setQueryText("");
-                      setDietFilter("all");
-                      setSelectedCategory("All");
-                    }}
-                  />
+                  allKitchensClosed && orderingWindow.isOpen ? null : (
+                    <DiningEmptySearchState
+                      onClearFilters={() => {
+                        setQueryText("");
+                        setMealSection("all");
+                        setDietFilter("all");
+                        setSelectedCategory("All");
+                      }}
+                    />
+                  )
                 ) : (
                   groupedByCategory.map(([cat, catItems]) => (
                     <section key={cat} id={slugCategory(cat)} data-category={cat} className="scroll-mt-44 space-y-3">

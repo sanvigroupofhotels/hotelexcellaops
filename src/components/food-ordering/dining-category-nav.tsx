@@ -1,5 +1,12 @@
 import { Search, X } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import type { MealSection } from "@/lib/food-ordering-core";
+
+export interface MealSectionTab {
+  key: "all" | MealSection;
+  label: string;
+  count: number;
+}
 
 export function FssaiBadge({ type }: { type: "veg" | "non_veg" }) {
   if (type === "veg") {
@@ -30,6 +37,9 @@ export function FssaiBadge({ type }: { type: "veg" | "non_veg" }) {
 export function DiningCategoryNav({
   categories,
   selectedCategory,
+  mealSection = "all",
+  mealSectionTabs = [],
+  onChangeMealSection,
   dietFilter,
   totalItemsCount,
   vegCount,
@@ -41,6 +51,9 @@ export function DiningCategoryNav({
 }: {
   categories: string[];
   selectedCategory: string;
+  mealSection?: "all" | MealSection;
+  mealSectionTabs?: MealSectionTab[];
+  onChangeMealSection?: (val: "all" | MealSection) => void;
   dietFilter: "all" | "veg" | "non_veg";
   totalItemsCount: number;
   vegCount: number;
@@ -53,6 +66,32 @@ export function DiningCategoryNav({
   return (
     <div className="sticky top-16 z-20 border-b border-[#EAE6DF] bg-[#FBF9F6]/95 backdrop-blur-md">
       <div className="mx-auto max-w-6xl px-4 md:px-6 py-3 space-y-2.5">
+        {mealSectionTabs.length > 0 && onChangeMealSection && (
+          <div
+            className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+            role="group"
+            aria-label="Meal sections"
+          >
+            {mealSectionTabs.map((tab) => {
+              const active = mealSection === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => onChangeMealSection(tab.key)}
+                  className={`shrink-0 min-h-[34px] rounded-full border px-3.5 py-1 text-xs font-semibold transition whitespace-nowrap ${
+                    active
+                      ? "border-[#D0A54E] bg-[#1E1B19] text-[#FBF9F6] shadow-xs"
+                      : "border-[#EAE6DF] bg-white text-[#1E1B19]/80 hover:border-[#D0A54E]"
+                  }`}
+                >
+                  {tab.label} ({tab.count})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Search + Dietary Filter Row */}
         <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
           <div className="relative flex-1">
