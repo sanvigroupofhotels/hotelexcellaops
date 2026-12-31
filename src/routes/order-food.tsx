@@ -826,9 +826,13 @@ function PublicOrderFoodPage() {
                 <div className="space-y-0.5">
                   {closedKitchenStatuses.map(({ kitchen, status }) => {
                     const secKey = kitchen.default_meal_section as MealSection | null | undefined;
+                    const hasOpenInSection =
+                      secKey != null && mealSectionTabs.some((t) => t.key === secKey);
                     const secLabel =
                       secKey && secKey in MEAL_SECTION_LABELS
-                        ? `${MEAL_SECTION_LABELS[secKey]} items`
+                        ? hasOpenInSection
+                          ? `Some ${MEAL_SECTION_LABELS[secKey]} items`
+                          : `${MEAL_SECTION_LABELS[secKey]} items`
                         : "Some menu items";
                     return (
                       <p key={kitchen.id}>
