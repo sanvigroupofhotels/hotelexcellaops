@@ -45,18 +45,19 @@ export function resolveNewYearGreetingProperty(
   search: string,
   pathname: string = "/",
 ): { propertyId: string | null; propertyName: string | null } {
-  const res = resolvePropertyRequest(hostname, search);
+  const params = new URLSearchParams(search || "");
+  const propertyParam = params.get("property");
+  const res = resolvePropertyRequest(hostname, propertyParam);
   if (!res.propertyId) {
     return { propertyId: null, propertyName: null };
   }
   // On neutral portal URLs without an explicit ?property= or dedicated Sunrise host,
   // avoid assuming Hotel Excella so secondary-property guests never see the wrong brand.
   const isPortal = /^\/portal(\/|\?|\.|$)/.test(pathname || "");
-  const params = new URLSearchParams(search || "");
-  if (isPortal && !params.get("property") && !res.hostPropertyId) {
+  if (isPortal && !propertyParam && !res.hostPropertyId) {
     return { propertyId: null, propertyName: null };
   }
-  if (isPortal && !params.get("property") && res.hostPropertyId === DEFAULT_PROPERTY_ID) {
+  if (isPortal && !propertyParam && res.hostPropertyId === DEFAULT_PROPERTY_ID) {
     return { propertyId: null, propertyName: null };
   }
   return {
