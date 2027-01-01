@@ -77,7 +77,7 @@ describe("resolveNewYearGreetingProperty (strict property isolation)", () => {
       propertyName: "Hotel The Sunrise Inn",
     });
 
-    expect(resolveNewYearGreetingProperty("ops.thesunriseinn.in", "", "/login")).toEqual({
+    expect(resolveNewYearGreetingProperty("localhost", "?property=hotel-the-sunrise-inn", "/login")).toEqual({
       propertyId: "hotel-the-sunrise-inn",
       propertyName: "Hotel The Sunrise Inn",
     });
