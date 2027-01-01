@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation } from "@tanstack/react-router";
 import { Sparkles, X } from "lucide-react";
 import {
   claimNewYearGreeting,
   getNewYearGreetingAudience,
+  getSafeSessionStorage,
   isNewYearGreetingActive,
   newYearGreetingAllowed,
   newYearGreetingKeyForProperty,
@@ -29,6 +31,7 @@ const AUTO_DISMISS_MS = 5000;
 const SPLASH_WAIT_MS = 3200;
 
 export function NewYearGreeting() {
+  const location = useLocation();
   const [hydrated, setHydrated] = useState(false);
   const [visible, setVisible] = useState(false);
   const [exiting, setExiting] = useState(false);
@@ -47,17 +50,19 @@ export function NewYearGreeting() {
 
   const context = useMemo(() => {
     if (!hydrated || typeof window === "undefined") return null;
-    const pathname = window.location.pathname || "/";
+    const pathname = location.pathname || window.location.pathname || "/";
     if (!isNewYearGreetingActive() || !newYearGreetingAllowed(pathname)) return null;
     const audience = getNewYearGreetingAudience(pathname);
+    const search =
+      typeof window !== "undefined" ? window.location.search || "" : location.searchStr || "";
     const { propertyId, propertyName } = resolveNewYearGreetingProperty(
       window.location.hostname || "",
-      window.location.search || "",
+      search,
       pathname,
     );
     const storageKey = newYearGreetingKeyForProperty(propertyId, audience);
     return { pathname, audience, propertyName, storageKey };
-  }, [hydrated]);
+  }, [hydrated, location.pathname, location.searchStr]);
 
   const dismiss = useCallback(() => {
     setExiting(true);
@@ -75,8 +80,9 @@ export function NewYearGreeting() {
 
     let delayMs = 0;
     if (startupRevealAllowed(context.pathname) && !reducedMotion) {
+      const storage = getSafeSessionStorage();
       try {
-        if (!window.sessionStorage.getItem(STARTUP_REVEAL_KEY)) {
+        if (storage && !storage.getItem(STARTUP_REVEAL_KEY)) {
           delayMs = SPLASH_WAIT_MS;
         }
       } catch {
@@ -85,7 +91,7 @@ export function NewYearGreeting() {
     }
 
     const showTimer = window.setTimeout(() => {
-      if (claimNewYearGreeting(window.sessionStorage, context.storageKey)) {
+      if (claimNewYearGreeting(getSafeSessionStorage(), context.storageKey)) {
         setVisible(true);
       }
     }, delayMs);

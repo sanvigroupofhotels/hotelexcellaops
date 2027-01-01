@@ -66,10 +66,20 @@ export function resolveNewYearGreetingProperty(
   };
 }
 
+export function getSafeSessionStorage(): Pick<Storage, "getItem" | "setItem"> | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 export function claimNewYearGreeting(
-  storage: Pick<Storage, "getItem" | "setItem">,
+  storage: Pick<Storage, "getItem" | "setItem"> | null | undefined,
   key: string = NEW_YEAR_GREETING_KEY,
 ): boolean {
+  if (!storage) return true;
   try {
     if (storage.getItem(key)) return false;
     storage.setItem(key, "seen");

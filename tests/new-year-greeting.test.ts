@@ -122,5 +122,6 @@ describe("claimNewYearGreeting & sessionStorage resilience", () => {
       },
     };
     expect(claimNewYearGreeting(brokenStorage, key)).toBe(true);
+    expect(claimNewYearGreeting(null, key)).toBe(true);
   });
 });
