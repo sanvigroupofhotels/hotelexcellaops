@@ -13,6 +13,7 @@ import appCss from "../styles.css?url";
 import { Toaster } from "@/components/ui/sonner";
 import { AuthProvider } from "@/lib/auth";
 import { StartupSplash } from "@/components/startup-splash";
+import { NewYearGreeting } from "@/components/new-year-greeting";
 
 if (typeof window !== "undefined") {
   window.addEventListener("vite:preloadError", () => {
@@ -214,6 +215,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <StartupSplash />
+        <NewYearGreeting />
         <Outlet />
         <Toaster position="top-right" />
       </AuthProvider>
