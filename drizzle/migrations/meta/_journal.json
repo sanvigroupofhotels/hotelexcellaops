@@ -792,6 +792,27 @@
       "when": 1798800000003,
       "tag": "0112_food_kitchen_timings_and_meal_sections",
       "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1798893996173,
+      "tag": "0113_apply_zero_value_booking_guard",
+      "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1798894018668,
+      "tag": "0114_apply_phase2b_booking_payments_rls_and_atomic_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1798894057642,
+      "tag": "0115_apply_phase2b_atomic_payment_owner_role_fix",
+      "breakpoints": true
     }
   ]
 }

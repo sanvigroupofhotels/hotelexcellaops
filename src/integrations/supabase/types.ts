@@ -7280,6 +7280,10 @@ export type Database = {
         Args: { p_booking_id: string }
         Returns: undefined
       }
+      can_access_booking_payment: {
+        Args: { p_booking_id: string }
+        Returns: boolean
+      }
       can_access_frontdesk_data: {
         Args: Record<PropertyKey, never>
         Returns: boolean
@@ -7483,6 +7487,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: string[]
       }
+      delete_booking_payment_atomic: {
+        Args: { p_actor_email?: string; p_id: string }
+        Returns: Json
+      }
       enroll_staff_face_for_kiosk: {
         Args: {
           _face_descriptor: Json
@@ -7649,6 +7657,47 @@ export type Database = {
       sync_inventory_for_charge: {
         Args: { p_charge_id: string }
         Returns: undefined
+      }
+      update_booking_payment_atomic: {
+        Args: { p_actor_email?: string; p_id: string; p_patch: Json }
+        Returns: {
+          amount: number
+          booking_id: string
+          collected_by: string
+          created_at: string
+          customer_id: string | null
+          id: string
+          is_refund: boolean
+          notes: string | null
+          occurred_at: string
+          ocr_amount_unverified: boolean | null
+          ocr_corrections: Json | null
+          ocr_data: Json | null
+          ocr_extracted_payee: string | null
+          ocr_extracted_text: string | null
+          ocr_flag_cleared_at: string | null
+          ocr_flag_cleared_by: string | null
+          ocr_image_path: string | null
+          ocr_payee_unverified: boolean | null
+          ocr_verified_at: string | null
+          ota_import_key: string | null
+          paid_to: string | null
+          payment_mode: string
+          razorpay_method: string | null
+          razorpay_order_id: string | null
+          razorpay_payment_id: string | null
+          razorpay_signature: string | null
+          refund_reason: string | null
+          updated_at: string
+          user_id: string
+          utr: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "booking_payments"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       update_draft_stay_atomic: {
         Args: { p_booking: Json; p_booking_id: string; p_items?: Json }
