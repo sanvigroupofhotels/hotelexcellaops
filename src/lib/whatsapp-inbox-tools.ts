@@ -17,6 +17,7 @@ import {
   getPropertyDisplayName,
 } from "@/lib/property-domain";
 import { RECEPTION_WA, waLink } from "@/lib/whatsapp-pitch";
+import { formatGuestParty } from "@/lib/pricing";
 
 export const LEAD_STAGES = ["Price Quoted", "Followed Up", "Negotiating", "Call Back Later"] as const;
 
@@ -243,7 +244,7 @@ export function buildLeadReceptionWhatsappUrl(
     `Guest: ${lead.guest_name || "Guest"} (${lead.phone || "N/A"})`,
     lead.check_in && lead.check_out ? `Stay: ${lead.check_in} to ${lead.check_out}` : null,
     `Room: ${rooms}`,
-    `Guests: ${lead.adults ?? 1} adult(s)${lead.children ? `, ${lead.children} child(ren)` : ""}`,
+    `Guests: ${formatGuestParty({ adults: lead.adults ?? 1, children: lead.children ?? 0 })}`,
     extras.length > 0 ? `Extras: ${extras.join(" · ")}` : null,
     lead.estimated_total != null
       ? `Estimate: ₹${Number(lead.estimated_total).toLocaleString("en-IN")}`
@@ -362,9 +363,7 @@ export function buildWhatsAppInboxTemplates(
     : `${l.room_type_name ?? "Room"} × ${l.rooms ?? 1}`;
   const adults = Math.max(1, Number(l.adults ?? 1) || 1);
   const children = Math.max(0, Number(l.children ?? 0) || 0);
-  const party = `${adults} Adult${adults === 1 ? "" : "s"}${
-    children > 0 ? `, ${children} Child${children === 1 ? "" : "ren"}` : ""
-  }`;
+  const party = formatGuestParty({ adults, children });
 
   const rawNotes = (l.notes ?? "").trim();
   const timing = parseLeadTimingFromNotes(rawNotes);

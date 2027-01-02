@@ -123,18 +123,20 @@ export function resolveOtaRooms(
 export function otaPaymentAmount(
   mode: string | null,
   total: number,
-  amountPaid?: number | null,
+  _amountPaid?: number | null,
   balanceDue?: number | null,
 ) {
   const safeTotal = Math.max(0, Number.isFinite(total) ? total : 0);
-  if (amountPaid != null && Number.isFinite(amountPaid) && amountPaid > 0) {
-    return Math.min(safeTotal, amountPaid);
-  }
   const normalizedMode = (mode ?? "").trim();
-  if (!normalizedMode || /\bnot\s+pre[\s-]?paid\b/i.test(normalizedMode)) {
+  if (
+    !normalizedMode ||
+    /\b(?:not\s+pre[\s-]?paid|pay\s*@\s*hotel|pay\s+at\s+hotel|part\s*pay|partially\s+paid|partial)\b/i.test(
+      normalizedMode,
+    )
+  ) {
     return 0;
   }
-  if (/^(?:pre[\s-]?paid|online|card|upi|full[\s-]?pay)$/i.test(normalizedMode)) {
+  if (/^(?:pre[\s-]?paid|online|fully[\s-]+paid[\s-]+online|card|upi|full[\s-]?pay)$/i.test(normalizedMode)) {
     if (balanceDue != null && Number.isFinite(balanceDue) && balanceDue > 0 && balanceDue < safeTotal) {
       return Math.max(0, safeTotal - balanceDue);
     }

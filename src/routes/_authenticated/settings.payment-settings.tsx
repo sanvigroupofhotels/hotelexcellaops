@@ -19,7 +19,7 @@ import { normalizePromoCode, type PromoCodeRule } from "@/lib/promo-codes";
 import { DEFAULT_EMAIL_AUTOMATION_SETTINGS } from "@/lib/lifecycle-email-automation";
 import { DEFAULT_WABA_SETTINGS, type WabaProviderId } from "@/lib/waba-provider";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
-import { getPropertyDisplayName } from "@/lib/property-domain";
+import { getPropertyDisplayName, normalizePropertyId } from "@/lib/property-domain";
 import { AdminOnly } from "@/components/admin-only";
 
 export const Route = createFileRoute("/_authenticated/settings/payment-settings")({
@@ -399,9 +399,9 @@ function LifecycleAutomationCard({
                 }
               }}
               placeholder={
-                propertyId === "hotel-excella"
+                normalizePropertyId(propertyId) === "hotel-excella"
                   ? "Custom sender email (optional for Hotel Excella)"
-                  : `Verified sender email (required for ${propertyName})`
+                  : `Verified sender email (required for ${getPropertyDisplayName(normalizePropertyId(propertyId))})`
               }
               className="w-full bg-input/60 border border-border rounded-md px-2.5 py-1.5 text-xs"
             />
