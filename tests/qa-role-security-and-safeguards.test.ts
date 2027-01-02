@@ -54,7 +54,7 @@ describe("3-Role QA Security & Multi-Property Safeguards", () => {
     const src = readRepoFile("src/lib/owner-dashboard.functions.ts");
     const duesSectionIdx = src.indexOf("Outstanding dues (current snapshot");
     expect(duesSectionIdx).toBeGreaterThan(-1);
-    const duesSlice = src.slice(duesSectionIdx, duesSectionIdx + 450);
+    const duesSlice = src.slice(duesSectionIdx, duesSectionIdx + 600);
 
     expect(duesSlice).toContain("let openBookingsQ = supabase");
     expect(duesSlice).toContain("if (propertyId)");

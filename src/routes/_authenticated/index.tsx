@@ -5,14 +5,18 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { MetricCard, Money } from "@/components/money";
 import { Topbar } from "@/components/topbar";
-import { loadOperationalWindow, operationalWindow } from "@/lib/operational-window";
+import { loadOperationalWindow, operationalWindow, readWindowPages } from "@/lib/operational-window";
 import { listComplaints } from "@/lib/complaints-api";
 import { getCurrentCashBalance, listCashTx } from "@/lib/cash-api";
 import { listRooms } from "@/lib/rooms-api";
 import { supabase } from "@/integrations/supabase/client";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
-import { toLocalYMD } from "@/lib/utils";
-import { buildDailyCashReport, computeOpeningBalance, getIstTodayYmd } from "@/lib/cash-report";
+import { buildDailyCashReport, computeOpeningBalance, getIstTodayYmd, toIstYmd } from "@/lib/cash-report";
+import {
+  countRoomsToCleanToday,
+  fetchActiveDueCollectionTotal,
+  isOperationalBookingStatus,
+} from "@/lib/financial-reconciliation";
 const AddBookingPaymentModal = lazy(() =>
   import("@/components/add-booking-payment-modal").then((m) => ({ default: m.AddBookingPaymentModal })),
 );
@@ -77,7 +81,7 @@ function HomePage() {
 
   useRealtimeInvalidate(
     ["bookings", "complaints", "booking_charges", "food_orders", "booking_payments", "booking_items", "booking_room_assignments", "cash_transactions", "rooms"],
-    ["bookings", "complaints", "all-charge-totals", "cash-tx-home", "cash-current-balance-home", "rooms-home", "booking-items-all-home", "booking-room-assignments-all-home", "booking-payments-today-home"],
+    ["bookings", "complaints", "all-charge-totals", "cash-tx-home", "cash-current-balance-home", "rooms-home", "booking-items-all-home", "booking-room-assignments-all-home", "booking-payments-today-home", "due-collection-home"],
     "home-dashboard",
     activePropertyId,
   );
@@ -89,7 +93,7 @@ function HomePage() {
   const [chargeTarget, setChargeTarget] = useState<InHouseRoomOption | null>(null);
   const [arrivalsOpen, setArrivalsOpen] = useState(false);
   const checkIn = useCheckInController();
-  const today = toLocalYMD();
+  const today = getIstTodayYmd();
   const window = operationalWindow(today, 1);
   const { data: cohort } = useQuery({
     queryKey: ["bookings", "dashboard-window", window.start, window.end, activePropertyId],
@@ -123,19 +127,21 @@ function HomePage() {
   const todayEndIso = `${today}T23:59:59.999+05:30`;
   const { data: bookingPaymentsToday = [] } = useQuery({
     queryKey: ["booking-payments-today-home", activePropertyId, today],
-    queryFn: async () => {
-      let q = supabase
-        .from("booking_payments" as any)
-        .select("amount,occurred_at,payment_mode,is_refund,bookings!inner(property_id)")
-        .gte("occurred_at", todayStartIso)
-        .lte("occurred_at", todayEndIso);
-      if (activePropertyId && activePropertyId !== "all") {
-        q = q.eq("bookings.property_id", activePropertyId);
-      }
-      const { data, error } = await q;
-      if (error) throw error;
-      return (data ?? []) as any[];
-    },
+    queryFn: () =>
+      readWindowPages<any>((from, to) => {
+        let q = supabase
+          .from("booking_payments" as any)
+          .select("amount,occurred_at,payment_mode,is_refund,bookings!inner(property_id,deleted_at)")
+          .is("bookings.deleted_at", null)
+          .gte("occurred_at", todayStartIso)
+          .lte("occurred_at", todayEndIso)
+          .order("id")
+          .range(from, to);
+        if (activePropertyId && activePropertyId !== "all") {
+          q = q.eq("bookings.property_id", activePropertyId);
+        }
+        return q;
+      }),
     staleTime: 30_000,
   });
 
@@ -166,7 +172,7 @@ function HomePage() {
       .sort((a, b) => a.roomNumber.localeCompare(b.roomNumber, undefined, { numeric: true }));
   }, [inHouseItems, bookings, chargeTotals]);
 
-  const active = bookings.filter((b) => b.status !== "Cancelled" && b.status !== "No-Show");
+  const active = bookings.filter((b) => isOperationalBookingStatus(b.status));
   // Occupied rooms: shared helper — distinct PHYSICAL rooms covered today by
   // in-house stays (multi-room aware, ignores Cancelled / Checked-Out).
   const { occupied: occupiedRoomSet } = countOccupiedRoomsOnDate(
@@ -180,28 +186,25 @@ function HomePage() {
   const arrivalsToday = active.filter((b) => b.check_in === today).length;
 
   const departuresToday = active.filter((b) => b.check_out === today).length;
-  const pendingCheckins = active.filter((b) => b.check_in <= today && !["Checked-In","Checked-Out"].includes(b.status as string)).length;
-  const dueCollection = active
-    .filter((b) => b.status !== "Checked-Out")
-    .reduce((sum, b) => {
-      const charges = Number((chargeTotals as any)[b.id] ?? 0);
-      const due = Math.max(0, Number(b.amount) + charges - Number(b.advance_paid ?? 0));
-      return sum + due;
-    }, 0);
+  const pendingCheckins = active.filter((b) => b.check_in <= today && !["Checked-In", "Checked-Out", "Stay Completed"].includes(b.status as string)).length;
+  const { data: dueCollection = 0 } = useQuery({
+    queryKey: ["due-collection-home", activePropertyId],
+    queryFn: () => fetchActiveDueCollectionTotal(activePropertyId),
+    staleTime: 30_000,
+  });
   const dueByBooking = new Map<string, number>();
   for (const row of inHouseRooms) if (row.due > 0) dueByBooking.set(row.booking.id, row.due);
   const dueTodayAmount = [...dueByBooking.values()].reduce((sum, due) => sum + due, 0);
   const dueRoomNumbers = inHouseRooms.filter((row) => row.due > 0).map((row) => row.roomNumber);
   const complaintsOpen = complaints.filter((c) => c.status === "Open" || c.status === "In Progress").length;
-  const roomsToClean = active.filter((b) => b.status === "Checked-Out" && b.check_out === today).length;
+  const roomsToClean = countRoomsToCleanToday(active as any[], itemsByBooking, assignmentsByBooking, todayKey);
 
-  // New stats
-  const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
-  // Revenue Today is sourced from booking_payments (Payment Reports) — NOT cashbook.
+  // New stats — always evaluated in Asia/Kolkata (IST)
+  // Collected Today is sourced from booking_payments (Payment Reports) — NOT cashbook.
   const revenueCollectedToday = (bookingPaymentsToday as any[])
-    .filter((p) => ymd(new Date(p.occurred_at)) === todayKey)
+    .filter((p) => toIstYmd(p.occurred_at) === todayKey)
     .reduce((s, p) => s + (p.is_refund ? -1 : 1) * Number(p.amount || 0), 0);
-  const newBookingsToday = bookings.filter((b) => ymd(new Date(b.created_at)) === todayKey).length;
+  const newBookingsToday = active.filter((b) => toIstYmd(b.created_at) === todayKey).length;
   const totalRooms = rooms.filter((r: any) => r.active !== false).length;
   const occupancyPct = totalRooms > 0 ? Math.round((occupied / totalRooms) * 100) : 0;
 
@@ -221,9 +224,13 @@ function HomePage() {
       let q = scopedProp
         ? supabase
             .from("booking_payments" as any)
-            .select("id, bookings!inner(property_id)", { count: "exact", head: true })
+            .select("id, bookings!inner(property_id,deleted_at)", { count: "exact", head: true })
+            .is("bookings.deleted_at", null)
             .eq("bookings.property_id", scopedProp)
-        : supabase.from("booking_payments" as any).select("id", { count: "exact", head: true });
+        : supabase
+            .from("booking_payments" as any)
+            .select("id, bookings!inner(deleted_at)", { count: "exact", head: true })
+            .is("bookings.deleted_at", null);
       const { count } = await q
         .or("ocr_amount_unverified.eq.true,ocr_payee_unverified.eq.true")
         .is("ocr_flag_cleared_at", null);
@@ -238,7 +245,7 @@ function HomePage() {
     { label: "Departures Today",  value: departuresToday,          icon: LogOut,               emoji: "🚶", to: "/bookings" },
     { label: "Pending Check-ins", value: pendingCheckins,          icon: LogIn,                emoji: "🔴", to: "/bookings" },
     { label: "Due Collection",    value: dueCollection,            icon: IndianRupee,          emoji: "💰", to: "/dues", currency: true },
-    ...(isFrontOffice ? [] : [{ label: "Revenue Today", value: revenueCollectedToday, icon: TrendingUp, emoji: "📈", to: "/payments-reports", currency: true }]),
+    ...(isFrontOffice ? [] : [{ label: "Collected Today", value: revenueCollectedToday, icon: TrendingUp, emoji: "📈", to: "/payments-reports", currency: true }]),
     { label: "New Bookings Today",value: newBookingsToday,         icon: CalendarPlus,         emoji: "🆕", to: "/bookings" },
     { label: "Occupancy %",       value: occupancyPct,             icon: PieChart,             emoji: "📊", to: "/house-view" },
     { label: "Complaints Open",   value: complaintsOpen,           icon: MessageSquareWarning, emoji: "🛎", to: "/complaints" },

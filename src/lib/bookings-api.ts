@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { readWindowPages } from "@/lib/operational-window";
 import type { BookingStatus } from "@/lib/mock-data";
 import { normalizePhoneNumber, validatePhoneNumber } from "@/lib/phone";
 import { assertBookingCancellationAllowed, isRestrictedBookingStatus } from "@/lib/booking-cancellation-access";
@@ -192,21 +193,22 @@ export async function listBookings(
 ) {
   const raw = typeof propertyIdOrContext === "string" ? propertyIdOrContext.trim() : undefined;
   const propertyId = raw && raw !== "all" ? raw : undefined;
-  let query = supabase
-    .from("bookings" as any)
-    .select("*")
-    .order(opts.onlyDeleted ? "deleted_at" : "created_at", { ascending: false });
-  if (propertyId) query = query.eq("property_id", propertyId);
+  const rows = await readWindowPages<any>((from, to) => {
+    let query = supabase
+      .from("bookings" as any)
+      .select("*")
+      .order(opts.onlyDeleted ? "deleted_at" : "created_at", { ascending: false })
+      .order("id");
+    if (propertyId) query = query.eq("property_id", propertyId);
 
-  if (opts.onlyDeleted) {
-    query = query.not("deleted_at", "is", null);
-  } else if (!opts.includeDeleted) {
-    query = query.is("deleted_at", null);
-  }
-
-  const { data, error } = await query;
-  if (error) throw error;
-  return (data ?? []) as unknown as BookingRow[];
+    if (opts.onlyDeleted) {
+      query = query.not("deleted_at", "is", null);
+    } else if (!opts.includeDeleted) {
+      query = query.is("deleted_at", null);
+    }
+    return query.range(from, to);
+  });
+  return rows as unknown as BookingRow[];
 }
 
 export async function listCustomerBookings(customer_id: string) {

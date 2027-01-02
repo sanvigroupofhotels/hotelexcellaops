@@ -19,8 +19,17 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Loader2, Download, Search, IndianRupee, Wallet, CreditCard, Globe, Banknote, Pencil, Trash2, Paperclip, AlertTriangle, ShieldCheck, X } from "lucide-react";
-import { cn, toLocalYMD } from "@/lib/utils";
+import { Loader2, Download, Search, IndianRupee, Wallet, CreditCard, Globe, Banknote, Pencil, Trash2, Paperclip, AlertTriangle, ShieldCheck, X, Smartphone, Landmark, RotateCcw } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { readWindowPages } from "@/lib/operational-window";
+import { getIstTodayYmd, toIstYmd } from "@/lib/cash-report";
+import {
+  computeBookingDue,
+  formatIstDateTime,
+  isActiveDueBookingStatus,
+  shiftIstYmd,
+  summarizePaymentsByMode,
+} from "@/lib/financial-reconciliation";
 import { toast } from "sonner";
 import { MetricCard, Money } from "@/components/money";
 
@@ -30,32 +39,62 @@ export const Route = createFileRoute("/_authenticated/payments-reports")({
 
 export async function listAllBookingPayments(propertyId?: string, client: any = supabase) {
   const hasSpecificProperty = Boolean(propertyId && propertyId !== "all");
-  const baseQuery = () =>
-    hasSpecificProperty
-      ? client
-          .from("booking_payments" as any)
-          .select("*, bookings!inner(property_id)")
-          .eq("bookings.property_id", propertyId)
-      : client.from("booking_payments" as any).select("*");
+  const baseQuery = () => {
+    let q = client
+      .from("booking_payments" as any)
+      .select("*, bookings!inner(property_id,deleted_at)")
+      .is("bookings.deleted_at", null);
+    if (hasSpecificProperty) {
+      q = q.eq("bookings.property_id", propertyId);
+    }
+    return q;
+  };
 
-  const [{ data, error }, { data: flaggedData, error: flaggedError }] = await Promise.all([
-    baseQuery().order("occurred_at", { ascending: false }).limit(5000),
-    baseQuery()
-      .is("ocr_flag_cleared_at", null)
-      .or("ocr_payee_unverified.eq.true,ocr_amount_unverified.eq.true")
-      .order("occurred_at", { ascending: false }),
+  const [data, flaggedData] = await Promise.all([
+    readWindowPages<any>((from, to) =>
+      baseQuery().order("occurred_at", { ascending: false }).order("id").range(from, to),
+    ),
+    readWindowPages<any>((from, to) =>
+      baseQuery()
+        .is("ocr_flag_cleared_at", null)
+        .or("ocr_payee_unverified.eq.true,ocr_amount_unverified.eq.true")
+        .order("occurred_at", { ascending: false })
+        .order("id")
+        .range(from, to),
+    ),
   ]);
-  if (error) throw error;
-  if (flaggedError) throw flaggedError;
 
   const byId = new Map<string, any>();
-  for (const row of (data ?? []) as any[]) byId.set(row.id, row);
-  for (const row of (flaggedData ?? []) as any[]) {
+  for (const row of data) byId.set(row.id, row);
+  for (const row of flaggedData) {
     if (!byId.has(row.id)) byId.set(row.id, row);
   }
   return [...byId.values()].sort((a, b) =>
     String(b.occurred_at ?? "").localeCompare(String(a.occurred_at ?? "")),
   );
+}
+
+export async function listAllBookingChargeTotals(propertyId?: string, client: any = supabase): Promise<Record<string, number>> {
+  const hasSpecificProperty = Boolean(propertyId && propertyId !== "all");
+  const rows = await readWindowPages<any>((from, to) => {
+    let q = client
+      .from("booking_charges" as any)
+      .select("booking_id,amount,bookings!inner(property_id,deleted_at)")
+      .is("bookings.deleted_at", null)
+      .order("id")
+      .range(from, to);
+    if (hasSpecificProperty) {
+      q = q.eq("bookings.property_id", propertyId);
+    }
+    return q;
+  });
+  const totals: Record<string, number> = {};
+  for (const r of rows) {
+    const bid = String(r.booking_id ?? "");
+    if (!bid) continue;
+    totals[bid] = (totals[bid] ?? 0) + Number(r.amount || 0);
+  }
+  return totals;
 }
 
 export function PaymentsReportsPage() {
@@ -70,11 +109,10 @@ export function PaymentsReportsPage() {
   const searchParams = useSearch({ strict: false }) as { filter?: string } | undefined;
   const clearFlagFn = useServerFn(clearPaymentAuditFlag);
 
-  const today = toLocalYMD();
+  const today = getIstTodayYmd();
   // Default range is wide (last 12 months) so payments dated via OCR / back-dated
   // entries are never silently hidden. Payment History is the source of truth.
-  const yearStart = new Date(); yearStart.setMonth(yearStart.getMonth() - 12);
-  const [from, setFrom] = useState(toLocalYMD(yearStart));
+  const [from, setFrom] = useState(() => shiftIstYmd(today, -365));
   const [to, setTo] = useState(today);
   const [guest, setGuest] = useState("");
   const [bookingRef, setBookingRef] = useState("");
@@ -121,21 +159,27 @@ export function PaymentsReportsPage() {
     queryFn: () => listBookings(activePropertyId),
     enabled: canView,
   });
+  const { data: chargeTotals = {}, isLoading: lc } = useQuery({
+    queryKey: ["all-booking-charge-totals", activePropertyId],
+    queryFn: () => listAllBookingChargeTotals(activePropertyId),
+    enabled: canView,
+  });
   const bookingById = useMemo(() => Object.fromEntries(bookings.map((b: any) => [b.id, b])), [bookings]);
 
-  const isLoading = lp || lb;
+  const isLoading = lp || lb || lc;
 
   const enriched = useMemo(() => payments.map((p: any) => {
     const b = bookingById[p.booking_id];
+    const charges = Number(chargeTotals[p.booking_id] ?? 0);
     return {
       ...p,
       _guestName: b?.guest_name ?? "—",
       _bookingRef: b?.booking_reference ?? "—",
-      _amount: Number(b?.amount || 0),
+      _amount: Number(b?.amount || 0) + charges,
       _advance: Number(b?.advance_paid || 0),
-      _balance: Math.max(0, Number(b?.amount || 0) - Number(b?.advance_paid || 0)),
+      _balance: b ? computeBookingDue(b, charges) : 0,
     };
-  }), [payments, bookingById]);
+  }), [payments, bookingById, chargeTotals]);
 
   const unverifiedCount = useMemo(
     () => enriched.filter((p) => isPaymentAuditFlagged(p)).length,
@@ -143,7 +187,7 @@ export function PaymentsReportsPage() {
   );
 
   const filtered = useMemo(() => enriched.filter((p) => {
-    const day = p.occurred_at.slice(0, 10);
+    const day = toIstYmd(p.occurred_at) ?? "";
     if (!flaggedOnly) {
       if (from && day < from) return false;
       if (to && day > to) return false;
@@ -157,21 +201,13 @@ export function PaymentsReportsPage() {
   }), [enriched, from, to, guest, bookingRef, mode, collectedBy, flaggedOnly]);
 
   const totals = useMemo(() => {
-    const byMode: Record<string, number> = {};
-    let total = 0;
-    let refunds = 0;
-    for (const p of filtered) {
-      const signed = Number(p.amount || 0) * (p.is_refund ? -1 : 1);
-      total += signed;
-      byMode[p.payment_mode] = (byMode[p.payment_mode] || 0) + signed;
-      if (p.is_refund) refunds += Number(p.amount || 0);
-    }
-    // Outstanding across ACTIVE bookings (not cancelled, not no-show, not checked-out)
+    const summary = summarizePaymentsByMode(filtered);
+    // Outstanding across ACTIVE bookings (not cancelled, not no-show, not draft, not checked-out, not stay completed)
     const outstanding = bookings
-      .filter((b: any) => b.status !== "Cancelled" && b.status !== "No-Show" && b.status !== "Checked-Out")
-      .reduce((s: number, b: any) => s + Math.max(0, Number(b.amount) - Number(b.advance_paid || 0)), 0);
-    return { total, byMode, outstanding, refunds };
-  }, [filtered, bookings]);
+      .filter((b: any) => isActiveDueBookingStatus(b.status))
+      .reduce((s: number, b: any) => s + computeBookingDue(b, Number(chargeTotals[b.id] ?? 0)), 0);
+    return { ...summary, outstanding };
+  }, [filtered, bookings, chargeTotals]);
 
   if (permissionsLoading) return <div className="p-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>;
   if (!canView) {
@@ -190,7 +226,7 @@ export function PaymentsReportsPage() {
     try {
       downloadCSV(`payments-${from}_to_${to}.csv`,
         filtered.map((p) => ({
-          "Payment Date": new Date(p.occurred_at).toISOString(),
+          "Payment Date": formatIstDateTime(p.occurred_at),
           "Booking ID": p._bookingRef,
           Guest: p._guestName,
           Amount: Number(p.amount) * (p.is_refund ? -1 : 1),
@@ -220,12 +256,18 @@ export function PaymentsReportsPage() {
       <div className="px-4 md:px-8 py-6 md:py-8 space-y-5 max-w-[1600px]">
 
         {/* Summary cards */}
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
           <SummaryCard label="Total Collected" value={totals.total} icon={IndianRupee} tone="gold" />
           <SummaryCard label="Cash" value={totals.byMode["Cash"] || 0} icon={Wallet} tone="success" />
           <SummaryCard label="UPI" value={totals.byMode["UPI"] || 0} icon={Banknote} tone="gold" />
           <SummaryCard label="Card" value={totals.byMode["Card"] || 0} icon={CreditCard} tone="gold" />
-          <SummaryCard label="OTA" value={(totals.byMode["OTA"] || 0) + (totals.byMode["Hotelzify"] || 0)} icon={Globe} tone="gold" />
+          <SummaryCard label="OTA" value={totals.otaTotal} icon={Globe} tone="gold" />
+          <SummaryCard label="Razorpay" value={totals.razorpayTotal} icon={Smartphone} tone="gold" />
+          <SummaryCard label="Bank Transfer" value={totals.bankTransferTotal} icon={Landmark} tone="gold" />
+          <SummaryCard label="Refunds" value={totals.refunds} icon={RotateCcw} tone="warning" />
+          {totals.otherTotal !== 0 && (
+            <SummaryCard label="Other Modes" value={totals.otherTotal} icon={IndianRupee} tone="gold" />
+          )}
           <SummaryCard label="Outstanding (Active)" value={totals.outstanding} icon={IndianRupee} tone="warning" />
         </div>
 
@@ -272,8 +314,7 @@ export function PaymentsReportsPage() {
             ].map((q) => (
               <button key={q.label} type="button"
                 onClick={() => {
-                  const d = new Date(); d.setDate(d.getDate() - q.days);
-                  setFrom(toLocalYMD(d)); setTo(today);
+                  setFrom(shiftIstYmd(today, -q.days)); setTo(today);
                 }}
                 className="rounded-full border border-border bg-card px-2 py-0.5 hover:border-gold/40">
                 {q.label}
