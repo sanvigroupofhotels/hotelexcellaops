@@ -3037,7 +3037,9 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
   onRequestRefund?: (suggestedAmount: number) => void;
 }) {
   const qc = useQueryClient();
-  const { isAdmin } = useUserRole();
+  const { isAdmin, isOwner } = useUserRole();
+  const { has } = usePermissions();
+  const canEditPayments = has("reporting.payments.edit") && (isAdmin || isOwner);
   const [addOpen, setAddOpen] = useState(false);
   const [editPayment, setEditPayment] = useState<BookingPaymentRow | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -3232,11 +3234,13 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
                     <Paperclip className="h-3.5 w-3.5" />
                   </button>
                 )}
-                <button onClick={() => setEditPayment(p)}
-                  className="p-1 text-muted-foreground hover:text-gold" title="Edit">
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-                {isAdmin && (
+                {canEditPayments && (
+                  <button onClick={() => setEditPayment(p)}
+                    className="p-1 text-muted-foreground hover:text-gold" title="Edit">
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {isAdmin && canEditPayments && (
                   <button onClick={() => setDeleteId(p.id)}
                     className="p-1 text-muted-foreground hover:text-destructive" title="Delete (admin only)">
                     <Trash2 className="h-3.5 w-3.5" />
@@ -3319,7 +3323,7 @@ function PaymentsLedger({ bookingId, bookingAmount, chargesTotal = 0, heldDeposi
           onClose={() => setAddOpen(false)}
         />
       )}
-      {editPayment && (
+      {canEditPayments && editPayment && (
         <AddBookingPaymentModal
           bookingId={bookingId} customerId={customerId}
           maxAmount={Math.max(0, balance + Number(editPayment.amount))}

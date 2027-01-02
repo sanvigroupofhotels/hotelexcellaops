@@ -366,74 +366,21 @@ export function validateManualPaymentPatch(params: {
 }
 
 export async function updateBookingPayment(id: string, patch: Partial<BookingPaymentInput>) {
-  const { data: { user } } = await supabase.auth.getUser();
-  if (!user) throw new Error("Not signed in");
-
-  const { data: existingRow, error: fetchErr } = await supabase
-    .from("booking_payments" as any)
-    .select("*")
-    .eq("id", id)
-    .maybeSingle();
-  if (fetchErr || !existingRow) throw new Error("Payment record not found");
-  const existing = existingRow as unknown as BookingPaymentRow;
-
-  const [{ data: roleRows }, { data: modeRows }] = await Promise.all([
-    supabase.from("user_roles").select("role").eq("user_id", user.id),
-    supabase.from("master_data" as any).select("label,value,active,allowed_roles,allowed_user_emails").eq("category", "payment_method"),
-  ]);
-  const resolvedUserRoles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => String(r.role ?? ""));
-  const primaryUserRole =
-    resolvedUserRoles.find((r) => r.trim().toLowerCase() === "admin") ?? resolvedUserRoles[0] ?? null;
-
-  const effectiveAmount = patch.amount !== undefined ? Number(patch.amount) : Number(existing.amount);
-  const effectiveMode = patch.payment_mode !== undefined ? patch.payment_mode : existing.payment_mode;
-  const effectiveCollectedBy = patch.collected_by !== undefined ? patch.collected_by : existing.collected_by;
-  const effectiveIsRefund = Boolean(existing.is_refund);
-  const effectiveOcrPath =
-    patch.ocr_image_path !== undefined ? patch.ocr_image_path : existing.ocr_image_path;
-  const effectiveOcrData =
-    (patch.ocr_data !== undefined ? patch.ocr_data : existing.ocr_data) as Partial<ValidatedPaymentOcrResult> | null | undefined;
-
-  validateManualPaymentPatch({
-    amount: effectiveAmount,
-    paymentMode: effectiveMode,
-    collectedBy: effectiveCollectedBy,
-    isRefund: effectiveIsRefund,
-    ocrImagePath: effectiveOcrPath,
-    ocrData: effectiveOcrData,
-    userEmail: user.email,
-    primaryUserRole,
-    resolvedUserRoles,
-    modeRows: (modeRows ?? []) as unknown as MasterDataRow[],
-  });
-
-  const { skip_screenshot_check: _skip, property_id: _propId, is_refund: _isRefund, ...safePatch } = patch as any;
-  const row: any = { ...safePatch };
-  if (patch.occurred_at) row.occurred_at = patch.occurred_at;
-  if (patch.utr !== undefined) row.utr = patch.utr?.trim() || null;
-  if (patch.paid_to !== undefined) row.paid_to = patch.paid_to?.trim() || null;
-  const { data, error } = await supabase
-    .from("booking_payments" as any).update(row).eq("id", id).select().single();
-  if (error) throw error;
-  const updated = data as unknown as BookingPaymentRow;
-  void logActivity({
-    page: "Payments",
-    action: "payment_updated",
-    entity_type: "booking_payment",
-    entity_id: updated.id,
-    entity_reference: updated.payment_mode,
-    summary: `Updated payment · ₹${updated.amount} · ${updated.payment_mode}`,
-    before: { amount: existing.amount, payment_mode: existing.payment_mode },
-    after: { amount: updated.amount, payment_mode: updated.payment_mode },
-    metadata: { booking_id: updated.booking_id },
-    source: "manual",
-  });
-  return updated;
+  const {
+    skip_screenshot_check: _skip,
+    property_id: _propId,
+    is_refund: _isRefund,
+    ...safePatch
+  } = patch as any;
+  const { updateBookingPaymentServerFn } = await import("@/lib/payment-mutations.functions");
+  return (await updateBookingPaymentServerFn({
+    data: { id, patch: safePatch },
+  })) as unknown as BookingPaymentRow;
 }
 
 export async function deleteBookingPayment(id: string) {
-  const { error } = await supabase.from("booking_payments" as any).delete().eq("id", id);
-  if (error) throw error;
+  const { deleteBookingPaymentServerFn } = await import("@/lib/payment-mutations.functions");
+  await deleteBookingPaymentServerFn({ data: { id } });
 }
 
 // ============= Payment attachments (OCR screenshots) =============

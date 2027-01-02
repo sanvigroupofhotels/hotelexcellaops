@@ -237,8 +237,9 @@ describe("PR B — Food Ordering Authorization & Payment Policy Enforcement", ()
 
     // Verify caller cannot pass skip_screenshot_check or is_refund to updateBookingPayment
     const apiSrc = readFileSync(resolve(process.cwd(), "src/lib/booking-payments-api.ts"), "utf8");
+    const serverMutSrc = readFileSync(resolve(process.cwd(), "src/lib/payment-mutations.functions.ts"), "utf8");
     expect(apiSrc).not.toContain("skipScreenshotCheck: patch.skip_screenshot_check");
-    expect(apiSrc).toContain("const effectiveIsRefund = Boolean(existing.is_refund);");
+    expect(serverMutSrc).toContain("const effectiveIsRefund = Boolean(existing.is_refund);");
     expect(apiSrc).toContain("is_refund: _isRefund");
 
     const engineSrc = readFileSync(resolve(process.cwd(), "src/lib/booking-engine.functions.ts"), "utf8");
