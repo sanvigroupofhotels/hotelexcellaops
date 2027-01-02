@@ -62,7 +62,7 @@ export async function executeOwnerDashboardKpis(
           .select("value")
           .eq("key", singleBdKey)
           .maybeSingle()
-          .then((res: any) => ({ data: res?.data?.value?.date ? String(res.data.value.date) : null }));
+          .then((res: any) => ({ data: res?.data?.value?.date ? String(res.data.value.date) : null, anyPending: false }));
       })()
     : (async () => {
         const { data: activeProps } = await supabase
@@ -70,7 +70,7 @@ export async function executeOwnerDashboardKpis(
           .select("id")
           .eq("active", true);
         const propIds = ((activeProps ?? []) as any[]).map((p) => String(p.id)).filter(Boolean);
-        if (propIds.length === 0) return { data: null };
+        if (propIds.length === 0) return { data: null, anyPending: false };
         const keys = propIds.map((id) => businessDateSettingKey(id));
         const { data: rows } = await supabase
           .from("app_settings" as any)
@@ -78,13 +78,14 @@ export async function executeOwnerDashboardKpis(
           .in("key", keys);
         const dates = ((rows ?? []) as any[])
           .map((r) => r?.value?.date)
-          .filter((d): d is string => typeof d === "string" && d.length > 0)
-          .sort();
-        return { data: dates[0] ?? null };
+          .filter((d): d is string => typeof d === "string" && d.length > 0);
+        // In all-properties mode, group businessDate stays today's IST calendarDate;
+        // auditPending flags if any active property has an unclosed prior business date.
+        return { data: calendarDate, anyPending: dates.some((d) => d < calendarDate) };
       })();
 
   const [
-    { data: resolvedBd },
+    { data: resolvedBd, anyPending: anyPropertyAuditPending },
     rooms,
     stays,
     items,
@@ -305,7 +306,7 @@ export async function executeOwnerDashboardKpis(
       range: { start: range_start, end: range_end, nights: rangeNights },
       businessDate,
       calendarDate,
-      auditPending: businessDate < calendarDate,
+      auditPending: businessDate < calendarDate || Boolean(anyPropertyAuditPending),
       kpis: {
         occupancy_pct: OccupancyPct(roomsSold, availableRoomNights),
         adr: ADR(roomRevenue, roomsSold),
@@ -397,11 +398,29 @@ export const getGroupDashboardMetrics = createServerFn({ method: "POST" })
       .order("name");
     if (propErr) throw propErr;
 
-    const dynamicPropertyIds = ((properties ?? []) as any[])
+    const targetPropertyIds = ((properties ?? []) as any[])
       .map((p) => String(p.id))
       .filter(Boolean);
-    const targetPropertyIds =
-      dynamicPropertyIds.length > 0 ? dynamicPropertyIds : [...GROUP_PROPERTY_IDS];
+    const activeDate = data?.business_date ?? calendarDate;
+    const trendDates = buildDateSeries(activeDate, 7);
+
+    // Fail safely with an empty authorized scope rather than falling back to hardcoded properties.
+    if (targetPropertyIds.length === 0) {
+      return computeGroupDashboardMetrics({
+        activeDate,
+        businessDate: calendarDate,
+        calendarDate,
+        properties: [],
+        rooms: [],
+        bookings: [],
+        items: [],
+        assignments: [],
+        charges: [],
+        payments: [],
+        cashTransactions: [],
+        trendDates,
+      });
+    }
 
     const bdKeys = Array.from(new Set(targetPropertyIds.map((id) => businessDateSettingKey(id))));
     const { data: bdRows, error: bdErr } = await supabase
@@ -415,14 +434,7 @@ export const getGroupDashboardMetrics = createServerFn({ method: "POST" })
       const d = r?.value?.date;
       if (typeof d === "string" && d) bdByKey.set(String(r.key), d);
     }
-    const businessDatesByProperty = Object.fromEntries(
-      targetPropertyIds.map((id) => [id, bdByKey.get(businessDateSettingKey(id)) ?? calendarDate]),
-    );
-    const businessDate =
-      Object.values(businessDatesByProperty).sort()[0] ??
-      calendarDate;
-    const activeDate = data?.business_date ?? calendarDate;
-    const trendDates = buildDateSeries(activeDate, 7);
+    const businessDate = calendarDate;
     const windowStart = shiftYmd(trendDates[0], -7);
     const windowEnd = shiftYmd(activeDate, 7);
     const payStartIso = `${shiftYmd(trendDates[0], -1)}T00:00:00Z`;

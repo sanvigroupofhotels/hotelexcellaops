@@ -270,40 +270,41 @@ export function computeGroupDashboardMetrics(input: {
     chargeTotalsByBooking.set(c.booking_id, (chargeTotalsByBooking.get(c.booking_id) ?? 0) + Number(c.amount ?? 0));
   }
 
-  const activePropertyIds =
-    properties.length > 0
-      ? Array.from(new Set(properties.map((p) => String(p.id)).filter(Boolean)))
-      : [...GROUP_PROPERTY_IDS];
+  // Explicit empty authorized scope stays empty (never fall back to hardcoded properties).
+  const activePropertyIds = Array.from(
+    new Set(properties.map((p) => String(p.id)).filter(Boolean)),
+  );
+  const activePropertyIdSet = new Set(activePropertyIds);
 
   const bookingPropertyById = new Map<string, string>();
   const bookingsByProp = new Map<string, GroupBookingRow[]>();
   for (const pid of activePropertyIds) bookingsByProp.set(pid, []);
   for (const b of bookings) {
-    const pid = (b.property_id ?? "").trim() || DEFAULT_PROPERTY_ID;
+    const pid = (b.property_id ?? "").trim();
+    if (!pid || !activePropertyIdSet.has(pid)) continue;
     bookingPropertyById.set(b.id, pid);
-    const list = bookingsByProp.get(pid);
-    if (list) list.push(b);
+    bookingsByProp.get(pid)?.push(b);
   }
 
   const roomsByProp = new Map<string, GroupRoomRow[]>();
   for (const pid of activePropertyIds) roomsByProp.set(pid, []);
   for (const r of rooms) {
     if (r.active === false) continue;
-    const pid = (r.property_id ?? "").trim() || DEFAULT_PROPERTY_ID;
-    const list = roomsByProp.get(pid);
-    if (list) list.push(r);
+    const pid = (r.property_id ?? "").trim();
+    if (!pid || !activePropertyIdSet.has(pid)) continue;
+    roomsByProp.get(pid)?.push(r);
   }
 
   // Bucket payments by propertyId -> istDay -> breakdown
   const payByPropAndDay = new Map<string, Map<string, CollectionBreakdown>>();
-  for (const pid of GROUP_PROPERTY_IDS) payByPropAndDay.set(pid, new Map());
+  for (const pid of activePropertyIds) payByPropAndDay.set(pid, new Map());
   for (const p of payments) {
     const pid = (
       p.bookings?.property_id ??
       (p.booking_id ? bookingPropertyById.get(p.booking_id) : undefined) ??
       ""
     ).trim();
-    if (!pid) continue;
+    if (!pid || !activePropertyIdSet.has(pid)) continue;
     const propDays = payByPropAndDay.get(pid);
     if (!propDays) continue;
 
@@ -317,9 +318,11 @@ export function computeGroupDashboardMetrics(input: {
   }
 
   const drawerBalanceByProp = new Map<string, number>();
+  for (const pid of activePropertyIds) drawerBalanceByProp.set(pid, 0);
   for (const t of cashTransactions) {
     if (t.active === false) continue;
-    const pid = (t.property_id ?? "").trim() || DEFAULT_PROPERTY_ID;
+    const pid = (t.property_id ?? "").trim();
+    if (!pid || !activePropertyIdSet.has(pid)) continue;
     const sign = t.kind === "expense" ? -1 : 1;
     drawerBalanceByProp.set(pid, (drawerBalanceByProp.get(pid) ?? 0) + sign * Number(t.amount ?? 0));
   }
