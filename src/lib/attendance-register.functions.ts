@@ -367,25 +367,31 @@ export async function executeApplyAttendanceRegisterServer(input: {
     }
     appliedCount = rowsToUpsert.length;
 
-    await input.supabaseAdmin
-      .from("activity_log")
-      .insert({
-        action: "attendance_register_applied",
-        page: "/attendance",
-        source: "manual",
-        entity_type: "staff_attendance",
-        property_key: cleanPropertyId,
-        actor_id: input.userId,
-        summary: `Applied ${appliedCount} attendance mark(s) from register scan (${input.month}), skipped ${skippedExistingCount} existing`,
-        metadata: {
-          property_id: cleanPropertyId,
-          month: input.month,
-          applied_count: appliedCount,
-          skipped_existing_count: skippedExistingCount,
-          overwrite_existing: overwriteExisting,
-        },
-      })
-      .catch(() => {});
+    try {
+      const { error: activityErr } = await input.supabaseAdmin
+        .from("activity_log")
+        .insert({
+          action: "attendance_register_applied",
+          page: "/attendance",
+          source: "manual",
+          entity_type: "staff_attendance",
+          property_key: cleanPropertyId,
+          actor_id: input.userId,
+          summary: `Applied ${appliedCount} attendance mark(s) from register scan (${input.month}), skipped ${skippedExistingCount} existing`,
+          metadata: {
+            property_id: cleanPropertyId,
+            month: input.month,
+            applied_count: appliedCount,
+            skipped_existing_count: skippedExistingCount,
+            overwrite_existing: overwriteExisting,
+          },
+        });
+      if (activityErr) {
+        console.warn("Failed to log attendance_register_applied activity:", activityErr);
+      }
+    } catch (activityEx) {
+      console.warn("Failed to log attendance_register_applied activity:", activityEx);
+    }
   }
 
   return {

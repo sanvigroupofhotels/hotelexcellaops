@@ -348,4 +348,107 @@ describe("Attendance Register Core & Server Apply", () => {
       notes: "Register scan 2026-12",
     });
   });
+
+  it("returns cleanly when activity_log insert returns a non-Promise thenable (no .catch) or errors", async () => {
+    const makeCallerSupabase = () => ({
+      rpc: vi.fn().mockImplementation(async (fn: string) => {
+        if (fn === "my_permissions") return { data: ["staff.attendance"], error: null };
+        if (fn === "has_property_access") return { data: true, error: null };
+        return { data: null, error: null };
+      }),
+    });
+
+    const makeThenableAdmin = (activityResult: { error: any }, shouldThrowInThen = false) => ({
+      from: (table: string) => {
+        if (table === "user_roles") {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [{ role: "admin" }], error: null }),
+            }),
+          };
+        }
+        if (table === "payroll_month_locks") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({ data: null, error: null }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "staff") {
+          return {
+            select: () => ({
+              eq: () => ({
+                in: async () => ({
+                  data: [{ id: "st-1", property_id: "hotel-excella", default_shift_id: null }],
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "staff_attendance") {
+          return {
+            select: () => ({
+              in: () => ({
+                in: async () => ({ data: [], error: null }),
+              }),
+            }),
+            upsert: () => ({
+              then: (resolve: (v: { error: null }) => void) => Promise.resolve({ error: null }).then(resolve),
+            }),
+          };
+        }
+        if (table === "activity_log") {
+          return {
+            insert: () => ({
+              // Deliberately omit .catch() to mirror Supabase PostgrestFilterBuilder thenables
+              then: (resolve: (v: { error: any }) => void, reject?: (e: unknown) => void) => {
+                if (shouldThrowInThen) {
+                  return Promise.reject(new Error("activity_log network failure")).then(resolve, reject);
+                }
+                return Promise.resolve(activityResult).then(resolve, reject);
+              },
+            }),
+          };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    });
+
+    const resWithError = await executeApplyAttendanceRegisterServer({
+      callerSupabase: makeCallerSupabase(),
+      supabaseAdmin: makeThenableAdmin({ error: { message: "RLS denied" } }),
+      userId: "u-1",
+      propertyId: "hotel-excella",
+      month: "2026-12",
+      entries: [{ staffId: "st-1", date: "2026-12-03", status: "Present", matchKind: "exact" }],
+    });
+
+    expect(resWithError).toEqual({
+      appliedCount: 1,
+      skippedCount: 0,
+      skippedExistingCount: 0,
+      errors: [],
+    });
+
+    const resWithRejection = await executeApplyAttendanceRegisterServer({
+      callerSupabase: makeCallerSupabase(),
+      supabaseAdmin: makeThenableAdmin({ error: null }, true),
+      userId: "u-1",
+      propertyId: "hotel-excella",
+      month: "2026-12",
+      entries: [{ staffId: "st-1", date: "2026-12-04", status: "Absent", matchKind: "exact" }],
+    });
+
+    expect(resWithRejection).toEqual({
+      appliedCount: 1,
+      skippedCount: 0,
+      skippedExistingCount: 0,
+      errors: [],
+    });
+  });
 });
