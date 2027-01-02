@@ -371,6 +371,8 @@ describe("Phase 1 — Due Collection outside operational window", () => {
         },
         gte: () => chain,
         lte: () => chain,
+        lt: () => chain,
+        gt: () => chain,
         or: () => chain,
         order: () => chain,
         maybeSingle: () => Promise.resolve({ data: rows[0] ?? null, error: null }),
