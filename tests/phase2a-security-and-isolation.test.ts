@@ -243,10 +243,11 @@ describe("Phase 2A — Dynamic Group Properties (3rd Property & Empty Scope)", (
     expect(cb?.collections.upi).toBe(2000);
     expect(cb?.outstandingDues).toBe(3500);
     expect(cb?.cashDrawerBalance).toBe(1000);
-    expect(metrics.group.collections.total).toBe(2000);
-    expect(metrics.group.outstandingDues).toBe(3500);
+    expect(metrics.collections.total).toBe(2000);
+    expect(metrics.outstandingDues).toBe(3500);
     expect(metrics.trend7d[0]?.totalRooms).toBe(2);
     expect(metrics.trend7d[0]?.occupiedRooms).toBe(1);
+    expect(metrics.trend7d[0]?.collections).toBe(2000);
   });
 
   it("returns empty authorized scope when properties list is empty (never falls back to hardcoded properties)", () => {
@@ -265,7 +266,7 @@ describe("Phase 2A — Dynamic Group Properties (3rd Property & Empty Scope)", (
       trendDates: ["2027-01-02"],
     });
     expect(emptyMetrics.properties).toEqual([]);
-    expect(emptyMetrics.group.totalRooms).toBe(0);
+    expect(emptyMetrics.occupancy.totalRooms).toBe(0);
   });
 
   it("distinguishes Admin/Owner multi-property access from fo_staff single-property scope", () => {

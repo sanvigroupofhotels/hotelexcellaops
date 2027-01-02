@@ -477,6 +477,10 @@ export function computeGroupDashboardMetrics(input: {
       sunriseRooms,
       date,
     ).occupied.size;
+    let allCollections = 0;
+    for (const pid of activePropertyIds) {
+      allCollections += Math.round(payByPropAndDay.get(pid)?.get(date)?.total ?? 0);
+    }
     const excellaCollections = Math.round(payByPropAndDay.get(DEFAULT_PROPERTY_ID)?.get(date)?.total ?? 0);
     const sunriseCollections = Math.round(payByPropAndDay.get(SUNRISE_INN_PROPERTY_ID)?.get(date)?.total ?? 0);
 
@@ -485,7 +489,7 @@ export function computeGroupDashboardMetrics(input: {
       totalRooms,
       occupiedRooms,
       occupancyPct: totalRooms > 0 ? round1((occupiedRooms / totalRooms) * 100) : 0,
-      collections: excellaCollections + sunriseCollections,
+      collections: allCollections,
       excellaOccupied: excellaOcc,
       excellaRooms: excellaRooms.length,
       sunriseOccupied: sunriseOcc,
