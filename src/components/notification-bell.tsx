@@ -8,7 +8,7 @@ import {
 import {
   listNotifications, unreadNotificationCount,
   markNotificationRead, dismissAllVisibleNotifications, deleteNotification,
-  notificationHref, type NotificationRow,
+  notificationHref, classifyRealtimeNotificationToast, type NotificationRow,
 } from "@/lib/notifications-api";
 import { supabase } from "@/integrations/supabase/client";
 import { useProperty } from "@/context/property-context";
@@ -84,14 +84,17 @@ export function NotificationBell({
         (payload) => {
           invalidate();
           try { bc?.postMessage({ kind: "remote-change" }); } catch { /* noop */ }
-          if (payload.eventType === "INSERT" && !isHousekeeping) {
+          if (payload.eventType === "INSERT") {
             const rec = payload.new as Partial<NotificationRow> | undefined;
-            const propertyMatches =
-              activePropertyId === "all" || !rec?.property_id || rec.property_id === activePropertyId;
-            if (rec?.entity_type === "food_order" && propertyMatches) {
-              triggerChimeIfEnabled();
-              toast.info(rec.title || "New Food Order Received", {
-                description: rec.body || undefined,
+            const toastPayload = classifyRealtimeNotificationToast(
+              rec,
+              activePropertyId,
+              isHousekeeping,
+            );
+            if (toastPayload) {
+              if (toastPayload.playChime) triggerChimeIfEnabled();
+              toast.info(toastPayload.title, {
+                description: toastPayload.description,
                 duration: 8000,
               });
             }

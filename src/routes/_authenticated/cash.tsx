@@ -1,4 +1,5 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { getCashRowNavigationProps } from "@/lib/cash-book-navigation";
 import { useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
@@ -303,6 +304,7 @@ function SimpleHistory({ tx, allTx, isAdmin, canManage, onEdit, onOpen }: {
   tx: CashTxRow[]; allTx: CashTxRow[]; isAdmin: boolean; canManage: boolean;
   onEdit: (t: CashTxRow) => void; onOpen: (t: CashTxRow) => void;
 }) {
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [confirmDelete, setConfirmDelete] = useState<CashTxRow | null>(null);
   const deact = useMutation({ mutationFn: softDeleteCashTx, onSuccess: () => { toast.success("Deactivated"); qc.invalidateQueries({ queryKey:["cash-tx"] }); }, onError: (e:any) => toast.error(e.message) });
@@ -344,7 +346,15 @@ function SimpleHistory({ tx, allTx, isAdmin, canManage, onEdit, onOpen }: {
           <tbody>
             {tx.length === 0 && (<tr><td colSpan={9} className="text-center text-muted-foreground py-8">No transactions</td></tr>)}
             {tx.map(t => (
-              <tr key={t.id} className={cn("border-b border-border/60 hover:bg-secondary/40", !t.active && "opacity-50")}>
+              <tr
+                key={t.id}
+                {...getCashRowNavigationProps(t.booking_id, navigate)}
+                className={cn(
+                  "border-b border-border/60 hover:bg-secondary/40",
+                  t.booking_id && "cursor-pointer hover:bg-secondary/60",
+                  !t.active && "opacity-50",
+                )}
+              >
                 <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">{smartDateTime(t.occurred_at)}</td>
                 <td className="px-3 py-2">
                   <span className={cn("text-[10px] uppercase tracking-wider rounded-full px-2 py-0.5 font-bold border",
@@ -358,7 +368,7 @@ function SimpleHistory({ tx, allTx, isAdmin, canManage, onEdit, onOpen }: {
                 <td className="px-3 py-2">
                   {t.type_name}
                   {t.description ? <span className="block text-[10px] text-muted-foreground">{t.description}</span> : null}
-                  {t.booking_id && <Link to="/bookings/$id" params={{id:t.booking_id}} className="block text-[10px] text-gold hover:underline">View booking</Link>}
+                  {t.booking_id && <Link to="/bookings/$id" params={{id:t.booking_id}} onClick={(e)=>e.stopPropagation()} className="block text-[10px] text-gold hover:underline">View booking</Link>}
                 </td>
                 <td className={cn("px-3 py-2 text-right font-medium tabular-nums",
                   t.kind==="collection" ? "text-success" : "text-destructive")}>
@@ -382,7 +392,7 @@ function SimpleHistory({ tx, allTx, isAdmin, canManage, onEdit, onOpen }: {
                   {t.guest_mobile && <span className="block text-[10px] text-muted-foreground">{t.guest_mobile}</span>}
                 </td>
                 <td className="px-3 py-2 text-[11px]">{t.staff_name ?? "—"}</td>
-                <td className="px-3 py-2">
+                <td className="px-3 py-2" onClick={(e)=>e.stopPropagation()} onKeyDown={(e)=>e.stopPropagation()}>
                   <div className="flex items-center justify-end gap-1">
                     <button title="View / activity" onClick={()=>onOpen(t)} className="p-1 text-muted-foreground hover:text-foreground"><HistoryIcon className="h-4 w-4"/></button>
                     <button title="Edit" onClick={()=>onEdit(t)} className="p-1 text-muted-foreground hover:text-foreground"><Pencil className="h-4 w-4"/></button>
@@ -450,6 +460,7 @@ function TransactionHistory({
   tx: CashTxRow[]; isAdmin: boolean; canManage: boolean;
   onEdit: (t: CashTxRow) => void; onOpen: (t: CashTxRow) => void;
 }) {
+  const navigate = useNavigate();
   const [q, setQ] = useState("");
   const [kind, setKind] = useState<""|"collection"|"expense">("");
   const [type, setType] = useState("");
@@ -527,7 +538,15 @@ function TransactionHistory({
               <tr><td colSpan={9} className="text-center text-muted-foreground py-8">No transactions</td></tr>
             )}
             {filtered.map(t => (
-              <tr key={t.id} className={cn("border-b border-border/60 hover:bg-secondary/40", !t.active && "opacity-50")}>
+              <tr
+                key={t.id}
+                {...getCashRowNavigationProps(t.booking_id, navigate)}
+                className={cn(
+                  "border-b border-border/60 hover:bg-secondary/40",
+                  t.booking_id && "cursor-pointer hover:bg-secondary/60",
+                  !t.active && "opacity-50",
+                )}
+              >
                 <td className="px-3 py-2 whitespace-nowrap text-muted-foreground">{new Date(t.occurred_at).toLocaleString("en-IN",{dateStyle:"short",timeStyle:"short"})}</td>
                 <td className="px-3 py-2">
                   <span className={cn("text-[10px] uppercase tracking-wider rounded-full px-2 py-0.5",
@@ -538,7 +557,7 @@ function TransactionHistory({
                 </td>
                 <td className="px-3 py-2">
                   {t.type_name}
-                  {t.booking_id && <Link to="/bookings/$id" params={{id:t.booking_id}} className="block text-[10px] text-gold hover:underline">View booking</Link>}
+                  {t.booking_id && <Link to="/bookings/$id" params={{id:t.booking_id}} onClick={(e)=>e.stopPropagation()} className="block text-[10px] text-gold hover:underline">View booking</Link>}
                 </td>
                 <td className="px-3 py-2 text-[11px] max-w-[180px] truncate" title={t.description ?? ""}>
                   {t.description && t.description.trim() ? t.description : "—"}
@@ -555,7 +574,7 @@ function TransactionHistory({
                   t.kind==="collection" ? "text-success" : "text-destructive")}>
                   {t.kind==="collection"?"+":"-"}₹{Number(t.amount).toLocaleString("en-IN")}
                 </td>
-                <td className="px-3 py-2">
+                <td className="px-3 py-2" onClick={(e)=>e.stopPropagation()} onKeyDown={(e)=>e.stopPropagation()}>
                   <div className="flex items-center justify-end gap-1">
                     <button title="View / activity" onClick={()=>onOpen(t)} className="p-1 text-muted-foreground hover:text-foreground"><HistoryIcon className="h-4 w-4"/></button>
                     <button title="Edit" onClick={()=>onEdit(t)} className="p-1 text-muted-foreground hover:text-foreground"><Pencil className="h-4 w-4"/></button>

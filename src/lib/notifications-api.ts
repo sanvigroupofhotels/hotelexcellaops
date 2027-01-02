@@ -194,3 +194,41 @@ export async function listAllNotifications(opts: {
 export function notificationHref(n: NotificationRow): string | null {
   return resolveNotificationRoute(n);
 }
+
+export interface RealtimeNotificationToast {
+  kind: "food_order" | "payment_received";
+  title: string;
+  description?: string;
+  playChime: boolean;
+}
+
+export function classifyRealtimeNotificationToast(
+  rec: Partial<NotificationRow> | undefined,
+  activePropertyId: string,
+  isHousekeeping: boolean,
+): RealtimeNotificationToast | null {
+  if (!rec || isHousekeeping) return null;
+  const propertyMatches =
+    activePropertyId === "all" || !rec.property_id || rec.property_id === activePropertyId;
+  if (!propertyMatches) return null;
+
+  if (rec.entity_type === "food_order") {
+    return {
+      kind: "food_order",
+      title: rec.title || "New Food Order Received",
+      description: rec.body || undefined,
+      playChime: true,
+    };
+  }
+
+  if (rec.type === "payment_received") {
+    return {
+      kind: "payment_received",
+      title: rec.title || "Payment Recorded",
+      description: rec.body || undefined,
+      playChime: false,
+    };
+  }
+
+  return null;
+}
