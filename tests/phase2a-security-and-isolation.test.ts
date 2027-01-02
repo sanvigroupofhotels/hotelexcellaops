@@ -181,6 +181,7 @@ describe("Phase 2A — Dynamic Group Properties & Role Access", () => {
     const serverSrc = readFileSync(resolve(process.cwd(), "src/lib/owner-dashboard.functions.ts"), "utf8");
     const execIdx = serverSrc.indexOf("executeOwnerDashboardKpis");
     const execHead = serverSrc.slice(execIdx, execIdx + 1200);
-    expect(execHead).not.toContain('? "business_date"');
+    expect(execHead).not.toContain('!propertyId || propertyId === "hotel-excella"');
+    expect(execHead).toContain("businessDateSettingKey(id)");
   });
 });
