@@ -77,7 +77,7 @@ type InHouseRoomOption = {
 };
 
 function HomePage() {
-  const { activePropertyId, activeProperty } = useProperty();
+  const { activePropertyId, activeProperty, isLoading: propertyLoading } = useProperty();
 
   useRealtimeInvalidate(
     ["bookings", "complaints", "booking_charges", "food_orders", "booking_payments", "booking_items", "booking_room_assignments", "cash_transactions", "rooms"],
@@ -95,9 +95,10 @@ function HomePage() {
   const checkIn = useCheckInController();
   const today = getIstTodayYmd();
   const window = operationalWindow(today, 1);
-  const { data: cohort } = useQuery({
+  const { data: cohort, isError: cohortError, error: cohortErrObj } = useQuery({
     queryKey: ["bookings", "dashboard-window", window.start, window.end, activePropertyId],
     queryFn: () => loadOperationalWindow(window.start, window.end, activePropertyId),
+    enabled: !propertyLoading,
   });
   const { bookings = [], allItems = [], allAssignments = [], allCharges = [] } = cohort ?? {};
   const chargeTotals = useMemo(() => {
@@ -125,7 +126,7 @@ function HomePage() {
   // NOT from cash_transactions. Filter server-side to today (IST) instead of scanning entire history.
   const todayStartIso = `${today}T00:00:00+05:30`;
   const todayEndIso = `${today}T23:59:59.999+05:30`;
-  const { data: bookingPaymentsToday = [] } = useQuery({
+  const { data: bookingPaymentsToday = [], isError: paymentsError } = useQuery({
     queryKey: ["booking-payments-today-home", activePropertyId, today],
     queryFn: () =>
       readWindowPages<any>((from, to) => {
@@ -142,6 +143,7 @@ function HomePage() {
         }
         return q;
       }),
+    enabled: !propertyLoading,
     staleTime: 30_000,
   });
 
@@ -187,9 +189,10 @@ function HomePage() {
 
   const departuresToday = active.filter((b) => b.check_out === today).length;
   const pendingCheckins = active.filter((b) => b.check_in <= today && !["Checked-In", "Checked-Out", "Stay Completed"].includes(b.status as string)).length;
-  const { data: dueCollection = 0 } = useQuery({
+  const { data: dueCollection = 0, isError: dueError } = useQuery({
     queryKey: ["due-collection-home", activePropertyId],
     queryFn: () => fetchActiveDueCollectionTotal(activePropertyId),
+    enabled: !propertyLoading,
     staleTime: 30_000,
   });
   const dueByBooking = new Map<string, number>();
@@ -260,7 +263,7 @@ function HomePage() {
     { label: "Check-In Guest",     emoji: "🚪", icon: LogIn,               onClick: () => setArrivalsOpen(true) },
     { label: "Check-Out Guest",    emoji: "🚶", icon: LogOut,              onClick: () => setRoomAction("checkout") },
     { label: "Raise Complaint",    emoji: "🛎", icon: MessageSquareWarning,onClick: () => navigate({ to: "/complaints", search: { new: "1" } as any }) },
-    { label: "Add Expense",        emoji: "💸", icon: Receipt,             onClick: () => navigate({ to: "/cash", search: { new: "expense" } as any }) },
+    ...(isFrontOffice ? [] : [{ label: "Add Expense", emoji: "💸", icon: Receipt, onClick: () => navigate({ to: "/cash", search: { new: "expense" } as any }) }]),
   ];
 
   // Today's arrivals — bookings checking in today that aren't yet in-house.
@@ -272,6 +275,10 @@ function HomePage() {
   );
 
   const copyTodaysCashReport = async () => {
+    if (isFrontOffice) {
+      toast.error("Forbidden: Cash Report is restricted to Admin and Owner.");
+      return;
+    }
     try {
       const dayYmd = getIstTodayYmd();
       const tx = await listCashTx({ propertyId: activePropertyId });
@@ -324,6 +331,12 @@ function HomePage() {
           )}
         </motion.section>
 
+        {(cohortError || paymentsError || dueError) && (
+          <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            Failed to load live dashboard figures{(cohortErrObj as any)?.message ? `: ${(cohortErrObj as any).message}` : ". Please refresh or check your connection."}
+          </div>
+        )}
+
         {/* Quick actions */}
         <section>
           <h3 className="font-display text-sm uppercase tracking-[0.2em] text-muted-foreground mb-3 text-center">
@@ -355,11 +368,13 @@ function HomePage() {
               className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-md border border-border bg-card px-4 py-2.5 text-sm hover:border-gold/40">
               <FileBarChart className="h-4 w-4 text-gold" /> Reporting
             </button>
-            <button
-              onClick={copyTodaysCashReport}
-              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-md border border-gold/40 bg-gold-soft/30 px-4 py-2.5 text-sm hover:bg-gold-soft/50">
-              <ClipboardCopy className="h-4 w-4" /> Today's Cash Report
-            </button>
+            {!isFrontOffice && (
+              <button
+                onClick={copyTodaysCashReport}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-md border border-gold/40 bg-gold-soft/30 px-4 py-2.5 text-sm hover:bg-gold-soft/50">
+                <ClipboardCopy className="h-4 w-4" /> Today's Cash Report
+              </button>
+            )}
           </div>
         </section>
 

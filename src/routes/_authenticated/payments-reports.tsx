@@ -6,7 +6,8 @@ import { Topbar } from "@/components/topbar";
 import { supabase } from "@/integrations/supabase/client";
 import { listBookings } from "@/lib/bookings-api";
 import { usePermissions } from "@/hooks/use-permissions";
-import { useActivePropertyId } from "@/context/property-context";
+import { useProperty } from "@/context/property-context";
+import { hasAdministratorAccess } from "@/lib/access-policy";
 import { useAuth } from "@/lib/auth";
 import { useUserRole } from "@/hooks/use-role";
 import { downloadCSV } from "@/lib/csv";
@@ -99,12 +100,13 @@ export async function listAllBookingChargeTotals(propertyId?: string, client: an
 
 export function PaymentsReportsPage() {
   const { has, isLoading: permissionsLoading } = usePermissions();
-  const activePropertyId = useActivePropertyId();
+  const { activePropertyId, isLoading: propertyLoading } = useProperty();
   const { user } = useAuth();
   const { role } = useUserRole();
   const isSuperAdmin = isSuperAdminPaymentEmail(user?.email, role);
   const canView = has("reporting.payments.view");
   const canExport = has("reporting.payments.export");
+  const canEdit = has("reporting.payments.edit") && hasAdministratorAccess(role ? [role] : []);
   const qc = useQueryClient();
   const searchParams = useSearch({ strict: false }) as { filter?: string } | undefined;
   const clearFlagFn = useServerFn(clearPaymentAuditFlag);
@@ -149,20 +151,20 @@ export function PaymentsReportsPage() {
     onError: (e: any) => toast.error(e?.message ?? "Failed to clear flag"),
   });
 
-  const { data: payments = [], isLoading: lp } = useQuery({
+  const { data: payments = [], isLoading: lp, isError: ep, error: errP } = useQuery({
     queryKey: ["all-booking-payments", activePropertyId],
     queryFn: () => listAllBookingPayments(activePropertyId),
-    enabled: canView,
+    enabled: canView && !propertyLoading,
   });
-  const { data: bookings = [], isLoading: lb } = useQuery({
+  const { data: bookings = [], isLoading: lb, isError: eb, error: errB } = useQuery({
     queryKey: ["bookings", activePropertyId],
     queryFn: () => listBookings(activePropertyId),
-    enabled: canView,
+    enabled: canView && !propertyLoading,
   });
-  const { data: chargeTotals = {}, isLoading: lc } = useQuery({
+  const { data: chargeTotals = {}, isLoading: lc, isError: ec, error: errC } = useQuery({
     queryKey: ["all-booking-charge-totals", activePropertyId],
     queryFn: () => listAllBookingChargeTotals(activePropertyId),
-    enabled: canView,
+    enabled: canView && !propertyLoading,
   });
   const bookingById = useMemo(() => Object.fromEntries(bookings.map((b: any) => [b.id, b])), [bookings]);
 
@@ -209,7 +211,7 @@ export function PaymentsReportsPage() {
     return { ...summary, outstanding };
   }, [filtered, bookings, chargeTotals]);
 
-  if (permissionsLoading) return <div className="p-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>;
+  if (permissionsLoading || propertyLoading) return <div className="p-12 flex justify-center"><Loader2 className="h-5 w-5 animate-spin text-gold" /></div>;
   if (!canView) {
     return (
       <>
@@ -254,6 +256,11 @@ export function PaymentsReportsPage() {
     <>
       <Topbar title="Payments Reports" subtitle="Booking revenue collection" />
       <div className="px-4 md:px-8 py-6 md:py-8 space-y-5 max-w-[1600px]">
+        {(ep || eb || ec) && (
+          <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            Failed to load payment report data: {String((errP as any)?.message ?? (errB as any)?.message ?? (errC as any)?.message ?? "Unknown error")}
+          </div>
+        )}
 
         {/* Summary cards */}
         <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -445,14 +452,18 @@ export function PaymentsReportsPage() {
                             <Paperclip className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        <button onClick={() => setEditPayment(p as any)}
-                          className="p-1 text-muted-foreground hover:text-gold" title="Edit payment">
-                          <Pencil className="h-3.5 w-3.5" />
-                        </button>
-                        <button onClick={() => setDeleteId(p.id)}
-                          className="p-1 text-muted-foreground hover:text-destructive" title="Delete payment">
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                        {canEdit && (
+                          <>
+                            <button onClick={() => setEditPayment(p as any)}
+                              className="p-1 text-muted-foreground hover:text-gold" title="Edit payment">
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button onClick={() => setDeleteId(p.id)}
+                              className="p-1 text-muted-foreground hover:text-destructive" title="Delete payment">
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>

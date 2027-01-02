@@ -46,7 +46,6 @@ export async function executeOwnerDashboardKpis(
 
   const { range_start, range_end, property_id = "hotel-excella" } = data;
   const propertyId = property_id && property_id !== "all" ? property_id : null;
-  const bdKey = !propertyId || propertyId === "hotel-excella" ? "business_date" : `business_date:${propertyId}`;
   const rangeEndNext = isoNext(range_end);
   const payStartIso = `${range_start}T00:00:00+05:30`;
   const payEndIso = `${range_end}T23:59:59.999+05:30`;
@@ -55,8 +54,34 @@ export async function executeOwnerDashboardKpis(
   const tzFmt = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit" });
   const calendarDate = tzFmt.format(new Date());
 
+  const bdPromise = propertyId
+    ? supabase
+        .from("app_settings" as any)
+        .select("value")
+        .eq("key", businessDateSettingKey(propertyId))
+        .maybeSingle()
+        .then((res: any) => ({ data: res?.data?.value?.date ? String(res.data.value.date) : null }))
+    : (async () => {
+        const { data: activeProps } = await supabase
+          .from("properties" as any)
+          .select("id")
+          .eq("active", true);
+        const propIds = ((activeProps ?? []) as any[]).map((p) => String(p.id)).filter(Boolean);
+        if (propIds.length === 0) return { data: null };
+        const keys = propIds.map((id) => businessDateSettingKey(id));
+        const { data: rows } = await supabase
+          .from("app_settings" as any)
+          .select("key,value")
+          .in("key", keys);
+        const dates = ((rows ?? []) as any[])
+          .map((r) => r?.value?.date)
+          .filter((d): d is string => typeof d === "string" && d.length > 0)
+          .sort();
+        return { data: dates[0] ?? null };
+      })();
+
   const [
-    { data: bdRow },
+    { data: resolvedBd },
     rooms,
     stays,
     items,
@@ -64,7 +89,7 @@ export async function executeOwnerDashboardKpis(
     charges,
     cash,
   ] = await Promise.all([
-    supabase.from("app_settings" as any).select("value").eq("key", bdKey).maybeSingle(),
+    bdPromise,
     readWindowPages<any>((from, to) => {
       let q = supabase.from("rooms" as any).select("id,room_type,active").order("id").range(from, to);
       if (propertyId) q = q.eq("property_id", propertyId);
@@ -127,7 +152,7 @@ export async function executeOwnerDashboardKpis(
   ]);
 
 
-    const businessDate = (bdRow as any)?.value?.date ?? calendarDate;
+    const businessDate = resolvedBd ?? calendarDate;
 
     const activeRooms = (rooms ?? []).filter((r: any) => r.active !== false).length;
     const rangeNights = nightsBetween(range_start, isoNext(range_end));
@@ -362,10 +387,20 @@ export const getGroupDashboardMetrics = createServerFn({ method: "POST" })
     });
     const calendarDate = tzFmt.format(new Date());
 
-    const bdKeys = Array.from(new Set([
-      "business_date",
-      ...GROUP_PROPERTY_IDS.map((id) => businessDateSettingKey(id)),
-    ]));
+    const { data: properties, error: propErr } = await supabase
+      .from("properties" as any)
+      .select("id,name,code,booking_prefix,invoice_prefix")
+      .eq("active", true)
+      .order("name");
+    if (propErr) throw propErr;
+
+    const dynamicPropertyIds = ((properties ?? []) as any[])
+      .map((p) => String(p.id))
+      .filter(Boolean);
+    const targetPropertyIds =
+      dynamicPropertyIds.length > 0 ? dynamicPropertyIds : [...GROUP_PROPERTY_IDS];
+
+    const bdKeys = Array.from(new Set(targetPropertyIds.map((id) => businessDateSettingKey(id))));
     const { data: bdRows, error: bdErr } = await supabase
       .from("app_settings" as any)
       .select("key,value")
@@ -378,11 +413,10 @@ export const getGroupDashboardMetrics = createServerFn({ method: "POST" })
       if (typeof d === "string" && d) bdByKey.set(String(r.key), d);
     }
     const businessDatesByProperty = Object.fromEntries(
-      GROUP_PROPERTY_IDS.map((id) => [id, bdByKey.get(businessDateSettingKey(id)) ?? calendarDate]),
+      targetPropertyIds.map((id) => [id, bdByKey.get(businessDateSettingKey(id)) ?? calendarDate]),
     );
     const businessDate =
-      Object.values(businessDatesByProperty).sort().at(-1) ??
-      bdByKey.get("business_date") ??
+      Object.values(businessDatesByProperty).sort()[0] ??
       calendarDate;
     const activeDate = data?.business_date ?? calendarDate;
     const trendDates = buildDateSeries(activeDate, 7);
@@ -394,26 +428,21 @@ export const getGroupDashboardMetrics = createServerFn({ method: "POST" })
     const overlap = `and(check_in.lte.${windowEnd},check_out.gte.${windowStart})`;
 
     const [
-      { data: properties, error: propErr },
       { data: rooms, error: roomErr },
       bookings,
       payments,
       cashTransactions,
     ] = await Promise.all([
       supabase
-        .from("properties" as any)
-        .select("id,name,code,booking_prefix,invoice_prefix")
-        .in("id", [...GROUP_PROPERTY_IDS]),
-      supabase
         .from("rooms")
         .select("id,property_id,room_type,room_number,active")
-        .in("property_id", [...GROUP_PROPERTY_IDS]),
+        .in("property_id", targetPropertyIds),
       readWindowPages<any>((from, to) =>
         supabase
           .from("bookings" as any)
           .select("id,property_id,booking_reference,guest_name,status,check_in,check_out,adults,children,guests,amount,advance_paid")
           .is("deleted_at", null)
-          .in("property_id", [...GROUP_PROPERTY_IDS])
+          .in("property_id", targetPropertyIds)
           .or(`${overlap},status.in.(Checked-In,Pending,Confirmed,Advance Paid,Full Paid)`)
           .order("id")
           .range(from, to),
@@ -423,7 +452,7 @@ export const getGroupDashboardMetrics = createServerFn({ method: "POST" })
           .from("booking_payments" as any)
           .select("id,booking_id,amount,payment_mode,is_refund,occurred_at,bookings!inner(property_id,deleted_at)")
           .is("bookings.deleted_at", null)
-          .in("bookings.property_id", [...GROUP_PROPERTY_IDS])
+          .in("bookings.property_id", targetPropertyIds)
           .gte("occurred_at", payStartIso)
           .lte("occurred_at", payEndIso)
           .order("id")
@@ -433,13 +462,12 @@ export const getGroupDashboardMetrics = createServerFn({ method: "POST" })
         supabase
           .from("cash_transactions" as any)
           .select("id,property_id,kind,amount,active")
-          .in("property_id", [...GROUP_PROPERTY_IDS])
+          .in("property_id", targetPropertyIds)
           .eq("active", true)
           .order("id")
           .range(from, to),
       ),
     ]);
-    if (propErr) throw propErr;
     if (roomErr) throw roomErr;
 
     const bookingIds = Array.from(new Set(bookings.map((b: any) => String(b.id))));

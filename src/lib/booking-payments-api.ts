@@ -1,6 +1,7 @@
 import type { Db } from "@/lib/db";
 import { supabase } from "@/integrations/supabase/client";
 import { logActivity } from "@/lib/activity-log";
+import { hasAdministratorAccess } from "@/lib/access-policy";
 import { compressUploadImage } from "@/lib/compress-upload-image";
 import { isPaymentModePermittedForUser } from "@/lib/payment-mode-policy";
 import {
@@ -382,6 +383,9 @@ export async function updateBookingPayment(id: string, patch: Partial<BookingPay
     supabase.from("master_data" as any).select("label,value,active,allowed_roles,allowed_user_emails").eq("category", "payment_method"),
   ]);
   const resolvedUserRoles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => String(r.role ?? ""));
+  if (!hasAdministratorAccess(resolvedUserRoles)) {
+    throw new Error("Forbidden: Only Admin or Owner can edit payments.");
+  }
   const primaryUserRole =
     resolvedUserRoles.find((r) => r.trim().toLowerCase() === "admin") ?? resolvedUserRoles[0] ?? null;
 
@@ -428,12 +432,66 @@ export async function updateBookingPayment(id: string, patch: Partial<BookingPay
     metadata: { booking_id: updated.booking_id },
     source: "manual",
   });
+  void import("@/lib/booking-activities-api").then(({ logBookingActivity }) =>
+    logBookingActivity({
+      booking_id: updated.booking_id,
+      action: "payment_updated",
+      notes: `Updated payment · ₹${existing.amount} (${existing.payment_mode}) → ₹${updated.amount} (${updated.payment_mode})`,
+      metadata: {
+        payment_id: updated.id,
+        before: { amount: existing.amount, payment_mode: existing.payment_mode },
+        after: { amount: updated.amount, payment_mode: updated.payment_mode },
+      },
+    }),
+  ).catch(() => {});
   return updated;
 }
 
 export async function deleteBookingPayment(id: string) {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) throw new Error("Not signed in");
+
+  const { data: roleRows, error: roleErr } = await supabase
+    .from("user_roles")
+    .select("role")
+    .eq("user_id", user.id);
+  if (roleErr) throw roleErr;
+  const resolvedUserRoles = ((roleRows ?? []) as Array<{ role: string }>).map((r) => String(r.role ?? ""));
+  if (!hasAdministratorAccess(resolvedUserRoles)) {
+    throw new Error("Forbidden: Only Admin or Owner can delete payments.");
+  }
+
+  const { data: existingRow, error: fetchErr } = await supabase
+    .from("booking_payments" as any)
+    .select("id,booking_id,amount,payment_mode,utr,collected_by,is_refund")
+    .eq("id", id)
+    .maybeSingle();
+  if (fetchErr) throw fetchErr;
+  if (!existingRow) throw new Error("Payment record not found");
+  const existing = existingRow as unknown as BookingPaymentRow;
+
   const { error } = await supabase.from("booking_payments" as any).delete().eq("id", id);
   if (error) throw error;
+
+  void logActivity({
+    page: "Payments",
+    action: "payment_deleted",
+    entity_type: "booking_payment",
+    entity_id: existing.id,
+    entity_reference: existing.payment_mode,
+    summary: `Deleted ${existing.is_refund ? "refund" : "payment"} · ₹${existing.amount} · ${existing.payment_mode}`,
+    before: { amount: existing.amount, payment_mode: existing.payment_mode, utr: existing.utr ?? null },
+    metadata: { booking_id: existing.booking_id },
+    source: "manual",
+  });
+  void import("@/lib/booking-activities-api").then(({ logBookingActivity }) =>
+    logBookingActivity({
+      booking_id: existing.booking_id,
+      action: "payment_deleted",
+      notes: `Deleted ${existing.is_refund ? "refund" : "payment"} · ₹${existing.amount} · ${existing.payment_mode}${existing.utr ? ` · Ref ${existing.utr}` : ""}`,
+      metadata: { payment_id: existing.id, amount: existing.amount, payment_mode: existing.payment_mode },
+    }),
+  ).catch(() => {});
 }
 
 // ============= Payment attachments (OCR screenshots) =============

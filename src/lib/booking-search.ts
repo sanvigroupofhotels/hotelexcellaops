@@ -71,7 +71,8 @@ export function externalRefLikePatterns(query: string): string[] {
   const patterns = new Set<string>();
   const trimmed = query.trim();
   if (!trimmed) return [];
-  patterns.add(like(trimmed));
+  const stripped = trimmed.replace(/#/g, "").trim();
+  if (stripped) patterns.add(like(stripped));
   const clean = normText(trimmed);
   if (clean.length >= 2) {
     patterns.add(`%${clean.split("").join("%")}%`);

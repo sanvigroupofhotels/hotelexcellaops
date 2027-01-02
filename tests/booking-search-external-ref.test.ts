@@ -32,6 +32,11 @@ describe("Booking Search — FabHotels / external_ref normalization", () => {
     const patterns = externalRefLikePatterns("FAB123456");
     expect(patterns).toContain("%FAB123456%");
     expect(patterns).toContain("%f%a%b%1%2%3%4%5%6%");
+
+    const hashPatterns = externalRefLikePatterns("#LYFPIX");
+    expect(hashPatterns).toContain("%LYFPIX%");
+    expect(hashPatterns).toContain("%l%y%f%p%i%x%");
+    expect(hashPatterns.some((p) => p.includes("#"))).toBe(false);
   });
 
   it("finds FAB-123456 when searching FAB123456 (and vice versa) while preserving property scoping, soft-delete exclusion, and existing searches", async () => {

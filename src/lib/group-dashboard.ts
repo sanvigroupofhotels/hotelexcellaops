@@ -319,10 +319,15 @@ export function computeGroupDashboardMetrics(input: {
     drawerBalanceByProp.set(pid, (drawerBalanceByProp.get(pid) ?? 0) + sign * Number(t.amount ?? 0));
   }
 
+  const activePropertyIds =
+    properties.length > 0
+      ? Array.from(new Set(properties.map((p) => String(p.id)).filter(Boolean)))
+      : [...GROUP_PROPERTY_IDS];
+
   const allPendingFolios: PendingFolioSummary[] = [];
   const propertySummaries: PropertyGroupMetrics[] = [];
 
-  for (const pid of GROUP_PROPERTY_IDS) {
+  for (const pid of activePropertyIds) {
     const rowMeta = propMetaMap.get(pid);
     const fallbackMeta = defaultMetaForProperty(pid);
     const name = (rowMeta?.name ?? "").trim() || fallbackMeta.name;
@@ -439,6 +444,22 @@ export function computeGroupDashboardMetrics(input: {
   );
 
   const trend7d: GroupDailyTrendPoint[] = trendDates.map((date) => {
+    let totalRooms = 0;
+    let occupiedRooms = 0;
+    for (const pid of activePropertyIds) {
+      const pRooms = roomsByProp.get(pid) ?? [];
+      const pActive = (bookingsByProp.get(pid) ?? []).filter(
+        (b) => !EXCLUDED_STAY_STATUSES.has(String(b.status ?? "")),
+      );
+      totalRooms += pRooms.length;
+      occupiedRooms += countOccupiedRoomsOnDate(
+        pActive,
+        itemsByBooking,
+        assignmentsByBooking,
+        pRooms,
+        date,
+      ).occupied.size;
+    }
     const excellaOcc = countOccupiedRoomsOnDate(
       excellaActive,
       itemsByBooking,
@@ -453,8 +474,6 @@ export function computeGroupDashboardMetrics(input: {
       sunriseRooms,
       date,
     ).occupied.size;
-    const totalRooms = excellaRooms.length + sunriseRooms.length;
-    const occupiedRooms = excellaOcc + sunriseOcc;
     const excellaCollections = Math.round(payByPropAndDay.get(DEFAULT_PROPERTY_ID)?.get(date)?.total ?? 0);
     const sunriseCollections = Math.round(payByPropAndDay.get(SUNRISE_INN_PROPERTY_ID)?.get(date)?.total ?? 0);
 
