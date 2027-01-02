@@ -397,8 +397,9 @@ describe("Phase 1 — Due Collection outside operational window", () => {
 
     // b-inhouse: 6000 + 750 - 2000 = 4750; b-confirmed: 4000 + 250 - 1000 = 3250 -> 8000
     expect(result.kpis.outstanding_dues).toBe(8000);
-    // total_revenue excludes Draft charge ch-3 (999) and Cancelled/No-Show/Draft stays
-    expect(result.kpis.total_revenue).toBe(1000);
+    // total_revenue = room_revenue (6000 + 4000 + 5000 + 5000 = 20000) + chargeRevenue (750 + 250 = 1000, excluding Draft ch-3) = 21000
+    expect(result.kpis.room_revenue).toBe(20000);
+    expect(result.kpis.total_revenue).toBe(21000);
     const homeDue = await fetchActiveDueCollectionTotal("hotel-excella", mockSupabase);
     expect(result.kpis.outstanding_dues).toBe(homeDue);
   });
