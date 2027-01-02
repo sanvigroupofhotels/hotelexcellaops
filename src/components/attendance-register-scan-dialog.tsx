@@ -65,6 +65,8 @@ interface EditableScanRow {
   designation: string | null;
   staffId: string | null;
   matchStatus: "matched" | "ambiguous" | "unmatched";
+  isFuzzyMatch: boolean;
+  fuzzyConfirmed: boolean;
   candidates: Array<{ id: string; name: string; score: number }>;
   days: Record<number, RegisterDayMark>;
   writtenTotal: number | null;
@@ -122,6 +124,8 @@ export function AttendanceRegisterScanDialog({
           designation: r.designation,
           staffId: res.matches[idx]?.staffId ?? null,
           matchStatus: res.matches[idx]?.status ?? "unmatched",
+          isFuzzyMatch: Boolean(res.matches[idx]?.isFuzzyMatch),
+          fuzzyConfirmed: !res.matches[idx]?.isFuzzyMatch,
           candidates: res.matches[idx]?.candidates ?? [],
           days: { ...r.days },
           writtenTotal: r.writtenTotal,
@@ -189,11 +193,18 @@ export function AttendanceRegisterScanDialog({
     return buildRegisterApplyDiff({
       year: editYear,
       month: editMonth,
-      rows: rows.map((r) => ({ staffId: r.staffId, days: r.days })),
+      rows: rows.map((r) => ({
+        staffId: r.isFuzzyMatch && !r.fuzzyConfirmed ? null : r.staffId,
+        days: r.days,
+      })),
       existingAttendance: scanResult?.existingAttendance ?? [],
       overwriteExisting,
     });
   }, [editYear, editMonth, rows, scanResult, overwriteExisting]);
+
+  const unconfirmedFuzzyCount = rows.filter(
+    (r) => Boolean(r.staffId) && r.isFuzzyMatch && !r.fuzzyConfirmed,
+  ).length;
 
   const unmatchedCount = rows.filter((r) => !r.staffId).length;
   const uncertainCount = rows.reduce(
@@ -213,11 +224,21 @@ export function AttendanceRegisterScanDialog({
           propertyId,
           month: currentMonthKey,
           overwriteExisting,
-          entries: diff.entriesToWrite.map((e) => ({
-            staffId: e.staffId,
-            date: e.date,
-            status: e.status,
-          })),
+      entries: diff.entriesToWrite.map((e) => {
+        const matchedRow = rows.find((r) => r.staffId === e.staffId);
+        const matchKind = matchedRow?.isFuzzyMatch
+          ? "fuzzy"
+          : matchedRow?.matchStatus === "matched"
+            ? "exact"
+            : "manual";
+        return {
+          staffId: e.staffId,
+          date: e.date,
+          status: e.status,
+          matchConfirmed: true,
+          matchKind,
+        };
+      }),
         },
       });
     },
@@ -376,8 +397,8 @@ export function AttendanceRegisterScanDialog({
               </div>
 
               {isMonthLocked && (
-                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 flex items-center gap-2">
-                  <Lock className="h-4 w-4 text-amber-400 shrink-0" />
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
+                  <Lock className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span>
                     Payroll month <strong>{currentMonthKey}</strong> is locked for {propertyName}.
                     Unlock the payroll month before saving register marks.
@@ -386,8 +407,8 @@ export function AttendanceRegisterScanDialog({
               )}
 
               {scanResult.extraction.ignoredNotes.length > 0 && (
-                <div className="rounded-md border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-200 flex items-start gap-2">
-                  <Info className="h-4 w-4 text-sky-400 shrink-0 mt-0.5" />
+                <div className="rounded-md border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-900 dark:text-sky-200 flex items-start gap-2">
+                  <Info className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
                   <div>
                     <span className="font-medium">Ignored margin notes: </span>
                     {scanResult.extraction.ignoredNotes.join(" · ")}
@@ -397,7 +418,7 @@ export function AttendanceRegisterScanDialog({
 
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border px-3 py-2 bg-card/60">
                 <div className="flex flex-wrap items-center gap-3 text-xs">
-                  <span className="text-emerald-300 font-medium">
+                  <span className="text-emerald-700 dark:text-emerald-300 font-medium">
                     To mark: {diff.entriesToWrite.length} cell(s)
                   </span>
                   <span className="text-muted-foreground">
@@ -405,18 +426,23 @@ export function AttendanceRegisterScanDialog({
                   </span>
                   <span
                     className={cn(
-                      diff.skippedExistingCount > 0 ? "text-amber-300 font-medium" : "text-muted-foreground",
+                      diff.skippedExistingCount > 0 ? "text-amber-700 dark:text-amber-300 font-medium" : "text-muted-foreground",
                     )}
                   >
                     Existing skipped: {diff.skippedExistingCount}
                   </span>
                   {unmatchedCount > 0 && (
-                    <span className="text-amber-300 font-medium">
+                    <span className="text-amber-700 dark:text-amber-300 font-medium">
                       Unmatched staff: {unmatchedCount}
                     </span>
                   )}
+                  {unconfirmedFuzzyCount > 0 && (
+                    <span className="text-amber-700 dark:text-amber-300 font-medium">
+                      Unconfirmed fuzzy matches: {unconfirmedFuzzyCount}
+                    </span>
+                  )}
                   {uncertainCount > 0 && (
-                    <span className="text-amber-300 font-medium">
+                    <span className="text-amber-700 dark:text-amber-300 font-medium">
                       Uncertain cells (?): {uncertainCount}
                     </span>
                   )}
@@ -462,14 +488,29 @@ export function AttendanceRegisterScanDialog({
                     {rows.map((row, rowIdx) => {
                       const counted = countRowPresentEquivalent(row.days);
                       const mismatch = hasWrittenTotalMismatch(row.days, row.writtenTotal);
-                      const needsReview = !row.staffId || row.matchStatus === "ambiguous";
+                      const needsReview = !row.staffId || row.matchStatus === "ambiguous" || (row.isFuzzyMatch && !row.fuzzyConfirmed);
                       return (
                         <tr key={row.rowKey} className="border-b border-border/60 hover:bg-secondary/20">
                           <td className="sticky left-0 z-10 bg-card px-2.5 py-2 border-r border-border align-top space-y-1">
                             <div className="font-medium text-foreground flex items-center justify-between gap-1">
                               <span>{row.rawName}</span>
+                              {row.isFuzzyMatch && !row.fuzzyConfirmed && row.staffId && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRows((prev) =>
+                                      prev.map((r, i) =>
+                                        i === rowIdx ? { ...r, fuzzyConfirmed: true } : r,
+                                      ),
+                                    )
+                                  }
+                                  className="rounded bg-amber-500/20 border border-amber-500/50 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:text-amber-200 hover:bg-amber-500/30"
+                                >
+                                  Confirm match
+                                </button>
+                              )}
                               {row.confidence === "low" && (
-                                <span className="text-[10px] text-amber-300">low conf</span>
+                                <span className="text-[10px] text-amber-700 dark:text-amber-300">low conf</span>
                               )}
                             </div>
                             <select
@@ -484,6 +525,8 @@ export function AttendanceRegisterScanDialog({
                                           ...r,
                                           staffId: val,
                                           matchStatus: val ? "matched" : "unmatched",
+                                          isFuzzyMatch: false,
+                                          fuzzyConfirmed: true,
                                         }
                                       : r,
                                   ),
@@ -492,7 +535,7 @@ export function AttendanceRegisterScanDialog({
                               className={cn(
                                 "w-full rounded border px-1.5 py-1 text-[11px] bg-input/70",
                                 needsReview
-                                  ? "border-amber-500/70 text-amber-200"
+                                  ? "border-amber-500/70 text-amber-800 dark:text-amber-200"
                                   : "border-border text-foreground",
                               )}
                             >
@@ -580,7 +623,17 @@ export function AttendanceRegisterScanDialog({
             <Button
               type="button"
               onClick={() => applyMut.mutate()}
-              disabled={applyMut.isPending || isMonthLocked || diff.entriesToWrite.length === 0}
+              disabled={
+                applyMut.isPending ||
+                isMonthLocked ||
+                unconfirmedFuzzyCount > 0 ||
+                diff.entriesToWrite.length === 0
+              }
+              title={
+                unconfirmedFuzzyCount > 0
+                  ? `Confirm ${unconfirmedFuzzyCount} fuzzy staff match(es) before submitting`
+                  : undefined
+              }
             >
               {applyMut.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
               Confirm & Mark Attendance ({diff.entriesToWrite.length})

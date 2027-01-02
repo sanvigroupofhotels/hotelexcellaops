@@ -48,6 +48,7 @@ export interface StaffMatchCandidate {
 export interface StaffMatchResult {
   status: "matched" | "ambiguous" | "unmatched";
   staffId: string | null;
+  isFuzzyMatch?: boolean;
   candidates: StaffMatchCandidate[];
 }
 
@@ -319,6 +320,37 @@ function normalizeStaffText(s: string): string {
     .trim();
 }
 
+function normalizePhoneticText(s: string): string {
+  return normalizeStaffText(s)
+    .replace(/ksh/g, "x")
+    .replace(/sh/g, "s")
+    .replace(/ph/g, "f")
+    .replace(/ee/g, "i")
+    .replace(/oo/g, "u")
+    .replace(/aa/g, "a")
+    .replace(/v/g, "w")
+    .replace(/(.)\1+/g, "$1");
+}
+
+function levenshteinSimilarity(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const m = a.length;
+  const n = b.length;
+  const dp: number[] = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const temp = dp[j];
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost);
+      prev = temp;
+    }
+  }
+  return 1 - dp[n] / Math.max(m, n);
+}
+
 function extractParenTokens(s: string): string[] {
   const matches = s.toLowerCase().match(/\(([^)]+)\)/g) ?? [];
   return matches
@@ -348,33 +380,58 @@ function scoreNameMatch(rawName: string, staffName: string): number {
 
   const rawTokens = rawCore.split(" ").filter(Boolean);
   const staffTokens = staffCore.split(" ").filter(Boolean);
+  const rawPhonetic = normalizePhoneticText(rawName);
+  const staffPhonetic = normalizePhoneticText(staffName);
 
-  // Initial + surname match: e.g. "M Laxmi" vs "Malleswari Laxmi" or "M. Laxmi" vs "Laxmi M"
+  if (rawPhonetic && staffPhonetic && rawPhonetic === staffPhonetic) {
+    return 0.92;
+  }
+
+  // Initial + surname match (including phonetic equivalence): e.g. "M. Laxmi" vs "M Lakshmi"
   if (rawTokens.length >= 2 && staffTokens.length >= 2) {
-    const rawLast = rawTokens[rawTokens.length - 1];
-    const staffLast = staffTokens[staffTokens.length - 1];
+    const rawPhonTokens = rawPhonetic.split(" ").filter(Boolean);
+    const staffPhonTokens = staffPhonetic.split(" ").filter(Boolean);
+    const rawLast = rawPhonTokens[rawPhonTokens.length - 1] ?? rawTokens[rawTokens.length - 1];
+    const staffLast = staffPhonTokens[staffPhonTokens.length - 1] ?? staffTokens[staffTokens.length - 1];
     const rawFirst = rawTokens[0];
     const staffFirst = staffTokens[0];
+    const lastSim = levenshteinSimilarity(rawLast, staffLast);
     if (
-      rawLast === staffLast &&
+      lastSim >= 0.85 &&
       (rawFirst === staffFirst ||
         (rawFirst.length === 1 && staffFirst.startsWith(rawFirst)) ||
         (staffFirst.length === 1 && rawFirst.startsWith(staffFirst)))
     ) {
-      return 0.9;
+      return lastSim === 1 ? 0.9 : 0.86;
     }
   }
 
   // Token overlap (e.g. "Chinna" vs "Chinna Rao", or "Suresh" vs "K Suresh")
-  const shared = rawTokens.filter((t) => t.length >= 2 && staffTokens.includes(t));
+  const rawPhonTokens = rawPhonetic.split(" ").filter(Boolean);
+  const staffPhonTokens = staffPhonetic.split(" ").filter(Boolean);
+  const shared = rawPhonTokens.filter(
+    (t) => t.length >= 2 && staffPhonTokens.some((st) => levenshteinSimilarity(t, st) >= 0.85),
+  );
   if (shared.length > 0) {
-    const coverage = shared.length / Math.max(rawTokens.length, staffTokens.length);
-    return 0.7 + coverage * 0.2;
+    const coverage = shared.length / Math.max(rawPhonTokens.length, staffPhonTokens.length);
+    return 0.74 + coverage * 0.16;
   }
 
-  // Substring containment
-  if (staffCore.includes(rawCore) || rawCore.includes(staffCore)) {
-    return 0.72;
+  // Substring containment (only for reasonably specific names >= 4 chars)
+  if (
+    Math.min(rawCore.length, staffCore.length) >= 4 &&
+    (staffCore.includes(rawCore) || rawCore.includes(staffCore))
+  ) {
+    return 0.78;
+  }
+
+  // General edit-distance fallback for minor typos (strict >= 0.82 to prevent false positives)
+  const fullSim = Math.max(
+    levenshteinSimilarity(rawCore, staffCore),
+    levenshteinSimilarity(rawPhonetic, staffPhonetic),
+  );
+  if (fullSim >= 0.82) {
+    return fullSim * 0.92;
   }
 
   return 0;
@@ -403,10 +460,11 @@ export function matchStaffForRegisterRow(
   const second = scored[1];
   const closeRunnerUp = second && top.score - second.score < 0.08;
 
-  if (top.score >= 0.72 && !closeRunnerUp) {
+  if (top.score >= 0.78 && !closeRunnerUp) {
     return {
       status: "matched",
       staffId: top.id,
+      isFuzzyMatch: top.score < 0.95,
       candidates: scored.slice(0, 5),
     };
   }
@@ -414,6 +472,7 @@ export function matchStaffForRegisterRow(
   return {
     status: "ambiguous",
     staffId: null,
+    isFuzzyMatch: false,
     candidates: scored.slice(0, 5),
   };
 }

@@ -102,6 +102,46 @@ describe("Attendance Register Core & Server Apply", () => {
     expect(ambiguous.status).toBe("ambiguous");
     expect(ambiguous.staffId).toBeNull();
     expect(ambiguous.candidates.map((c) => c.id)).toEqual(["st-1", "st-2"]);
+
+    const lakshmiStaff = [
+      { id: "st-m", name: "M Lakshmi", property_id: "hotel-excella" },
+      { id: "st-v", name: "V Lakshmi", property_id: "hotel-excella" },
+      { id: "st-r", name: "Ramesh", property_id: "hotel-excella" },
+      { id: "st-s", name: "Shiva Kumar", property_id: "hotel-excella" },
+    ];
+    expect(matchStaffForRegisterRow("M. laxmi (old)", lakshmiStaff)).toMatchObject({
+      status: "matched",
+      staffId: "st-m",
+      isFuzzyMatch: true,
+    });
+    expect(matchStaffForRegisterRow("V. Laxmi (new)", lakshmiStaff)).toMatchObject({
+      status: "matched",
+      staffId: "st-v",
+      isFuzzyMatch: true,
+    });
+    expect(matchStaffForRegisterRow("Rames", lakshmiStaff)).toMatchObject({
+      status: "matched",
+      staffId: "st-r",
+      isFuzzyMatch: true,
+    });
+    expect(matchStaffForRegisterRow("Siva", lakshmiStaff)).toMatchObject({
+      status: "matched",
+      staffId: "st-s",
+      isFuzzyMatch: true,
+    });
+    expect(matchStaffForRegisterRow("Laxmi", lakshmiStaff).status).toBe("ambiguous");
+
+    // False-positive guard: genuinely different names must NOT auto-match
+    const distinctStaff = [
+      { id: "st-d1", name: "Naresh", property_id: "hotel-excella" },
+      { id: "st-d2", name: "Dinesh", property_id: "hotel-excella" },
+      { id: "st-d3", name: "Raju", property_id: "hotel-excella" },
+      { id: "st-d4", name: "Karan", property_id: "hotel-excella" },
+    ];
+    expect(matchStaffForRegisterRow("Ramesh", distinctStaff).staffId).toBeNull();
+    expect(matchStaffForRegisterRow("Suresh", distinctStaff).staffId).toBeNull();
+    expect(matchStaffForRegisterRow("Ravi", distinctStaff).staffId).toBeNull();
+    expect(matchStaffForRegisterRow("Kiran", distinctStaff).staffId).toBeNull();
   });
 
   it("skips Blank/Uncertain cells and protects existing kiosk/manual rows unless overwriteExisting is true", () => {
@@ -222,6 +262,44 @@ describe("Attendance Register Core & Server Apply", () => {
       }),
     ).rejects.toThrow(/Admin or Owner role required/);
 
+    // Reject unconfirmed fuzzy match server-side (false AND missing matchConfirmed)
+    await expect(
+      executeApplyAttendanceRegisterServer({
+        callerSupabase: makeCallerSupabase(),
+        supabaseAdmin: makeAdmin(false),
+        userId: "u-1",
+        propertyId: "hotel-excella",
+        month: "2026-12",
+        entries: [
+          {
+            staffId: "st-1",
+            date: "2026-12-02",
+            status: "Present",
+            matchKind: "fuzzy",
+            matchConfirmed: false,
+          },
+        ],
+      }),
+    ).rejects.toThrow(/Unconfirmed staff match/);
+
+    await expect(
+      executeApplyAttendanceRegisterServer({
+        callerSupabase: makeCallerSupabase(),
+        supabaseAdmin: makeAdmin(false),
+        userId: "u-1",
+        propertyId: "hotel-excella",
+        month: "2026-12",
+        entries: [
+          {
+            staffId: "st-1",
+            date: "2026-12-02",
+            status: "Present",
+            matchKind: "fuzzy",
+          },
+        ],
+      }),
+    ).rejects.toThrow(/Explicit match confirmation/);
+
     // Reject "all" property
     await expect(
       executeApplyAttendanceRegisterServer({
@@ -230,7 +308,7 @@ describe("Attendance Register Core & Server Apply", () => {
         userId: "u-1",
         propertyId: "all",
         month: "2026-12",
-        entries: [{ staffId: "st-1", date: "2026-12-02", status: "Present" }],
+        entries: [{ staffId: "st-1", date: "2026-12-02", status: "Present", matchConfirmed: true }],
       }),
     ).rejects.toThrow(/specific hotel property/);
 
@@ -242,11 +320,11 @@ describe("Attendance Register Core & Server Apply", () => {
         userId: "u-1",
         propertyId: "hotel-excella",
         month: "2026-12",
-        entries: [{ staffId: "st-1", date: "2026-12-02", status: "Present" }],
+        entries: [{ staffId: "st-1", date: "2026-12-02", status: "Present", matchConfirmed: true }],
       }),
     ).rejects.toThrow(/locked/);
 
-    // Default overwriteExisting=false skips 2026-12-01 and writes 2026-12-02
+    // Exact match compatibility (matchKind: "exact") + explicit matchConfirmed: true
     const res = await executeApplyAttendanceRegisterServer({
       callerSupabase: makeCallerSupabase(),
       supabaseAdmin: makeAdmin(false),
@@ -254,8 +332,8 @@ describe("Attendance Register Core & Server Apply", () => {
       propertyId: "hotel-excella",
       month: "2026-12",
       entries: [
-        { staffId: "st-1", date: "2026-12-01", status: "Absent" },
-        { staffId: "st-1", date: "2026-12-02", status: "Present" },
+        { staffId: "st-1", date: "2026-12-01", status: "Absent", matchKind: "exact" },
+        { staffId: "st-1", date: "2026-12-02", status: "Present", matchKind: "fuzzy", matchConfirmed: true },
       ],
     });
 
