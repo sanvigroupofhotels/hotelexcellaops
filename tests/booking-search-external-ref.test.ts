@@ -54,7 +54,7 @@ describe("Booking Search — FabHotels / external_ref normalization", () => {
         id: "bk-plain",
         property_id: "hotel-excella",
         booking_reference: "HEXB-202702",
-        external_ref: "FAB654321",
+        external_ref: "FAB998877",
         guest_name: "Rohan Verma",
         phone: "+919811112222",
         email: null,
@@ -164,10 +164,10 @@ describe("Booking Search — FabHotels / external_ref normalization", () => {
     expect(res1[0]?.external_ref).toBe("FAB-123456");
     expect(res1[0]?.matchedOn).toContain("external_ref");
 
-    // Punctuated query finds unpunctuated FAB654321
-    const res2 = await searchBookings("FAB-654321", { propertyId: "hotel-excella" }, createMockClient() as any);
+    // Punctuated query finds unpunctuated FAB998877
+    const res2 = await searchBookings("FAB-998877", { propertyId: "hotel-excella" }, createMockClient() as any);
     expect(res2.map((r) => r.id)).toEqual(["bk-plain"]);
-    expect(res2[0]?.external_ref).toBe("FAB654321");
+    expect(res2[0]?.external_ref).toBe("FAB998877");
     expect(res2[0]?.matchedOn).toContain("external_ref");
 
     // Existing booking_reference, guest_name, and phone searches still work
