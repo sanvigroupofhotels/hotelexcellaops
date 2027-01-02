@@ -33,6 +33,7 @@ import {
 } from "@/lib/booking-engine.functions";
 import { planWhatsAppRooms, type EngineCategory } from "@/lib/whatsapp-booking-selection";
 import { fmtINR } from "@/lib/pricing";
+import { allocateRequestedRooms } from "@/lib/booking-engine-rooms";
 import { waLink } from "@/lib/whatsapp-pitch";
 import type { EarlyCheckInSlot, LateCheckOutSlot } from "@/lib/mock-data";
 import { bookingTimingLabels } from "@/lib/whatsapp-booking-timing";
@@ -107,6 +108,7 @@ export const Route = createFileRoute("/booknow")({
     adults: search.adults != null ? Number(search.adults) || undefined : undefined,
     children: search.children != null ? Number(search.children) || undefined : undefined,
     guests: search.guests != null ? Number(search.guests) || undefined : undefined,
+    rooms: search.rooms != null ? Number(search.rooms) || undefined : undefined,
     room: typeof search.room === "string" ? search.room : undefined,
   }),
   loaderDeps: ({ search }) => ({
@@ -215,7 +217,12 @@ function WhatsAppBooking() {
   const isDefaultProperty = propertyId === DEFAULT_PROPERTY_ID;
   const fallbackDomainCfg = getPropertyDomainConfig(propertyId);
 
-  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(searchParams.room ? 2 : 1);
+  const hasPrefilledSearch = Boolean(
+    searchParams.room || searchParams.rooms || (searchParams.check_in && searchParams.check_out),
+  );
+  const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(hasPrefilledSearch ? 2 : 1);
+  const [quickEditOpen, setQuickEditOpen] = useState(false);
+  const [preselectNotice, setPreselectNotice] = useState<string | null>(null);
   const [checkIn, setCheckIn] = useState(initialCheckIn);
   const [checkOut, setCheckOut] = useState(initialCheckOut);
   const validDates = Boolean(checkIn && checkOut && checkOut > checkIn);
@@ -351,24 +358,46 @@ function WhatsAppBooking() {
     }
   };
 
-  // Pre-select room from ?room=... query param once availability loads
+  // Pre-select room(s) from ?rooms=... and/or ?room=... query params once availability loads
   const preselectedRoomApplied = useRef(false);
   useEffect(() => {
-    if (preselectedRoomApplied.current || !searchParams.room || !types.length) return;
-    const target = searchParams.room.toLowerCase().replace(/\s+room$/i, "");
-    const match = types.find(
-      (t) =>
-        t.room_type_key.toLowerCase().replace(/\s+room$/i, "") === target ||
-        t.type.toLowerCase().replace(/\s+room$/i, "") === target,
+    if (preselectedRoomApplied.current || !types.length) return;
+    const requestedRooms =
+      searchParams.rooms != null && searchParams.rooms > 0
+        ? Math.min(24, Math.floor(searchParams.rooms))
+        : searchParams.room
+          ? 1
+          : 0;
+    if (requestedRooms <= 0) return;
+
+    const { counts: allocated, assignedRooms, shortfall } = allocateRequestedRooms(
+      types,
+      requestedRooms,
+      searchParams.room,
     );
-    if (match && match.available > 0) {
-      setCounts((old) => ({
-        ...old,
-        [match.room_type_key]: Math.min(match.available, Math.max(1, old[match.room_type_key] ?? 0)),
-      }));
-      preselectedRoomApplied.current = true;
+    if (assignedRooms > 0) {
+      setCounts((old) => {
+        const hasExisting = Object.values(old).some((v) => (v ?? 0) > 0);
+        return hasExisting ? old : allocated;
+      });
     }
-  }, [searchParams.room, types]);
+    if (searchParams.rooms && searchParams.rooms > 0) {
+      if (shortfall > 0 && assignedRooms > 0) {
+        setPreselectNotice(
+          `Requested ${requestedRooms} rooms, but only ${assignedRooms} available for these dates — customize below or contact reception for a Bulk/Group Enquiry.`,
+        );
+      } else if (shortfall > 0 && assignedRooms === 0) {
+        setPreselectNotice(
+          `No rooms available online for ${requestedRooms} rooms on these dates — try other dates or send a Bulk/Group Enquiry.`,
+        );
+      } else {
+        setPreselectNotice(
+          `Pre-selected ${assignedRooms} ${assignedRooms === 1 ? "room" : "rooms"} for ${initialAdults} ${initialAdults === 1 ? "Adult" : "Adults"} — customize Oak / Maple mix below.`,
+        );
+      }
+    }
+    preselectedRoomApplied.current = true;
+  }, [searchParams.room, searchParams.rooms, types, initialAdults]);
 
   // Clamp selected room counts to live PMS availability when dates/availability change
   useEffect(() => {
@@ -963,7 +992,103 @@ function WhatsAppBooking() {
                     />
                   </div>
 
+                  {(currentStep === 2 || currentStep === 3) && (
+                    <div className="lg:hidden rounded-xl border border-[#CFA459]/40 bg-[#FBF9F6] p-3 space-y-3">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-[#1C1B18] truncate">
+                            {checkIn} → {checkOut} ({nights} {nights === 1 ? "Night" : "Nights"})
+                          </p>
+                          <p className="text-[#1C1B18]/70">
+                            {effectiveAdults} {effectiveAdults === 1 ? "Adult" : "Adults"}
+                            {children > 0 ? ` · ${children} ${children === 1 ? "Child" : "Children"}` : ""}
+                            {roomsReq > 0 ? ` · ${roomsReq} ${roomsReq === 1 ? "Room" : "Rooms"}` : ""}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setQuickEditOpen((v) => !v)}
+                          className="shrink-0 rounded-lg border border-[#CFA459]/50 bg-white px-3 py-1.5 text-xs font-semibold text-[#7A5814] hover:bg-[#CFA459]/10"
+                        >
+                          {quickEditOpen ? "Done" : "Edit Stay"}
+                        </button>
+                      </div>
+                      {quickEditOpen && (
+                        <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-[#eae6df] text-xs">
+                          <label className="space-y-1">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#7A5814]">Check-in</span>
+                            <input
+                              type="date"
+                              min={iso(0)}
+                              value={checkIn}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                setCheckIn(val);
+                                if (val && checkOut <= val) {
+                                  const d = new Date(`${val}T00:00:00`);
+                                  d.setDate(d.getDate() + 1);
+                                  setCheckOut(
+                                    `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`,
+                                  );
+                                }
+                              }}
+                              className="h-9 w-full rounded-md border border-[#d8d1c5] bg-white px-2 text-xs text-[#1C1B18]"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#7A5814]">Check-out</span>
+                            <input
+                              type="date"
+                              min={checkIn || iso(0)}
+                              value={checkOut}
+                              onChange={(e) => setCheckOut(e.target.value)}
+                              className="h-9 w-full rounded-md border border-[#d8d1c5] bg-white px-2 text-xs text-[#1C1B18]"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#7A5814]">Adults</span>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              max={60}
+                              value={effectiveAdults}
+                              onChange={(e) => {
+                                const parsed = Number.parseInt(e.target.value, 10);
+                                if (Number.isFinite(parsed)) {
+                                  setAdults(Math.min(60, Math.max(1, parsed)));
+                                  if (hasPerRoomCounts) setGuestsPerRoom({});
+                                }
+                              }}
+                              className="h-9 w-full rounded-md border border-[#d8d1c5] bg-white px-2 text-xs text-[#1C1B18]"
+                            />
+                          </label>
+                          <label className="space-y-1">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#7A5814]">Children</span>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min={0}
+                              max={40}
+                              value={children}
+                              onChange={(e) => {
+                                const parsed = Number.parseInt(e.target.value, 10);
+                                setChildren(Number.isFinite(parsed) ? Math.min(40, Math.max(0, parsed)) : 0);
+                              }}
+                              className="h-9 w-full rounded-md border border-[#d8d1c5] bg-white px-2 text-xs text-[#1C1B18]"
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   <div id="rooms" className={currentStep === 2 ? "block scroll-mt-24 lg:border-t lg:border-[#eae6df] lg:pt-6" : "hidden lg:block scroll-mt-24 lg:border-t lg:border-[#eae6df] lg:pt-6"}>
+                    {preselectNotice && (
+                      <div className="mb-3 rounded-xl border border-[#CFA459]/40 bg-[#fcf8f0] px-3.5 py-2.5 text-xs text-[#7A5814]">
+                        {preselectNotice}
+                      </div>
+                    )}
                     <BookingStepRooms
                       types={types}
                       counts={counts}
