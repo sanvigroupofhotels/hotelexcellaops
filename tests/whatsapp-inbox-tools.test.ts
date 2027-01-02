@@ -104,7 +104,7 @@ describe("inbox booking prefill", () => {
       { propertyId: "hotel-excella", propertyName: "Hotel Excella" },
     );
     const quoteText = tpls.find((t) => t.key === "quote")?.text ?? "";
-    expect(quoteText).toContain("3 Adults, 1 Child");
+    expect(quoteText).toContain("3 Adults · 1 Child");
     expect(quoteText).toContain("Early check-in: Before 6:00 AM (full day) (05:30)");
     expect(quoteText).toContain("Late checkout: After 4:00 PM");
     expect(quoteText).toContain("Extra adult charge (1)");
