@@ -275,6 +275,10 @@ export type CopilotOp =
       kind: "override_checkout";
       target?: string | null;
       reason?: string | null;
+    }
+  | {
+      kind: "attendance_register";
+      image_data?: string | null;
     };
 
 export function normalizeCopilotDocType(raw: unknown): CopilotDocType {
@@ -486,6 +490,11 @@ export function parseCopilotOpFromModel(
         target: str(o.target),
         reason: str(o.reason, 200),
       };
+    case "attendance_register":
+      return {
+        kind: "attendance_register",
+        image_data: img,
+      };
     default:
       return null;
   }
@@ -602,7 +611,9 @@ When the user provides an image (e.g. photo of a screen, WhatsApp chat, handwrit
    - Extract amount, transaction reference (UTR), payer name, and payment date/time.
    - Resolve target from phrases like "for room 204", "to Mohan Rao", "for TSIB-1234", or "today's check-in for 204".
    - Output intent: "payment" with op: { target, amount, utr, mode: "UPI" }.
-5. If an image is blurry or missing key details, extract what is visible and politely ask for the missing item in your reply.
+5. Staff Attendance Register Photos (handwritten muster roll / grid with staff names and days 1..31):
+   - When the user attaches an attendance register photo and asks to mark/scan attendance, output intent: "attendance_register" with op: {}. Do NOT confuse with payment receipt or Guest ID card.
+6. If an image is blurry or missing key details, extract what is visible and politely ask for the missing item in your reply.
 
 Speech & Voice Input Resilience:
 - Front-desk staff frequently use voice input (English, Telugu, Hindi, or mixed Hinglish/Tenglish).
@@ -614,7 +625,7 @@ Optional with defaults: adults (2), children (0), room_type ("${defaultCategory}
 Current draft so far: ${JSON.stringify(data.draft ?? {})}. Merge new info into it; later messages override earlier values.
 If all required fields are present, reply with a one-line summary and say "Tap Confirm to create."
 For any state-modifying operation, reply briefly explaining what the preview card is ready for.
-Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"guest_id_doc"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"food_order"|"fabhotels_rate_update"|"base_rate_update"|"date_rate_override"|"restore_booking"|"room_maintenance"|"force_check_in"|"override_checkout"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, breakfast_included, legs, security_deposit, advance_paid, advance_mode, address, doc_type, doc_number, doc_side}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out, breakfast_included} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
+Return ONLY JSON: {"intent": "create"|"update"|"query"|"check_in"|"check_out"|"payment"|"guest_id_doc"|"room_shift"|"extend_stay"|"folio_charge"|"apply_discount"|"security_deposit_op"|"housekeeping_status"|"cancel_booking"|"whatsapp_share"|"food_order"|"fabhotels_rate_update"|"base_rate_update"|"date_rate_override"|"restore_booking"|"room_maintenance"|"force_check_in"|"override_checkout"|"attendance_register"|"chat", "reply": string, "draft": {guest_name, phone, check_in, check_out, expected_arrival_time, expected_departure_time, adults, children, room_type, rooms, agreed_rate, agreed_total, gst_included, pet_size, extra_adults, extra_bed, early_check_in, early_check_in_slot, late_check_out, late_check_out_slot, breakfast_included, legs, security_deposit, advance_paid, advance_mode, address, doc_type, doc_number, doc_side}, "ready": boolean, "update": {target, rate, early_time, late_time, check_in, check_out, breakfast_included} | null, "op": object | null, "query": {kind, room_type, room, target, date} | null}. No markdown.`;
 }
 
 /**
@@ -921,6 +932,7 @@ export const copilotParse = createServerFn({ method: "POST" })
         "room_maintenance",
         "force_check_in",
         "override_checkout",
+        "attendance_register",
       ] as const;
       if (opKinds.includes(p.intent)) {
         if (isCopilotAdminOnlyOpKind(p.intent)) {

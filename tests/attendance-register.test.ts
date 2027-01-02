@@ -1,0 +1,252 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  buildRegisterApplyDiff,
+  countRowPresentEquivalent,
+  hasWrittenTotalMismatch,
+  matchStaffForRegisterRow,
+  normalizeExtractedRegisterJson,
+  normalizeRegisterMark,
+} from "@/lib/attendance-register-core";
+import { executeApplyAttendanceRegisterServer } from "@/lib/attendance-register.functions";
+
+describe("Attendance Register Core & Server Apply", () => {
+  it("maps X to Present, dash/blank to Blank, and overwritten marks to Uncertain", () => {
+    expect(normalizeRegisterMark("X")).toBe("Present");
+    expect(normalizeRegisterMark("x")).toBe("Present");
+    expect(normalizeRegisterMark("✓")).toBe("Present");
+    expect(normalizeRegisterMark("P")).toBe("Present");
+    expect(normalizeRegisterMark("—")).toBe("Blank");
+    expect(normalizeRegisterMark("-")).toBe("Blank");
+    expect(normalizeRegisterMark("")).toBe("Blank");
+    expect(normalizeRegisterMark(null)).toBe("Blank");
+    expect(normalizeRegisterMark("?")).toBe("Uncertain");
+    expect(normalizeRegisterMark("overwritten")).toBe("Uncertain");
+    expect(normalizeRegisterMark("HD")).toBe("HalfDay");
+    expect(normalizeRegisterMark("L")).toBe("Leave");
+  });
+
+  it("rejects non-register images and normalizes valid register JSON", () => {
+    expect(() =>
+      normalizeExtractedRegisterJson(
+        JSON.stringify({
+          is_valid_register: false,
+          rejection_reason: "Image is a UPI payment screenshot, not an attendance register.",
+        }),
+      ),
+    ).toThrow(/UPI payment screenshot/);
+
+    const valid = normalizeExtractedRegisterJson(
+      `\`\`\`json
+      {
+        "is_valid_register": true,
+        "month": 12,
+        "year": 2026,
+        "rotation_degrees": 90,
+        "rows": [
+          {
+            "raw_name": "Suresh",
+            "days": { "1": "—", "16": "X", "17": "X", "20": "overwritten", "35": "X" },
+            "written_total": 15,
+            "uncertain_days": [20],
+            "confidence": "medium"
+          }
+        ],
+        "ignored_notes": ["Chinna — 30/12/26 1000/-"]
+      }
+      \`\`\``,
+    );
+
+    expect(valid.month).toBe(12);
+    expect(valid.year).toBe(2026);
+    expect(valid.rotationDegrees).toBe(90);
+    expect(valid.rows[0].days[1]).toBe("Blank");
+    expect(valid.rows[0].days[16]).toBe("Present");
+    expect(valid.rows[0].days[20]).toBe("Uncertain");
+    expect(valid.rows[0].days[35]).toBeUndefined();
+    expect(valid.ignoredNotes).toEqual(["Chinna — 30/12/26 1000/-"]);
+  });
+
+  it("flags discrepancy when counted Present days do not match writtenTotal", () => {
+    const days: Record<number, any> = {};
+    for (let d = 1; d <= 16; d++) days[d] = "Present";
+    days[17] = "Blank";
+    expect(countRowPresentEquivalent(days)).toBe(16);
+    expect(hasWrittenTotalMismatch(days, 15)).toBe(true);
+    expect(hasWrittenTotalMismatch(days, 16)).toBe(false);
+    expect(hasWrittenTotalMismatch(days, null)).toBe(false);
+  });
+
+  it("performs property-scoped fuzzy matching and flags ambiguous duplicate names", () => {
+    const excellaStaff = [
+      { id: "st-1", name: "M. Laxmi (old)", property_id: "hotel-excella" },
+      { id: "st-2", name: "V. Laxmi (new)", property_id: "hotel-excella" },
+      { id: "st-3", name: "K. Suresh", property_id: "hotel-excella" },
+    ];
+
+    expect(matchStaffForRegisterRow("M. Laxmi (old)", excellaStaff)).toMatchObject({
+      status: "matched",
+      staffId: "st-1",
+    });
+    expect(matchStaffForRegisterRow("V. Laxmi (new)", excellaStaff)).toMatchObject({
+      status: "matched",
+      staffId: "st-2",
+    });
+    expect(matchStaffForRegisterRow("Suresh", excellaStaff)).toMatchObject({
+      status: "matched",
+      staffId: "st-3",
+    });
+
+    const ambiguous = matchStaffForRegisterRow("Laxmi", excellaStaff);
+    expect(ambiguous.status).toBe("ambiguous");
+    expect(ambiguous.staffId).toBeNull();
+    expect(ambiguous.candidates.map((c) => c.id)).toEqual(["st-1", "st-2"]);
+  });
+
+  it("skips Blank/Uncertain cells and protects existing kiosk/manual rows unless overwriteExisting is true", () => {
+    const rows = [
+      {
+        staffId: "st-1",
+        days: {
+          1: "Present" as const,
+          2: "Blank" as const,
+          3: "Uncertain" as const,
+          4: "Absent" as const,
+        },
+      },
+    ];
+    const existingAttendance = [
+      { staff_id: "st-1", date: "2026-12-01", status: "Present" as const, punch_method: "kiosk_face" },
+    ];
+
+    const safeDiff = buildRegisterApplyDiff({
+      year: 2026,
+      month: 12,
+      rows,
+      existingAttendance,
+    });
+    expect(safeDiff.skippedExistingCount).toBe(1);
+    expect(safeDiff.entriesToWrite).toEqual([
+      { staffId: "st-1", date: "2026-12-04", status: "Absent", hasConflict: false },
+    ]);
+
+    const overwriteDiff = buildRegisterApplyDiff({
+      year: 2026,
+      month: 12,
+      rows,
+      existingAttendance,
+      overwriteExisting: true,
+    });
+    expect(overwriteDiff.skippedExistingCount).toBe(0);
+    expect(overwriteDiff.entriesToWrite.map((e) => e.date)).toEqual(["2026-12-01", "2026-12-04"]);
+  });
+
+  it("enforces property isolation, payroll lock, and overwriteExisting=false on server apply", async () => {
+    const upserts: any[] = [];
+    const makeCallerSupabase = (hasPerm = true, hasProp = true) => ({
+      rpc: vi.fn().mockImplementation(async (fn: string) => {
+        if (fn === "my_permissions") return { data: hasPerm ? ["staff.attendance"] : [], error: null };
+        if (fn === "has_property_access") return { data: hasProp, error: null };
+        return { data: null, error: null };
+      }),
+    });
+
+    const makeAdmin = (locked: boolean, staffProp = "hotel-excella") => ({
+      from: (table: string) => {
+        if (table === "payroll_month_locks") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  maybeSingle: async () => ({
+                    data: locked ? { id: "lk-1", property_id: "hotel-excella", month: "2026-12", status: "locked" } : null,
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "staff") {
+          return {
+            select: () => ({
+              eq: () => ({
+                in: async () => ({
+                  data: staffProp === "hotel-excella" ? [{ id: "st-1", property_id: "hotel-excella", default_shift_id: null }] : [],
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "staff_attendance") {
+          return {
+            select: () => ({
+              in: () => ({
+                in: async () => ({
+                  data: [{ staff_id: "st-1", date: "2026-12-01", status: "Present", punch_method: "kiosk_face" }],
+                  error: null,
+                }),
+              }),
+            }),
+            upsert: async (rows: any[]) => {
+              upserts.push(...rows);
+              return { error: null };
+            },
+          };
+        }
+        if (table === "activity_log") {
+          return { insert: async () => ({ error: null }) };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      },
+    });
+
+    // Reject "all" property
+    await expect(
+      executeApplyAttendanceRegisterServer({
+        callerSupabase: makeCallerSupabase(),
+        supabaseAdmin: makeAdmin(false),
+        userId: "u-1",
+        propertyId: "all",
+        month: "2026-12",
+        entries: [{ staffId: "st-1", date: "2026-12-02", status: "Present" }],
+      }),
+    ).rejects.toThrow(/specific hotel property/);
+
+    // Reject locked payroll month
+    await expect(
+      executeApplyAttendanceRegisterServer({
+        callerSupabase: makeCallerSupabase(),
+        supabaseAdmin: makeAdmin(true),
+        userId: "u-1",
+        propertyId: "hotel-excella",
+        month: "2026-12",
+        entries: [{ staffId: "st-1", date: "2026-12-02", status: "Present" }],
+      }),
+    ).rejects.toThrow(/locked/);
+
+    // Default overwriteExisting=false skips 2026-12-01 and writes 2026-12-02
+    const res = await executeApplyAttendanceRegisterServer({
+      callerSupabase: makeCallerSupabase(),
+      supabaseAdmin: makeAdmin(false),
+      userId: "u-1",
+      propertyId: "hotel-excella",
+      month: "2026-12",
+      entries: [
+        { staffId: "st-1", date: "2026-12-01", status: "Absent" },
+        { staffId: "st-1", date: "2026-12-02", status: "Present" },
+      ],
+    });
+
+    expect(res.appliedCount).toBe(1);
+    expect(res.skippedExistingCount).toBe(1);
+    expect(upserts).toHaveLength(1);
+    expect(upserts[0]).toMatchObject({
+      staff_id: "st-1",
+      date: "2026-12-02",
+      status: "Present",
+      punch_method: "manual",
+      notes: "Register scan 2026-12",
+    });
+  });
+});

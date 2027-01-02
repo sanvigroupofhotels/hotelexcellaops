@@ -327,6 +327,13 @@ export type CopilotStayOp =
       balance: number;
       reason: string;
       hardBlocker: string | null;
+    }
+  | {
+      kind: "attendance_register";
+      bookingId: string;
+      guest_name: string;
+      label: string;
+      imageData: string | null;
     };
 
 const ymd = (v: any) => String(v ?? "").slice(0, 10);

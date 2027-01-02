@@ -8,8 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import {
-  ClipboardCheck, ChevronLeft, ChevronRight, CheckCheck, ScanFace, CalendarClock, Check, X, MapPin, Lock,
+  ClipboardCheck, ChevronLeft, ChevronRight, CheckCheck, ScanFace, CalendarClock, Check, X, MapPin, Lock, FileSpreadsheet,
 } from "lucide-react";
+import { AttendanceRegisterScanDialog } from "@/components/attendance-register-scan-dialog";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
@@ -44,7 +45,8 @@ export function AttendancePage() {
   const { isAdmin, isOwner } = useUserRole();
   const isHrAdmin = isAdmin || isOwner;
   const fetchOperationalAttendance = useServerFn(getOperationalAttendanceViewFn);
-  const { activePropertyId, isAllPropertiesMode } = useProperty();
+  const { activePropertyId, activeProperty, isAllPropertiesMode } = useProperty();
+  const [scanDialogOpen, setScanDialogOpen] = useState(false);
   const [monthDate, setMonthDate] = useState(() => { const d = new Date(); d.setDate(1); return d; });
   const [activeView, setActiveView] = useState<"rollcall" | "muster">("rollcall");
   const [rollcallDate, setRollcallDate] = useState(() => toLocalYMD());
@@ -317,6 +319,19 @@ export function AttendancePage() {
               <Link to="/staff-management/kiosk">
                 <Button variant="outline" size="sm"><ScanFace className="h-4 w-4" /> Face Kiosk</Button>
               </Link>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isAllPropertiesMode}
+                title={
+                  isAllPropertiesMode
+                    ? "Select a specific hotel property to scan an attendance register"
+                    : "Scan handwritten attendance register photo"
+                }
+                onClick={() => setScanDialogOpen(true)}
+              >
+                <FileSpreadsheet className="h-4 w-4" /> Scan Register
+              </Button>
             </div>
           </div>
 
@@ -593,6 +608,16 @@ export function AttendancePage() {
           }}
         />
       )}
+      <AttendanceRegisterScanDialog
+        open={scanDialogOpen}
+        onOpenChange={setScanDialogOpen}
+        propertyId={activePropertyId}
+        propertyName={activeProperty?.name || activePropertyId}
+        onApplied={(_res, appliedMonth) => {
+          const [y, m] = appliedMonth.split("-").map(Number);
+          if (y && m) setMonthDate(new Date(y, m - 1, 1));
+        }}
+      />
     </div>
   );
 }
