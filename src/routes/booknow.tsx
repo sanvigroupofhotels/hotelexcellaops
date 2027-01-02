@@ -223,8 +223,6 @@ function WhatsAppBooking() {
   const [currentStep, setCurrentStep] = useState<1 | 2 | 3>(hasPrefilledSearch ? 2 : 1);
   const [quickEditOpen, setQuickEditOpen] = useState(false);
   const [preselectNotice, setPreselectNotice] = useState<string | null>(null);
-  const [quickAdultsDraft, setQuickAdultsDraft] = useState(String(initialAdults));
-  const [quickChildrenDraft, setQuickChildrenDraft] = useState(String(initialChildren));
   const [checkIn, setCheckIn] = useState(initialCheckIn);
   const [checkOut, setCheckOut] = useState(initialCheckOut);
   const validDates = Boolean(checkIn && checkOut && checkOut > checkIn);
@@ -300,6 +298,8 @@ function WhatsAppBooking() {
   const [phone, setPhone] = useState("");
   const [adults, setAdults] = useState(initialAdults);
   const [children, setChildren] = useState(initialChildren);
+  const [quickAdultsDraft, setQuickAdultsDraft] = useState(String(initialAdults));
+  const [quickChildrenDraft, setQuickChildrenDraft] = useState(String(initialChildren));
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [guestsPerRoom, setGuestsPerRoom] = useState<Record<string, number>>({});
   const [earlySlot, setEarlySlot] = useState<EarlyCheckInSlot | null>(null);
