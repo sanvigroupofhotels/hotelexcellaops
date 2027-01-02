@@ -1,4 +1,4 @@
-import { useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { CalendarDays, ChevronDown, Clock, Minus, Plus, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -104,7 +104,17 @@ export function BookingStepStay({
   onChangeExactDeparture: (val: string) => void;
 }) {
   const [timingOpen, setTimingOpen] = useState(Boolean(earlySlot || lateSlot));
+  const [adultsDraft, setAdultsDraft] = useState(String(adults));
+  const [childrenDraft, setChildrenDraft] = useState(String(children));
   const checkInRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setAdultsDraft(String(adults));
+  }, [adults]);
+
+  useEffect(() => {
+    setChildrenDraft(String(children));
+  }, [children]);
   const checkOutRef = useRef<HTMLInputElement>(null);
   const checkInDisplay = formatDisplayDate(checkIn);
   const checkOutDisplay = formatDisplayDate(checkOut);
@@ -197,12 +207,19 @@ export function BookingStepStay({
               min={1}
               max={60}
               aria-label="adults count"
-              value={adults}
+              value={adultsDraft}
               onChange={(e) => {
-                const parsed = Number.parseInt(e.target.value, 10);
-                if (Number.isFinite(parsed)) {
-                  onChangeAdults(Math.min(60, Math.max(1, parsed)));
+                const raw = e.target.value;
+                setAdultsDraft(raw);
+                const parsed = Number.parseInt(raw, 10);
+                if (Number.isFinite(parsed) && parsed >= 1) {
+                  onChangeAdults(Math.min(60, parsed));
                 }
+              }}
+              onBlur={() => {
+                const n = Math.min(60, Math.max(1, Number.parseInt(adultsDraft, 10) || adults || 2));
+                setAdultsDraft(String(n));
+                onChangeAdults(n);
               }}
               className="h-10 w-16 text-center font-semibold tabular-nums border-[#d8d1c5] bg-[#FBF9F6] text-[#1C1B18]"
             />
@@ -218,10 +235,19 @@ export function BookingStepStay({
               min={0}
               max={40}
               aria-label="children count"
-              value={children}
+              value={childrenDraft}
               onChange={(e) => {
-                const parsed = Number.parseInt(e.target.value, 10);
-                onChangeChildren(Number.isFinite(parsed) ? Math.min(40, Math.max(0, parsed)) : 0);
+                const raw = e.target.value;
+                setChildrenDraft(raw);
+                const parsed = Number.parseInt(raw, 10);
+                if (Number.isFinite(parsed) && parsed >= 0) {
+                  onChangeChildren(Math.min(40, parsed));
+                }
+              }}
+              onBlur={() => {
+                const n = Math.min(40, Math.max(0, Number.parseInt(childrenDraft, 10) || 0));
+                setChildrenDraft(String(n));
+                onChangeChildren(n);
               }}
               className="h-10 w-16 text-center font-semibold tabular-nums border-[#d8d1c5] bg-[#FBF9F6] text-[#1C1B18]"
             />

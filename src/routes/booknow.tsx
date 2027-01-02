@@ -298,6 +298,8 @@ function WhatsAppBooking() {
   const [phone, setPhone] = useState("");
   const [adults, setAdults] = useState(initialAdults);
   const [children, setChildren] = useState(initialChildren);
+  const [quickAdultsDraft, setQuickAdultsDraft] = useState(String(initialAdults));
+  const [quickChildrenDraft, setQuickChildrenDraft] = useState(String(initialChildren));
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [guestsPerRoom, setGuestsPerRoom] = useState<Record<string, number>>({});
   const [earlySlot, setEarlySlot] = useState<EarlyCheckInSlot | null>(null);
@@ -432,6 +434,14 @@ function WhatsAppBooking() {
   const effectiveAdults = hasPerRoomCounts
     ? selections.reduce((s, r) => s + r.rooms * (r.adults_per_room ?? 2), 0)
     : adults;
+
+  useEffect(() => {
+    setQuickAdultsDraft(String(effectiveAdults));
+  }, [effectiveAdults]);
+
+  useEffect(() => {
+    setQuickChildrenDraft(String(children));
+  }, [children]);
 
   let estimate: ReturnType<typeof planWhatsAppRooms> | null = null;
   let selectionError = "";
@@ -1052,13 +1062,21 @@ function WhatsAppBooking() {
                               inputMode="numeric"
                               min={1}
                               max={60}
-                              value={effectiveAdults}
+                              value={quickAdultsDraft}
                               onChange={(e) => {
-                                const parsed = Number.parseInt(e.target.value, 10);
-                                if (Number.isFinite(parsed)) {
-                                  setAdults(Math.min(60, Math.max(1, parsed)));
+                                const raw = e.target.value;
+                                setQuickAdultsDraft(raw);
+                                const parsed = Number.parseInt(raw, 10);
+                                if (Number.isFinite(parsed) && parsed >= 1) {
+                                  setAdults(Math.min(60, parsed));
                                   if (hasPerRoomCounts) setGuestsPerRoom({});
                                 }
+                              }}
+                              onBlur={() => {
+                                const n = Math.min(60, Math.max(1, Number.parseInt(quickAdultsDraft, 10) || effectiveAdults || 2));
+                                setQuickAdultsDraft(String(n));
+                                setAdults(n);
+                                if (hasPerRoomCounts) setGuestsPerRoom({});
                               }}
                               className="h-9 w-full rounded-md border border-[#d8d1c5] bg-white px-2 text-xs text-[#1C1B18]"
                             />
@@ -1070,10 +1088,19 @@ function WhatsAppBooking() {
                               inputMode="numeric"
                               min={0}
                               max={40}
-                              value={children}
+                              value={quickChildrenDraft}
                               onChange={(e) => {
-                                const parsed = Number.parseInt(e.target.value, 10);
-                                setChildren(Number.isFinite(parsed) ? Math.min(40, Math.max(0, parsed)) : 0);
+                                const raw = e.target.value;
+                                setQuickChildrenDraft(raw);
+                                const parsed = Number.parseInt(raw, 10);
+                                if (Number.isFinite(parsed) && parsed >= 0) {
+                                  setChildren(Math.min(40, parsed));
+                                }
+                              }}
+                              onBlur={() => {
+                                const n = Math.min(40, Math.max(0, Number.parseInt(quickChildrenDraft, 10) || 0));
+                                setQuickChildrenDraft(String(n));
+                                setChildren(n);
                               }}
                               className="h-9 w-full rounded-md border border-[#d8d1c5] bg-white px-2 text-xs text-[#1C1B18]"
                             />
