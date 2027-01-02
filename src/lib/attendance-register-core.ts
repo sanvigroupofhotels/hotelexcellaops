@@ -111,7 +111,10 @@ export function normalizeRegisterMark(raw: unknown): RegisterDayMark {
     upper === "BLANK" ||
     upper === "SKIP" ||
     upper === "NONE" ||
-    upper === "N/A"
+    upper === "N/A" ||
+    upper === "WO" ||
+    upper === "WEEKOFF" ||
+    upper === "WEEK OFF"
   ) {
     return "Blank";
   }
@@ -147,9 +150,7 @@ export function normalizeRegisterMark(raw: unknown): RegisterDayMark {
     upper === "L" ||
     upper === "LEAVE" ||
     upper === "CL" ||
-    upper === "SL" ||
-    upper === "WO" ||
-    upper === "WEEKOFF"
+    upper === "SL"
   ) {
     return "Leave";
   }

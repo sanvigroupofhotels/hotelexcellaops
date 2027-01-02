@@ -190,6 +190,7 @@ export const ADMIN_ONLY_COPILOT_OP_KINDS = [
   "room_maintenance",
   "force_check_in",
   "override_checkout",
+  "attendance_register",
 ] as const;
 
 export type CopilotAdminOpKind = (typeof ADMIN_ONLY_COPILOT_OP_KINDS)[number];

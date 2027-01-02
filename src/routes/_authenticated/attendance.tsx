@@ -319,19 +319,21 @@ export function AttendancePage() {
               <Link to="/staff-management/kiosk">
                 <Button variant="outline" size="sm"><ScanFace className="h-4 w-4" /> Face Kiosk</Button>
               </Link>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={isAllPropertiesMode}
-                title={
-                  isAllPropertiesMode
-                    ? "Select a specific hotel property to scan an attendance register"
-                    : "Scan handwritten attendance register photo"
-                }
-                onClick={() => setScanDialogOpen(true)}
-              >
-                <FileSpreadsheet className="h-4 w-4" /> Scan Register
-              </Button>
+              {isHrAdmin && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={isAllPropertiesMode}
+                  title={
+                    isAllPropertiesMode
+                      ? "Select a specific hotel property to scan an attendance register"
+                      : "Scan handwritten attendance register photo"
+                  }
+                  onClick={() => setScanDialogOpen(true)}
+                >
+                  <FileSpreadsheet className="h-4 w-4" /> Scan Register
+                </Button>
+              )}
             </div>
           </div>
 

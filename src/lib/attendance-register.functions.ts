@@ -17,6 +17,8 @@ import { getPayrollMonthLock, type PayrollMonthLockRow } from "@/lib/staff-hr-ap
 
 async function assertAttendanceRegisterAuthorized(
   callerSupabase: any,
+  dbAdmin: any,
+  userId: string,
   propertyId: string,
 ): Promise<string> {
   const cleanPropertyId = String(propertyId ?? "").trim();
@@ -24,14 +26,26 @@ async function assertAttendanceRegisterAuthorized(
     throw new Error("Please select a specific hotel property before scanning an attendance register.");
   }
 
-  const [{ data: perms, error: permErr }, { data: hasAccess, error: accessErr }] =
-    await Promise.all([
-      callerSupabase.rpc("my_permissions"),
-      callerSupabase.rpc("has_property_access", { p_property_id: cleanPropertyId }),
-    ]);
+  const [
+    { data: roleRows, error: roleErr },
+    { data: perms, error: permErr },
+    { data: hasAccess, error: accessErr },
+  ] = await Promise.all([
+    dbAdmin.from("user_roles").select("role").eq("user_id", userId),
+    callerSupabase.rpc("my_permissions"),
+    callerSupabase.rpc("has_property_access", { p_property_id: cleanPropertyId }),
+  ]);
 
+  if (roleErr) throw roleErr;
   if (permErr) throw permErr;
   if (accessErr) throw accessErr;
+
+  const roles = ((roleRows ?? []) as Array<{ role?: string | null }>).map((r) =>
+    String(r.role ?? "").trim().toLowerCase(),
+  );
+  if (!roles.includes("admin") && !roles.includes("owner")) {
+    throw new Error("Forbidden: Admin or Owner role required to modify attendance via register scan.");
+  }
 
   const permSet = new Set(
     ((perms ?? []) as any[]).map((p) =>
@@ -72,8 +86,11 @@ export const scanAttendanceRegister = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }): Promise<ScanAttendanceRegisterResponse> => {
+    const dbAdmin = supabaseAdmin as any;
     const cleanPropertyId = await assertAttendanceRegisterAuthorized(
       context.supabase,
+      dbAdmin,
+      context.userId,
       data.propertyId,
     );
 
@@ -172,7 +189,6 @@ Return ONLY valid JSON (no markdown fences):
       daysInMonth(extraction.year, extraction.month),
     );
 
-    const dbAdmin = supabaseAdmin as any;
     const { data: staffRows, error: stErr } = await dbAdmin
       .from("staff")
       .select("id, property_id, name, designation, department, default_shift_id")
@@ -240,6 +256,8 @@ export async function executeApplyAttendanceRegisterServer(input: {
 }): Promise<ApplyAttendanceRegisterResult> {
   const cleanPropertyId = await assertAttendanceRegisterAuthorized(
     input.callerSupabase,
+    input.supabaseAdmin,
+    input.userId,
     input.propertyId,
   );
   const overwriteExisting = input.overwriteExisting === true;

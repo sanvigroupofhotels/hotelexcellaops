@@ -23,6 +23,8 @@ describe("Attendance Register Core & Server Apply", () => {
     expect(normalizeRegisterMark("overwritten")).toBe("Uncertain");
     expect(normalizeRegisterMark("HD")).toBe("HalfDay");
     expect(normalizeRegisterMark("L")).toBe("Leave");
+    expect(normalizeRegisterMark("WO")).toBe("Blank");
+    expect(normalizeRegisterMark("WEEKOFF")).toBe("Blank");
   });
 
   it("rejects non-register images and normalizes valid register JSON", () => {
@@ -150,8 +152,15 @@ describe("Attendance Register Core & Server Apply", () => {
       }),
     });
 
-    const makeAdmin = (locked: boolean, staffProp = "hotel-excella") => ({
+    const makeAdmin = (locked: boolean, staffProp = "hotel-excella", role = "admin") => ({
       from: (table: string) => {
+        if (table === "user_roles") {
+          return {
+            select: () => ({
+              eq: async () => ({ data: [{ role }], error: null }),
+            }),
+          };
+        }
         if (table === "payroll_month_locks") {
           return {
             select: () => ({
@@ -200,6 +209,18 @@ describe("Attendance Register Core & Server Apply", () => {
         throw new Error(`Unexpected table ${table}`);
       },
     });
+
+    // Reject non-Admin/Owner callers (e.g. front-office staff even with staff.attendance permission)
+    await expect(
+      executeApplyAttendanceRegisterServer({
+        callerSupabase: makeCallerSupabase(true, true),
+        supabaseAdmin: makeAdmin(false, "hotel-excella", "fo_staff"),
+        userId: "u-fo",
+        propertyId: "hotel-excella",
+        month: "2026-12",
+        entries: [{ staffId: "st-1", date: "2026-12-02", status: "Present" }],
+      }),
+    ).rejects.toThrow(/Admin or Owner role required/);
 
     // Reject "all" property
     await expect(
