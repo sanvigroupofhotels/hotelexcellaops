@@ -27,72 +27,6 @@ async function assertServerPaymentEditAccess(supabase: any, userId: string) {
   return { roles, primaryRole };
 }
 
-function paymentAuditSnapshot(row: Record<string, any>) {
-  return {
-    amount: Number(row.amount ?? 0),
-    payment_mode: String(row.payment_mode ?? ""),
-    utr: row.utr ?? null,
-    paid_to: row.paid_to ?? null,
-    collected_by: row.collected_by ?? null,
-    occurred_at: row.occurred_at ?? null,
-    notes: row.notes ?? null,
-    is_refund: Boolean(row.is_refund),
-  };
-}
-
-async function writeStrictPaymentAudit(
-  supabase: any,
-  opts: {
-    userId: string;
-    actorEmail: string | null;
-    actorRole: string | null;
-    propertyId: string | null;
-    bookingId: string;
-    paymentId: string;
-    action: "payment_updated" | "payment_deleted";
-    summary: string;
-    notes: string;
-    before: Record<string, any>;
-    after: Record<string, any> | null;
-  },
-) {
-  const { error: actErr } = await supabase.from("activity_log" as any).insert({
-    user_id: opts.userId,
-    actor_email: opts.actorEmail,
-    page: "Payments",
-    action: opts.action,
-    entity_type: "booking_payment",
-    entity_id: opts.paymentId,
-    entity_reference: String(opts.before.payment_mode ?? ""),
-    summary: opts.summary,
-    before: opts.before,
-    after: opts.after,
-    metadata: { booking_id: opts.bookingId, property_id: opts.propertyId },
-    property_id: opts.propertyId,
-    source: "manual",
-  });
-  if (actErr) {
-    throw new Error(`Payment audit log failed (${opts.action}): ${actErr.message ?? "insert error"}`);
-  }
-
-  const { error: bkActErr } = await supabase.from("booking_activities" as any).insert({
-    booking_id: opts.bookingId,
-    actor_id: opts.userId,
-    actor_name: opts.actorEmail ?? "Staff",
-    actor_role: opts.actorRole,
-    action: opts.action,
-    notes: opts.notes,
-    metadata: {
-      payment_id: opts.paymentId,
-      before: opts.before,
-      ...(opts.after ? { after: opts.after } : {}),
-    },
-  });
-  if (bkActErr) {
-    throw new Error(`Booking payment timeline audit failed (${opts.action}): ${bkActErr.message ?? "insert error"}`);
-  }
-}
-
 export async function executeUpdateBookingPayment(
   supabase: any,
   userId: string,
@@ -122,14 +56,6 @@ export async function executeUpdateBookingPayment(
   if (fetchErr) throw fetchErr;
   if (!existing) throw new Error("Payment record not found");
 
-  const { data: bookingRow, error: bkErr } = await supabase
-    .from("bookings" as any)
-    .select("id,property_id")
-    .eq("id", existing.booking_id)
-    .maybeSingle();
-  if (bkErr) throw bkErr;
-  if (!bookingRow) throw new Error("Parent booking not found or inaccessible");
-
   const { data: modeRows } = await supabase
     .from("master_data" as any)
     .select("label,value,active,allowed_roles,allowed_user_emails")
@@ -156,41 +82,23 @@ export async function executeUpdateBookingPayment(
     modeRows: (modeRows ?? []) as unknown as MasterDataRow[],
   });
 
-  const row: Record<string, any> = {};
-  if (patch.amount !== undefined) row.amount = effectiveAmount;
-  if (patch.payment_mode !== undefined) row.payment_mode = effectiveMode;
-  if (patch.collected_by !== undefined) row.collected_by = effectiveCollectedBy;
-  if (patch.occurred_at !== undefined) row.occurred_at = patch.occurred_at;
-  if (patch.notes !== undefined) row.notes = patch.notes;
-  if (patch.utr !== undefined) row.utr = patch.utr?.trim() || null;
-  if (patch.paid_to !== undefined) row.paid_to = patch.paid_to?.trim() || null;
-  if (patch.ocr_image_path !== undefined) row.ocr_image_path = patch.ocr_image_path;
-  if (patch.ocr_data !== undefined) row.ocr_data = patch.ocr_data;
+  const rpcPatch: Record<string, any> = {};
+  if (patch.amount !== undefined) rpcPatch.amount = effectiveAmount;
+  if (patch.payment_mode !== undefined) rpcPatch.payment_mode = effectiveMode;
+  if (patch.collected_by !== undefined) rpcPatch.collected_by = effectiveCollectedBy;
+  if (patch.occurred_at !== undefined) rpcPatch.occurred_at = patch.occurred_at;
+  if (patch.notes !== undefined) rpcPatch.notes = patch.notes;
+  if (patch.utr !== undefined) rpcPatch.utr = patch.utr?.trim() || null;
+  if (patch.paid_to !== undefined) rpcPatch.paid_to = patch.paid_to?.trim() || null;
+  if (patch.ocr_image_path !== undefined) rpcPatch.ocr_image_path = patch.ocr_image_path;
+  if (patch.ocr_data !== undefined) rpcPatch.ocr_data = patch.ocr_data;
 
-  const { data: updated, error: updErr } = await supabase
-    .from("booking_payments" as any)
-    .update(row)
-    .eq("id", input.id)
-    .select()
-    .single();
-  if (updErr) throw updErr;
-
-  const beforeSnap = paymentAuditSnapshot(existing);
-  const afterSnap = paymentAuditSnapshot(updated);
-  await writeStrictPaymentAudit(supabase, {
-    userId,
-    actorEmail: userEmail,
-    actorRole: primaryRole,
-    propertyId: bookingRow.property_id ?? null,
-    bookingId: existing.booking_id,
-    paymentId: updated.id,
-    action: "payment_updated",
-    summary: `Updated payment · ₹${beforeSnap.amount} (${beforeSnap.payment_mode}) → ₹${afterSnap.amount} (${afterSnap.payment_mode})`,
-    notes: `Updated payment · ₹${beforeSnap.amount} (${beforeSnap.payment_mode}) → ₹${afterSnap.amount} (${afterSnap.payment_mode})${afterSnap.utr ? ` · Ref ${afterSnap.utr}` : ""}`,
-    before: beforeSnap,
-    after: afterSnap,
+  const { data: updated, error: rpcErr } = await supabase.rpc("update_booking_payment_atomic", {
+    p_id: input.id,
+    p_patch: rpcPatch,
+    p_actor_email: userEmail ?? null,
   });
-
+  if (rpcErr) throw rpcErr;
   return updated;
 }
 
@@ -200,46 +108,14 @@ export async function executeDeleteBookingPayment(
   userEmail: string | null,
   input: { id: string },
 ) {
-  const { primaryRole } = await assertServerPaymentEditAccess(supabase, userId);
+  await assertServerPaymentEditAccess(supabase, userId);
 
-  const { data: existing, error: fetchErr } = await supabase
-    .from("booking_payments" as any)
-    .select("*")
-    .eq("id", input.id)
-    .maybeSingle();
-  if (fetchErr) throw fetchErr;
-  if (!existing) throw new Error("Payment record not found");
-
-  const { data: bookingRow, error: bkErr } = await supabase
-    .from("bookings" as any)
-    .select("id,property_id")
-    .eq("id", existing.booking_id)
-    .maybeSingle();
-  if (bkErr) throw bkErr;
-  if (!bookingRow) throw new Error("Parent booking not found or inaccessible");
-
-  const { error: delErr } = await supabase
-    .from("booking_payments" as any)
-    .delete()
-    .eq("id", input.id);
-  if (delErr) throw delErr;
-
-  const beforeSnap = paymentAuditSnapshot(existing);
-  await writeStrictPaymentAudit(supabase, {
-    userId,
-    actorEmail: userEmail,
-    actorRole: primaryRole,
-    propertyId: bookingRow.property_id ?? null,
-    bookingId: existing.booking_id,
-    paymentId: existing.id,
-    action: "payment_deleted",
-    summary: `Deleted ${beforeSnap.is_refund ? "refund" : "payment"} · ₹${beforeSnap.amount} · ${beforeSnap.payment_mode}`,
-    notes: `Deleted ${beforeSnap.is_refund ? "refund" : "payment"} · ₹${beforeSnap.amount} · ${beforeSnap.payment_mode}${beforeSnap.utr ? ` · Ref ${beforeSnap.utr}` : ""}`,
-    before: beforeSnap,
-    after: null,
+  const { data: res, error: rpcErr } = await supabase.rpc("delete_booking_payment_atomic", {
+    p_id: input.id,
+    p_actor_email: userEmail ?? null,
   });
-
-  return { deleted: true, id: existing.id };
+  if (rpcErr) throw rpcErr;
+  return res ?? { deleted: true, id: input.id };
 }
 
 export const updateBookingPaymentServerFn = createServerFn({ method: "POST" })

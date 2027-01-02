@@ -11,12 +11,9 @@ import {
 function createPaymentMutationSupabaseMock(opts: {
   roles: string[];
   perms: string[];
-  failAuditInsert?: boolean;
+  failAtomicRpc?: boolean;
 }) {
-  const deletedIds: string[] = [];
-  const updatedPayloads: Array<{ id: string; row: any }> = [];
-  const activityInserts: any[] = [];
-  const bookingActivityInserts: any[] = [];
+  const rpcCalls: Array<{ fn: string; args: any }> = [];
 
   const existingPayment = {
     id: "pay-1",
@@ -34,54 +31,31 @@ function createPaymentMutationSupabaseMock(opts: {
   };
 
   const client = {
-    rpc: async (fn: string) => {
+    rpc: async (fn: string, args?: any) => {
+      rpcCalls.push({ fn, args });
       if (fn === "my_permissions") {
         return { data: opts.perms.map((p) => ({ my_permissions: p })), error: null };
+      }
+      if (fn === "update_booking_payment_atomic") {
+        if (opts.failAtomicRpc) {
+          return { data: null, error: { message: "audit_log_write_failed (rolled back)" } };
+        }
+        return { data: { ...existingPayment, ...(args?.p_patch ?? {}) }, error: null };
+      }
+      if (fn === "delete_booking_payment_atomic") {
+        if (opts.failAtomicRpc) {
+          return { data: null, error: { message: "audit_log_write_failed (rolled back)" } };
+        }
+        return { data: { deleted: true, id: args?.p_id }, error: null };
       }
       return { data: [], error: null };
     },
     from: (table: string) => {
-      let isDelete = false;
-      let updatePatch: any = null;
-      let targetId: string | null = null;
       const chain: any = {
         select: () => chain,
-        eq: (col: string, val: any) => {
-          if (col === "id") targetId = val;
-          return chain;
-        },
-        delete: () => {
-          isDelete = true;
-          return chain;
-        },
-        update: (row: any) => {
-          updatePatch = row;
-          return chain;
-        },
-        insert: (row: any) => {
-          if (table === "activity_log") {
-            if (opts.failAuditInsert) {
-              return Promise.resolve({ data: null, error: { message: "audit_log_write_failed" } });
-            }
-            activityInserts.push(row);
-            return Promise.resolve({ data: row, error: null });
-          }
-          if (table === "booking_activities") {
-            bookingActivityInserts.push(row);
-            return Promise.resolve({ data: row, error: null });
-          }
-          return Promise.resolve({ data: row, error: null });
-        },
+        eq: () => chain,
         maybeSingle: async () => {
           if (table === "booking_payments") return { data: existingPayment, error: null };
-          if (table === "bookings") return { data: { id: "bk-1", property_id: "hotel-excella" }, error: null };
-          return { data: null, error: null };
-        },
-        single: async () => {
-          if (table === "booking_payments" && updatePatch && targetId) {
-            updatedPayloads.push({ id: targetId, row: updatePatch });
-            return { data: { ...existingPayment, ...updatePatch }, error: null };
-          }
           return { data: null, error: null };
         },
         then: (resolvePromise: any) => {
@@ -91,10 +65,6 @@ function createPaymentMutationSupabaseMock(opts: {
           if (table === "master_data") {
             return resolvePromise({ data: [], error: null });
           }
-          if (table === "booking_payments" && isDelete && targetId) {
-            deletedIds.push(targetId);
-            return resolvePromise({ data: null, error: null });
-          }
           return resolvePromise({ data: [], error: null });
         },
       };
@@ -102,7 +72,7 @@ function createPaymentMutationSupabaseMock(opts: {
     },
   };
 
-  return { client, deletedIds, updatedPayloads, activityInserts, bookingActivityInserts };
+  return { client, rpcCalls };
 }
 
 describe("Phase 2A — Trusted Server-Side Payment RBAC & Strict Audit", () => {
@@ -113,8 +83,7 @@ describe("Phase 2A — Trusted Server-Side Payment RBAC & Strict Audit", () => {
     });
     await expect(executeDeleteBookingPayment(foMock.client, "u-fo", "fo@hotel.in", { id: "pay-1" })).rejects.toThrow(/Forbidden/i);
     await expect(executeUpdateBookingPayment(foMock.client, "u-fo", "fo@hotel.in", { id: "pay-1", patch: { amount: 2500 } })).rejects.toThrow(/Forbidden/i);
-    expect(foMock.deletedIds).toEqual([]);
-    expect(foMock.updatedPayloads).toEqual([]);
+    expect(foMock.rpcCalls.filter((c) => c.fn.endsWith("_atomic"))).toEqual([]);
 
     const noPermMock = createPaymentMutationSupabaseMock({
       roles: ["owner"],
@@ -123,7 +92,7 @@ describe("Phase 2A — Trusted Server-Side Payment RBAC & Strict Audit", () => {
     await expect(executeDeleteBookingPayment(noPermMock.client, "u-owner", "owner@hotel.in", { id: "pay-1" })).rejects.toThrow(/Forbidden/i);
   });
 
-  it("records full structured before/after diff (including UTR) and fails if audit insert fails", async () => {
+  it("invokes atomic update/delete RPCs with UTR/paid_to fields and propagates audit rollback errors", async () => {
     const okMock = createPaymentMutationSupabaseMock({
       roles: ["owner"],
       perms: ["reporting.payments.view"],
@@ -132,19 +101,21 @@ describe("Phase 2A — Trusted Server-Side Payment RBAC & Strict Audit", () => {
       id: "pay-1",
       patch: { amount: 2500, utr: "UTR999", paid_to: "Excella Axis" },
     });
-    expect(okMock.activityInserts).toHaveLength(1);
-    expect(okMock.activityInserts[0].before).toMatchObject({ amount: 2000, utr: "UTR123", paid_to: "Excella UPI" });
-    expect(okMock.activityInserts[0].after).toMatchObject({ amount: 2500, utr: "UTR999", paid_to: "Excella Axis" });
-    expect(okMock.bookingActivityInserts).toHaveLength(1);
+    const updCall = okMock.rpcCalls.find((c) => c.fn === "update_booking_payment_atomic");
+    expect(updCall?.args).toMatchObject({
+      p_id: "pay-1",
+      p_actor_email: "owner@hotel.in",
+      p_patch: { amount: 2500, utr: "UTR999", paid_to: "Excella Axis" },
+    });
 
     const failAuditMock = createPaymentMutationSupabaseMock({
       roles: ["admin"],
       perms: ["reporting.payments.view"],
-      failAuditInsert: true,
+      failAtomicRpc: true,
     });
     await expect(
       executeDeleteBookingPayment(failAuditMock.client, "u-admin", "admin@hotel.in", { id: "pay-1" }),
-    ).rejects.toThrow(/audit log failed/i);
+    ).rejects.toThrow(/audit_log_write_failed/i);
   });
 
   it("enforces PropertyProvider loading guards, visible error banners, and UI edit/cash hiding across routes", () => {
