@@ -224,12 +224,21 @@ export function AttendanceRegisterScanDialog({
           propertyId,
           month: currentMonthKey,
           overwriteExisting,
-          entries: diff.entriesToWrite.map((e) => ({
-            staffId: e.staffId,
-            date: e.date,
-            status: e.status,
-            matchConfirmed: true,
-          })),
+      entries: diff.entriesToWrite.map((e) => {
+        const matchedRow = rows.find((r) => r.staffId === e.staffId);
+        const matchKind = matchedRow?.isFuzzyMatch
+          ? "fuzzy"
+          : matchedRow?.matchStatus === "matched"
+            ? "exact"
+            : "manual";
+        return {
+          staffId: e.staffId,
+          date: e.date,
+          status: e.status,
+          matchConfirmed: true,
+          matchKind,
+        };
+      }),
         },
       });
     },
@@ -614,7 +623,17 @@ export function AttendanceRegisterScanDialog({
             <Button
               type="button"
               onClick={() => applyMut.mutate()}
-              disabled={applyMut.isPending || isMonthLocked || diff.entriesToWrite.length === 0}
+              disabled={
+                applyMut.isPending ||
+                isMonthLocked ||
+                unconfirmedFuzzyCount > 0 ||
+                diff.entriesToWrite.length === 0
+              }
+              title={
+                unconfirmedFuzzyCount > 0
+                  ? `Confirm ${unconfirmedFuzzyCount} fuzzy staff match(es) before submitting`
+                  : undefined
+              }
             >
               {applyMut.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
               Confirm & Mark Attendance ({diff.entriesToWrite.length})
