@@ -17,6 +17,8 @@ import { isDayUse } from "@/lib/day-use";
 import { useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
 import { compressUploadImage } from "@/lib/compress-upload-image";
+import { fileToRegisterScanDataUrl } from "@/lib/attendance-register-image";
+import { AttendanceRegisterScanDialog } from "@/components/attendance-register-scan-dialog";
 import { buildKitchenKotMessage, buildKitchenKotWhatsAppLink } from "@/lib/food-ordering-core";
 import { markKotSentToKitchen } from "@/lib/food-ordering-api";
 import { usePaymentModes } from "@/hooks/use-payment-modes";
@@ -95,7 +97,7 @@ type StayOpts = {
 };
 const DOC_TYPES = ["Aadhaar", "Passport", "Driving License", "PAN", "Other"] as const;
 
-export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessage; onConfirm: (o: StayOpts) => Promise<void>; onDismiss: () => void; onOpen: () => void }) {
+export function StayCard({ m, onConfirm, onDismiss, onOpen, onReviewAttendanceRegister }: { m: CopilotMessage; onConfirm: (o: StayOpts) => Promise<void>; onDismiss: () => void; onOpen: () => void; onReviewAttendanceRegister?: (imageData: string | null) => void }) {
   const op = m.stay!;
   const { canManage, isAdmin } = useUserRole();
   const { modes: permittedModes, isLoading: modesLoading } = usePaymentModes({ purpose: "collection" });
@@ -159,6 +161,7 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
     room_maintenance: "Room Maintenance Block",
     force_check_in: "Force Check-In (Admin)",
     override_checkout: "Balance-Due Checkout Override",
+    attendance_register: "Attendance Register Scan",
   };
   const title = titles[op.kind];
   const selectedShift = op.kind === "room_shift" ? op.options.find((o) => o.id === shiftRoomId) : undefined;
@@ -733,6 +736,21 @@ export function StayCard({ m, onConfirm, onDismiss, onOpen }: { m: CopilotMessag
               {busy && <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" />}Override &amp; Check Out
             </Button>
           )}
+          {op.kind === "attendance_register" && op.imageData && (
+            <div className="w-full flex items-center gap-2 pb-1">
+              <img src={op.imageData} alt="Attendance register preview" className="h-10 w-10 rounded object-cover border border-border" />
+              <span className="text-xs text-muted-foreground">Ready to scan &amp; review</span>
+            </div>
+          )}
+          {op.kind === "attendance_register" && (
+            <Button
+              size="sm"
+              disabled={busy || !op.imageData}
+              onClick={() => onReviewAttendanceRegister?.(op.imageData)}
+            >
+              Review &amp; Mark Attendance
+            </Button>
+          )}
           <Button size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>Cancel</Button>
         </div>
       )}
@@ -1016,6 +1034,8 @@ export function CopilotDrawer() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isNearBottom, setIsNearBottom] = useState(true);
   const [attachedImage, setAttachedImage] = useState<string | null>(null);
+  const [registerScanOpen, setRegisterScanOpen] = useState(false);
+  const [registerScanImage, setRegisterScanImage] = useState<string | null>(null);
   const [isCompressing, setIsCompressing] = useState(false);
   const vh = useVisualHeight();
   const [showRecent, setShowRecent] = useState(false);
@@ -1085,7 +1105,10 @@ export function CopilotDrawer() {
     }
     setIsCompressing(true);
     try {
-      const dataUrl = await fileToCopilotDataUrl(file);
+      const wantsRegisterRes = /\b(attendance|register|muster)\b/i.test(draft);
+      const dataUrl = wantsRegisterRes
+        ? await fileToRegisterScanDataUrl(file)
+        : await fileToCopilotDataUrl(file);
       if (dataUrl.startsWith("data:image/")) {
         setAttachedImage(dataUrl);
       } else {
@@ -1328,6 +1351,10 @@ export function CopilotDrawer() {
                     {m.stay && (
                       <StayCard
                         m={m}
+                        onReviewAttendanceRegister={(imgData) => {
+                          setRegisterScanImage(imgData);
+                          setRegisterScanOpen(true);
+                        }}
                         onDismiss={() => c.dismissPreview(m.id)}
                         onOpen={() => setOpen(false)}
                         onConfirm={async (o) => {
@@ -1531,6 +1558,15 @@ export function CopilotDrawer() {
           </CopilotErrorBoundary>
         </SheetContent>
       </Sheet>
+      {registerScanOpen && (
+        <AttendanceRegisterScanDialog
+          open={registerScanOpen}
+          onOpenChange={setRegisterScanOpen}
+          propertyId={activePropertyId}
+          propertyName={activeProperty?.name || activePropertyId}
+          initialImageData={registerScanImage}
+        />
+      )}
     </>
   );
 }

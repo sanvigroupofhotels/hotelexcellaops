@@ -629,6 +629,19 @@ export function useCopilotChat() {
           }
           op = await buildHousekeepingPreview(o.room_number, o.status, activePropertyId);
           break;
+        case "attendance_register":
+          if (activePropertyId === "all") {
+            throw new Error("Please select a specific hotel property before scanning an attendance register.");
+          }
+          op = {
+            kind: "attendance_register",
+            bookingId: "",
+            guest_name: "Staff Attendance Register",
+            label: activeProperty?.name ? `Property: ${activeProperty.name}` : `Property: ${activePropertyId}`,
+            imageData: o.image_data ?? imageData ?? null,
+          };
+          break;
+          break;
         case "food_order":
           if (activePropertyId === "all") {
             throw new Error("Please select a specific property before creating a food order.");
@@ -700,7 +713,8 @@ export function useCopilotChat() {
       o.kind === "base_rate_update" ||
       o.kind === "date_rate_override" ||
       o.kind === "restore_booking" ||
-      o.kind === "room_maintenance"
+      o.kind === "room_maintenance" ||
+      o.kind === "attendance_register"
     ) {
       await opPreview("", o, reply, imageData, isStale);
       return;
@@ -795,6 +809,7 @@ export function useCopilotChat() {
       room_maintenance: s.kind === "room_maintenance" ? `Blocked Room ${s.roomNumber} (${s.start_date} → ${s.end_date}) for maintenance.` : "Room blocked for maintenance.",
       force_check_in: `${s.guest_name} checked in (Force Check-In audited).`,
       override_checkout: `${s.guest_name} checked out (Balance-due override audited).`,
+      attendance_register: "Attendance register updated.",
     };
     push({ role: "assistant", text: summaryByKind[s.kind] });
   }, [messages, qc]);
