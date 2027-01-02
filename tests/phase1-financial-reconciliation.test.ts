@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { toIstYmd } from "@/lib/cash-report";
+import { executeOwnerDashboardKpis } from "@/lib/owner-dashboard.functions";
 import { readWindowPages } from "@/lib/operational-window";
 import {
   computeBookingDue,
@@ -311,5 +312,86 @@ describe("Phase 1 — Due Collection outside operational window", () => {
     const total = await fetchActiveDueCollectionTotal("hotel-excella", mockClient);
     // old-active: 10000 + 1500 - 4000 = 7500; future-active: 5000 + 500 - 2000 = 3500 -> 11000
     expect(total).toBe(11000);
+  });
+
+  it("matches Owner Dashboard outstandingDues with Home Dashboard & Payment Reports (excludes Checked-Out, Stay Completed, Draft, Cancelled, No-Show, deleted; includes booking_charges)", async () => {
+    const bookingsTable = [
+      { id: "b-inhouse", property_id: "hotel-excella", status: "Checked-In", amount: 6000, advance_paid: 2000, deleted_at: null, check_in: "2027-01-01", check_out: "2027-01-03", room_details: "Oak", created_at: "2027-01-01T10:00:00Z", customer_id: "cust-1" },
+      { id: "b-confirmed", property_id: "hotel-excella", status: "Confirmed", amount: 4000, advance_paid: 1000, deleted_at: null, check_in: "2027-01-02", check_out: "2027-01-03", room_details: "Maple", created_at: "2027-01-02T10:00:00Z", customer_id: "cust-2" },
+      { id: "b-checkedout", property_id: "hotel-excella", status: "Checked-Out", amount: 5000, advance_paid: 0, deleted_at: null, check_in: "2027-01-01", check_out: "2027-01-02", room_details: "Oak", created_at: "2027-01-01T10:00:00Z", customer_id: "cust-3" },
+      { id: "b-completed", property_id: "hotel-excella", status: "Stay Completed", amount: 5000, advance_paid: 0, deleted_at: null, check_in: "2027-01-01", check_out: "2027-01-02", room_details: "Oak", created_at: "2027-01-01T10:00:00Z", customer_id: "cust-4" },
+      { id: "b-draft", property_id: "hotel-excella", status: "Draft", amount: 5000, advance_paid: 0, deleted_at: null, check_in: "2027-01-02", check_out: "2027-01-03", room_details: "Oak", created_at: "2027-01-02T10:00:00Z", customer_id: "cust-5" },
+      { id: "b-cancelled", property_id: "hotel-excella", status: "Cancelled", amount: 5000, advance_paid: 0, deleted_at: null, check_in: "2027-01-02", check_out: "2027-01-03", room_details: "Oak", created_at: "2027-01-02T10:00:00Z", customer_id: "cust-6" },
+      { id: "b-noshow", property_id: "hotel-excella", status: "No-Show", amount: 5000, advance_paid: 0, deleted_at: null, check_in: "2027-01-02", check_out: "2027-01-03", room_details: "Oak", created_at: "2027-01-02T10:00:00Z", customer_id: "cust-7" },
+      { id: "b-deleted", property_id: "hotel-excella", status: "Confirmed", amount: 5000, advance_paid: 0, deleted_at: "2027-01-01T12:00:00Z", check_in: "2027-01-02", check_out: "2027-01-03", room_details: "Oak", created_at: "2027-01-01T10:00:00Z", customer_id: "cust-8" },
+    ];
+    const chargesTable = [
+      { id: "ch-1", booking_id: "b-inhouse", amount: 750, occurred_at: "2027-01-02T09:00:00Z" },
+      { id: "ch-2", booking_id: "b-confirmed", amount: 250, occurred_at: "2027-01-02T09:00:00Z" },
+      { id: "ch-3", booking_id: "b-draft", amount: 999, occurred_at: "2027-01-02T09:00:00Z" },
+    ];
+
+    const makeBuilder = (table: string) => {
+      let rows: any[] =
+        table === "user_roles"
+          ? [{ user_id: "owner-1", role: "owner" }]
+          : table === "bookings"
+            ? bookingsTable.map((b) => ({ ...b }))
+            : table === "booking_charges"
+              ? chargesTable.map((c) => ({
+                  ...c,
+                  bookings: bookingsTable.find((b) => b.id === c.booking_id) ?? null,
+                }))
+              : [];
+
+      const getPath = (obj: any, col: string) =>
+        col.split(".").reduce((acc, part) => (acc == null ? undefined : acc[part]), obj);
+
+      const chain: any = {
+        select: () => chain,
+        eq: (col: string, val: any) => {
+          rows = rows.filter((r) => getPath(r, col) === val);
+          return chain;
+        },
+        is: (col: string, val: any) => {
+          rows = rows.filter((r) => (val === null ? getPath(r, col) == null : getPath(r, col) === val));
+          return chain;
+        },
+        not: (col: string, op: string, val: string) => {
+          if (op === "in") {
+            const excluded = val.replace(/[()]/g, "").split(",").map((s) => s.trim());
+            rows = rows.filter((r) => !excluded.includes(String(getPath(r, col) ?? "")));
+          }
+          return chain;
+        },
+        in: (col: string, vals: any[]) => {
+          rows = rows.filter((r) => vals.includes(getPath(r, col)));
+          return chain;
+        },
+        gte: () => chain,
+        lte: () => chain,
+        or: () => chain,
+        order: () => chain,
+        maybeSingle: () => Promise.resolve({ data: rows[0] ?? null, error: null }),
+        range: (from: number, to: number) =>
+          Promise.resolve({ data: rows.slice(from, to + 1), error: null }),
+        then: (resolve: any) => resolve({ data: rows, error: null }),
+      };
+      return chain;
+    };
+
+    const mockSupabase = { from: makeBuilder };
+    const result = await executeOwnerDashboardKpis(mockSupabase, "owner-1", {
+      range_start: "2027-01-01",
+      range_end: "2027-01-02",
+      property_id: "hotel-excella",
+    });
+
+    // b-inhouse: 6000 + 750 - 2000 = 4750; b-confirmed: 4000 + 250 - 1000 = 3250 -> 8000
+    expect(result.kpis.outstandingDues).toBe(8000);
+    // chargeRevenue excludes Draft charge ch-3 (999) -> 750 + 250 = 1000
+    expect(result.kpis.chargeRevenue).toBe(1000);
+    const homeDue = await fetchActiveDueCollectionTotal("hotel-excella", mockSupabase);
+    expect(result.kpis.outstandingDues).toBe(homeDue);
   });
 });
