@@ -14,6 +14,7 @@ import { phoneSearchVariants, splitPhone } from "@/lib/phone";
  *   - Primary Occupant    (booking_items.primary_occupant_name)
  *   - Mobile Number       (bookings.phone, digits-insensitive)
  *   - Booking Reference   (bookings.booking_reference)
+ *   - External / OTA ID   (bookings.external_ref, e.g. FabHotels booking ID)
  *   - Assigned Room No.   (booking_room_assignments → rooms.room_number)
  *   - Company / Group     (customers.company_name)
  *
@@ -24,6 +25,7 @@ import { phoneSearchVariants, splitPhone } from "@/lib/phone";
 export interface BookingSearchResult {
   id: string;
   booking_reference: string;
+  external_ref: string | null;
   guest_name: string;
   phone: string | null;
   email: string | null;
@@ -45,6 +47,7 @@ export type BookingSearchField =
   | "occupant"
   | "phone"
   | "reference"
+  | "external_ref"
   | "room"
   | "company";
 
@@ -68,6 +71,7 @@ export function matchesBookingSearch(
   candidate: {
     guest_name?: string | null;
     booking_reference?: string | null;
+    external_ref?: string | null;
     phone?: string | null;
     occupants?: (string | null | undefined)[];
     roomNumbers?: (string | null | undefined)[];
@@ -81,6 +85,7 @@ export function matchesBookingSearch(
   const hits: BookingSearchField[] = [];
   if (t.length >= 2 && normText(candidate.guest_name).includes(t)) hits.push("holder");
   if (t.length >= 2 && normText(candidate.booking_reference).includes(t)) hits.push("reference");
+  if (t.length >= 2 && normText(candidate.external_ref).includes(t)) hits.push("external_ref");
   const candDigits = normDigits(candidate.phone);
   const candNational = normDigits(splitPhone(candidate.phone).national);
   if (
@@ -115,8 +120,12 @@ export async function searchBookings(
   const digits = normDigits(q);
   const ids = new Set<string>();
 
-  // 1) Booking Holder / Reference / Mobile — direct booking columns.
-  const orParts = [`guest_name.ilike.${like(q)}`, `booking_reference.ilike.${like(q)}`];
+  // 1) Booking Holder / Reference / External OTA Ref / Mobile — direct booking columns.
+  const orParts = [
+    `guest_name.ilike.${like(q)}`,
+    `booking_reference.ilike.${like(q)}`,
+    `external_ref.ilike.${like(q)}`,
+  ];
   // International-safe phone matching: try every canonical variant (E.164,
   // digits-only, national number) so the same guest resolves however typed.
   const phoneVariants = new Set<string>();
@@ -178,7 +187,7 @@ export async function searchBookings(
   // Hydrate the union, then enrich with occupants / rooms / company.
   let rowsQ = client
     .from("bookings" as any)
-    .select("id,property_id,booking_reference,guest_name,phone,email,check_in,check_out,status,customer_id")
+    .select("id,property_id,booking_reference,external_ref,guest_name,phone,email,check_in,check_out,status,customer_id")
     .is("deleted_at", null)
     .in("id", Array.from(ids));
   const scopedProp = opts.propertyId && opts.propertyId !== "all" ? opts.propertyId : undefined;
@@ -243,6 +252,7 @@ export async function searchBookings(
       return {
         id: b.id,
         booking_reference: b.booking_reference,
+        external_ref: b.external_ref ?? null,
         guest_name: b.guest_name,
         phone: b.phone ?? null,
         email: b.email ?? null,
@@ -255,6 +265,7 @@ export async function searchBookings(
         matchedOn: matchesBookingSearch(q, {
           guest_name: b.guest_name,
           booking_reference: b.booking_reference,
+          external_ref: b.external_ref,
           phone: b.phone,
           occupants,
           roomNumbers,
