@@ -102,6 +102,34 @@ describe("Attendance Register Core & Server Apply", () => {
     expect(ambiguous.status).toBe("ambiguous");
     expect(ambiguous.staffId).toBeNull();
     expect(ambiguous.candidates.map((c) => c.id)).toEqual(["st-1", "st-2"]);
+
+    const lakshmiStaff = [
+      { id: "st-m", name: "M Lakshmi", property_id: "hotel-excella" },
+      { id: "st-v", name: "V Lakshmi", property_id: "hotel-excella" },
+      { id: "st-r", name: "Ramesh", property_id: "hotel-excella" },
+      { id: "st-s", name: "Shiva Kumar", property_id: "hotel-excella" },
+    ];
+    expect(matchStaffForRegisterRow("M. laxmi (old)", lakshmiStaff)).toMatchObject({
+      status: "matched",
+      staffId: "st-m",
+      isFuzzyMatch: true,
+    });
+    expect(matchStaffForRegisterRow("V. Laxmi (new)", lakshmiStaff)).toMatchObject({
+      status: "matched",
+      staffId: "st-v",
+      isFuzzyMatch: true,
+    });
+    expect(matchStaffForRegisterRow("Rames", lakshmiStaff)).toMatchObject({
+      status: "matched",
+      staffId: "st-r",
+      isFuzzyMatch: true,
+    });
+    expect(matchStaffForRegisterRow("Siva", lakshmiStaff)).toMatchObject({
+      status: "matched",
+      staffId: "st-s",
+      isFuzzyMatch: true,
+    });
+    expect(matchStaffForRegisterRow("Laxmi", lakshmiStaff).status).toBe("ambiguous");
   });
 
   it("skips Blank/Uncertain cells and protects existing kiosk/manual rows unless overwriteExisting is true", () => {
