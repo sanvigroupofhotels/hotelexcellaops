@@ -67,6 +67,13 @@ const dbMocks = vi.hoisted(() => {
         return builder;
       },
       order: () => builder,
+      range: (from: number, to: number) => {
+        const res = execute();
+        return Promise.resolve({
+          ...res,
+          data: Array.isArray(res.data) ? res.data.slice(from, to + 1) : res.data,
+        });
+      },
       eq: (col: string, val: any) => {
         if (table === "app_settings" && col === "key") keyFilter = val;
         filters.push((r) => r[col] === val);

@@ -3,7 +3,7 @@ import { listAllBookingPayments } from "../src/routes/_authenticated/payments-re
 
 function createMockSupabase(mainRows: any[], flaggedRows: any[]) {
   const eqCalls: Array<{ col: string; val: any }> = [];
-  const limits: number[] = [];
+  const ranges: Array<[number, number]> = [];
 
   const from = () => {
     let isFlaggedQuery = false;
@@ -13,8 +13,8 @@ function createMockSupabase(mainRows: any[], flaggedRows: any[]) {
         eqCalls.push({ col, val });
         return chain;
       },
-      is: () => {
-        isFlaggedQuery = true;
+      is: (col: string) => {
+        if (col === "ocr_flag_cleared_at") isFlaggedQuery = true;
         return chain;
       },
       or: () => {
@@ -22,9 +22,10 @@ function createMockSupabase(mainRows: any[], flaggedRows: any[]) {
         return chain;
       },
       order: () => chain,
-      limit: (n: number) => {
-        limits.push(n);
-        return Promise.resolve({ data: mainRows, error: null });
+      range: (from: number, to: number) => {
+        ranges.push([from, to]);
+        const src = isFlaggedQuery ? flaggedRows : mainRows;
+        return Promise.resolve({ data: src.slice(from, to + 1), error: null });
       },
       then: (resolve: any) =>
         resolve({ data: isFlaggedQuery ? flaggedRows : mainRows, error: null }),
@@ -32,7 +33,7 @@ function createMockSupabase(mainRows: any[], flaggedRows: any[]) {
     return chain;
   };
 
-  return { client: { from }, eqCalls, limits };
+  return { client: { from }, eqCalls, ranges };
 }
 
 describe("Payments Reports Flagged Audit Visibility", () => {
@@ -46,11 +47,11 @@ describe("Payments Reports Flagged Audit Visibility", () => {
       ocr_flag_cleared_at: null,
     };
 
-    const { client, eqCalls, limits } = createMockSupabase([recentRow], [oldFlaggedRow]);
+    const { client, eqCalls, ranges } = createMockSupabase([recentRow], [oldFlaggedRow]);
     const rows = await listAllBookingPayments("all", client);
 
     expect(eqCalls.some((c) => c.col === "bookings.property_id")).toBe(false);
-    expect(limits).toContain(5000);
+    expect(ranges.some(([from, to]) => from === 0 && to >= 499)).toBe(true);
     expect(rows.map((r) => r.id)).toEqual(["p-recent", "p-hexb-969aeb"]);
   });
 
