@@ -236,6 +236,7 @@ export interface ApplyAttendanceEntryInput {
   staffId: string;
   date: string;
   status: "Present" | "Absent" | "HalfDay" | "Leave";
+  matchConfirmed?: boolean;
 }
 
 export interface ApplyAttendanceRegisterResult {
@@ -275,6 +276,14 @@ export async function executeApplyAttendanceRegisterServer(input: {
 
   if (input.entries.length === 0) {
     return { appliedCount: 0, skippedCount: 0, skippedExistingCount: 0, errors: [] };
+  }
+
+  for (const entry of input.entries) {
+    if (entry.matchConfirmed === false) {
+      throw new Error(
+        `Unconfirmed fuzzy staff match for ${entry.staffId} cannot be applied without explicit user confirmation.`,
+      );
+    }
   }
 
   const uniqueStaffIds = Array.from(new Set(input.entries.map((e) => e.staffId)));
@@ -389,12 +398,13 @@ export const applyAttendanceRegister = createServerFn({ method: "POST" })
         propertyId: z.string().trim().min(1),
         month: z.string().regex(/^\d{4}-\d{2}$/),
         overwriteExisting: z.boolean().optional().default(false),
-        entries: z
+          entries: z
           .array(
             z.object({
               staffId: z.string().uuid(),
               date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
               status: z.enum(["Present", "Absent", "HalfDay", "Leave"]),
+              matchConfirmed: z.boolean().optional().default(true),
             }),
           )
           .max(2000),

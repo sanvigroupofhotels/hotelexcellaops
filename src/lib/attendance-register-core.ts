@@ -410,25 +410,28 @@ function scoreNameMatch(rawName: string, staffName: string): number {
   const rawPhonTokens = rawPhonetic.split(" ").filter(Boolean);
   const staffPhonTokens = staffPhonetic.split(" ").filter(Boolean);
   const shared = rawPhonTokens.filter(
-    (t) => t.length >= 2 && staffPhonTokens.some((st) => levenshteinSimilarity(t, st) >= 0.82),
+    (t) => t.length >= 2 && staffPhonTokens.some((st) => levenshteinSimilarity(t, st) >= 0.85),
   );
   if (shared.length > 0) {
     const coverage = shared.length / Math.max(rawPhonTokens.length, staffPhonTokens.length);
-    return 0.7 + coverage * 0.2;
+    return 0.74 + coverage * 0.16;
   }
 
-  // Substring containment
-  if (staffCore.includes(rawCore) || rawCore.includes(staffCore)) {
-    return 0.72;
+  // Substring containment (only for reasonably specific names >= 4 chars)
+  if (
+    Math.min(rawCore.length, staffCore.length) >= 4 &&
+    (staffCore.includes(rawCore) || rawCore.includes(staffCore))
+  ) {
+    return 0.78;
   }
 
-  // General edit-distance fallback for single-name typos (e.g. "Rames" vs "Ramesh")
+  // General edit-distance fallback for minor typos (strict >= 0.82 to prevent false positives)
   const fullSim = Math.max(
     levenshteinSimilarity(rawCore, staffCore),
     levenshteinSimilarity(rawPhonetic, staffPhonetic),
   );
-  if (fullSim >= 0.75) {
-    return fullSim * 0.9;
+  if (fullSim >= 0.82) {
+    return fullSim * 0.92;
   }
 
   return 0;
@@ -457,7 +460,7 @@ export function matchStaffForRegisterRow(
   const second = scored[1];
   const closeRunnerUp = second && top.score - second.score < 0.08;
 
-  if (top.score >= 0.72 && !closeRunnerUp) {
+  if (top.score >= 0.78 && !closeRunnerUp) {
     return {
       status: "matched",
       staffId: top.id,

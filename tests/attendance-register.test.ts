@@ -130,6 +130,18 @@ describe("Attendance Register Core & Server Apply", () => {
       isFuzzyMatch: true,
     });
     expect(matchStaffForRegisterRow("Laxmi", lakshmiStaff).status).toBe("ambiguous");
+
+    // False-positive guard: genuinely different names must NOT auto-match
+    const distinctStaff = [
+      { id: "st-d1", name: "Naresh", property_id: "hotel-excella" },
+      { id: "st-d2", name: "Dinesh", property_id: "hotel-excella" },
+      { id: "st-d3", name: "Raju", property_id: "hotel-excella" },
+      { id: "st-d4", name: "Karan", property_id: "hotel-excella" },
+    ];
+    expect(matchStaffForRegisterRow("Ramesh", distinctStaff).staffId).toBeNull();
+    expect(matchStaffForRegisterRow("Suresh", distinctStaff).staffId).toBeNull();
+    expect(matchStaffForRegisterRow("Ravi", distinctStaff).staffId).toBeNull();
+    expect(matchStaffForRegisterRow("Kiran", distinctStaff).staffId).toBeNull();
   });
 
   it("skips Blank/Uncertain cells and protects existing kiosk/manual rows unless overwriteExisting is true", () => {
@@ -249,6 +261,18 @@ describe("Attendance Register Core & Server Apply", () => {
         entries: [{ staffId: "st-1", date: "2026-12-02", status: "Present" }],
       }),
     ).rejects.toThrow(/Admin or Owner role required/);
+
+    // Reject unconfirmed fuzzy match server-side
+    await expect(
+      executeApplyAttendanceRegisterServer({
+        callerSupabase: makeCallerSupabase(),
+        supabaseAdmin: makeAdmin(false),
+        userId: "u-1",
+        propertyId: "hotel-excella",
+        month: "2026-12",
+        entries: [{ staffId: "st-1", date: "2026-12-02", status: "Present", matchConfirmed: false }],
+      }),
+    ).rejects.toThrow(/Unconfirmed fuzzy staff match/);
 
     // Reject "all" property
     await expect(
