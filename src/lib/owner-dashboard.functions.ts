@@ -55,12 +55,15 @@ export async function executeOwnerDashboardKpis(
   const calendarDate = tzFmt.format(new Date());
 
   const bdPromise = propertyId
-    ? supabase
-        .from("app_settings" as any)
-        .select("value")
-        .eq("key", businessDateSettingKey(propertyId))
-        .maybeSingle()
-        .then((res: any) => ({ data: res?.data?.value?.date ? String(res.data.value.date) : null }))
+    ? (() => {
+        const singleBdKey = propertyId === "hotel-excella" ? "business_date" : `business_date:${propertyId}`;
+        return supabase
+          .from("app_settings" as any)
+          .select("value")
+          .eq("key", singleBdKey)
+          .maybeSingle()
+          .then((res: any) => ({ data: res?.data?.value?.date ? String(res.data.value.date) : null }));
+      })()
     : (async () => {
         const { data: activeProps } = await supabase
           .from("properties" as any)

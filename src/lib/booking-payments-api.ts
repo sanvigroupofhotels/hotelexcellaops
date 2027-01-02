@@ -432,8 +432,9 @@ export async function updateBookingPayment(id: string, patch: Partial<BookingPay
     metadata: { booking_id: updated.booking_id },
     source: "manual",
   });
-  void import("@/lib/booking-activities-api").then(({ logBookingActivity }) =>
-    logBookingActivity({
+  try {
+    const { logBookingActivity } = await import("@/lib/booking-activities-api");
+    await logBookingActivity({
       booking_id: updated.booking_id,
       action: "payment_updated",
       notes: `Updated payment · ₹${existing.amount} (${existing.payment_mode}) → ₹${updated.amount} (${updated.payment_mode})`,
@@ -442,8 +443,8 @@ export async function updateBookingPayment(id: string, patch: Partial<BookingPay
         before: { amount: existing.amount, payment_mode: existing.payment_mode },
         after: { amount: updated.amount, payment_mode: updated.payment_mode },
       },
-    }),
-  ).catch(() => {});
+    });
+  } catch { /* non-blocking */ }
   return updated;
 }
 
@@ -484,14 +485,15 @@ export async function deleteBookingPayment(id: string) {
     metadata: { booking_id: existing.booking_id },
     source: "manual",
   });
-  void import("@/lib/booking-activities-api").then(({ logBookingActivity }) =>
-    logBookingActivity({
+  try {
+    const { logBookingActivity } = await import("@/lib/booking-activities-api");
+    await logBookingActivity({
       booking_id: existing.booking_id,
       action: "payment_deleted",
       notes: `Deleted ${existing.is_refund ? "refund" : "payment"} · ₹${existing.amount} · ${existing.payment_mode}${existing.utr ? ` · Ref ${existing.utr}` : ""}`,
       metadata: { payment_id: existing.id, amount: existing.amount, payment_mode: existing.payment_mode },
-    }),
-  ).catch(() => {});
+    });
+  } catch { /* non-blocking */ }
 }
 
 // ============= Payment attachments (OCR screenshots) =============

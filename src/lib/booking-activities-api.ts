@@ -15,6 +15,8 @@ export type BookingActivityAction =
   | "room_changed"
   | "room_unassigned"
   | "payment_added"
+  | "payment_updated"
+  | "payment_deleted"
   | "payment_refunded"
   | "payment_advisory"
   | "document_uploaded"

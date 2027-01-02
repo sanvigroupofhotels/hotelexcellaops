@@ -270,9 +270,14 @@ export function computeGroupDashboardMetrics(input: {
     chargeTotalsByBooking.set(c.booking_id, (chargeTotalsByBooking.get(c.booking_id) ?? 0) + Number(c.amount ?? 0));
   }
 
+  const activePropertyIds =
+    properties.length > 0
+      ? Array.from(new Set(properties.map((p) => String(p.id)).filter(Boolean)))
+      : [...GROUP_PROPERTY_IDS];
+
   const bookingPropertyById = new Map<string, string>();
   const bookingsByProp = new Map<string, GroupBookingRow[]>();
-  for (const pid of GROUP_PROPERTY_IDS) bookingsByProp.set(pid, []);
+  for (const pid of activePropertyIds) bookingsByProp.set(pid, []);
   for (const b of bookings) {
     const pid = (b.property_id ?? "").trim() || DEFAULT_PROPERTY_ID;
     bookingPropertyById.set(b.id, pid);
@@ -281,7 +286,7 @@ export function computeGroupDashboardMetrics(input: {
   }
 
   const roomsByProp = new Map<string, GroupRoomRow[]>();
-  for (const pid of GROUP_PROPERTY_IDS) roomsByProp.set(pid, []);
+  for (const pid of activePropertyIds) roomsByProp.set(pid, []);
   for (const r of rooms) {
     if (r.active === false) continue;
     const pid = (r.property_id ?? "").trim() || DEFAULT_PROPERTY_ID;
@@ -318,11 +323,6 @@ export function computeGroupDashboardMetrics(input: {
     const sign = t.kind === "expense" ? -1 : 1;
     drawerBalanceByProp.set(pid, (drawerBalanceByProp.get(pid) ?? 0) + sign * Number(t.amount ?? 0));
   }
-
-  const activePropertyIds =
-    properties.length > 0
-      ? Array.from(new Set(properties.map((p) => String(p.id)).filter(Boolean)))
-      : [...GROUP_PROPERTY_IDS];
 
   const allPendingFolios: PendingFolioSummary[] = [];
   const propertySummaries: PropertyGroupMetrics[] = [];
