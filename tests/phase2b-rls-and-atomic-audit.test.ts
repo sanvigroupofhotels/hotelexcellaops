@@ -6,6 +6,10 @@ const MIGRATION_PATH = resolve(
   process.cwd(),
   "supabase/migrations/20270102120000_phase2b_booking_payments_rls_and_atomic_audit.sql",
 );
+const FORWARD_FIX_PATH = resolve(
+  process.cwd(),
+  "supabase/migrations/20270102140000_phase2b_fix_atomic_rpc_uuid_and_owner_role.sql",
+);
 
 describe("Phase 2B — Migration SQL & Atomic Audit Verification", () => {
   const sql = readFileSync(MIGRATION_PATH, "utf8");
@@ -57,5 +61,14 @@ describe("Phase 2B — Migration SQL & Atomic Audit Verification", () => {
     expect(src).toContain('supabase.rpc("delete_booking_payment_atomic"');
     expect(src).not.toContain('.from("activity_log"');
     expect(src).not.toContain('.from("booking_activities"');
+  });
+
+  it("forward migration 20270102140000 passes raw uuid to log_activity and explicitly allows Admin & Owner roles", () => {
+    const fixSql = readFileSync(FORWARD_FIX_PATH, "utf8");
+    expect(fixSql).toContain("p_entity_id := v_new.id,");
+    expect(fixSql).toContain("p_entity_id := v_old.id,");
+    expect(fixSql).not.toContain("v_new.id::text");
+    expect(fixSql).not.toContain("v_old.id::text");
+    expect(fixSql).toContain("public.is_admin() OR public.has_role(auth.uid(), 'owner'::public.app_role)");
   });
 });

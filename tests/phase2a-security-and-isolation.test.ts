@@ -92,21 +92,35 @@ describe("Phase 2A — Trusted Server-Side Payment RBAC & Strict Audit", () => {
     await expect(executeDeleteBookingPayment(noPermMock.client, "u-owner", "owner@hotel.in", { id: "pay-1" })).rejects.toThrow(/Forbidden/i);
   });
 
-  it("invokes atomic update/delete RPCs with UTR/paid_to fields and propagates audit rollback errors", async () => {
-    const okMock = createPaymentMutationSupabaseMock({
+  it("allows both Admin and Owner to update & delete via atomic RPCs and propagates audit rollback errors", async () => {
+    const ownerMock = createPaymentMutationSupabaseMock({
       roles: ["owner"],
       perms: ["reporting.payments.view"],
     });
-    await executeUpdateBookingPayment(okMock.client, "u-owner", "owner@hotel.in", {
+    await executeUpdateBookingPayment(ownerMock.client, "u-owner", "owner@hotel.in", {
       id: "pay-1",
       patch: { amount: 2500, utr: "UTR999", paid_to: "Excella Axis" },
     });
-    const updCall = okMock.rpcCalls.find((c) => c.fn === "update_booking_payment_atomic");
+    await executeDeleteBookingPayment(ownerMock.client, "u-owner", "owner@hotel.in", { id: "pay-1" });
+    const updCall = ownerMock.rpcCalls.find((c) => c.fn === "update_booking_payment_atomic");
     expect(updCall?.args).toMatchObject({
       p_id: "pay-1",
       p_actor_email: "owner@hotel.in",
       p_patch: { amount: 2500, utr: "UTR999", paid_to: "Excella Axis" },
     });
+    expect(ownerMock.rpcCalls.some((c) => c.fn === "delete_booking_payment_atomic")).toBe(true);
+
+    const adminMock = createPaymentMutationSupabaseMock({
+      roles: ["admin"],
+      perms: ["reporting.payments.view"],
+    });
+    await executeUpdateBookingPayment(adminMock.client, "u-admin", "admin@hotel.in", {
+      id: "pay-1",
+      patch: { amount: 2600 },
+    });
+    await executeDeleteBookingPayment(adminMock.client, "u-admin", "admin@hotel.in", { id: "pay-1" });
+    expect(adminMock.rpcCalls.some((c) => c.fn === "update_booking_payment_atomic")).toBe(true);
+    expect(adminMock.rpcCalls.some((c) => c.fn === "delete_booking_payment_atomic")).toBe(true);
 
     const failAuditMock = createPaymentMutationSupabaseMock({
       roles: ["admin"],
