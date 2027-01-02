@@ -396,10 +396,10 @@ describe("Phase 1 — Due Collection outside operational window", () => {
     });
 
     // b-inhouse: 6000 + 750 - 2000 = 4750; b-confirmed: 4000 + 250 - 1000 = 3250 -> 8000
-    expect(result.kpis.outstandingDues).toBe(8000);
-    // chargeRevenue excludes Draft charge ch-3 (999) -> 750 + 250 = 1000
-    expect(result.kpis.chargeRevenue).toBe(1000);
+    expect(result.kpis.outstanding_dues).toBe(8000);
+    // total_revenue excludes Draft charge ch-3 (999) and Cancelled/No-Show/Draft stays
+    expect(result.kpis.total_revenue).toBe(1000);
     const homeDue = await fetchActiveDueCollectionTotal("hotel-excella", mockSupabase);
-    expect(result.kpis.outstandingDues).toBe(homeDue);
+    expect(result.kpis.outstanding_dues).toBe(homeDue);
   });
 });
