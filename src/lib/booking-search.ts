@@ -63,6 +63,23 @@ const HIDDEN_STATUSES = new Set(["Cancelled", "No-Show"]);
 const like = (q: string) => `%${q.replace(/[%,()]/g, " ").trim()}%`;
 
 /**
+ * Build PostgREST `ilike` patterns for `external_ref` so punctuated stored
+ * values (e.g. `FAB-123456`) still match unpunctuated queries (`FAB123456`)
+ * and vice versa before client-side `matchesBookingSearch` filters strictly.
+ */
+export function externalRefLikePatterns(query: string): string[] {
+  const patterns = new Set<string>();
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+  patterns.add(like(trimmed));
+  const clean = normText(trimmed);
+  if (clean.length >= 2) {
+    patterns.add(`%${clean.split("").join("%")}%`);
+  }
+  return [...patterns];
+}
+
+/**
  * Pure predicate — reusable when a module already has booking rows in memory
  * and just needs the same matching semantics without another round-trip.
  */
@@ -124,7 +141,7 @@ export async function searchBookings(
   const orParts = [
     `guest_name.ilike.${like(q)}`,
     `booking_reference.ilike.${like(q)}`,
-    `external_ref.ilike.${like(q)}`,
+    ...externalRefLikePatterns(q).map((pat) => `external_ref.ilike.${pat}`),
   ];
   // International-safe phone matching: try every canonical variant (E.164,
   // digits-only, national number) so the same guest resolves however typed.
@@ -273,5 +290,6 @@ export async function searchBookings(
         }),
       } as BookingSearchResult;
     })
+    .filter((r) => r.matchedOn.length > 0)
     .slice(0, limit);
 }
