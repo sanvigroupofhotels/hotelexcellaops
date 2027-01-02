@@ -36,3 +36,48 @@ export function roomKey(type: string): string {
 export function getRoomMeta(type: string): RoomMeta {
   return META[roomKey(type)] ?? DEFAULT;
 }
+
+export function allocateRequestedRooms<
+  T extends { room_type_key: string; type: string; available: number },
+>(
+  types: ReadonlyArray<T>,
+  requestedRooms: number,
+  preferredRoom?: string | null,
+): { counts: Record<string, number>; assignedRooms: number; shortfall: number } {
+  const targetTotal = Math.min(24, Math.max(0, Math.floor(Number(requestedRooms) || 0)));
+  if (targetTotal <= 0 || types.length === 0) {
+    return { counts: {}, assignedRooms: 0, shortfall: targetTotal };
+  }
+
+  const prefNorm = (preferredRoom ?? "").toLowerCase().replace(/\s+room$/i, "").trim();
+  const ordered = [...types];
+  if (prefNorm) {
+    const idx = ordered.findIndex(
+      (t) =>
+        t.room_type_key.toLowerCase().replace(/\s+room$/i, "") === prefNorm ||
+        t.type.toLowerCase().replace(/\s+room$/i, "") === prefNorm,
+    );
+    if (idx > 0) {
+      const [match] = ordered.splice(idx, 1);
+      ordered.unshift(match);
+    }
+  }
+
+  let remaining = targetTotal;
+  const counts: Record<string, number> = {};
+  for (const t of ordered) {
+    if (remaining <= 0) break;
+    const cap = Math.max(0, Math.floor(Number(t.available) || 0));
+    const take = Math.min(cap, remaining);
+    if (take > 0) {
+      counts[t.room_type_key] = take;
+      remaining -= take;
+    }
+  }
+
+  return {
+    counts,
+    assignedRooms: targetTotal - remaining,
+    shortfall: Math.max(0, remaining),
+  };
+}

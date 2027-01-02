@@ -180,25 +180,51 @@ export function BookingStepStay({
         </label>
       </div>
 
-      {/* Guest Steppers */}
+      {/* Guest Counts */}
       <div className="rounded-xl border border-[#eae6df] bg-[#FBF9F6] p-3.5 space-y-2.5">
         <Label className="flex items-center gap-1.5 text-xs font-medium text-[#1C1B18]/80">
           <Users className="h-3.5 w-3.5 text-[#7A5814]" /> Guests
         </Label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3">
           <div className="flex items-center justify-between gap-2 rounded-lg bg-white border border-[#eae6df] px-3 py-2">
             <div>
               <span className="block text-xs font-medium text-[#1C1B18]">Adults</span>
               <span className="block text-[10px] text-[#1C1B18]/55">Age 12+</span>
             </div>
-            <StepperCounter label="adults" value={adults} min={1} max={60} onChange={onChangeAdults} />
+            <Input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={60}
+              aria-label="adults count"
+              value={adults}
+              onChange={(e) => {
+                const parsed = Number.parseInt(e.target.value, 10);
+                if (Number.isFinite(parsed)) {
+                  onChangeAdults(Math.min(60, Math.max(1, parsed)));
+                }
+              }}
+              className="h-10 w-16 text-center font-semibold tabular-nums border-[#d8d1c5] bg-[#FBF9F6] text-[#1C1B18]"
+            />
           </div>
           <div className="flex items-center justify-between gap-2 rounded-lg bg-white border border-[#eae6df] px-3 py-2">
             <div>
               <span className="block text-xs font-medium text-[#1C1B18]">Children</span>
               <span className="block text-[10px] text-[#1C1B18]/55">Under 12 yrs</span>
             </div>
-            <StepperCounter label="children" value={children} max={40} onChange={onChangeChildren} />
+            <Input
+              type="number"
+              inputMode="numeric"
+              min={0}
+              max={40}
+              aria-label="children count"
+              value={children}
+              onChange={(e) => {
+                const parsed = Number.parseInt(e.target.value, 10);
+                onChangeChildren(Number.isFinite(parsed) ? Math.min(40, Math.max(0, parsed)) : 0);
+              }}
+              className="h-10 w-16 text-center font-semibold tabular-nums border-[#d8d1c5] bg-[#FBF9F6] text-[#1C1B18]"
+            />
           </div>
         </div>
       </div>
