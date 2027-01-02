@@ -1558,13 +1558,15 @@ export function CopilotDrawer() {
           </CopilotErrorBoundary>
         </SheetContent>
       </Sheet>
-      <AttendanceRegisterScanDialog
-        open={registerScanOpen}
-        onOpenChange={setRegisterScanOpen}
-        propertyId={activePropertyId}
-        propertyName={activeProperty?.name || activePropertyId}
-        initialImageData={registerScanImage}
-      />
+      {registerScanOpen && (
+        <AttendanceRegisterScanDialog
+          open={registerScanOpen}
+          onOpenChange={setRegisterScanOpen}
+          propertyId={activePropertyId}
+          propertyName={activeProperty?.name || activePropertyId}
+          initialImageData={registerScanImage}
+        />
+      )}
     </>
   );
 }
