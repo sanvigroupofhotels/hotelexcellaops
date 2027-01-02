@@ -29,7 +29,8 @@ import { useUserRole } from "@/hooks/use-role";
 import { usePermissions } from "@/hooks/use-permissions";
 import { getGroupDashboardMetrics } from "@/lib/owner-dashboard.functions";
 import { DEFAULT_PROPERTY_ID, SUNRISE_INN_PROPERTY_ID } from "@/lib/property-domain";
-import { cn, toLocalYMD } from "@/lib/utils";
+import { cn } from "@/lib/utils";
+import { getIstTodayYmd } from "@/lib/cash-report";
 import type { PropertyGroupMetrics } from "@/lib/group-dashboard";
 
 export const Route = createFileRoute("/_authenticated/group-dashboard")({
@@ -77,7 +78,7 @@ function GroupDashboardGuard() {
 function GroupDashboardPage() {
   const navigate = useNavigate();
   const { setActivePropertyId } = useProperty();
-  const [selectedDate, setSelectedDate] = useState<string>(() => toLocalYMD());
+  const [selectedDate, setSelectedDate] = useState<string>(() => getIstTodayYmd());
   const [viewMode, setViewMode] = useState<ViewMode>("today");
 
   const fetchMetrics = useServerFn(getGroupDashboardMetrics);

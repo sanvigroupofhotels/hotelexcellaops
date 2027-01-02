@@ -12,6 +12,8 @@ import { PermissionGate } from "@/components/permission-gate";
 import { getOwnerDashboardKpis } from "@/lib/owner-dashboard.functions";
 import { useActivePropertyId, useProperty } from "@/context/property-context";
 import { getPropertyDisplayName } from "@/lib/property-domain";
+import { getIstTodayYmd } from "@/lib/cash-report";
+import { getIstMonthStartYmd, shiftIstYmd } from "@/lib/financial-reconciliation";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -26,15 +28,11 @@ export const Route = createFileRoute("/_authenticated/reporting/owner-dashboard"
 type Preset = "today" | "7d" | "mtd" | "30d";
 
 function rangeFor(preset: Preset): { start: string; end: string } {
-  const today = new Date();
-  const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const end = ymd(today);
+  const end = getIstTodayYmd();
   if (preset === "today") return { start: end, end };
-  if (preset === "7d") { const s = new Date(today); s.setDate(s.getDate() - 6); return { start: ymd(s), end }; }
-  if (preset === "30d") { const s = new Date(today); s.setDate(s.getDate() - 29); return { start: ymd(s), end }; }
-  // mtd
-  const s = new Date(today.getFullYear(), today.getMonth(), 1);
-  return { start: ymd(s), end };
+  if (preset === "7d") return { start: shiftIstYmd(end, -6), end };
+  if (preset === "30d") return { start: shiftIstYmd(end, -29), end };
+  return { start: getIstMonthStartYmd(), end };
 }
 
 const inr = (n: number) => `₹${Math.round(Number(n || 0)).toLocaleString("en-IN")}`;
