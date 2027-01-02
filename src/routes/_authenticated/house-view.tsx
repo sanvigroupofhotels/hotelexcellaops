@@ -988,7 +988,7 @@ function HouseView() {
           if (e.key === "Enter" && searchMatches.length > 0) openBooking(searchMatches[0]);
           if (e.key === "Escape") setSearchQ("");
         }}
-        placeholder={variant === "desktop" ? "Search guest, mobile, ref, room…" : "Search guest, occupant, mobile, reference, room, company…"}
+        placeholder={variant === "desktop" ? "Search guest, mobile, ref, FabHotels ID, room…" : "Search guest, occupant, mobile, ref, FabHotels ID, room, company…"}
         className="w-full min-w-0 h-9 md:h-10 bg-input/60 border border-border md:border-gold/40 rounded-md pl-8 pr-8 text-sm placeholder:text-muted-foreground/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold/50"
       />
       <svg className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
@@ -1002,7 +1002,13 @@ function HouseView() {
           {searchMatches.map((m) => (
             <button key={m.id} onClick={() => openBooking(m)}
               className="w-full text-left px-3 py-2 border-b border-border last:border-b-0 hover:bg-gold-soft/20">
-              <div className="text-sm font-medium">{m.guest_name} <span className="text-[11px] text-muted-foreground">· {m.booking_reference}</span></div>
+              <div className="text-sm font-medium">
+                {m.guest_name}{" "}
+                <span className="text-[11px] text-muted-foreground">
+                  · {m.booking_reference}
+                  {m.external_ref ? ` · Ext ${m.external_ref}` : ""}
+                </span>
+              </div>
               <div className="text-[11px] text-muted-foreground tabular">
                 {m.phone ? `+${normPhone(m.phone).replace(/^91/, "91 ")}` : "—"} · {fmtFull(m.check_in)} → {fmtFull(m.check_out)}
                 {m.roomNumbers.length > 0 ? ` · Room ${m.roomNumbers.join(", ")}` : ""}
