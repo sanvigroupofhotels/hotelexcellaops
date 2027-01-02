@@ -347,6 +347,7 @@ describe("Phase 1 — Due Collection outside operational window", () => {
       const getPath = (obj: any, col: string) =>
         col.split(".").reduce((acc, part) => (acc == null ? undefined : acc[part]), obj);
 
+      let rangeBounds: [number, number] | null = null;
       const chain: any = {
         select: () => chain,
         eq: (col: string, val: any) => {
@@ -373,9 +374,14 @@ describe("Phase 1 — Due Collection outside operational window", () => {
         or: () => chain,
         order: () => chain,
         maybeSingle: () => Promise.resolve({ data: rows[0] ?? null, error: null }),
-        range: (from: number, to: number) =>
-          Promise.resolve({ data: rows.slice(from, to + 1), error: null }),
-        then: (resolve: any) => resolve({ data: rows, error: null }),
+        range: (from: number, to: number) => {
+          rangeBounds = [from, to];
+          return chain;
+        },
+        then: (resolve: any) => {
+          const data = rangeBounds ? rows.slice(rangeBounds[0], rangeBounds[1] + 1) : rows;
+          return resolve({ data, error: null });
+        },
       };
       return chain;
     };

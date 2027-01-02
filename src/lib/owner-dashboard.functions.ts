@@ -13,7 +13,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { hasAdministratorAccess } from "@/lib/access-policy";
 import { ADR, RevPAR, OccupancyPct, nightsBetween } from "@/lib/kpi-defs";
 import { readWindowPages } from "@/lib/operational-window";
-import { fetchActiveDueCollectionTotal } from "@/lib/financial-reconciliation";
+import { computeBookingDue } from "@/lib/financial-reconciliation";
 import { groupStayItems } from "@/lib/stay-segments";
 import { sumCommittedRoomNights } from "@/lib/room-counts";
 import { businessDateSettingKey } from "@/lib/night-audit-api";
@@ -207,7 +207,38 @@ export async function executeOwnerDashboardKpis(
 
 
     // ---- Outstanding dues (current snapshot — not range-bound) ----
-    const outstandingDues = await fetchActiveDueCollectionTotal(propertyId ?? undefined, supabase);
+    const openBookings = await readWindowPages<any>((from, to) => {
+      let openBookingsQ = supabase
+        .from("bookings" as any)
+        .select("id,amount,advance_paid,status")
+        .is("deleted_at", null)
+        .not("status", "in", "(Cancelled,No-Show,Draft,Checked-Out,Stay Completed)");
+      if (propertyId) {
+        openBookingsQ = openBookingsQ.eq("property_id", propertyId);
+      }
+      return openBookingsQ.order("id").range(from, to);
+    });
+    const openBookingIds = openBookings.map((b) => String(b.id)).filter(Boolean);
+    const chargeTotalsByBooking = new Map<string, number>();
+    for (let i = 0; i < openBookingIds.length; i += 100) {
+      const batch = openBookingIds.slice(i, i + 100);
+      const openCharges = await readWindowPages<any>((from, to) =>
+        supabase
+          .from("booking_charges" as any)
+          .select("booking_id,amount")
+          .in("booking_id", batch)
+          .order("id")
+          .range(from, to),
+      );
+      for (const c of openCharges) {
+        const bid = String(c.booking_id);
+        chargeTotalsByBooking.set(bid, (chargeTotalsByBooking.get(bid) ?? 0) + Number(c.amount ?? 0));
+      }
+    }
+    let outstandingDues = 0;
+    for (const b of openBookings) {
+      outstandingDues += computeBookingDue(b, chargeTotalsByBooking.get(String(b.id)) ?? 0);
+    }
 
     // ---- Payments / Collections ----
     let collections = 0;
