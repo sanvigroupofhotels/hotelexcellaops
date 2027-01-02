@@ -1,4 +1,6 @@
+import { supabase } from "@/integrations/supabase/client";
 import { toIstYmd } from "@/lib/cash-report";
+import { readWindowPages } from "@/lib/operational-window";
 import type { StayAssignmentLike, StayBookingLike, StayItemLike } from "@/lib/stay-segments";
 
 export const NON_OPERATIONAL_BOOKING_STATUSES = new Set([
@@ -140,9 +142,79 @@ export function summarizePaymentsByMode(
 }
 
 /**
+ * Fetch the total outstanding due across ALL active, non-deleted bookings for
+ * a property (not limited to the short operational date window), including
+ * `booking_charges`. Excludes Draft, Cancelled, No-Show, Checked-Out, and
+ * Stay Completed bookings.
+ */
+export async function fetchActiveDueCollectionTotal(
+  propertyId?: string,
+  client: any = supabase,
+): Promise<number> {
+  const scopedProp = propertyId && propertyId !== "all" ? propertyId : undefined;
+  const openBookings = await readWindowPages<any>((from, to) => {
+    let q = client
+      .from("bookings" as any)
+      .select("id,amount,advance_paid,status,property_id,deleted_at")
+      .is("deleted_at", null)
+      .not("status", "in", "(Cancelled,No-Show,Draft,Checked-Out,Stay Completed)")
+      .order("id");
+    if (scopedProp) q = q.eq("property_id", scopedProp);
+    return q.range(from, to);
+  });
+
+  const activeBookings = openBookings.filter(
+    (b) => !b.deleted_at && isActiveDueBookingStatus(b.status),
+  );
+  if (activeBookings.length === 0) return 0;
+
+  const chargeTotals = new Map<string, number>();
+  const bookingIds = activeBookings.map((b) => String(b.id)).filter(Boolean);
+  for (let i = 0; i < bookingIds.length; i += 100) {
+    const batch = bookingIds.slice(i, i + 100);
+    const charges = await readWindowPages<any>((from, to) =>
+      client
+        .from("booking_charges" as any)
+        .select("booking_id,amount")
+        .in("booking_id", batch)
+        .order("id")
+        .range(from, to),
+    );
+    for (const c of charges) {
+      const bid = String(c.booking_id ?? "");
+      if (!bid) continue;
+      chargeTotals.set(bid, (chargeTotals.get(bid) ?? 0) + Number(c.amount ?? 0));
+    }
+  }
+
+  return activeBookings.reduce(
+    (sum, b) => sum + computeBookingDue(b, chargeTotals.get(String(b.id)) ?? 0),
+    0,
+  );
+}
+
+function pickCheckoutAssignmentRoomId(
+  assignments: StayAssignmentLike[],
+  todayIst: string,
+  fallbackRoomId?: string | null,
+): string | null {
+  const withRoom = assignments.filter((a) => Boolean(a.room_id));
+  if (withRoom.length === 0) return fallbackRoomId ?? null;
+
+  const byEndDesc = [...withRoom].sort((a, b) => {
+    const endCmp = String(b.end_date ?? "").localeCompare(String(a.end_date ?? ""));
+    if (endCmp !== 0) return endCmp;
+    return String(b.start_date ?? "").localeCompare(String(a.start_date ?? ""));
+  });
+
+  const endingToday = byEndDesc.find((a) => a.end_date === todayIst);
+  return (endingToday ?? byEndDesc[0])?.room_id ?? fallbackRoomId ?? null;
+}
+
+/**
  * Count distinct physical rooms checked out on `todayIst` that need cleaning.
- * Handles multi-room bookings (`booking_items` + `booking_room_assignments`)
- * instead of counting `bookings.id`.
+ * Handles multi-room bookings and mid-stay room swaps by selecting the
+ * assignment ending on `todayIst` instead of the first historical assignment.
  */
 export function countRoomsToCleanToday(
   bookings: Array<StayBookingLike & { status?: string | null; room_id?: string | null }>,
@@ -163,22 +235,21 @@ export function countRoomsToCleanToday(
         const itemCheckOut = item.check_out ?? b.check_out;
         if (itemStatus !== "Checked-Out" || itemCheckOut !== todayIst) continue;
 
-        const matchingAssignments = assignments.filter((a) =>
-          a.item_id ? a.item_id === item.id : a.end_date === todayIst,
+        const exactItemAssignments = assignments.filter((a) => a.item_id === item.id);
+        const candidateAssignments =
+          exactItemAssignments.length > 0
+            ? exactItemAssignments
+            : assignments.filter((a) => !a.item_id && a.end_date === todayIst);
+        const assignedRoomId = pickCheckoutAssignmentRoomId(
+          candidateAssignments,
+          todayIst,
+          item.assigned_room_id,
         );
-        const assignedRoomId =
-          matchingAssignments.find((a) => a.room_id)?.room_id ?? item.assigned_room_id;
         roomKeys.add(assignedRoomId ? `room:${assignedRoomId}` : `item:${item.id}`);
       }
     } else if (b.status === "Checked-Out" && b.check_out === todayIst) {
-      const assignedRoomIds = assignments
-        .map((a) => a.room_id)
-        .filter((id): id is string => Boolean(id));
-      if (assignedRoomIds.length > 0) {
-        for (const id of assignedRoomIds) roomKeys.add(`room:${id}`);
-      } else {
-        roomKeys.add(b.room_id ? `room:${b.room_id}` : `booking:${b.id}`);
-      }
+      const assignedRoomId = pickCheckoutAssignmentRoomId(assignments, todayIst, b.room_id);
+      roomKeys.add(assignedRoomId ? `room:${assignedRoomId}` : `booking:${b.id}`);
     }
   }
 

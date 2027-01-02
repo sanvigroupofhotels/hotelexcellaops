@@ -4,6 +4,7 @@ import { readWindowPages } from "@/lib/operational-window";
 import {
   computeBookingDue,
   countRoomsToCleanToday,
+  fetchActiveDueCollectionTotal,
   formatIstDateTime,
   getIstMonthStartYmd,
   isActiveDueBookingStatus,
@@ -175,5 +176,140 @@ describe("Phase 1 — Physical rooms to clean", () => {
     ]);
 
     expect(countRoomsToCleanToday(bookings, itemsByBooking, assignmentsByBooking, todayIst)).toBe(3);
+  });
+
+  it("picks the replacement room ending today after a mid-stay room swap instead of the first historical room", () => {
+    const todayIst = "2027-01-03";
+    const bookings = [
+      { id: "swap-1", check_in: "2027-01-01", check_out: todayIst, status: "Checked-Out" },
+      { id: "same-old-room", check_in: "2027-01-01", check_out: "2027-01-02", status: "Checked-Out" },
+    ];
+
+    const itemsByBooking = new Map<string, StayItemLike[]>([
+      [
+        "swap-1",
+        [
+          {
+            id: "i-swap",
+            booking_id: "swap-1",
+            check_in: "2027-01-01",
+            check_out: todayIst,
+            item_status: "Checked-Out",
+            assigned_room_id: "r102",
+          },
+        ],
+      ],
+      [
+        "same-old-room",
+        [
+          {
+            id: "i-prev",
+            booking_id: "same-old-room",
+            check_in: "2027-01-01",
+            check_out: "2027-01-02",
+            item_status: "Checked-Out",
+            assigned_room_id: "r101",
+          },
+        ],
+      ],
+    ]);
+
+    // swap-1 moved from r101 (ended yesterday) to r102 (ends today).
+    // If countRoomsToCleanToday picked the first assignment (r101), it would return r101 instead of r102.
+    // Adding a second booking checking out of r101 today? No: let's verify r102 is counted alongside another checkout in r101!
+    const bookingsWithR101Today = [
+      ...bookings,
+      { id: "other-r101", check_in: "2027-01-02", check_out: todayIst, status: "Checked-Out" },
+    ];
+    itemsByBooking.set("other-r101", [
+      {
+        id: "i-r101",
+        booking_id: "other-r101",
+        check_in: "2027-01-02",
+        check_out: todayIst,
+        item_status: "Checked-Out",
+        assigned_room_id: "r101",
+      },
+    ]);
+
+    const assignmentsByBooking = new Map<string, StayAssignmentLike[]>([
+      [
+        "swap-1",
+        [
+          { id: "a-old", booking_id: "swap-1", item_id: "i-swap", room_id: "r101", start_date: "2027-01-01", end_date: "2027-01-02" },
+          { id: "a-new", booking_id: "swap-1", item_id: "i-swap", room_id: "r102", start_date: "2027-01-02", end_date: todayIst },
+        ],
+      ],
+      [
+        "other-r101",
+        [
+          { id: "a-other", booking_id: "other-r101", item_id: "i-r101", room_id: "r101", start_date: "2027-01-02", end_date: todayIst },
+        ],
+      ],
+    ]);
+
+    // Must be 2 distinct rooms (r102 from swap-1 + r101 from other-r101), NOT 1!
+    expect(countRoomsToCleanToday(bookingsWithR101Today, itemsByBooking, assignmentsByBooking, todayIst)).toBe(2);
+  });
+});
+
+describe("Phase 1 — Due Collection outside operational window", () => {
+  it("includes older/distant active bookings with charges and excludes deleted, Draft, Cancelled, No-Show, Checked-Out, and Stay Completed", async () => {
+    const bookingsTable = [
+      // Older active booking outside any 14-day operational window
+      { id: "old-active", property_id: "hotel-excella", status: "Confirmed", amount: 10000, advance_paid: 4000, deleted_at: null },
+      // Future active booking outside operational window
+      { id: "future-active", property_id: "hotel-excella", status: "Checked-In", amount: 5000, advance_paid: 2000, deleted_at: null },
+      // Exclusions
+      { id: "deleted-bk", property_id: "hotel-excella", status: "Confirmed", amount: 8000, advance_paid: 0, deleted_at: "2026-12-01T00:00:00Z" },
+      { id: "draft-bk", property_id: "hotel-excella", status: "Draft", amount: 8000, advance_paid: 0, deleted_at: null },
+      { id: "cancelled-bk", property_id: "hotel-excella", status: "Cancelled", amount: 8000, advance_paid: 0, deleted_at: null },
+      { id: "noshow-bk", property_id: "hotel-excella", status: "No-Show", amount: 8000, advance_paid: 0, deleted_at: null },
+      { id: "checkedout-bk", property_id: "hotel-excella", status: "Checked-Out", amount: 8000, advance_paid: 0, deleted_at: null },
+      { id: "completed-bk", property_id: "hotel-excella", status: "Stay Completed", amount: 8000, advance_paid: 0, deleted_at: null },
+      // Other property
+      { id: "sunrise-bk", property_id: "sunrise-inn", status: "Confirmed", amount: 7000, advance_paid: 0, deleted_at: null },
+    ];
+    const chargesTable = [
+      { id: "c1", booking_id: "old-active", amount: 1500 },
+      { id: "c2", booking_id: "future-active", amount: 500 },
+      { id: "c3", booking_id: "draft-bk", amount: 900 },
+    ];
+
+    const mockClient = {
+      from: (table: string) => {
+        let rows = table === "bookings" ? [...bookingsTable] : [...chargesTable];
+        const chain: any = {
+          select: () => chain,
+          eq: (col: string, val: any) => {
+            rows = rows.filter((r: any) => r[col] === val);
+            return chain;
+          },
+          is: (col: string, val: any) => {
+            rows = rows.filter((r: any) => (val === null ? r[col] === null : r[col] === val));
+            return chain;
+          },
+          not: (col: string, op: string, val: string) => {
+            if (op === "in") {
+              const excluded = val.replace(/[()]/g, "").split(",").map((s) => s.trim());
+              rows = rows.filter((r: any) => !excluded.includes(r[col]));
+            }
+            return chain;
+          },
+          in: (col: string, vals: any[]) => {
+            rows = rows.filter((r: any) => vals.includes(r[col]));
+            return chain;
+          },
+          order: () => chain,
+          range: (from: number, to: number) =>
+            Promise.resolve({ data: rows.slice(from, to + 1), error: null }),
+        };
+        return chain;
+      },
+    };
+
+    const total = await fetchActiveDueCollectionTotal("hotel-excella", mockClient);
+    // old-active: 10000 + 1500 - 4000 = 7500; future-active: 5000 + 500 - 2000 = 3500 -> 11000
+    expect(total).toBe(11000);
   });
 });

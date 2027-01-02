@@ -13,9 +13,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useRealtimeInvalidate } from "@/hooks/use-realtime";
 import { buildDailyCashReport, computeOpeningBalance, getIstTodayYmd, toIstYmd } from "@/lib/cash-report";
 import {
-  computeBookingDue,
   countRoomsToCleanToday,
-  isActiveDueBookingStatus,
+  fetchActiveDueCollectionTotal,
   isOperationalBookingStatus,
 } from "@/lib/financial-reconciliation";
 const AddBookingPaymentModal = lazy(() =>
@@ -82,7 +81,7 @@ function HomePage() {
 
   useRealtimeInvalidate(
     ["bookings", "complaints", "booking_charges", "food_orders", "booking_payments", "booking_items", "booking_room_assignments", "cash_transactions", "rooms"],
-    ["bookings", "complaints", "all-charge-totals", "cash-tx-home", "cash-current-balance-home", "rooms-home", "booking-items-all-home", "booking-room-assignments-all-home", "booking-payments-today-home"],
+    ["bookings", "complaints", "all-charge-totals", "cash-tx-home", "cash-current-balance-home", "rooms-home", "booking-items-all-home", "booking-room-assignments-all-home", "booking-payments-today-home", "due-collection-home"],
     "home-dashboard",
     activePropertyId,
   );
@@ -188,12 +187,11 @@ function HomePage() {
 
   const departuresToday = active.filter((b) => b.check_out === today).length;
   const pendingCheckins = active.filter((b) => b.check_in <= today && !["Checked-In", "Checked-Out", "Stay Completed"].includes(b.status as string)).length;
-  const dueCollection = active
-    .filter((b) => isActiveDueBookingStatus(b.status))
-    .reduce((sum, b) => {
-      const charges = Number((chargeTotals as any)[b.id] ?? 0);
-      return sum + computeBookingDue(b, charges);
-    }, 0);
+  const { data: dueCollection = 0 } = useQuery({
+    queryKey: ["due-collection-home", activePropertyId],
+    queryFn: () => fetchActiveDueCollectionTotal(activePropertyId),
+    staleTime: 30_000,
+  });
   const dueByBooking = new Map<string, number>();
   for (const row of inHouseRooms) if (row.due > 0) dueByBooking.set(row.booking.id, row.due);
   const dueTodayAmount = [...dueByBooking.values()].reduce((sum, due) => sum + due, 0);
