@@ -198,8 +198,7 @@ export async function listBookings(
       .from("bookings" as any)
       .select("*")
       .order(opts.onlyDeleted ? "deleted_at" : "created_at", { ascending: false })
-      .order("id")
-      .range(from, to);
+      .order("id");
     if (propertyId) query = query.eq("property_id", propertyId);
 
     if (opts.onlyDeleted) {
@@ -207,7 +206,7 @@ export async function listBookings(
     } else if (!opts.includeDeleted) {
       query = query.is("deleted_at", null);
     }
-    return query;
+    return query.range(from, to);
   });
   return rows as unknown as BookingRow[];
 }
