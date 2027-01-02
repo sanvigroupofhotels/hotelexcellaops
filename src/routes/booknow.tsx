@@ -21,6 +21,7 @@ import { BookingMobileDock } from "@/components/whatsapp-booking/booking-mobile-
 import { BookingConciergeWidget } from "@/components/whatsapp-booking/booking-concierge-widget";
 import { WhatsAppIcon } from "@/components/whatsapp-booking/whatsapp-icon";
 import { Button } from "@/components/ui/button";
+import { formatGuestParty } from "@/lib/pricing";
 import { Card } from "@/components/ui/card";
 import {
   confirmBookingEnginePayment,
@@ -1203,7 +1204,7 @@ function WhatsAppBooking() {
                     <div className="flex justify-between">
                       <span className="text-[#1C1B18]/70">Guests</span>
                       <span className="font-medium">
-                        {effectiveAdults} {effectiveAdults === 1 ? "Adult" : "Adults"}{children > 0 ? `, ${children} ${children === 1 ? "Child" : "Children"}` : ""}
+                        {formatGuestParty({ adults: effectiveAdults, children })}
                       </span>
                     </div>
                     <div className="flex justify-between">

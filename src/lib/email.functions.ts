@@ -7,6 +7,7 @@ import { renderInvoiceShareEmail } from "@/lib/email-templates/invoice-share";
 import { DEFAULT_PROPERTY_ID, getGuestPortalUrl } from "@/lib/property-domain";
 import { resolvePropertyBranding } from "@/lib/branding";
 import { buildInvoiceDocument } from "@/lib/invoice-document";
+import { formatGuestParty } from "@/lib/pricing";
 
 export async function assertBookingEmailAuthorized(
   callerSupabase: any,
@@ -76,7 +77,10 @@ export const sendBookingConfirmationEmailFn = createServerFn({ method: "POST" })
       checkIn: String((booking as any).check_in || ""),
       checkOut: String((booking as any).check_out || ""),
       nights: Number((booking as any).nights || 1),
-      guestSummary: `${Number((booking as any).adults || 1)} Adult(s)${Number((booking as any).children || 0) > 0 ? `, ${Number((booking as any).children)} Child(ren)` : ""}`,
+      guestSummary: formatGuestParty({
+        adults: Number((booking as any).adults || 1),
+        children: Number((booking as any).children || 0),
+      }),
       totalAmount,
       advancePaid,
       balanceDue: Math.max(0, totalAmount - advancePaid),

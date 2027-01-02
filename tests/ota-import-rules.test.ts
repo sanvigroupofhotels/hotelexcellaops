@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildOtaImport, resolveOtaRooms, otaPaymentAmount, DEFAULT_OTA_CATEGORY_MAP, defaultRoomCategoryMapForProperty } from "@/lib/ota-import-rules";
-import { computePricing } from "@/lib/pricing";
+import { computePricing, formatGuestParty } from "@/lib/pricing";
+import { buildLeadReceptionWhatsappUrl } from "@/lib/whatsapp-inbox-tools";
 import { canCaptureWhatsAppLead } from "@/lib/whatsapp-lead-capture";
 import { parseGeneric, HOTELZIFY_DEFAULTS, PARSERS } from "@/lib/ota-email-parser";
 import { resolveNotificationRoute } from "@/lib/notification-routing";
@@ -79,5 +80,30 @@ describe("WhatsApp unfinished request capture", () => {
     expect(sunriseDeluxe.room.room_type).toBe("Deluxe Room");
     const sunriseExec = buildOtaImport({ ...booking, room_details: "1 Executive Room" }, 0.05, undefined, "the-sunrise-inn");
     expect(sunriseExec.room.room_type).toBe("Executive Room");
+  });
+
+  it("enforces Pay @ Hotel / Part Pay / Partially paid online = 0 and credits full total for Prepaid / Fully Paid Online / online", () => {
+    expect(otaPaymentAmount("Pay @ Hotel", 14601, 500)).toBe(0);
+    expect(otaPaymentAmount("Part Pay", 14601, 2000)).toBe(0);
+    expect(otaPaymentAmount("Partially paid online", 3640, 1820, 1820)).toBe(0);
+    expect(otaPaymentAmount("Not Prepaid", 14601, 5000)).toBe(0);
+    expect(otaPaymentAmount("", 14601, 5000)).toBe(0);
+    expect(otaPaymentAmount("Fully Paid Online", 2618, 2618, 0)).toBe(2618);
+    expect(otaPaymentAmount("Prepaid", 2100, 66, 0)).toBe(2100);
+    expect(otaPaymentAmount("online", 2601.01, 2601.01, 0)).toBe(2601.01);
+  });
+
+  it("formats guest party labels with dot separator and omits zero children", () => {
+    expect(formatGuestParty({ adults: 4, children: 1 })).toBe("4 Adults · 1 Child");
+    expect(formatGuestParty({ adults: 2, children: 0 })).toBe("2 Adults");
+    const waUrl = buildLeadReceptionWhatsappUrl({
+      guest_name: "Ravi",
+      phone: "9985908131",
+      room_type_name: "Oak Room",
+      adults: 4,
+      children: 1,
+      property_id: "hotel-excella",
+    });
+    expect(decodeURIComponent(waUrl)).toContain("Guests: 4 Adults · 1 Child");
   });
 });
