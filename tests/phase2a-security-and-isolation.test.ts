@@ -118,7 +118,7 @@ describe("Phase 2A — Trusted Server-Side Payment RBAC & Strict Audit", () => {
 
     const noPermMock = createPaymentMutationSupabaseMock({
       roles: ["owner"],
-      perms: ["reporting.payments.view"],
+      perms: [],
     });
     await expect(executeDeleteBookingPayment(noPermMock.client, "u-owner", "owner@hotel.in", { id: "pay-1" })).rejects.toThrow(/Forbidden/i);
   });
@@ -126,7 +126,7 @@ describe("Phase 2A — Trusted Server-Side Payment RBAC & Strict Audit", () => {
   it("records full structured before/after diff (including UTR) and fails if audit insert fails", async () => {
     const okMock = createPaymentMutationSupabaseMock({
       roles: ["owner"],
-      perms: ["reporting.payments.view", "reporting.payments.edit"],
+      perms: ["reporting.payments.view"],
     });
     await executeUpdateBookingPayment(okMock.client, "u-owner", "owner@hotel.in", {
       id: "pay-1",
@@ -139,7 +139,7 @@ describe("Phase 2A — Trusted Server-Side Payment RBAC & Strict Audit", () => {
 
     const failAuditMock = createPaymentMutationSupabaseMock({
       roles: ["admin"],
-      perms: ["reporting.payments.view", "reporting.payments.edit"],
+      perms: ["reporting.payments.view"],
       failAuditInsert: true,
     });
     await expect(
@@ -161,10 +161,10 @@ describe("Phase 2A — Trusted Server-Side Payment RBAC & Strict Audit", () => {
     expect(prSrc).toContain("permissionsLoading || propertyLoading");
     expect(prSrc).toContain("(ep || eb || ec)");
     expect(prSrc).toContain("{canEdit && (");
-    expect(prSrc).toContain('has("reporting.payments.edit") && hasAdministratorAccess');
+    expect(prSrc).toContain("canView && hasAdministratorAccess");
 
     const bdSrc = readFileSync(resolve(process.cwd(), "src/routes/_authenticated/bookings_.$id.tsx"), "utf8");
-    expect(bdSrc).toContain('const canEditPayments = has("reporting.payments.edit") && (isAdmin || isOwner)');
+    expect(bdSrc).toContain('const canEditPayments = has("reporting.payments.view") && (isAdmin || isOwner)');
     expect(bdSrc).toContain("{canEditPayments && (");
     expect(bdSrc).toContain("{canEditPayments && editPayment && (");
   });

@@ -106,7 +106,7 @@ export function PaymentsReportsPage() {
   const isSuperAdmin = isSuperAdminPaymentEmail(user?.email, role);
   const canView = has("reporting.payments.view");
   const canExport = has("reporting.payments.export");
-  const canEdit = has("reporting.payments.edit") && hasAdministratorAccess(role ? [role] : []);
+  const canEdit = canView && hasAdministratorAccess(role ? [role] : []);
   const qc = useQueryClient();
   const searchParams = useSearch({ strict: false }) as { filter?: string } | undefined;
   const clearFlagFn = useServerFn(clearPaymentAuditFlag);

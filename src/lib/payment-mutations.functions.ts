@@ -20,8 +20,8 @@ async function assertServerPaymentEditAccess(supabase: any, userId: string) {
       .map((r) => (typeof r === "string" ? r : r?.my_permissions))
       .filter((v): v is string => Boolean(v)),
   );
-  if (!hasAdministratorAccess(roles) || !perms.has("reporting.payments.edit")) {
-    throw new Error("Forbidden: Admin or Owner role with reporting.payments.edit permission is required.");
+  if (!hasAdministratorAccess(roles) || !perms.has("reporting.payments.view")) {
+    throw new Error("Forbidden: Admin or Owner role with reporting.payments.view permission is required.");
   }
   const primaryRole = roles.find((r) => r.trim().toLowerCase() === "admin") ?? roles[0] ?? null;
   return { roles, primaryRole };
